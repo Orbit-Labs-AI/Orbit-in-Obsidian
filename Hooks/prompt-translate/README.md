@@ -139,7 +139,7 @@ No substantial rewriting, polishing, expansion, or guessing is allowed. Meaning,
 
 ### Literal protection
 
-Before translation, the tool masks fenced code, inline code, HTTP(S) URLs, `@file` references, and paths beginning with `/`, `./`, `../`, or `~/`. It then checks marker order and counts and restores the exact original bytes.
+Before translation, the tool masks fenced code, inline code, HTTP(S) URLs, `@file` references, and paths beginning with `/`, `./`, `../`, or `~/`. It then checks that each marker comes back exactly once and unchanged (and, for input, in its original order) and restores the exact original bytes.
 
 Wrap other strings and bare relative paths that must remain unchanged in backticks. This is intentional Chinese sample input, followed by its English meaning:
 
@@ -149,7 +149,7 @@ Wrap other strings and bare relative paths that must remain unchanged in backtic
 
 “Please check the specified file, preserve the literal string, and do not modify the file.”
 
-Missing, duplicated, modified, or reordered markers cause failure. Images pass through to the main model unchanged and are not sent for translation; there is no OCR or attachment-content translation.
+Missing, duplicated, or modified markers cause failure, as do reordered markers in input. Display-only output may move a marker where Chinese word order puts it. Images pass through to the main model unchanged and are not sent for translation; there is no OCR or attachment-content translation.
 
 ### History reuse
 

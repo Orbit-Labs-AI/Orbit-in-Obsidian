@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { DEFAULTS, SYSTEM_PROMPT, loadConfig, protectLiterals, responseText, translatePrompt } from "../shared/core.mjs";
+import { DEFAULTS, SYSTEM_PROMPT, loadConfig, protectLiterals, responseText, translateOutput, translatePrompt } from "../shared/core.mjs";
 
 const config = { ...DEFAULTS };
 const answer = (text, stopReason = "stop") => ({ stopReason, content: [{ type: "text", text }] });
@@ -71,7 +71,7 @@ test("fence variants and multiline inline code round-trip exactly", () => {
   }
 });
 
-test("missing, duplicated, reordered, and corrupted markers fail closed", async () => {
+test("missing, duplicated, reordered, and corrupted markers fail closed in input translation", async () => {
   const original = "请检查 `a` 和 `b`";
   const changes = [
     (text, markers) => text.replace(markers[0], ""),
@@ -86,6 +86,24 @@ test("missing, duplicated, reordered, and corrupted markers fail closed", async 
     });
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
+    assert.match(result.error, /protected literal/i);
+  }
+});
+
+test("display-only output may move markers for Chinese word order, never lose or alter one", async () => {
+  const original = "Pushed `main` as `e0b72d7`.";
+  const output = (reply) => translateOutput(original, { config: { ...config, outputEnabled: true },
+    complete: async (context) => answer(reply(context.messages[0].content[0].text.match(/__PT_\w+?__+/g))) });
+  const moved = await output(([target, commit]) => `已以 ${commit} 推送到 ${target}。`);
+  assert.equal(moved.status, "translated");
+  assert.equal(moved.text, "已以 `e0b72d7` 推送到 `main`。");
+  for (const reply of [
+    ([target]) => `已推送到 ${target}。`,
+    ([target, commit]) => `已以 ${commit} 推送到 ${target} 和 ${target}。`,
+    ([target, commit]) => `已以 ${commit.replace("__PT_", "__BROKEN_")} 推送到 ${target}。`,
+  ]) {
+    const result = await output(reply);
+    assert.equal(result.status, "failed");
     assert.match(result.error, /protected literal/i);
   }
 });

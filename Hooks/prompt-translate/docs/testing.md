@@ -87,7 +87,7 @@ exhaustively testing all external API / operating-system failures.
 | Pure literals containing Chinese bypass the translator | `core.test.mjs`, `bridge.test.mjs` |
 | Spelling/grammar/typo and unambiguous-fragment correction policy; no rephrasing/guessing | Prompt-contract assertions in `core.test.mjs` |
 | Exact code, fences, inline code, CRLF, URLs and paths | `core.test.mjs`, `cli.test.mjs`, `bridge.test.mjs` |
-| Missing, reordered, duplicated or damaged literal markers | `core.test.mjs`, `bridge.test.mjs` |
+| Missing, duplicated or damaged literal markers; reordered markers in input, while display-only output may reorder | `core.test.mjs`, `bridge.test.mjs` |
 | Empty, truncated, tool-only, residual-Chinese or failed input replies | `core.test.mjs`, `bridge.test.mjs` |
 | Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs` |
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
