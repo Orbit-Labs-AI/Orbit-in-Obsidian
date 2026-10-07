@@ -3,15 +3,16 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { validateConfig } from "../shared/core.mjs";
+import { defaultConfigPath, validateConfig } from "../shared/core.mjs";
 
 export const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MINIMUM = { pi: "1.0.4", claude: "2.1.292" };
 const HELP = `Usage: ./install.sh [--agent auto|pi|claude|both] [--yes] [--dry-run]
                     [--pi-dir PATH] [--claude-dir PATH]
+Installed from npm, the same installer is the prompt-translate command.
 
 No agent: fail without writing anything. One agent: select it automatically.
 Both agents: choose interactively; --yes selects both, or use --agent explicitly.
@@ -112,6 +113,10 @@ function writableParent(path) {
 export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir(), env = process.env, piDir, claudeDir } = {}) {
   if (!selected.length || selected.some((name) => !["pi", "claude"].includes(name))) throw new Error("No valid agents selected");
   sourceRoot = realpathSync(sourceRoot);
+  // npx runs packages from a cache that npm may clear; links into it would break.
+  if (sourceRoot.split(sep).includes("_npx")) {
+    throw new Error("Run the installer from a permanent copy: npm install -g @orbit-labs-ai/prompt-translate, then prompt-translate. The npx cache is temporary. Nothing was installed.");
+  }
   home = resolve(home);
   piDir = expand(piDir || env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), home);
   claudeDir = expand(claudeDir || env.CLAUDE_CONFIG_DIR || join(home, ".claude"), home);
@@ -145,7 +150,7 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
   }
   link(alias, sourceRoot);
   link(join(home, ".local/bin/agent-translate"), join(alias, "control.mjs"), join(sourceRoot, "control.mjs"));
-  const configPath = expand(env.AGENT_TRANSLATE_CONFIG || join(sourceRoot, "config.json"), home);
+  const configPath = expand(env.AGENT_TRANSLATE_CONFIG || defaultConfigPath(sourceRoot, home), home);
   if (info(configPath)) {
     const { value } = readObject(configPath);
     validateConfig(value);
@@ -245,7 +250,7 @@ export async function main(args = process.argv.slice(2)) {
     for (const note of plan.notes) console.log(`  ${note}`);
     if (options.dryRun) { console.log("No changes made."); return; }
     applyPlan(plan);
-    console.log("Installation complete. Keep this checkout in place; the installed entries are symlinks.");
+    console.log("Installation complete. Keep this copy in place; the installed entries are symlinks to it.");
     if (selected.includes("pi")) console.log("Pi: run /reload or restart. Check /translate status.");
     if (selected.includes("claude")) console.log("Claude: restart, then /translation-status. Native translation uses Claude's own login; Pi is not required.");
     console.log("Ensure ~/.local/bin is on PATH for agent-translate. Existing config and history were not overwritten.");

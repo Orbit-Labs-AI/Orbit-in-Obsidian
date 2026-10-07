@@ -2,6 +2,8 @@
 
 [English](README.md) | 简体中文
 
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
+
 本目录是 [Prompt Translate](../README.zh-CN.md) 的 Pi 适配器：一个入口为 **`index.ts`** 的 Pi 扩展。安装方法、全部设置和隐私说明见[主指南](../README.zh-CN.md)。本页说明该扩展在 Pi 中的行为及其组织方式。
 
 所有 Pi 专属代码都在这里；共享的翻译规则位于 `../shared/`。本目录只负责 Pi 注册、事件处理、分支历史、会话日志，以及可选的 Pi 子进程后端。

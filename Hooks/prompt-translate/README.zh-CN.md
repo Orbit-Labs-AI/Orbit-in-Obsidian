@@ -3,6 +3,7 @@
 [English](README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](#环境要求)
 
@@ -49,14 +50,21 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
 
 ## 环境要求
 
-- **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。无需安装任何 npm 包。
+- **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
 - 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**。安装器要求这些版本，它们也是本工具已验证的版本。Claude Code 集成是基于该版本 Mods API 的 mod。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
 ## 快速开始
 
-1. 克隆仓库并运行安装器：
+1. 从 npm 安装本工具，然后运行它的安装器：
+
+   ```sh
+   npm install -g @orbit-labs-ai/prompt-translate
+   prompt-translate
+   ```
+
+   或者克隆仓库，在克隆目录中运行安装器：
 
    ```sh
    git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
@@ -64,7 +72,7 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
    ./install.sh
    ```
 
-   安装器会查找本机的 Pi 和 Claude Code：只装了一个时直接配置它，两个都装了时询问使用哪个。也可以在任意目录用完整路径运行它；各选项见[安装详解](#安装详解)。请保留克隆下来的目录：agent 从这里加载本工具。
+   安装器会查找本机的 Pi 和 Claude Code：只装了一个时直接配置它，两个都装了时询问使用哪个。`prompt-translate` 与 `./install.sh` 接受相同的选项，后者也可以在任意目录用完整路径运行；各选项见[安装详解](#安装详解)。请保留已安装的包或克隆下来的目录：agent 从这里加载本工具。
 
 2. 重启 agent（Pi 中也可执行 `/reload`），然后确认工具已加载：
 
@@ -173,7 +181,7 @@ agent-translate cache off
 
 ## 配置
 
-设置保存在工具目录中的 `config.json`。安装器从 `config.example.json` 生成该文件，Git 会忽略它。文件不存在时，使用以下内置默认值：
+设置保存在工具目录中的 `config.json`；通过 npm 安装时，保存在 `~/.agents/prompt-translate/` 中。安装器从 `config.example.json` 生成该文件，Git 会忽略它。文件不存在时，使用以下内置默认值：
 
 ```json
 {
@@ -228,7 +236,7 @@ Use English for intermediate reasoning. Write your final response in Simplified 
 | `AGENT_TRANSLATE_PI` | Pi 可执行文件路径，仅供命令行工具和 Claude Code 的 Pi 后端使用 |
 | `PI_CODING_AGENT_DIR` | Pi 的配置目录；安装器会遵循它 |
 | `CLAUDE_CONFIG_DIR` | Claude Code 的配置目录；安装器会遵循它 |
-| `HOME` | 安装链接、`agent-translate` 命令和默认 agent 目录的基准位置 |
+| `HOME` | 安装链接、`agent-translate` 命令、默认 agent 目录以及 npm 安装数据目录的基准位置 |
 | Claude Code 插件选项 `bridgePath` | 默认为空，即 `$HOME/.agents/hooks/prompt-translate/claude-code/bridge.mjs`。自定义安装时可设为 worker 的绝对路径 |
 
 设置 `bridgePath` 的方法（插件 ID 取决于插件的安装方式）：
@@ -330,6 +338,16 @@ agent 通过这些链接加载本工具，因此**安装后不要删除克隆目
 
 拉取更新后，请重载 Pi 或重启 Claude Code。如果 Claude Code 提示 `The loaded translation mod is out of date`，请重启它。
 
+### 通过 npm 安装
+
+`npm install -g @orbit-labs-ai/prompt-translate` 会把本工具放进 npm 的全局包目录，并添加 `prompt-translate` 命令；它运行与 `./install.sh` 相同的安装器，接受相同的选项。此时 `~/.agents/hooks/prompt-translate` 链接指向 npm 的全局目录。
+
+npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.json`、翻译缓存和 Claude Code 会话记录保存在 `~/.agents/prompt-translate/` 中，而不是源码旁边。
+
+- **更新：** 运行 `npm install -g @orbit-labs-ai/prompt-translate@latest`，然后重载 Pi 或重启 Claude Code。链接仍然有效，无需再次运行安装器。
+- **切换 Node.js 安装**（例如使用版本管理器）会改变 npm 的全局目录。请删除 `~/.agents/hooks/prompt-translate` 链接，在新的 Node.js 下安装本包，再运行一次 `prompt-translate`。
+- **不要使用 `npx`：** 它从临时缓存运行包，因此安装器会拒绝在那里运行。
+
 ### 从早期版本升级
 
 - Pi 的入口已从旧的顶层 `pi.ts` 移到 **`pi/index.ts`**，所有 Pi 代码现在位于 `pi/` 中，顶层不再保留兼容 shim。安装器会迁移它所管理的 Pi 设置中的旧路径；其他手动注册、项目级注册和外部调用方需要你自行更新。
@@ -384,6 +402,7 @@ node "$HOOK/cli.mjs" --help
 2. **Claude Code：** 删除你配置过的每个账号下的 `skills/local-translation` **符号链接**，然后重启 Claude Code。
 3. 不再需要时，删除 `~/.local/bin/agent-translate` 链接。
 4. 确认没有其他 agent 仍在使用后，再删除 `~/.agents/hooks/prompt-translate` 链接或源码本身。
+5. 如果是通过 npm 安装的，用 `npm uninstall -g @orbit-labs-ai/prompt-translate` 删除该包。
 
 不要删除整个 agent 配置目录，也不要用旧的设置备份覆盖已经改动过的文件。以上步骤会保留你的配置、翻译历史和日志；请参照[数据与隐私](#数据与隐私)单独删除。
 

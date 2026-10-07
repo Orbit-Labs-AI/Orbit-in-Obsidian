@@ -3,6 +3,7 @@
 English | [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](#requirements)
 
@@ -49,14 +50,21 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 ## Requirements
 
-- **Node.js 22.19 or newer**, available as `node` on your `PATH`. There are no npm packages to install.
+- **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
 - At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**. The installer requires these versions, which are also the ones the tool has been verified with. The Claude Code integration is a mod built on that release's Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
 ## Quick start
 
-1. Clone the repository and run the installer:
+1. Install the package from npm and run its installer:
+
+   ```sh
+   npm install -g @orbit-labs-ai/prompt-translate
+   prompt-translate
+   ```
+
+   Or clone the repository and run the installer from the clone:
 
    ```sh
    git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
@@ -64,7 +72,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
    ./install.sh
    ```
 
-   The installer finds Pi and Claude Code on your machine. If only one is installed, it sets that one up; if both are, it asks which to use. You can also run it by its full path from any directory; [Installation in detail](#installation-in-detail) explains its options. Keep the cloned directory: the agents load the tool from it.
+   The installer finds Pi and Claude Code on your machine. If only one is installed, it sets that one up; if both are, it asks which to use. `prompt-translate` takes the same options as `./install.sh`, which you can also run by its full path from any directory; [Installation in detail](#installation-in-detail) explains them. Keep the installed package or the cloned directory: the agents load the tool from it.
 
 2. Restart your agent (in Pi, `/reload` also works), then check that the tool loaded:
 
@@ -173,7 +181,7 @@ A missing, duplicated or altered marker makes the translation fail, and so does 
 
 ## Configuration
 
-Settings live in `config.json` in the tool directory. The installer creates it from `config.example.json`, and Git ignores it. Without the file, these built-in defaults apply:
+Settings live in `config.json` in the tool directory, or in `~/.agents/prompt-translate/` for an npm install. The installer creates it from `config.example.json`, and Git ignores it. Without the file, these built-in defaults apply:
 
 ```json
 {
@@ -228,7 +236,7 @@ It is added only to translated or reused input, never to English prompts, prompt
 | `AGENT_TRANSLATE_PI` | Path to the Pi executable, used only by the command-line tool and Claude Code's Pi backend |
 | `PI_CODING_AGENT_DIR` | Pi's configuration directory; the installer honors it |
 | `CLAUDE_CONFIG_DIR` | Claude Code's configuration directory; the installer honors it |
-| `HOME` | Base for the installed links, the `agent-translate` command and the default agent directories |
+| `HOME` | Base for the installed links, the `agent-translate` command, the default agent directories and an npm install's data directory |
 | Claude Code plugin option `bridgePath` | Empty by default, which means `$HOME/.agents/hooks/prompt-translate/claude-code/bridge.mjs`. Set an absolute path to the worker for a custom installation |
 
 To set `bridgePath` (the plugin ID depends on how the plugin was installed):
@@ -330,6 +338,16 @@ Agents load the tool through these links, so **do not delete the clone after ins
 
 After pulling updates, reload Pi or restart Claude Code. If Claude Code reports `The loaded translation mod is out of date`, restart it.
 
+### Installing from npm
+
+`npm install -g @orbit-labs-ai/prompt-translate` places the tool in npm's global package directory and adds the `prompt-translate` command, which runs the same installer as `./install.sh` and takes the same options. The `~/.agents/hooks/prompt-translate` link then points into npm's global directory.
+
+npm replaces the package directory on every update, so an npm install keeps `config.json`, the translation cache and Claude Code's session records in `~/.agents/prompt-translate/` instead of beside the source.
+
+- **Updating:** run `npm install -g @orbit-labs-ai/prompt-translate@latest`, then reload Pi or restart Claude Code. The links stay valid, so there is no need to run the installer again.
+- **Switching Node.js installations,** for example with a version manager, moves npm's global directory. Remove the `~/.agents/hooks/prompt-translate` link, install the package for the new Node.js, and run `prompt-translate` again.
+- **Do not use `npx`:** it runs packages from a temporary cache, so the installer refuses to run there.
+
 ### Upgrading from earlier versions
 
 - Pi's entry point moved from the old top-level `pi.ts` to **`pi/index.ts`**, and all Pi code now lives in `pi/`; no compatibility shim is left at the top level. The installer migrates old paths in the Pi settings it manages; update other manual or project-level registrations and external callers yourself.
@@ -384,6 +402,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 2. **Claude Code:** remove the `skills/local-translation` **symlink** for each account you set up, then restart Claude Code.
 3. Remove the `~/.local/bin/agent-translate` link if you no longer need it.
 4. Remove the `~/.agents/hooks/prompt-translate` link, or the source itself, only after checking that no other agent still uses it.
+5. If you installed from npm, remove the package with `npm uninstall -g @orbit-labs-ai/prompt-translate`.
 
 Do not delete a whole agent configuration directory, and do not restore an old settings backup over a file that has changed since. These steps leave your configuration, translation history and logs in place; delete them separately using [Data and privacy](#data-and-privacy).
 

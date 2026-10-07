@@ -13,7 +13,9 @@ directories, and no Pi hook is left at the package root. See the
 prompt-translate/
 ├── README.md                         # English user guide, install, settings, privacy
 ├── README.zh-CN.md                   # Complete Simplified Chinese counterpart
-├── package.json                      # Commands + Pi resource manifest
+├── LICENSE                           # Copy of the root MIT license, shipped on npm
+├── package.json                      # Commands, Pi resource manifest, npm package
+│                                     # (bin: prompt-translate; files allowlist)
 ├── .gitignore                        # Personal config, history, generated types
 ├── config.example.json               # Committed default configuration
 ├── config.json                       # LOCAL, ignored; never overwritten on install
@@ -72,6 +74,7 @@ prompt-translate/
 │   ├── entrypoints.test.mjs          # Relocation and symlinked entry points
 │   ├── install.test.mjs              # Installer matrix, migration, conflicts, rollback
 │   ├── layout.test.mjs               # Directory/manifest/config-location invariants
+│   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
@@ -138,12 +141,23 @@ symlinked Pi settings are updated at their target, without replacing the symlink
 No global `settings.json` is written for Claude; its user plugin directory is the
 registration mechanism.
 
-The default translation config remains at the **package root**, not inside
-`shared/` or an agent directory. `CONFIG_URL` is resolved relative to the source
-module's URL, not the process working directory. `AGENT_TRANSLATE_CONFIG` changes
+In a clone, the default translation config remains at the **package root**, not
+inside `shared/` or an agent directory. `CONFIG_URL` is resolved relative to the
+source module's URL, not the process working directory. `AGENT_TRANSLATE_CONFIG` changes
 both the config and adjacent shared-cache / Claude-sidecar locations. Pi sidecars
 remain adjacent to Pi's native session files. Source relocation does not
 implicitly relocate or delete private logs.
+
+An npm install (`npm install -g @orbit-labs-ai/prompt-translate`, then the
+`prompt-translate` command) creates the same entries, with the stable source link
+pointing into npm's global package directory. Because npm replaces that directory
+on every update, a copy whose real path lies under `node_modules` keeps its
+default config, shared cache and Claude journals in `~/.agents/prompt-translate/`
+instead (`defaultConfigPath` in `shared/core.mjs`, used by every entry point and
+the installer). The installer refuses to run from npm's temporary `_npx` cache,
+whose links would later break. The published tarball is limited by the `files`
+allowlist: runtime code, documentation and the license, never tests, generated
+declarations or local data.
 
 ## 4. Translation paths
 

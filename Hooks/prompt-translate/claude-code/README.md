@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
+
 This directory is the Claude Code adapter of [Prompt Translate](../README.md), packaged as a Claude Code mod named **`local-translation`**. The [main guide](../README.md) covers installation, every setting and privacy. This page explains how the mod behaves inside Claude Code and the design decisions behind it.
 
 ## Requirements

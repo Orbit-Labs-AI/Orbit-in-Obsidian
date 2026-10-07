@@ -1,7 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const CONFIG_URL = new URL("../config.json", import.meta.url);
+// npm replaces an installed package's directory on every update, so a copy under
+// node_modules keeps its runtime data (config, input cache, Claude journals) in a
+// stable directory instead. A clone keeps it beside the source.
+export function defaultConfigPath(sourceRoot = fileURLToPath(new URL("..", import.meta.url)), home = homedir()) {
+  let real = sourceRoot;
+  try { real = realpathSync(sourceRoot); } catch { /* not created yet: judge the given path */ }
+  return real.split(sep).includes("node_modules") ? join(home, ".agents", "prompt-translate", "config.json")
+    : join(sourceRoot, "config.json");
+}
+export const CONFIG_URL = pathToFileURL(defaultConfigPath());
 export const DEFAULTS = Object.freeze({
   enabled: true,
   cacheEnabled: true,

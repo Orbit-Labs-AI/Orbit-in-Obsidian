@@ -7,10 +7,10 @@ Claude Code **2.1.292**.
 
 | Check | Result |
 |---|---|
-| `npm test` | **130 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
+| `npm test` | **134 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
 | `npm run test:claude` | Plugin validation passed; **20 native tests passed, 0 failed** |
 | `npm run test:all` | Both suites passed together |
-| `npm run test:coverage` | Same 130 Node tests passed; **96.68% lines, 93.60% branches, 93.65% functions** in the configured scope |
+| `npm run test:coverage` | Same 134 Node tests passed; **96.57% lines, 93.35% branches, 93.70% functions** in the configured scope |
 | `bash -n install.sh` | Passed |
 | `node --check` on Node modules and Claude hook JS | Passed |
 | `git diff --check` | Passed |
@@ -68,7 +68,7 @@ Selected line coverage in the recorded run:
 | Pi input handler | 97.62% |
 | Claude Node worker | 98.70% |
 | Public CLI / config command / history importer | 100% each |
-| Installer implementation | 87.55% |
+| Installer implementation | 87.02% |
 
 Coverage is **not** a percentage of all host behavior. Pi's TypeScript entry and
 Claude's sandboxed JS are validated by real-host/native tests outside these V8
@@ -213,8 +213,11 @@ integration tests cover actual notices and resume instead.
 | Settings changed after planning | Abort instead of overwriting the newer file |
 | Missing Node | Shell entry reports dependency error, no modifications |
 | Layout invariants | Pi/Claude sibling directories, one Pi manifest entry, valid relative imports, root config stays put |
+| Copy installed by npm (real path under `node_modules`, also through a link) | Config, cache and journals go to `~/.agents/prompt-translate/`; nothing is written into the package; links point at it |
+| Installer run from npm's `_npx` cache | Refused before any write, with the permanent-install command |
+| Published package (`npm pack --dry-run`) | Runtime, documentation and license only; no tests, generated declarations or local data; executable `prompt-translate` bin; mod and package share one version |
 
-Files: `install.test.mjs`, `layout.test.mjs`, plus both real-host integrations.
+Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real-host integrations.
 
 ## Explicitly not claimed as verified
 

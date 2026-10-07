@@ -2,6 +2,8 @@
 
 [English](README.md) | 简体中文
 
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
+
 本目录是 [Prompt Translate](../README.zh-CN.md) 的 Claude Code 适配器，以名为 **`local-translation`** 的 Claude Code mod 形式提供。安装方法、全部设置和隐私说明见[主指南](../README.zh-CN.md)。本页说明该 mod 在 Claude Code 中的行为，以及背后的设计决定。
 
 ## 环境要求
