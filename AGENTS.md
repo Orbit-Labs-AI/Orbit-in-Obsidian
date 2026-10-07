@@ -2,8 +2,7 @@
 
 These instructions apply to this repository and all tools added to it. Keep
 changes scoped to the requested work; preserve existing commits and unrelated
-working-tree changes. The parent Orbit Labs directory is a container, not a Git
-repository.
+working-tree changes.
 
 ## Language and documentation
 

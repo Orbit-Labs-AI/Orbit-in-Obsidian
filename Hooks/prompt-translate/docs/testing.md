@@ -7,14 +7,14 @@ Claude Code **2.1.292**.
 
 | Check | Result |
 |---|---|
-| `npm test` | **129 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
-| `npm run test:claude` | Plugin validation passed; **16 native tests passed, 0 failed** |
+| `npm test` | **130 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
+| `npm run test:claude` | Plugin validation passed; **20 native tests passed, 0 failed** |
 | `npm run test:all` | Both suites passed together |
-| `npm run test:coverage` | Same 129 Node tests passed; **96.66% lines, 93.43% branches, 93.65% functions** in the configured scope |
+| `npm run test:coverage` | Same 130 Node tests passed; **96.68% lines, 93.60% branches, 93.65% functions** in the configured scope |
 | `bash -n install.sh` | Passed |
 | `node --check` on Node modules and Claude hook JS | Passed |
 | `git diff --check` | Passed |
-| Real local installer smoke check | Existing Pi registration migrated with backup; existing Claude link/config/history preserved; second dry run had no operations (earlier run; not repeated for the translator-model change, which does not touch the installer) |
+| Real local installer smoke check | Existing Pi registration migrated with backup; existing Claude link/config/history preserved; second dry run had no operations (earlier run; not repeated for the later translator-model, answer-display and literal-order changes, none of which touch the installer) |
 
 All model responses in automated tests are **local fixtures**, not hosted model
 calls. The real installed host binaries/SDK are used, but their model requests go
@@ -117,8 +117,8 @@ model's ability to detect every linguistic mistake.
 | Source through stdin, all isolation flags, model override, no shell evaluation | `backend.test.mjs`, `fixtures/fake-pi.mjs` |
 | Subprocess stderr privacy, invalid protocol, oversized output, process abort | `backend.test.mjs` |
 
-The audit also tightened `agent-translate status`: stray arguments now fail
-instead of being silently accepted.
+`agent-translate status` rejects stray arguments instead of silently accepting
+them.
 
 ### Pi-specific functionality
 
@@ -177,8 +177,15 @@ unknown statuses, six fail-closed input paths, session-model forwarding (includi
 a switch and an unavailable model), command validation, per-session
 modes, memory-only modes, subagent/interruption bypass, all three button actions
 and declared hotkeys, native completion dispatch, and output failure with an
-unavailable UI. Output warnings are now best-effort: even a failed toast cannot
-break or retry the completed answer.
+unavailable UI. Output warnings are best-effort: even a failed toast cannot
+break or retry the completed answer. Kit cases also cover the Chinese drawn
+under a translated answer's own row (never under other rows or summaries, and
+nothing after a failure) and a reply of several text rows being translated once,
+by its step rather than again by `turn.complete`.
+
+The drawing was additionally checked by hand in the real terminal UI, with both
+the fullscreen and the classic renderer, single- and two-block replies, against a
+local API fixture. That check is not automated.
 
 The 2.1.292 native test kit does not stub `$.session.append`; the real-binary HTTP
 integration tests cover actual notices and resume instead.

@@ -4,178 +4,111 @@ English | [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](#installation)
+[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](#requirements)
 
-**Write requests in Chinese, submit English to the main model, and optionally read Chinese translations of its answers.**
+**Write prompts in Chinese, send English to the model, and read the answers in Chinese if you like.**
 
-A bidirectional translation hook in [Orbit Tools](../../README.md), supporting **Pi** and **Claude Code Mods**. Input translation replaces the prompt actually submitted; output translation is displayed and stored separately, never added to the main model's context.
+Prompt Translate is a translation layer for the **Pi** coding agent and **Claude Code**. When you submit a prompt that contains Chinese prose, it translates the prompt into English in a separate, isolated request and submits the English instead. With answer translation turned on, it also translates each final answer into Chinese and shows the translation after the original. Neither translation becomes part of the model's conversation.
 
-- Defaults: input translation and history reuse on; language instruction and output translation off. Translations run on the session's current model at `medium` thinking.
-- Requires **Node.js >=22.19**; verified with Pi **1.0.4** and Claude Code **2.1.292**.
-- **Either agent works independently:** Pi uses its own models; Claude defaults to its own isolated completion API and **does not require Pi**. Claude can explicitly select the legacy Pi backend instead.
-- No npm runtime dependencies. The installer does not download agents, copy authentication, or call paid models.
+It is part of [Orbit Tools](../../README.md).
 
 ## Contents
 
-- [Installation](#installation)
-- [Features and behavior](#features-and-behavior)
-- [Commands and shortcuts](#commands-and-shortcuts)
-- [Configuration reference](#configuration-reference)
-- [CLI and integration interfaces](#cli-and-integration-interfaces)
-- [Data storage and privacy](#data-storage-and-privacy)
-- [Testing](#testing)
-- [Troubleshooting and limitations](#troubleshooting-and-limitations)
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Usage](#usage)
+- [How translation works](#how-translation-works)
+- [Configuration](#configuration)
+- [Data and privacy](#data-and-privacy)
+- [Installation in detail](#installation-in-detail)
+- [Command-line tool and other hosts](#command-line-tool-and-other-hosts)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
 - [Uninstalling](#uninstalling)
-- [Directory and architecture specification](docs/architecture.md)
-- [Test matrix, results, and boundaries](docs/testing.md)
-- [Pi adapter](pi/README.md) / [Claude adapter](claude-code/README.md)
-- [License](#license)
+- [Development and testing](#development-and-testing)
+- [Further reading](#further-reading)
 
-## Installation
+## What it does
 
-### One-command installation
+For example, when you type the first line below (the Chinese asks the agent to check a null-pointer problem in `src/app.ts` without touching the tests), the model receives something like the second line:
 
-After downloading or cloning the repository:
-
-```sh
-cd "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
-./install.sh
+```text
+You type:          请检查 `src/app.ts` 中的空指针问题，不要修改测试。
+The model gets:    Please check the null-pointer issue in `src/app.ts`; do not modify the tests.
 ```
 
-Or run it from any directory:
+- **Translates before sending.** Chinese prose is translated by a separate request that sees only the current prompt. English prompts, and prompts whose only Chinese sits inside code or paths, pass through without a model call.
+- **Keeps contexts apart.** Your original text and any Chinese answers are kept as display-only records. The model's conversation contains only the English it actually worked with.
+- **Protects code and data.** Code blocks, inline code, URLs and paths are masked during translation and restored byte for byte.
+- **Fails safe.** If an input translation fails, the prompt is **not** sent. If an answer translation fails, the original answer stays as it is.
+- **Reuses translations.** Submitting an identical prompt again reuses its earlier translation instead of calling a model.
+- **Three independent switches.** Input translation, an optional "reason in English, answer in Chinese" instruction, and answer translation can each be turned on or off per session.
+- **Keeps local records.** Originals, translations and the text actually submitted are saved separately on your machine, including diagnostics for failed input.
+- **Works with either agent.** Pi and Claude Code share the same translation rules and input cache, and each uses its own model; Claude Code does not need Pi.
 
-```sh
-bash "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate/install.sh"
-```
+## Requirements
 
-| Detected hosts | Default action |
-|---|---|
-| Pi only | Install the Pi hook automatically; leave Claude directories untouched |
-| Claude Code only | Install the Claude hook automatically; the default native backend does not require Pi |
-| Both | Ask interactively: `1` Pi / `2` Claude / `3` both / `0` cancel |
-| Neither | Fail with exit code `1`; create no configuration, links, backups, or installation directories |
+- **Node.js 22.19 or newer**, available as `node` on your `PATH`. There are no npm packages to install.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**. The installer requires these versions, which are also the ones the tool has been verified with. The Claude Code integration is a mod built on that release's Mods API.
+- **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
+- A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
-Detection checks executables on `PATH`, plus Pi's `~/.pi/agent/bin/pi` and Claude's `~/.local/bin/claude` / `~/.claude/local/claude`. It verifies selected host versions using `--version`; a configuration directory alone does not count as an installation. Older or unrecognized versions are rejected. Unselected hosts are not installed or upgraded.
+## Quick start
 
-### Non-interactive installation, previews, and custom directories
+1. Clone the repository and run the installer:
 
-```sh
-./install.sh --agent pi                 # Pi only
-./install.sh --agent claude             # Claude only
-./install.sh --agent both               # Both hosts must be installed
-./install.sh --yes                      # Both if available; otherwise the only host
-./install.sh --agent both --dry-run     # Print the plan without writing anything
-./install.sh --help
-
-# A second Claude account; leave the default account directory unchanged
-./install.sh --agent claude --claude-dir "$HOME/.claude-account2"
-
-# A non-default Pi configuration directory
-./install.sh --agent pi --pi-dir "/absolute/path/to/pi-agent"
-```
-
-Without a TTY, if both hosts are present, specify `--agent` or `--yes`; the installer will not guess. `--yes` does **not** bypass conflict or version checks.
-
-Directory precedence: CLI `--pi-dir` / `--claude-dir` → `PI_CODING_AGENT_DIR` / `CLAUDE_CONFIG_DIR` → default directories. `AGENT_TRANSLATE_CONFIG` can select a translation configuration file; use an absolute path and set the same variable for subsequent host processes.
-
-The installer targets macOS / Linux and has been exercised locally on macOS. Windows installation is explicitly rejected. `node` must be on `PATH`; `sudo` is not required.
-
-### What the installer changes
-
-1. Checks Node, host versions, source completeness, and every destination before writing. A conflict aborts the entire selected installation rather than partially installing the other host.
-2. Creates a stable source link and a global configuration command:
-   ```text
-   ~/.agents/hooks/prompt-translate -> current source directory
-   ~/.local/bin/agent-translate     -> stable source directory/control.mjs
+   ```sh
+   git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
+   cd orbit-tools/Hooks/prompt-translate
+   ./install.sh
    ```
-3. Creates `config.json` from `config.example.json` with mode `0600` only if configuration is absent. Existing preferences, history, and logs are not overwritten.
-4. Pi: merges the existing `settings.json` `extensions` array and registers `stable source directory/pi/index.ts`. Preserves unrelated fields/extensions and migrates/deduplicates known old `pi.ts` registrations.
-5. Claude: creates `<claude-dir>/skills/local-translation -> stable source directory/claude-code`. Does not modify ordinary settings hooks or replace an existing conflicting plugin.
-6. Before changing Pi settings, saves a **byte-for-byte backup** as `settings.json.prompt-translate.bak.<timestamp>.<random>`. Preserves original file permissions and existing file symlinks.
-7. Reinstallation is idempotent. Filesystem failures roll back this run's writes. Unrelated files, directories, and conflicting links are never force-replaced; settings changed after planning cause an abort.
 
-Source is loaded through symlinks: **do not delete the checkout after installation**. To relocate it, retarget `~/.agents/hooks/prompt-translate` and update any registrations or environment variables that directly reference the old absolute path, then reload Pi / restart Claude. Preserve configuration, history, and logs inside the checkout; external custom data paths do not need to move. The installer refuses an existing physical installation directory or a link to another checkout; back up configuration/data and resolve such conflicts manually first.
+   The installer finds Pi and Claude Code on your machine. If only one is installed, it sets that one up; if both are, it asks which to use. You can also run it by its full path from any directory; [Installation in detail](#installation-in-detail) explains its options. Keep the cloned directory: the agents load the tool from it.
 
-After installation:
+2. Restart your agent (in Pi, `/reload` also works), then check that the tool loaded:
 
-- Pi: run `/reload` or restart, then `/translate status`.
-- Claude: restart, then `/translation-status`; `claude plugin details local-translation` should identify `local-translation@skills-dir`.
-- Add `~/.local/bin` to `PATH` to use `agent-translate`. The installer does not modify shell startup files.
+   - Pi: `/translate status`
+   - Claude Code: `/translation-status`
 
-### Upgrading from the old layout
+3. Type a prompt in Chinese. Input translation is on by default.
 
-The former root `pi.ts` is now **`pi/index.ts`**. All Pi implementation code lives in `pi/`; no root-level hook shim remains. The installer migrates old paths in the selected personal Pi settings. Update other manual registrations, project-level configuration, and external callers yourself.
+4. Optionally, turn on the other two features for the current session:
 
-The Claude plugin remains in `claude-code/`; its worker moved from the root to **`claude-code/bridge.mjs`**. Default plugin options need no changes. If you set a nonempty custom `bridgePath`, update it to the new worker's absolute path. Public `cli.mjs`, `control.mjs`, and `import-history.mjs` paths remain unchanged.
+   ```text
+   /translate-output on      # show a Chinese translation of each final answer
+   /translate-language on    # ask the model to reason in English and answer in Chinese
+   ```
 
-Claude now defaults to `claudeBackend: "native"`. To keep using an existing Pi translation model, add `"claudeBackend": "pi"` to your configuration. The installer does not overwrite existing choices.
+To change the defaults for new sessions, use [`agent-translate`](#default-settings-for-new-sessions). It is installed in `~/.local/bin`, which must be on your `PATH`; the installer does not edit your shell startup files.
 
-For development, temporarily load `pi -e "$HOOK/pi/index.ts"` or `claude --plugin-dir "$HOOK/claude-code"`, with `HOOK` set to the package root. Do not load the same integration through two entry points.
+## Usage
 
-## Features and behavior
+### Commands and shortcuts
 
-```text
-Original user input
-  |-- input disabled / English / Chinese only in literals --> unchanged to main model
-  `-- Chinese prose requiring translation
-       |-- exact original + rule version found in history --> reuse translation
-       `-- isolated translation request --> validate / restore literals
-                                              |
-                             bilingual preview + optional language instruction
-                                              |
-                                      English to main model
-
-Main model's final visible answer -----------------------> original remains unchanged
-  `-- output translation enabled --> isolated request --> Chinese for display/storage only
-```
-
-**Input translation failure blocks submission**; it never falls back to sending Chinese. To send the original deliberately, run `/translate off`. **Output translation failure retains the original answer**, without rewriting it or retrying the main model.
-
-### Minimal corrections, not rewriting
-
-The input translation prompt permits **minimal corrections** to obvious spelling, grammar, or typing errors in prose. A fragment may be completed only when the missing wording is unambiguous from the original; otherwise it remains a fragment or preserves the ambiguity.
-
-No substantial rewriting, polishing, expansion, or guessing is allowed. Meaning, tone, details, negation, constraints, lists, and Markdown must be preserved. This applies only when input is actually translated: **English-only input still bypasses translation**, and output translation rules are unchanged. Prompt instructions are not a formal guarantee of every real model's correction quality.
-
-### Literal protection
-
-Before translation, the tool masks fenced code, inline code, HTTP(S) URLs, `@file` references, and paths beginning with `/`, `./`, `../`, or `~/`. It then checks that each marker comes back exactly once and unchanged (and, for input, in its original order) and restores the exact original bytes.
-
-Wrap other strings and bare relative paths that must remain unchanged in backticks. This is intentional Chinese sample input, followed by its English meaning:
-
-```text
-请检查 `src/组件.ts`，保留字符串 `你好`，不要修改文件。
-```
-
-“Please check the specified file, preserve the literal string, and do not modify the file.”
-
-Missing, duplicated, or modified markers cause failure, as do reordered markers in input. Display-only output may move a marker where Chinese word order puts it. Images pass through to the main model unchanged and are not sent for translation; there is no OCR or attachment-content translation.
-
-### History reuse
-
-- Matches the complete original input and the rule version derived from `SYSTEM_PROMPT`. Whitespace, line breaks, and punctuation participate in the key; no fuzzy matching.
-- Reuses only successful results. Truncated, cancelled, or failed translations are not cached. Changing translation rules isolates older versioned entries automatically.
-- Pi and Claude share the successful-input cache next to the same configuration file. Changing the main model or translation backend does not automatically invalidate it.
-- The language suffix is appended after a cache hit, without duplication. Reused records are marked `reused` and do not double-count usage.
-- Does not change editor contents or input history. Pi reuses records from the active branch only, not abandoned branches.
-- Unversioned legacy Pi records can still be imported or reused from the active branch. Disable caching to force a fresh translation.
-
-## Commands and shortcuts
-
-| Feature | Pi / Claude command | Pi shortcut | Claude button hotkey |
+| Feature | Command (Pi and Claude Code) | Pi shortcut | Claude Code key |
 |---|---|---|---|
 | Input translation | `/translate [on\|off\|toggle\|status]` | Ctrl+Alt+T | 1 |
-| English-reasoning / Chinese-final-answer instruction | `/translate-language [on\|off\|toggle\|status]` | Ctrl+Alt+L | 2 |
-| Final-answer translation | `/translate-output [on\|off\|toggle\|status]` | Ctrl+Alt+Y | 3 |
+| "Reason in English, answer in Chinese" instruction | `/translate-language [on\|off\|toggle\|status]` | Ctrl+Alt+L | 2 |
+| Answer translation | `/translate-output [on\|off\|toggle\|status]` | Ctrl+Alt+Y | 3 |
 
-No argument means `toggle`; `status` is read-only. Claude also has `/translation-status`. The three switches are independent, and commands do not start a main-model call. Pi modes follow the active branch; Claude modes are isolated by session ID.
+- Without an argument, a command toggles the switch; `status` only reports it. Claude Code also has `/translation-status`, which shows all three.
+- The switches are independent, and running a command never starts a model call.
+- Switches apply to the current session: Pi keeps them per conversation branch, Claude Code per session ID.
+- In Claude Code, the keys belong to the button row above the prompt. Press a digit while the prompt is empty and pause briefly, or press **Ctrl+X, then Tab** to focus the row first; the mouse works too. Your own key bindings are never overridden. If the row is hidden, for example by a survey, use the commands.
 
-In Claude, press a digit with an empty composer and pause briefly, or use **Ctrl+X, then Tab** to focus the button band before pressing the digit. Mouse interaction also works. Use commands if a survey occupies or hides the band. User-wide keybindings are not overridden.
+### What you see
 
-Global defaults:
+- **Your prompt.** A record shows your original text next to the English that was submitted. In Pi it appears in the conversation view; in Claude Code it is a transcript notice, visible in the transcript view (Ctrl+O).
+- **Answer translations.** In Claude Code, the Chinese is drawn directly under the English answer, labelled `Chinese translation · display only`. In Pi, it appears as a separate entry after the answer. In both, the model never reads it.
+- **Failures.** A failed input translation blocks the prompt and says why. A failed answer translation shows a short warning and leaves the answer as it is.
+
+### Default settings for new sessions
+
+The installer adds an `agent-translate` command that changes the defaults in `config.json`:
 
 ```sh
-agent-translate                        # status
+agent-translate                           # show the current defaults
 agent-translate input on
 agent-translate language on
 agent-translate output off
@@ -183,11 +116,64 @@ agent-translate cache off
 # agent-translate <input|language|output|cache> [on|off|toggle|status]
 ```
 
-This changes only the selected field; session overrides take precedence. It does not translate text or modify other agent settings.
+It changes only the field you name. Session switches take precedence over these defaults. It does not translate text or change any other agent setting.
 
-## Configuration reference
+## How translation works
 
-`config.json` is ignored by Git. Built-in defaults apply when it is absent:
+```text
+Your prompt
+  |-- input off / English / Chinese only inside protected literals --> sent unchanged
+  `-- Chinese prose
+       |-- same text translated before (same rules) --> reuse that translation
+       `-- isolated translation request --> check and restore protected literals
+                                              |
+                     record for you + optional language instruction
+                                              |
+                                     English sent to the model
+
+The model's final answer ----------------------------------> left unchanged
+  `-- answer translation on --> isolated request --> Chinese shown to you, stored locally
+```
+
+**A failed input translation blocks the prompt**: the tool never falls back to sending the Chinese original. To send the original on purpose, run `/translate off` first. **A failed answer translation keeps the original answer**: nothing is rewritten and the model is not asked again.
+
+### Which model translates
+
+By default, translations use **the model currently selected in your session**, read again for every request, so switching models mid-session also switches the translator. They run at the `thinkingLevel` setting (default `medium`) rather than your session's own level: a session at `max` translates with the same model at `medium`.
+
+- **Pi** clamps the level to what the model supports, as it does for the session itself; a model without reasoning gets no reasoning option. Setting `provider` and `model` picks a different model for Pi translations only.
+- **Claude Code** uses its own isolated completion API by default and drops the effort setting for models that take none. Setting `claudeModel` pins one model. Alternatively, `claudeBackend: "pi"` sends translations through an installed Pi instead.
+
+### Small fixes, no rewriting
+
+The input translator may make **minimal corrections** to obvious spelling, grammar or typing mistakes in prose. It completes a fragment only when the missing words are unambiguous from the original; otherwise the fragment or ambiguity stays as it is.
+
+It must not rewrite, polish, expand or guess. Meaning, tone, detail, negation, constraints, lists and Markdown are kept. These rules apply only to translated input: English prompts still pass through untouched, and answer translation is unaffected. They are instructions to the model, not a guarantee about any particular model's quality.
+
+### Protected literals
+
+Before translation, the tool masks fenced code, inline code, HTTP(S) URLs, `@file` references, and paths that begin with `/`, `./`, `../` or `~/`. After translation it checks that each masked item came back exactly once and unchanged (and, for input, in its original order), then restores the original bytes.
+
+Put other text that must stay exact, including bare relative paths, in backticks. In the sample below, the Chinese means "Please check the specified file, preserve the literal string, and do not modify the file":
+
+```text
+请检查 `src/组件.ts`，保留字符串 `你好`，不要修改文件。
+```
+
+A missing, duplicated or altered marker makes the translation fail, and so does a reordered marker in input. An answer translation, which is only displayed, may move a marker to where Chinese word order puts it. Images go to the main model unchanged and are never sent for translation; there is no OCR or translation of attachments.
+
+### Translation reuse
+
+- A cached translation is reused only for **exactly** the same original text under the same translation rules. Whitespace, line breaks and punctuation count; there is no fuzzy matching.
+- Only successful translations are cached, never truncated, cancelled or failed ones. Changing the translation rules automatically sets older entries aside.
+- Pi and Claude Code share the cache stored next to the configuration file. Changing the main model or translation backend does not clear it.
+- The language instruction is added after a cache hit, never twice. Reused records are marked `reused` and do not count usage again.
+- Your editor contents and prompt history are never changed. Pi reuses records from the active branch only, not abandoned branches.
+- Older, unversioned Pi records can still be imported or reused from the active branch. To force a fresh translation, turn the cache off.
+
+## Configuration
+
+Settings live in `config.json` in the tool directory. The installer creates it from `config.example.json`, and Git ignores it. Without the file, these built-in defaults apply:
 
 ```json
 {
@@ -204,63 +190,155 @@ This changes only the selected field; session overrides take precedence. It does
 }
 ```
 
-| Field | Type / default | Purpose |
+| Field | Type and default | Effect |
 |---|---|---|
-| `enabled` | boolean / `true` | Input master switch; when off, forwards the original without a language suffix |
-| `cacheEnabled` | boolean / `true` | Reuse successful input translations; disabling does not delete history |
-| `appendLanguageInstruction` | boolean / `false` | Append the language instruction only to successfully translated/reused input |
-| `outputEnabled` | boolean / `false` | Translate final output for display only |
-| `provider`, `model` | Nonempty string or `null`; both default to `null` | **Pi backend** model override; set both together or leave both `null` |
-| `claudeBackend` | `"native"` / `"pi"`; default `"native"` | Use Claude's own completion API or explicitly use an installed Pi |
-| `claudeModel` | Nonempty string or `null` / `null` | Native Claude translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins one model, checked against Claude's model allowlist |
-| `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"` / `"medium"` | Translation thinking level, independent of the session's own: Claude effort, Pi reasoning level |
-| `timeoutMs` | Integer `1`–`120000` / `30000` | Isolated translation deadline; includes startup time for the Pi subprocess backend |
+| `enabled` | boolean, `true` | Input translation. When off, the original is sent unchanged, without the language instruction |
+| `cacheEnabled` | boolean, `true` | Reuse successful input translations. Turning it off does not delete the history |
+| `appendLanguageInstruction` | boolean, `false` | Add the language instruction to translated or reused input |
+| `outputEnabled` | boolean, `false` | Translate final answers into Chinese for display |
+| `provider`, `model` | non-empty string or `null`, both `null` | Model override for the **Pi backend**; set both, or leave both `null` |
+| `claudeBackend` | `"native"` or `"pi"`, `"native"` | Claude Code translates with its own completion API, or with an installed Pi |
+| `claudeModel` | non-empty string or `null`, `null` | Claude Code translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins that model, subject to Claude's model allowlist |
+| `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`, `"medium"` | Thinking level for translations, independent of the session's own: effort in Claude Code, reasoning level in Pi |
+| `timeoutMs` | integer from `1` to `120000`, `30000` | Deadline for each translation request, including start-up time for the Pi subprocess backend |
 
-By default, both hosts translate with the **model currently selected in the session**, at `thinkingLevel` instead of the session's own level: a session at `max` thinking translates with the same model at `medium`. The model is read for every request, so switching models mid-session also switches the translator. For Pi, `thinkingLevel` is clamped to the levels the model supports, the same way Pi clamps a session's own level, and a model without reasoning gets no reasoning option; Claude drops effort for a model that takes none.
+Settings are applied in this order, later ones winning: built-in defaults, the configuration file, the session's three switches, and finally `AGENT_TRANSLATE_DISABLE=1`, which turns input translation off. The file is read for every request, so edits take effect without a restart; **code or registration changes need a reload or restart**.
 
-A Pi `provider` / `model` override replaces the session model for Pi translations only. The standalone CLI and Claude's Pi backend have no session model and use **Pi's global default model** (or that override), with `--thinking` set to `thinkingLevel`. Native Claude ignores Pi's `provider` / `model`, uses `claudeModel` only when it is set, and does not copy Pi credentials.
+The Pi `provider` and `model` override changes only the model used for Pi translations. The standalone command-line tool and Claude Code's Pi backend have no session model, so they use **Pi's global default model** (or that override), with `--thinking` set to `thinkingLevel`. Claude Code's native backend ignores the Pi override, uses `claudeModel` only when it is set, and never reads Pi's configuration or credentials. With the Pi backend, Pi manages its own login. The installer does not check model logins, so confirm that your agent itself works after installing.
 
-Native Claude completions have no tools or history, run at `thinkingLevel` effort, and have a 32000-token output cap shared with any thinking. Because the API does not expose a stop reason, the result must contain a request-specific terminal marker before it is accepted. This prevents truncated translations from reaching the main model. The marker is removed before display/caching. Very long translations may fail; split the input or explicitly use the Pi backend. Partial translations are never submitted.
+Claude Code's native translations run without tools or history, at `thinkingLevel` effort, with a 32,000-token output limit that thinking shares. Because the API does not report why a reply stopped, each request asks for a unique end marker, and a reply without it is rejected, so a truncated translation never reaches the model. The marker is removed before anything is shown or cached. A very long prompt may fail to translate; split it or use the Pi backend. A partial translation is never submitted.
 
-The language suffix is fixed:
+### The language instruction
+
+The instruction is fixed:
 
 ```text
 Use English for intermediate reasoning. Write your final response in Simplified Chinese.
 ```
 
-It is appended only to successful translations or cache hits, not English bypasses, Chinese-only literals, or disabled input. `translated` is the translation alone; `submitted` includes the suffix when enabled. The instruction does not change the thinking level or request disclosure of hidden reasoning.
-
-Precedence: built-in defaults → configuration file → the current session's three mode overrides → `AGENT_TRANSLATE_DISABLE=1` forcibly disables input. Configuration is read per request; configuration-only edits need no reload. **Code or registration-path changes require reload/restart.**
+It is added only to translated or reused input, never to English prompts, prompts whose only Chinese is in protected literals, or input with translation turned off. In the records, `translated` holds the translation alone and `submitted` holds what was actually sent, including the instruction. The instruction does not change the thinking level or ask the model to reveal hidden reasoning.
 
 ### Environment variables and plugin options
 
-| Variable / option | Purpose |
+| Variable or option | Purpose |
 |---|---|
-| `AGENT_TRANSLATE_CONFIG` | Absolute translation-config path; also determines adjacent history and Claude sidecar locations |
-| `AGENT_TRANSLATE_DISABLE=1` | Disable input regardless of session overrides; does not disable output |
-| `AGENT_TRANSLATE_NO_PERSIST=1` | Claude does not write this tool's history, sidecars, or mode store; modes stay in memory. Use with Claude's `--no-session-persistence` |
-| `AGENT_TRANSLATE_PI` | Explicit Pi executable path, used only by the standalone CLI / Claude Pi backend |
-| `PI_CODING_AGENT_DIR` | Pi configuration directory; honored by the installer |
-| `CLAUDE_CONFIG_DIR` | Claude configuration directory; honored by the installer |
-| `HOME` | Base for the stable source link, command, and default agent directories |
-| `PI_SDK_PATH` | Test-only path to the Pi SDK's `dist/index.js`; managed installations are discovered by default |
-| `KEEP_TRANSLATION_TEST=1` | Retain temporary Claude integration-test directories for debugging |
-| Claude plugin `bridgePath` | Empty by default, resolving to `$HOME/.agents/hooks/prompt-translate/claude-code/bridge.mjs`; set an absolute worker path for custom installations |
+| `AGENT_TRANSLATE_CONFIG` | Absolute path to the configuration file. It also moves the input cache and the Claude Code session records, which are kept next to it |
+| `AGENT_TRANSLATE_DISABLE=1` | Turn input translation off regardless of session switches; answer translation is unaffected |
+| `AGENT_TRANSLATE_NO_PERSIST=1` | Claude Code: write none of this tool's history, session records or switch store, and keep switches in memory. Use it together with Claude Code's `--no-session-persistence` |
+| `AGENT_TRANSLATE_PI` | Path to the Pi executable, used only by the command-line tool and Claude Code's Pi backend |
+| `PI_CODING_AGENT_DIR` | Pi's configuration directory; the installer honors it |
+| `CLAUDE_CONFIG_DIR` | Claude Code's configuration directory; the installer honors it |
+| `HOME` | Base for the installed links, the `agent-translate` command and the default agent directories |
+| Claude Code plugin option `bridgePath` | Empty by default, which means `$HOME/.agents/hooks/prompt-translate/claude-code/bridge.mjs`. Set an absolute path to the worker for a custom installation |
 
-Example `bridgePath` override; plugin IDs depend on the installation method:
+To set `bridgePath` (the plugin ID depends on how the plugin was installed):
 
 ```sh
 printf '%s\n' '{"bridgePath":"/absolute/path/to/prompt-translate/claude-code/bridge.mjs"}' |
   claude plugin configure local-translation@skills-dir --values-stdin
 ```
 
-Native Claude completions do not read Pi configuration or authentication. When the Pi backend is selected, Pi still manages its own authentication. The installer does not verify paid-model login; confirm that the selected agent itself works after installation.
+## Data and privacy
 
-## CLI and integration interfaces
+**Isolated does not mean offline.** Each translation request is sent to your configured model provider, and it contains the text being translated, with code and other protected literals masked. It never includes your conversation history, tool results, hidden reasoning or images. Your original answer always stays in the main conversation; its Chinese translation is only shown and stored.
 
-The public CLI path is unchanged. **The standalone CLI still requires Pi**; native Claude completion is available only inside the Claude plugin.
+The tool keeps **plain-text records** on your machine:
 
-The Chinese sample below means “Please check the code” and intentionally exercises translation rather than the English bypass:
+| Location | Contents |
+|---|---|
+| `history/input.jsonl`, next to the configuration file | Successful translations (original, English, rule version and source), shared by Pi and Claude Code |
+| `claude-sessions/<session-id>.jsonl`, next to the configuration file | Claude Code write-ahead records for input and answers: translations, submitted text, the translating model and thinking level, usage, and request IDs |
+| Pi's own session file | Entries the model does not read: bilingual records and switch states |
+| `prompt-translations/` and `output-translations/`, next to Pi's session files | This tool's own write-ahead journals and results; Pi's session file is never written to directly |
+| Claude Code's own transcript | Bilingual notices, which the model never reads (they are not system prompts) |
+| Claude Code's private plugin store | The three session switches, kept per session ID |
+
+New log directories are created with mode `0700` and files with `0600`, and every append is flushed to disk. The default locations are ignored by Git; if you point the configuration or logs into another repository, add your own ignore rules.
+
+To keep nothing on disk:
+
+- **Pi:** `--no-session` keeps records and the cache in memory only.
+- **Claude Code:** use `--no-session-persistence` **and** `AGENT_TRANSLATE_NO_PERSIST=1`; a mod cannot see the former command-line flag. Claude Code's translation requests travel between the plugin and its worker only in memory and through standard input, never as extra files.
+
+A `started` record with no result means the translation was interrupted. `translated` describes the translation only, not whether the model's whole turn succeeded. Deleting a session in your agent does not delete these records or the cache, and neither upgrading nor uninstalling removes them; delete them yourself using the table above.
+
+Keeping translations out of the model's context does not sandbox the files: if you ask an agent to read the local logs, their contents enter that request like any other file.
+
+To import records from older Pi sessions:
+
+```sh
+HOOK="$HOME/.agents/hooks/prompt-translate"
+node "$HOOK/import-history.mjs"                    # defaults to ~/.pi/agent/sessions
+node "$HOOK/import-history.mjs" "/path/to/sessions"
+```
+
+Importing is idempotent and never modifies the original sessions. Deleting the shared `history/input.jsonl` does not remove older records from Pi's active branch; to force fresh translations, run `agent-translate cache off`.
+
+## Installation in detail
+
+### Which agents are set up
+
+| Agents found | What the installer does |
+|---|---|
+| Pi only | Sets up Pi, without touching any Claude Code directory |
+| Claude Code only | Sets up Claude Code; its default backend does not need Pi |
+| Both | Asks: `1` Pi, `2` Claude Code, `3` both, `0` cancel |
+| Neither | Exits with code `1` and creates no configuration, links, backups or directories |
+
+The installer looks for executables on your `PATH`, plus Pi at `~/.pi/agent/bin/pi` and Claude Code at `~/.local/bin/claude` or `~/.claude/local/claude`. It checks each selected agent's version with `--version`; a configuration directory alone does not count as an installation. Older or unrecognized versions are refused, and an agent you did not select is neither installed nor upgraded.
+
+### Options
+
+```sh
+./install.sh --agent pi                 # Pi only
+./install.sh --agent claude             # Claude Code only
+./install.sh --agent both               # both, which must both be installed
+./install.sh --yes                      # both if available, otherwise the one found
+./install.sh --agent both --dry-run     # print the plan without writing anything
+./install.sh --help
+
+# Another Claude Code account, keeping the default account unchanged
+./install.sh --agent claude --claude-dir "$HOME/.claude-work"
+
+# A non-default Pi configuration directory
+./install.sh --agent pi --pi-dir "/absolute/path/to/pi-agent"
+```
+
+Without a terminal to ask in, and with both agents installed, you must pass `--agent` or `--yes`; the installer does not guess. `--yes` does **not** skip conflict or version checks.
+
+Configuration directories are chosen in this order: the `--pi-dir` and `--claude-dir` options, then `PI_CODING_AGENT_DIR` and `CLAUDE_CONFIG_DIR`, then the defaults. To use a configuration file elsewhere, set `AGENT_TRANSLATE_CONFIG` to an absolute path, and set it for every later agent process too.
+
+### What the installer changes
+
+1. Before writing anything, it checks Node, the agent versions, that the source is complete, and every destination. Any conflict stops the whole installation, so one agent is never left half set up.
+2. It creates a stable link to the source and the `agent-translate` command:
+
+   ```text
+   ~/.agents/hooks/prompt-translate  ->  the prompt-translate directory in your clone
+   ~/.local/bin/agent-translate      ->  ~/.agents/hooks/prompt-translate/control.mjs
+   ```
+
+3. It creates `config.json` from `config.example.json`, with mode `0600`, only if no configuration exists. Existing settings, history and logs are never overwritten.
+4. **Pi:** it adds `<stable link>/pi/index.ts` to the `extensions` list in Pi's `settings.json`, keeping all other fields and extensions. Known registrations of the old `pi.ts` entry are migrated and de-duplicated.
+5. **Claude Code:** it creates the link `<claude-dir>/skills/local-translation -> <stable link>/claude-code`. It does not change your settings hooks or replace an existing plugin with the same name.
+6. Before changing Pi's settings, it saves a **byte-for-byte backup** named `settings.json.prompt-translate.bak.<timestamp>.<random>`. File permissions and existing symlinks are preserved.
+7. Running it again changes nothing. If a filesystem operation fails, everything this run wrote is rolled back. Unrelated files, directories and conflicting links are never forcibly replaced, and if a settings file changes after the plan was made, the installer stops.
+
+### Moving or updating your clone
+
+Agents load the tool through these links, so **do not delete the clone after installing**. To move it, point `~/.agents/hooks/prompt-translate` at the new location, update any registration or environment variable that names the old absolute path, then reload Pi or restart Claude Code. Move your `config.json`, history and logs along with the clone; data stored at custom external paths can stay where it is. The installer refuses to replace an existing real directory at the link's location, or a link to another clone: back up your configuration and data and resolve that by hand first.
+
+After pulling updates, reload Pi or restart Claude Code. If Claude Code reports `The loaded translation mod is out of date`, restart it.
+
+### Upgrading from earlier versions
+
+- Pi's entry point moved from the old top-level `pi.ts` to **`pi/index.ts`**, and all Pi code now lives in `pi/`; no compatibility shim is left at the top level. The installer migrates old paths in the Pi settings it manages; update other manual or project-level registrations and external callers yourself.
+- Claude Code's worker moved from the top level to **`claude-code/bridge.mjs`**. The default plugin settings need no change, but update any custom, non-empty `bridgePath`. The `cli.mjs`, `control.mjs` and `import-history.mjs` paths are unchanged.
+- Claude Code now defaults to `claudeBackend: "native"`. To keep translating through Pi, add `"claudeBackend": "pi"` to your configuration; the installer never overwrites an existing choice.
+
+## Command-line tool and other hosts
+
+A standalone command translates text before you hand it to any agent. **It needs Pi**: Claude Code's native backend is only available inside its plugin. The Chinese sample means "Please check the code":
 
 ```sh
 HOOK="$HOME/.agents/hooks/prompt-translate"
@@ -269,88 +347,74 @@ printf '%s' '请检查代码。' | node "$HOOK/cli.mjs" --json
 node "$HOOK/cli.mjs" --help
 ```
 
-Plain mode writes submittable text to stdout and a bilingual preview to stderr. JSON mode writes only `{status,text?,error?,usage?}` to stdout. Success or local bypass exits `0`; failure or cancellation exits nonzero, **without submittable `text`**. Callers must check both status and exit code rather than blindly piping output into an agent. The CLI does not add a suffix, maintain host-session history, or translate output.
+In plain mode, the text to submit goes to standard output and a bilingual preview to standard error. In JSON mode, standard output holds only `{status,text?,error?,usage?}`. Success, including a local pass-through, exits with `0`; failure or cancellation exits non-zero **with no text to submit**. Callers must check both the status and the exit code instead of piping the output straight into an agent. The command adds no language instruction, keeps no session history and does not translate answers.
 
-For another host, call `translatePrompt` / `translateOutput` from `shared/core.mjs` and inject isolated completion and persistence. Input failure must block submission. Output translations must not be written into main-model context.
+To support another host, call `translatePrompt` and `translateOutput` from `shared/core.mjs` and supply your own isolated completion and storage. An input failure must block submission, and answer translations must never be written into the model's context. The [architecture guide](docs/architecture.md) documents the Claude Code worker protocol and the dependency rules.
 
-Claude's internal JSON worker is `claude-code/bridge.mjs`: `config` queries settings; `input` / `output` prepare or complete translation; `finish` validates a native completion. Native mode may first return `prepared`, which is **not submittable text**. The plugin must run isolated completion and send the continuation / response back to `finish`. See the [architecture guide](docs/architecture.md) for the protocol and dependency direction.
+## Troubleshooting
 
-## Data storage and privacy
-
-| Location | Contents |
+| Symptom | What to do |
 |---|---|
-| `history/input.jsonl` beside the configuration file | Successful original → English translation, rule version, and source; shared by Pi / Claude |
-| `claude-sessions/<session-id>.jsonl` beside the configuration file | Claude input/output write-ahead records, translations, submitted text, translator model and thinking level, usage, and correlation IDs |
-| Pi native session JSONL | Non-context custom entries: bilingual records and modes |
-| `prompt-translations/` / `output-translations/` beside Pi session files | Tool-owned write-ahead journals and results; no direct writes to host JSONL |
-| Claude native transcript | Bilingual system / informational notices, not model system prompts |
-| Claude private plugin store | Three mode overrides isolated by session ID |
+| The installer cannot find an agent | Check your `PATH`, file permissions, and `pi --version` / `claude --version`. A configuration directory alone is not an installation |
+| The installer reports a conflict | Inspect the existing file, directory or link instead of overwriting it. Back it up, then decide what to keep or migrate |
+| Pi still refers to the old `pi.ts` | Run the installer again with the `--pi-dir` you actually use, and check project-level or command-line registrations |
+| Claude Code cannot find the worker | The worker is now `claude-code/bridge.mjs`; check for an old, non-empty `bridgePath` |
+| A translation fails and the prompt is blocked | Check the backend's login, model, timeout and network. Use `/translate off` only if you mean to send the original |
+| The native Claude Code model is unavailable | Pin an allowed `claudeModel`, or set `claudeBackend: "pi"` and configure Pi |
+| `Prompt NOT sent: The loaded translation mod is out of date` | The clone was updated while Claude Code was running. Restart Claude Code, including any other account that uses the same link |
+| Translations are slow or time out | Translations use the session model at `thinkingLevel`. Raise `timeoutMs`, lower `thinkingLevel` to `low`, or pin a faster `claudeModel` or Pi `provider` and `model` |
+| Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
+| The default settings seem to have no effect | Session switches take precedence; check `/translate status` or `/translation-status` |
+| Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty prompt or a focused button row. Use the commands instead |
+| A mostly Chinese answer is still sent for translation | The check looks for Latin letters outside protected literals, so English terms inside the answer can trigger it |
+| Claude Code lists "Hooks (0)" for the plugin | That count covers classic settings hooks only. Run `claude plugin validate` to see the mod's events |
 
-These are **plaintext records**. New log directories use `0700`, files use `0600`, and appends are flushed. Default locations are ignored by Git. If you put custom configuration/logs in another repository, add the appropriate ignore rules yourself.
+## Limitations
 
-An isolated translation receives only the current text, with code and other protected literals masked. It does not receive main-conversation history, tool results, hidden reasoning, or images. The model provider still receives translation requests; local isolation is not a network block. The original answer remains in the main conversation; its Chinese translation is display/storage only.
-
-Pi's `--no-session` keeps records and cache in memory. For Claude, use both `--no-session-persistence` and `AGENT_TRANSLATE_NO_PERSIST=1`; Mods cannot inspect the former CLI flag. Native completion continuations travel only through memory and stdin between the worker and plugin, not extra on-disk tickets.
-
-A `started` record without a result indicates interruption. `translated` does not imply that the main model's entire turn succeeded. Deleting a host session does not delete sidecars or caches. Upgrades and uninstall do not automatically remove these records either.
-
-Import legacy records:
-
-```sh
-node "$HOOK/import-history.mjs"                  # Defaults to ~/.pi/agent/sessions
-node "$HOOK/import-history.mjs" "/path/to/sessions"
-```
-
-Import is idempotent and does not modify original sessions. Deleting shared `history/input.jsonl` does not erase old records in the active Pi branch; use `agent-translate cache off` to force fresh translation. Context isolation is not a filesystem sandbox: explicitly asking an agent to read local logs can include them in that tool context.
-
-## Testing
-
-```sh
-npm test                 # Node unit tests + real Pi / Claude with local HTTP fixtures
-npm run test:claude      # Native plugin validation + Claude Mods tests
-npm run test:all         # Both suites; full verification needs both hosts
-npm run test:coverage    # Node module coverage; scope is documented separately
-bash -n install.sh
-```
-
-All model responses are local fixtures; no paid model calls are made. Installer tests run in temporary HOME / checkout directories and cover all four host-detection combinations, interactive selection, idempotence, paths with spaces, migration, conflicts, malformed configuration, backups, and rollback. Real-host tests load **entries created by the installer**.
-
-Missing Pi SDK / Claude installations cause explicit skips in the corresponding Node integration tests. **Skipped is not verified.** Native Claude tests require that host. See [docs/testing.md](docs/testing.md) for the complete matrix, recorded results, and unverified network/model-quality boundaries.
-
-## Troubleshooting and limitations
-
-| Symptom | Action |
-|---|---|
-| Installer cannot find a host | Check `PATH`, executable permissions, and `pi --version` / `claude --version`; configuration directories alone are insufficient |
-| Installer reports a conflict | Inspect the existing file/directory/link; do not force-overwrite it. Back up before choosing what to retain or migrate |
-| Pi still references old `pi.ts` | Rerun the installer for the actual `--pi-dir`; inspect project-level / command-line registrations too |
-| Claude worker not found | The default is now `claude-code/bridge.mjs`; check old nonempty `bridgePath` overrides |
-| Translation fails and blocks input | Check the selected backend's login, model, timeout, and network; use `/translate off` only when you intend to send the original |
-| Native Claude model unavailable | Pin an allowed `claudeModel`, or explicitly set `claudeBackend: "pi"` and configure Pi |
-| `Prompt NOT sent: The loaded translation mod is out of date` | The checkout was updated while Claude Code was running; restart Claude Code (every account using the link) |
-| Translation is slow or times out | Translation runs on the session model at `thinkingLevel`; raise `timeoutMs`, lower `thinkingLevel` to `low`, or pin a faster `claudeModel` / Pi `provider` + `model` |
-| Claude reports an incomplete / missing completion marker | The result may be truncated or incorrectly formatted. Input was not submitted; split it or change backends |
-| Global configuration appears ineffective | Session overrides take precedence; inspect `/translate status` / `/translation-status` |
-| Shortcuts do not work | Pi depends on terminal key reporting; Claude needs an empty composer or focused button band. Use commands instead |
-| Output containing Chinese still triggers translation | The check looks for Latin letters outside protected literals; embedded English terms can trigger it |
-| Claude lists Hooks (0) | That inventory may count only classic hooks; use `claude plugin validate` to inspect mod events |
-
-Han detection may also match Japanese kanji. Hidden reasoning, tool calls, and unfinished answers are not translated. Text added by later templates/plugins is outside this hook's guarantees. Ordinary `UserPromptSubmit.additionalContext` cannot safely replace original input; this tool offers no such substitute and no Codex hook.
-
-Claude safe/bare modes, disabled hooks, workspace trust, or organization policies can prevent loading. On 2.1.292, output notices are appended after `turn.step` completes but before the host flushes the transcript. Special synthetic turns without a provider step use a deduplicated fallback; native-notice persistence still depends on host behavior. See the Claude adapter guide.
+- Chinese detection looks for Han characters, so Japanese kanji also count.
+- Hidden reasoning, tool calls and unfinished answers are never translated. Text that other templates or plugins add after this tool runs is outside its guarantees.
+- A classic `UserPromptSubmit` hook cannot safely replace the original prompt (its `additionalContext` only adds text), so this tool offers no such fallback and no Codex hook.
+- Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. A new installation should check `/translation-status` before relying on it.
+- In Claude Code, the Chinese drawn under answers is kept in session state, so a session resumed in a new process shows earlier answers in English only; their notices remain in the transcript view.
+- A few rare Claude Code turns finish without a regular model step. Their answers are translated through a de-duplicated fallback, and whether its transcript notice is saved depends on the host; see the [Claude Code adapter guide](claude-code/README.md).
 
 ## Uninstalling
 
-1. Pi: remove this tool's `pi/index.ts` entry from `extensions` in the actual agent directory's `settings.json`, then reload/restart.
-2. Claude: remove the `skills/local-translation` **symlink** for each relevant account, then restart.
-3. Remove the `~/.local/bin/agent-translate` link if no longer needed.
-4. Remove the `~/.agents/hooks/prompt-translate` link or source only after confirming no other host uses it.
+1. **Pi:** remove this tool's `pi/index.ts` entry from `extensions` in the `settings.json` of the Pi directory you use, then reload or restart Pi.
+2. **Claude Code:** remove the `skills/local-translation` **symlink** for each account you set up, then restart Claude Code.
+3. Remove the `~/.local/bin/agent-translate` link if you no longer need it.
+4. Remove the `~/.agents/hooks/prompt-translate` link, or the source itself, only after checking that no other agent still uses it.
 
-Do not delete an entire agent configuration directory or overwrite newer settings wholesale with an old backup. These steps do not remove configuration, translation history, or logs; clean them separately using the storage table.
+Do not delete a whole agent configuration directory, and do not restore an old settings backup over a file that has changed since. These steps leave your configuration, translation history and logs in place; delete them separately using [Data and privacy](#data-and-privacy).
 
-## Documentation
+## Development and testing
 
-Maintain this guide and [README.zh-CN.md](README.zh-CN.md) together. The same English / Simplified Chinese README requirement applies to every future tool; see [CONTRIBUTING.md](../../CONTRIBUTING.md).
+To load the tool for a single session without installing it, set `HOOK` to the `prompt-translate` directory and run `pi -e "$HOOK/pi/index.ts"` or `claude --plugin-dir "$HOOK/claude-code"`. Do not load the same integration through two entry points at once.
+
+```sh
+npm test                 # Node tests, plus real Pi and Claude Code against local HTTP fixtures
+npm run test:claude      # validate the Claude Code plugin and run its mod tests
+npm run test:all         # both of the above; full verification needs both agents installed
+npm run test:coverage    # coverage for the Node modules; the scope is documented separately
+bash -n install.sh
+```
+
+Every model response in the tests comes from a local fixture, so the tests never make paid calls. Installer tests run against temporary home and clone directories and cover all four combinations of installed agents, interactive choices, re-runs, paths with spaces, migration, conflicts, malformed settings, backups and rollback. The real-agent tests load the **entries that the installer creates**.
+
+When the Pi SDK or Claude Code is missing, the matching integration tests are skipped and say so; **a skipped test is not a passed test**. Two variables help with debugging:
+
+- `PI_SDK_PATH`: path to the Pi SDK's `dist/index.js`, if Pi is not installed in its usual managed layout.
+- `KEEP_TRANSLATION_TEST=1`: keep the temporary directories of the Claude Code integration test.
+
+The [testing guide](docs/testing.md) lists the full test matrix, the latest recorded results and what remains unverified.
+
+## Further reading
+
+- [Claude Code adapter](claude-code/README.md): how the mod works inside Claude Code.
+- [Pi adapter](pi/README.md): how the extension works inside Pi.
+- [Architecture](docs/architecture.md): source layout, dependency rules and the worker protocol.
+- [Testing](docs/testing.md): test matrix, recorded results and limits.
+- [Contributing](../../CONTRIBUTING.md): how to propose changes; the English and Chinese READMEs are maintained together.
 
 ## License
 

@@ -1,20 +1,20 @@
-# Pi adapter
+# Prompt Translate for Pi
 
 English | [简体中文](README.zh-CN.md)
 
-All Pi hook code lives in this directory. The entry point is **`index.ts`**, not
-`../pi.ts`. Shared policy lives in `../shared/`; this directory contains only Pi
-registration, event handlers, branch history, session traces and the optional Pi
-subprocess backend.
+This directory is the Pi adapter of [Prompt Translate](../README.md): a Pi extension whose entry point is **`index.ts`**. The [main guide](../README.md) covers installation, every setting and privacy. This page explains how the extension behaves inside Pi and how it is organized.
 
-## Install / load
+All Pi-specific code lives here; the shared translation rules live in `../shared/`. This directory handles only Pi registration, event handling, branch history, session journals and the optional Pi subprocess backend.
+
+## Installing and loading
+
+From the `prompt-translate` directory:
 
 ```sh
-cd "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 ./install.sh --agent pi
 ```
 
-The installer merges the existing personal `settings.json`:
+The installer adds the extension to the `extensions` list in your Pi `settings.json` and keeps everything else:
 
 ```json
 {
@@ -22,71 +22,51 @@ The installer merges the existing personal `settings.json`:
 }
 ```
 
-This is an example entry, not a command to overwrite the complete settings file.
-`--pi-dir` / `PI_CODING_AGENT_DIR` select a non-default agent directory. The
-installer backs up changed settings, preserves other extensions and migrates
-known old `pi.ts` registrations. It does not edit project-level registrations.
+This shows the entry it adds, not a file to copy over your settings. `--pi-dir` or `PI_CODING_AGENT_DIR` selects a non-default agent directory. The installer backs up the settings it changes, keeps your other extensions, and migrates known registrations of the old `pi.ts`. It does not edit project-level registrations.
 
-Run `/reload` or restart Pi after changing source/registration; `/translate status`
-confirms loading. Configuration-only edits are read at request boundaries.
+After changing the source or the registration, run `/reload` or restart Pi; `/translate status` confirms that the extension loaded. Changes to the configuration file alone are picked up at the next request.
 
-For development, load just this entry with `pi -e /path/to/pi/index.ts`; don't
-also register it elsewhere. The package manifest likewise exposes only
-`./pi/index.ts`. Pi provides the SDK and TUI dependencies; no npm install is needed.
+To load only this entry during development, run `pi -e /path/to/orbit-tools/Hooks/prompt-translate/pi/index.ts`, and do not register it anywhere else at the same time. The package manifest likewise exposes only `./pi/index.ts`. Pi supplies the SDK and TUI dependencies, so there is nothing to install with npm.
 
-## Responsibilities
+## Using it in Pi
 
-| Module | Boundary |
+- **Switches.** Use `/translate`, `/translate-language` and `/translate-output`, each with `on`, `off`, `toggle` or `status`, or the shortcuts **Ctrl+Alt+T**, **Ctrl+Alt+L** and **Ctrl+Alt+Y**. Switch states follow the active conversation branch.
+- **Your prompts.** Each translated prompt is recorded as a conversation entry that shows the full original and English text, whether collapsed or expanded. The model does not read these entries.
+- **Answers.** With answer translation on, the status line shows "Translating final output to Chinese…" while it works, and the Chinese then appears as a separate entry after the answer.
+- **Failures and other modes.** Failures appear as warnings. In RPC mode, records arrive as notifications; without a UI, previews go to standard error, never to the protocol's standard output.
+
+## How it works
+
+| Module | Responsibility |
 |---|---|
-| `index.ts` | Custom-entry renderers, controls, `input` / `turn_end` registration |
-| `input.mjs` | Translate or reuse input, journal before calling, preserve images, transform or block |
-| `output.mjs` | Complete final public assistant text only; display/log, never replace or resubmit |
-| `controls.mjs` | Three commands/shortcuts, rebuild effective modes from the active branch |
-| `history.mjs` | Branch-local legacy records plus shared versioned exact cache |
-| `trace.mjs` | Sidecar journal; no direct writes to Pi's native session file |
-| `model.mjs` | Translator model and thinking level: session model, clamped `thinkingLevel` |
-| `backend.mjs` | Isolated Pi executable for standalone CLI / optional Claude Pi backend |
+| `index.ts` | Entry point: renderers for the records, the controls, and the `input` and `turn_end` handlers |
+| `input.mjs` | Translates or reuses input, journals it before any model call, keeps images, and replaces or blocks the prompt |
+| `output.mjs` | Translates only the complete, public final answer; shows and records it, never replaces or resubmits it |
+| `controls.mjs` | The three commands and shortcuts; rebuilds the switches from the active branch |
+| `history.mjs` | Older records on the active branch, plus the shared, versioned exact-match cache |
+| `trace.mjs` | Journals kept beside the session; never writes to Pi's native session file |
+| `model.mjs` | Chooses the translator: the session model, at `thinkingLevel` clamped to what it supports |
+| `backend.mjs` | Isolated Pi subprocess used by the command-line tool and by Claude Code's optional Pi backend |
 
-Input failure returns `action: "handled"`, including UI/storage/runtime errors:
-Pi's ordinary extension-exception handling could otherwise fail open. Success
-returns `action: "transform"` with the English prompt and unchanged images.
-Custom entries contain bilingual records but are excluded from model context.
-TUI shows both full texts; RPC receives a notification; headless previews go to
-stderr, never protocol stdout.
+**Input.** When translation fails for any reason, including UI, storage or runtime errors, the handler returns `action: "handled"`, which blocks the prompt; Pi's ordinary handling of extension errors could otherwise let the original through. On success it returns `action: "transform"` with the English prompt and the original images. Bilingual records go into custom entries that are excluded from the model's context.
 
-Translation uses a separate `ctx.modelRegistry.streamSimple` request with no
-main history/tools, no cache session, and no provider retries. It runs on the
-session's current model, read for every request, at the shared `thinkingLevel`
-(default `medium`) rather than the session's own level: a session on a model at
-`max` translates with that model at `medium`. The level is clamped to the levels
-the model supports, the same way Pi clamps a session's level; a model without
-reasoning gets no reasoning option. Optional `provider` / `model` select only the
-translator; they do not change the main model. Language suffix and output mode
-are independent.
+**Translation requests.** Each translation is a separate `ctx.modelRegistry.streamSimple` request with no conversation history, no tools, no cache session and no provider retries. It runs on the session's current model, read for every request, at the shared `thinkingLevel` (default `medium`) instead of the session's own level: a session at `max` translates with the same model at `medium`. The level is clamped to what the model supports, the same way Pi clamps a session's level, and a model without reasoning gets no reasoning option. The optional `provider` / `model` override selects only the translator, never the main model. The language instruction and answer translation are independent switches.
 
-Output ignores tool calls, hidden thinking, unfinished/aborted answers and
-non-assistant turns. Message IDs deduplicate retries on the active branch. Failure
-retains the original final answer. Session switches invalidate a pending result.
+**Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation.
 
-`--no-session` uses memory only. Persistent sessions get write-ahead sidecars even
-when Pi has not yet created its first native conversation row. No editing of the
-input editor/history and no direct mutation of model-visible session messages.
+**Storage.** With `--no-session`, everything stays in memory. Persistent sessions get write-ahead journals even before Pi has written its first native conversation row. The extension never edits the input editor or its history, and never changes messages the model can see.
 
-## Verification
+## Verifying
+
+From the `prompt-translate` directory:
 
 ```sh
 node --test test/pi-input.test.mjs test/pi-output.test.mjs test/pi-integration.test.mjs
 ```
 
-Run from the package root. The integration test uses the real Pi SDK, an
-installer-generated settings entry, an isolated agent directory and a local HTTP
-model fixture. It checks actual wire requests, renderers, cache reuse, disk
-resume, mode restoration, output isolation and first-input failure journaling.
-Missing SDK means an explicit skip, not a verification pass; set `PI_SDK_PATH` if
-Pi is not in the managed installation layout.
+The integration test uses the real Pi SDK, a settings entry generated by the installer, an isolated agent directory and a local HTTP model fixture. It checks the requests actually sent, the renderers, cache reuse, resuming from disk, restoring switch states, the isolation of answers, and the journal written when the first input fails. If the SDK is missing, the test is skipped and says so, which is not a pass. Set `PI_SDK_PATH` when Pi is not installed in its usual managed layout.
 
-See the [shared user guide](../README.md), [architecture](../docs/architecture.md)
-and [full test matrix](../docs/testing.md) for configuration, privacy and limitations.
+See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 
 ## License
 
