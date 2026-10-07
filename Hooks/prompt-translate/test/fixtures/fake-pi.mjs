@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const flags = process.argv.slice(2);
+for (const flag of ["--no-session", "--no-extensions", "--no-tools", "--no-context-files", "--no-approve"]) {
+  assert.ok(flags.includes(flag), `Missing isolation flag: ${flag}`);
+}
+assert.equal(process.env.AGENT_TRANSLATE_DISABLE, "1");
+const input = readFileSync(0, "utf8");
+assert.ok(!flags.includes(input), "Prompt must be sent on stdin, not argv");
+const text = flags.some((flag) => flag.includes("response translator"))
+  ? input.replaceAll("Result ready.", "测试结果已准备好（仅供显示）。")
+  : input.replaceAll("请检查", "Please check");
+console.log(JSON.stringify({ type: "session", id: "fixture" }));
+console.log(JSON.stringify({
+  type: "message_end",
+  message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] },
+}));

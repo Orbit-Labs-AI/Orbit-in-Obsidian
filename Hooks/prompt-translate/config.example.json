@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "cacheEnabled": true,
+  "appendLanguageInstruction": false,
+  "outputEnabled": false,
+  "provider": null,
+  "model": null,
+  "timeoutMs": 30000
+}
