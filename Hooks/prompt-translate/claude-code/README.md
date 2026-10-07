@@ -19,7 +19,7 @@ See [architecture and worker protocol](../docs/architecture.md) for the exact la
 ## Installed locally
 
 The stable path `~/.agents/hooks/prompt-translate` is a directory symlink to
-`~/Projects/Orbit Tools/Hooks/prompt-translate`. The existing links below continue
+`~/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate`. The existing links below continue
 to work after migration; there is no second copy of the source in `.agents/`.
 
 ```text
@@ -37,7 +37,7 @@ or keybindings are necessary.
 Development or explicit one-session loading:
 
 ```sh
-HOOK="$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+HOOK="$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 claude --plugin-dir "$HOOK/claude-code"
 ```
 
@@ -194,7 +194,7 @@ records and the main-context isolation remain in force.
 ## Verify / remove
 
 ```sh
-HOOK="$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+HOOK="$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 claude plugin validate "$HOOK/claude-code"
 claude plugin test "$HOOK/claude-code"
 node --test "$HOOK/test/claude-integration.test.mjs"

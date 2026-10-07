@@ -8,7 +8,7 @@ subprocess backend.
 ## Install / load
 
 ```sh
-cd "$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+cd "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 ./install.sh --agent pi
 ```
 

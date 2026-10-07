@@ -8,6 +8,20 @@ Orbit Tools 是一个用于存放、整理和复用各类 AI 小工具的代码�
 
 目前收录 **1 个工具**：支持 Pi 和 Claude Code 的双向翻译 hook。
 
+## 获取仓库
+
+团队仓库：[Orbit-Labs-AI/orbit-tools](https://github.com/Orbit-Labs-AI/orbit-tools)。访问需要相应的 GitHub 仓库权限。
+
+推荐放在 Orbit Labs 工作区中，作为独立 Git 仓库维护：
+
+```sh
+mkdir -p "$HOME/Projects/Orbit Labs"
+git clone https://github.com/Orbit-Labs-AI/orbit-tools.git "$HOME/Projects/Orbit Labs/Orbit Tools"
+cd "$HOME/Projects/Orbit Labs/Orbit Tools"
+```
+
+`Orbit Labs/` 只是容器目录，不在其根目录初始化 Git；安装示例沿用上述 checkout 路径。
+
 ## 工具目录
 
 | 工具 | 类型 | 适用环境 | 解决的问题 | 文档 |

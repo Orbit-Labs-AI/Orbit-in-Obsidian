@@ -31,14 +31,14 @@
 在下载 / 克隆仓库后运行：
 
 ```sh
-cd "$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+cd "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 ./install.sh
 ```
 
 也可从任意目录执行：
 
 ```sh
-bash "$HOME/Projects/Orbit Tools/Hooks/prompt-translate/install.sh"
+bash "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate/install.sh"
 ```
 
 | 本机检测结果 | 默认动作 |
@@ -87,7 +87,7 @@ bash "$HOME/Projects/Orbit Tools/Hooks/prompt-translate/install.sh"
 6. Pi 设置改变前保存**原始字节备份** `settings.json.prompt-translate.bak.<时间>.<随机值>`；设置文件原权限和已有文件符号链接保留。
 7. 重复安装无变化；中途文件操作失败会回滚本次写入。不会强制覆盖无关文件、目录或冲突链接；设置在计划后发生变化时中止。
 
-源码通过链接加载，**安装后不要删除或移动仓库目录**。存在旧实体安装目录或指向另一 checkout 的链接时，安装器会拒绝覆盖；请先备份配置 / 数据并手动解决冲突。
+源码通过链接加载，**安装后不要删除仓库目录**。如果需要移动 checkout，须同步更新 `~/.agents/hooks/prompt-translate` 的链接目标及任何直接引用旧绝对路径的注册或环境变量，并重载 Pi / 重启 Claude；仓库内已有配置、历史与日志须原样保留，外部自定义数据路径无需随源码搬迁。存在旧实体安装目录或指向另一 checkout 的链接时，安装器会拒绝覆盖；请先备份配置 / 数据并手动解决冲突。
 
 完成后：
 
