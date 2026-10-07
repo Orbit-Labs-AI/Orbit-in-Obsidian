@@ -44,6 +44,7 @@ also register it elsewhere. The package manifest likewise exposes only
 | `controls.mjs` | Three commands/shortcuts, rebuild effective modes from the active branch |
 | `history.mjs` | Branch-local legacy records plus shared versioned exact cache |
 | `trace.mjs` | Sidecar journal; no direct writes to Pi's native session file |
+| `model.mjs` | Translator model and thinking level: session model, clamped `thinkingLevel` |
 | `backend.mjs` | Isolated Pi executable for standalone CLI / optional Claude Pi backend |
 
 Input failure returns `action: "handled"`, including UI/storage/runtime errors:
@@ -54,9 +55,14 @@ TUI shows both full texts; RPC receives a notification; headless previews go to
 stderr, never protocol stdout.
 
 Translation uses a separate `ctx.modelRegistry.streamSimple` request with no
-main history/tools, no inherited thinking setting, no cache session, and no
-provider retries. Optional `provider` / `model` select only the translator; they
-do not change the main model. Language suffix and output mode are independent.
+main history/tools, no cache session, and no provider retries. It runs on the
+session's current model, read for every request, at the shared `thinkingLevel`
+(default `medium`) rather than the session's own level: a session on a model at
+`max` translates with that model at `medium`. The level is clamped to the levels
+the model supports, the same way Pi clamps a session's level; a model without
+reasoning gets no reasoning option. Optional `provider` / `model` select only the
+translator; they do not change the main model. Language suffix and output mode
+are independent.
 
 Output ignores tool calls, hidden thinking, unfinished/aborted answers and
 non-assistant turns. Message IDs deduplicate retries on the active branch. Failure

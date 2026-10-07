@@ -7,7 +7,7 @@ const answer = { role: "assistant", stopReason: "stop", content: [{ type: "think
 function harness(config = {}) {
   const calls = [], entries = [], notices = [], statuses = [];
   const ctx = {
-    mode: "rpc", hasUI: true, model: { provider: "host", id: "main" },
+    mode: "rpc", hasUI: true, model: { provider: "host", id: "main", reasoning: true },
     ui: { notify: (...args) => notices.push(args), setStatus: (...args) => statuses.push(args) },
     sessionManager: { getSessionId: () => "session", getSessionFile: () => undefined, getLeafId: () => "leaf", getBranch: () => entries },
     modelRegistry: {
@@ -57,6 +57,10 @@ test("Pi output override/usage/preview does not leak thinking or replace the ans
 test("Pi output deduplicates per message on the active branch, not other messages or abandoned branches", async () => {
   const h = harness();
   await h.handle(h.event, h.ctx);
+  assert.equal(h.calls[0].model.id, "main", "The session's current model translates output");
+  assert.equal(h.calls[0].options.reasoning, "medium");
+  assert.equal(h.entries[0].data.model, "host/main");
+  assert.equal(h.entries[0].data.thinkingLevel, "medium");
   await h.handle(h.event, h.ctx);
   assert.equal(h.calls.length, 1);
   await h.handle({ ...h.event, messageEntryId: "message-2" }, h.ctx);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
-import { DEFAULTS, LANGUAGE_INSTRUCTION, validateConfig } from "../shared/core.mjs";
+import { DEFAULTS, LANGUAGE_INSTRUCTION, THINKING_LEVELS, validateConfig } from "../shared/core.mjs";
 
 function setup(t, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), "translation-native-worker-"));
@@ -16,7 +16,7 @@ function setup(t, config = {}) {
   t.after(() => { for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(dir, { recursive: true, force: true }); });
   return { dir, journal: join(dir, "claude-sessions/session-a.jsonl"), cache: join(dir, "history/input.jsonl") };
 }
-const input = { operation: "input", sessionId: "session-a", text: "请检查 `tyop/中文.ts`，不要修改。", modes: { appendLanguageInstruction: true } };
+const input = { operation: "input", sessionId: "session-a", model: "claude-opus-5-5", text: "请检查 `tyop/中文.ts`，不要修改。", modes: { appendLanguageInstruction: true } };
 const translated = (p) => p.request.prompt.replace("请检查", "Please check").replace("，不要修改。", "; do not modify.");
 const finish = (p, text = translated(p), response = {}) => runBridge({ operation: "finish", sessionId: "session-a", continuation: JSON.parse(JSON.stringify(p.continuation)), response: { isAnswered: true, text: text + "\n" + p.continuation.endMarker, ...response } });
 
@@ -24,39 +24,72 @@ test("native worker protects literals, records before completion, restores exact
   const f = setup(t);
   const prepared = await runBridge(input);
   assert.equal(prepared.status, "prepared");
-  assert.equal(prepared.request.model, "haiku");
-  assert.equal(prepared.request.effort, "low");
+  assert.equal(prepared.request.model, "claude-opus-5-5", "The session's current model translates");
+  assert.equal(prepared.request.effort, "medium");
+  assert.equal(prepared.request.maxTokens, 32000);
   assert.equal(prepared.request.timeoutMs, DEFAULTS.timeoutMs);
   assert.equal(prepared.request.tools, undefined);
   assert.equal(prepared.request.messages, undefined);
   assert.ok(!prepared.request.prompt.includes("tyop/中文.ts"));
   assert.equal(readRecords(f.journal).at(-1).status, "started");
+  assert.equal(readRecords(f.journal).at(-1).model, "claude-code/claude-opus-5-5");
   assert.equal(existsSync(f.cache), false);
   const result = await finish(prepared, translated(prepared), { usage: { input_tokens: 4, output_tokens: 9 } });
   assert.equal(result.text, "Please check `tyop/中文.ts`; do not modify.\n\n" + LANGUAGE_INSTRUCTION);
   assert.equal(result.data.translated, "Please check `tyop/中文.ts`; do not modify.");
   assert.equal(result.data.contract, CONTRACT);
-  assert.equal(result.data.model, "claude-code/haiku");
+  assert.equal(result.data.model, "claude-code/claude-opus-5-5");
+  assert.equal(result.data.thinkingLevel, "medium");
   assert.equal(result.data.requestId, readRecords(f.journal)[0].requestId);
   assert.equal(result.usage.output_tokens, 9);
-  const cached = await runBridge({ ...input, modes: {} });
+  const cached = await runBridge({ ...input, model: "claude-sonnet-5-5", modes: {} });
   assert.equal(cached.status, "translated");
   assert.equal(cached.reused, true);
   assert.equal(cached.usage, undefined);
   assert.equal(cached.text, result.data.translated);
+  assert.equal(cached.data.model, "claude-code/claude-opus-5-5", "A reused translation keeps the translator that produced it");
+  assert.equal(cached.data.thinkingLevel, "medium");
   assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated", "started", "translated"]);
 });
 
 test("native output is independent, display-only, and never populates input cache", async (t) => {
-  const f = setup(t, { enabled: false, outputEnabled: true, claudeModel: "sonnet" });
-  const p = await runBridge({ operation: "output", sessionId: "session-a", text: "Read `src.ts`." });
-  assert.equal(p.request.model, "sonnet");
+  const f = setup(t, { enabled: false, outputEnabled: true, claudeModel: "sonnet", thinkingLevel: "high" });
+  const p = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: "Read `src.ts`." });
+  assert.equal(p.request.model, "sonnet", "claudeModel pins the translator over the session model");
+  assert.equal(p.request.effort, "high");
   assert.match(p.request.system, /response translator/);
   const result = await finish(p, p.request.prompt.replace("Read", "阅读"));
   assert.equal(result.status, "translated");
   assert.equal(result.data.submitted, undefined);
   assert.equal(result.data.direction, "output");
   assert.equal(existsSync(f.cache), false);
+});
+
+test("native translation follows the session model and fails closed without one", async (t) => {
+  const f = setup(t, { cacheEnabled: false });
+  assert.equal((await runBridge({ ...input, model: "claude-sonnet-5-5" })).request.model, "claude-sonnet-5-5");
+  assert.equal((await runBridge({ ...input, model: " claude-opus-5-5[1m] " })).request.model, "claude-opus-5-5[1m]");
+  for (const model of [null, "", "  ", 42]) {
+    const result = await runBridge({ ...input, model });
+    assert.equal(result.status, "failed");
+    assert.match(result.error, /session model is unavailable/);
+    assert.equal(result.text, undefined, "No session model blocks the prompt");
+    assert.equal(readRecords(f.journal).at(-1).status, "failed");
+  }
+  const { model: _, ...legacy } = input;
+  const stale = await runBridge(legacy);
+  assert.equal(stale.status, "failed");
+  assert.match(stale.error, /restart Claude Code/, "A mod loaded before the update gets an actionable error");
+  assert.equal(stale.text, undefined);
+  assert.equal(existsSync(f.cache), false);
+});
+
+test("a pinned claudeModel translates even when the session model is unavailable", async (t) => {
+  setup(t, { claudeModel: "claude-opus-5-5", thinkingLevel: "low" });
+  const p = await runBridge({ ...input, model: undefined });
+  assert.equal(p.request.model, "claude-opus-5-5");
+  assert.equal(p.request.effort, "low");
+  assert.equal((await finish(p)).data.thinkingLevel, "low");
 });
 
 for (const [name, response] of [
@@ -137,5 +170,8 @@ test("global disable takes precedence over native session overrides; cache-off f
 test("bridge validates operations/session IDs and config validates all new and existing fields", async (t) => {
   setup(t);
   for (const value of [null, {}, { ...input, operation: "bad" }, { ...input, text: null }, { ...input, sessionId: "../escape" }, { ...input, sessionId: "x".repeat(81) }]) await assert.rejects(runBridge(value));
-  for (const value of [{ claudeBackend: "auto" }, { claudeModel: "" }, { claudeModel: null }, { timeoutMs: 120001 }, { timeoutMs: 1.5 }, { cacheEnabled: 0 }, { outputEnabled: "true" }, { appendLanguageInstruction: null }, { provider: "", model: "x" }]) assert.throws(() => validateConfig(value));
+  for (const value of [{ claudeBackend: "auto" }, { claudeModel: "" }, { claudeModel: " " }, { claudeModel: 1 }, { thinkingLevel: "off" }, { thinkingLevel: "minimal" }, { thinkingLevel: "Medium" }, { thinkingLevel: null }, { timeoutMs: 120001 }, { timeoutMs: 1.5 }, { cacheEnabled: 0 }, { outputEnabled: "true" }, { appendLanguageInstruction: null }, { provider: "", model: "x" }]) assert.throws(() => validateConfig(value));
+  assert.equal(validateConfig({}).claudeModel, null, "Default: the session's own model");
+  assert.equal(validateConfig({}).thinkingLevel, "medium");
+  for (const thinkingLevel of THINKING_LEVELS) assert.equal(validateConfig({ thinkingLevel, claudeModel: null }).thinkingLevel, thinkingLevel);
 });

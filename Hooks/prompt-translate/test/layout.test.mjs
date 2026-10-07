@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 test("agent hook implementations have symmetric directories and the Pi manifest has one entry", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   assert.deepEqual(pkg.pi.extensions, ["./pi/index.ts"]);
-  for (const file of ["pi/index.ts", "pi/input.mjs", "pi/output.mjs", "pi/controls.mjs", "pi/trace.mjs", "pi/history.mjs", "pi/backend.mjs", "claude-code/hooks/register.js", "claude-code/bridge.mjs"]) assert.ok(existsSync(join(root, file)), file);
+  for (const file of ["pi/index.ts", "pi/input.mjs", "pi/output.mjs", "pi/controls.mjs", "pi/trace.mjs", "pi/history.mjs", "pi/backend.mjs", "pi/model.mjs", "claude-code/hooks/register.js", "claude-code/bridge.mjs"]) assert.ok(existsSync(join(root, file)), file);
   for (const file of ["pi.ts", "pi-input.mjs", "pi-output.mjs", "pi-controls.mjs", "trace.mjs", "bridge.mjs"]) assert.equal(existsSync(join(root, file)), false, file);
   assert.equal(fileURLToPath(CONFIG_URL), join(root, "config.json"), "Moving shared code must not move personal configuration");
   assert.ok(statSync(join(root, "install.sh")).mode & 0o111);

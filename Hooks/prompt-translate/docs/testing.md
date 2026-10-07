@@ -7,14 +7,14 @@ Claude Code **2.1.292**.
 
 | Check | Result |
 |---|---|
-| `npm test` | **125 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
-| `npm run test:claude` | Plugin validation passed; **14 native tests passed, 0 failed** |
+| `npm test` | **129 passed, 0 failed, 0 skipped** (includes nested Pi tests) |
+| `npm run test:claude` | Plugin validation passed; **16 native tests passed, 0 failed** |
 | `npm run test:all` | Both suites passed together |
-| `npm run test:coverage` | Same 125 Node tests passed; **96.36% lines, 92.80% branches, 93.28% functions** in the configured scope |
+| `npm run test:coverage` | Same 129 Node tests passed; **96.66% lines, 93.43% branches, 93.65% functions** in the configured scope |
 | `bash -n install.sh` | Passed |
 | `node --check` on Node modules and Claude hook JS | Passed |
 | `git diff --check` | Passed |
-| Real local installer smoke check | Existing Pi registration migrated with backup; existing Claude link/config/history preserved; second dry run had no operations |
+| Real local installer smoke check | Existing Pi registration migrated with backup; existing Claude link/config/history preserved; second dry run had no operations (earlier run; not repeated for the translator-model change, which does not touch the installer) |
 
 All model responses in automated tests are **local fixtures**, not hosted model
 calls. The real installed host binaries/SDK are used, but their model requests go
@@ -64,9 +64,9 @@ Selected line coverage in the recorded run:
 | Module | Lines |
 |---|---:|
 | Shared translation core | 100% |
-| Pi output / history / trace / subprocess backend | 100% each |
-| Pi input handler | 97.69% |
-| Claude Node worker | 97.12% |
+| Pi output / history / trace / model selection / subprocess backend | 100% each |
+| Pi input handler | 97.62% |
+| Claude Node worker | 98.70% |
 | Public CLI / config command / history importer | 100% each |
 | Installer implementation | 87.55% |
 
@@ -90,7 +90,8 @@ exhaustively testing all external API / operating-system failures.
 | Missing, reordered, duplicated or damaged literal markers | `core.test.mjs`, `bridge.test.mjs` |
 | Empty, truncated, tool-only, residual-Chinese or failed input replies | `core.test.mjs`, `bridge.test.mjs` |
 | Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs` |
-| Config types/ranges/model pairs/backend selection | `core.test.mjs`, `bridge.test.mjs` |
+| Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
+| Translator = session's current model per request (including switches) at `thinkingLevel`; `claudeModel` / Pi overrides; no model fails closed | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
 | Display control-character sanitizing and complete bilingual text | `preview.test.mjs`, real Pi renderer assertions |
 
@@ -129,6 +130,11 @@ instead of being silently accepted.
   bilingual notification; headless output goes to stderr.
 - Model overrides never change the main model; provider, storage, UI, config and
   session-switch failures cannot fail open to the original Chinese prompt.
+- Translation uses the session's current model, read per request, at
+  `thinkingLevel`. The real SDK run uses a reasoning-capable fixture model with
+  the session at `max`: translation requests carry `reasoning_effort: "medium"`
+  while main requests keep the session's own level (`max`, clamped to `high` for
+  that model). Unit tests cover clamping and models without reasoning.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
 - Output failure, missing model, cancellation, session switch or UI/storage loss
@@ -154,15 +160,21 @@ Two real-host end-to-end paths are tested:
 Both verify prompt rewriting, native system-notice persistence, unchanged main
 answers, independently enabled output, cache reuse after resume, failure blocking,
 slash-command behavior and absence of bilingual notices from main wire context.
-Native requests contain one source message and no tools/history.
+Native requests contain one source message and no tools/history, and use the
+session's `--model` with `output_config.effort: "medium"` and a 32000-token cap;
+the fake Pi executable requires `--thinking medium`.
 
-Worker tests additionally cover preparation/finalization, JSON-round-tripped
+Worker tests additionally cover session-model selection, the `claudeModel` pin,
+fail-closed input without any model, a restart message for a mod loaded before
+the update, the translator recorded on cache reuse,
+preparation/finalization, JSON-round-tripped
 literal state, per-request terminal markers, missing/duplicate markers, native
 API failure/cancellation, expiry, obsolete contracts, wrong sessions, no-persist,
 cache-off and global-disable precedence.
 
 Claude-native test-kit cases cover malformed/truncated/nonzero worker output,
-unknown statuses, six fail-closed input paths, command validation, per-session
+unknown statuses, six fail-closed input paths, session-model forwarding (including
+a switch and an unavailable model), command validation, per-session
 modes, memory-only modes, subagent/interruption bypass, all three button actions
 and declared hotkeys, native completion dispatch, and output failure with an
 unavailable UI. Output warnings are now best-effort: even a failed toast cannot
@@ -201,7 +213,8 @@ Files: `install.test.mjs`, `layout.test.mjs`, plus both real-host integrations.
 
 - Real hosted-model translation quality, typo detection, ambiguous intent or
   guaranteed resistance to all prompt injection. Those require curated live
-  evaluations and may incur model charges.
+  evaluations and may incur model charges. Latency and cost of particular session
+  models at a given `thinkingLevel` are likewise not measured.
 - Production provider credentials, billing, real network outages, organizational
   policies, or every future Pi/Claude release. No paid calls were made here.
 - Physical keyboard/terminal-specific shortcut reporting, all visual layouts,

@@ -35,11 +35,12 @@ cd "$HOME/Projects/Orbit Labs/Orbit Tools/Hooks/prompt-translate"
 | `controls.mjs` | 三组命令与快捷键，根据活动分支恢复模式 |
 | `history.mjs` | 当前分支的旧记录适配与共享的版本化精确缓存 |
 | `trace.mjs` | 会话旁路日志，不直接写入 Pi 原生会话文件 |
+| `model.mjs` | 翻译模型与 thinking level：会话模型及截断后的 `thinkingLevel` |
 | `backend.mjs` | 供独立 CLI / Claude 可选 Pi 后端使用的隔离 Pi 子进程 |
 
 输入失败时返回 `action: "handled"`，UI、存储或运行时错误也不例外，否则 Pi 默认的扩展异常处理可能放行原文。成功时返回 `action: "transform"`，携带英文提示词和未修改的图片。双语内容放在不参与模型上下文的 custom entries 中。TUI 显示完整原文与译文；RPC 接收通知；无界面模式的预览写入 stderr，不污染协议 stdout。
 
-翻译使用独立的 `ctx.modelRegistry.streamSimple` 请求，不包含主对话历史或工具，不继承主模型的 thinking 设置，不带缓存会话，也不做 provider 重试。可选的 `provider` / `model` 只覆盖翻译模型，不改变主模型。语言附加要求与输出翻译开关相互独立。
+翻译使用独立的 `ctx.modelRegistry.streamSimple` 请求，不包含主对话历史或工具，不带缓存会话，也不做 provider 重试。它使用每次请求时读取的会话当前模型，thinking level 取共享的 `thinkingLevel`（默认 `medium`），而不是会话自身的设置：会话模型为 `max` 时，翻译使用同一模型的 `medium`。该档位会按模型支持的档位截断，方式与 Pi 截断会话档位相同；不支持 reasoning 的模型不发送 reasoning 选项。可选的 `provider` / `model` 只覆盖翻译模型，不改变主模型。语言附加要求与输出翻译开关相互独立。
 
 输出处理会忽略工具调用、隐藏思考、未完成或中断的回答，以及非 assistant 消息。通过消息 ID 在当前分支去重。失败时保留原始最终回答；会话切换会使尚未完成的翻译结果失效。
 

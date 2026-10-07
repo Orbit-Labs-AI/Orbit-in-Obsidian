@@ -10,7 +10,7 @@
 
 [Orbit Tools](../../README.zh-CN.md) 的双向翻译 hook，支持 **Pi** 和 **Claude Code Mods**。输入译文替换实际提交的提示词，输出译文只显示和保存，不进入主模型上下文。
 
-- 默认：输入翻译、历史复用开启；语言附加要求、输出回译关闭。
+- 默认：输入翻译、历史复用开启；语言附加要求、输出回译关闭。翻译使用会话当前模型，thinking level 为 `medium`。
 - Node.js **≥22.19**；已验证 Pi **1.0.4**、Claude Code **2.1.292**。
 - **两个 agent 可以独立使用**：Pi 使用自己的模型；Claude 默认使用自己的隔离 completion API，**不再必须安装 Pi**。Claude 也可显式选择旧 Pi 后端。
 - 没有 npm 运行依赖；安装器不下载 agent、不复制认证、不调用付费模型。
@@ -194,7 +194,8 @@ agent-translate cache off
   "provider": null,
   "model": null,
   "claudeBackend": "native",
-  "claudeModel": "haiku",
+  "claudeModel": null,
+  "thinkingLevel": "medium",
   "timeoutMs": 30000
 }
 ```
@@ -207,12 +208,15 @@ agent-translate cache off
 | `outputEnabled` | boolean / `false` | 仅显示的最终输出回译 |
 | `provider`, `model` | 非空字符串或 `null`，默认均 `null` | **Pi 后端**模型覆盖；须同时指定或同时为 `null` |
 | `claudeBackend` | `"native"` / `"pi"`，默认 `"native"` | Claude 使用自身 completion API，或显式使用已安装 Pi |
-| `claudeModel` | 非空字符串 / `"haiku"` | Claude 原生翻译模型别名或完整 ID，使用 Claude 自身认证与模型允许列表 |
+| `claudeModel` | 非空字符串或 `null` / `null` | Claude 原生翻译模型。`null` 跟随会话当前模型，包括 `/model` 切换；填写别名或完整 ID 则固定使用该模型，并受 Claude 模型允许列表检查 |
+| `thinkingLevel` | `"low"`、`"medium"`、`"high"`、`"xhigh"`、`"max"` / `"medium"` | 翻译的 thinking level，独立于会话自身的设置：Claude 为 effort，Pi 为 reasoning level |
 | `timeoutMs` | 整数 `1`–`120000` / `30000` | 隔离翻译请求上限；Pi 子进程模式包含启动时间 |
 
-Pi 模型覆盖为空时：Pi 扩展使用**当前会话模型**，独立 CLI / Claude 的 Pi 后端使用 **Pi 全局默认模型**。Claude 原生模式忽略 Pi 的 `provider` / `model`，使用 `claudeModel`，不会复制 Pi 的凭据。
+默认情况下，两个宿主都使用**会话当前选择的模型**翻译，但 thinking level 取 `thinkingLevel`，而不是会话自身的设置：会话为 `max` 时，翻译使用同一模型的 `medium`。每次请求都会重新读取模型，因此会话中途切换模型时翻译模型也随之切换。Pi 侧会按模型支持的档位截断 `thinkingLevel`，方式与 Pi 截断会话自身档位相同；不支持 reasoning 的模型不发送 reasoning 选项。Claude 对不接受 effort 的模型会忽略该参数。
 
-Claude 原生调用无工具、无历史，低 effort，输出上限 8192 tokens；API 不暴露 stop reason，因此必须收到请求专属的末尾完成标记才接受结果，防止截断译文进入主模型。标记在显示 / 缓存前移除。超长翻译可能失败，须拆分输入或显式使用 Pi 后端，不会提交半截结果。
+Pi 的 `provider` / `model` 覆盖只替换 Pi 翻译所用的会话模型。独立 CLI 与 Claude 的 Pi 后端没有会话模型，使用 **Pi 全局默认模型**（或上述覆盖），并以 `thinkingLevel` 作为 `--thinking`。Claude 原生模式忽略 Pi 的 `provider` / `model`，仅在设置了 `claudeModel` 时使用它，不会复制 Pi 的凭据。
+
+Claude 原生调用无工具、无历史，effort 取 `thinkingLevel`，输出上限 32000 tokens（与 thinking 共用）；API 不暴露 stop reason，因此必须收到请求专属的末尾完成标记才接受结果，防止截断译文进入主模型。标记在显示 / 缓存前移除。超长翻译可能失败，须拆分输入或显式使用 Pi 后端，不会提交半截结果。
 
 语言后缀固定为：
 
@@ -270,7 +274,7 @@ Claude 内部 JSON worker 为 `claude-code/bridge.mjs`：`config` 查询、`inpu
 | 位置 | 内容 |
 |---|---|
 | 配置目录旁 `history/input.jsonl` | 成功原文 → 英文译文、规则版本、来源；Pi / Claude 共用 |
-| 配置目录旁 `claude-sessions/<session-id>.jsonl` | Claude 输入 / 输出的写前记录、译文、提交文本、用量、关联 ID |
+| 配置目录旁 `claude-sessions/<session-id>.jsonl` | Claude 输入 / 输出的写前记录、译文、提交文本、翻译模型与 thinking level、用量、关联 ID |
 | Pi 原生会话 JSONL | 非上下文 custom entries：双语记录及模式 |
 | Pi 会话文件旁 `prompt-translations/`、`output-translations/` | 本工具拥有的写前日志与结果；不直接写宿主 JSONL |
 | Claude 原生 transcript | 双语 system / informational notices；不是模型系统提示词 |
@@ -316,7 +320,9 @@ bash -n install.sh
 | 安装后 Pi 仍找旧 `pi.ts` | 为实际使用的 `--pi-dir` 重新运行安装器；检查额外的项目级 / 命令行注册 |
 | Claude worker 找不到 | 默认路径已改为 `claude-code/bridge.mjs`；检查非空 `bridgePath` 旧覆盖值 |
 | 翻译失败，输入被阻止 | 检查所选后端登录、模型、超时、网络；确需直发时 `/translate off` |
-| Claude 原生模型不可用 | 设置允许的 `claudeModel`，或明确选择 `claudeBackend: "pi"` 并安装 / 配置 Pi |
+| Claude 原生模型不可用 | 固定一个允许的 `claudeModel`，或明确选择 `claudeBackend: "pi"` 并安装 / 配置 Pi |
+| `Prompt NOT sent: The loaded translation mod is out of date` | Claude Code 运行期间更新了 checkout；重启 Claude Code（所有使用该链接的账号） |
+| 翻译变慢或超时 | 翻译使用会话模型及 `thinkingLevel`；可调大 `timeoutMs`、把 `thinkingLevel` 降为 `low`，或固定更快的 `claudeModel` / Pi `provider` + `model` |
 | Claude 提示 incomplete / missing completion marker | 可能截断或模型不遵循格式；输入未提交，拆分重试或换后端 |
 | 全局配置似乎无效 | 会话模式覆盖优先；查看 `/translate status` / `/translation-status` |
 | 快捷键无效 | Pi 取决于终端组合键上报；Claude 需空输入或聚焦按钮区；用命令替代 |

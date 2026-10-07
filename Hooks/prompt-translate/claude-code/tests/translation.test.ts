@@ -3,10 +3,11 @@ import { expect, test } from 'claude-code/testing'
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean } = {}) {
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean } = {}) {
   const calls = [], entered = [], store = new Map()
-  let id = 'session-a'
+  let id = 'session-a', model = 'claude-opus-5-5'
   on('session.id', () => ({ value: id }))
+  on('session.model', () => options.noModel ? { deny: 'model unavailable' } : { value: model })
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/test-home' : options.noPersist ? '1' : '0' }))
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
@@ -22,14 +23,14 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
     if (options.workerThrows && req.operation === 'input') return { deny: 'worker broke' }
     const config = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, ...req.modes }
     const result = req.operation === 'config' ? { status: 'config', config, persistent: !options.noPersist }
-      : options.native && req.operation === 'input' ? { status: 'prepared', request: { model: 'haiku', prompt: 'masked source', system: 'isolated rules', timeoutMs: 5000, maxTokens: 8192 }, continuation: { fixture: true } }
+      : options.native && req.operation === 'input' ? { status: 'prepared', request: { model: req.model, prompt: 'masked source', system: 'isolated rules', effort: 'medium', timeoutMs: 5000, maxTokens: 32000 }, continuation: { fixture: true } }
       : options.failure || req.operation === 'finish' ? { status: 'failed', error: 'offline' }
       : options.unknown ? { status: 'unexpected' } : { status: 'skipped', text: req.text }
     return { value: { exitCode: options.failure || options.nonzero ? 1 : 0, stdout: options.malformed ? '{broken' : JSON.stringify(result), stderr: '', isStdoutTruncated: !!options.truncated, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => { entered.push(e); return { text: e.text } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { calls, entered, store, switchSession: () => { id = 'session-b' } }
+  return { calls, entered, store, switchSession: () => { id = 'session-b' }, switchModel: (next: string) => { model = next } }
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 
@@ -114,6 +115,22 @@ test('failed output and unavailable UI retain the answer and do not retry the sa
   expect((await $.turn.complete(finish)).text).toBe('Keep this answer.')
   expect((await $.turn.complete(finish)).text).toBe('Keep this answer.')
   expect(h.calls.filter(r => r.operation === 'output').length).toBe(1)
+  expect(h.calls.find(r => r.operation === 'output').model).toBe('claude-opus-5-5')
+})
+
+test('the worker receives the current session model on every request, following /model', async ($, on) => {
+  const h = setup(on)
+  await $.prompt.submit(prompt)
+  h.switchModel('claude-sonnet-5-5')
+  await $.prompt.submit(prompt)
+  expect(h.calls.filter(r => r.operation === 'input').map(r => r.model)).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5'])
+})
+
+test('an unavailable session model is left to the worker, which fails closed', async ($, on) => {
+  const h = setup(on, { noModel: true })
+  await $.prompt.submit(prompt)
+  expect(h.calls.length).toBe(1)
+  expect(h.calls[0].model).toBe(null)
 })
 
 test('native completion uses the isolated model API and failures still block input', async ($, on) => {
@@ -127,6 +144,9 @@ test('native completion uses the isolated model API and failures still block inp
   expect(result.drop).toContain('Prompt NOT sent')
   expect(h.entered).toEqual([])
   expect(requests.length).toBe(1)
+  expect(h.calls[0].model).toBe('claude-opus-5-5')
+  expect(requests[0].model).toBe('claude-opus-5-5')
+  expect(requests[0].effort).toBe('medium')
   expect(requests[0].prompt).toBe('masked source')
   expect(requests[0].system).toBe('isolated rules')
   expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish'])

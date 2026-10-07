@@ -4,6 +4,7 @@ import { CONTRACT } from "../shared/history.mjs";
 import { sessionHistory } from "./history.mjs";
 import { formatPreview } from "../shared/preview.mjs";
 import { createTraceWriter } from "./trace.mjs";
+import { translationModel, translationOptions } from "./model.mjs";
 
 export const ENTRY_TYPE = "prompt-translation";
 
@@ -15,6 +16,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     const receivedAt = new Date().toISOString();
     let started = false;
     let modelName;
+    let thinkingLevel;
     let writer;
     let trace;
     let journalStarted = false;
@@ -41,7 +43,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     };
     const saveOutcome = (outcome) => {
       startTrace();
-      const data = { ...trace, ...outcome, model: modelName, completedAt: new Date().toISOString() };
+      const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
       // Write before allowing the main turn to start, including on a new session
       // with no on-disk Pi conversation file yet. Never write Pi's file directly.
       writer.append(data);
@@ -75,21 +77,14 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
         signal: ctx.signal,
         onStart: startTrace,
         complete: async (context, { signal, config }) => {
-          const model = config.model
-            ? ctx.modelRegistry.find(config.provider, config.model)
-            : ctx.model;
-          if (!model) throw new Error("No translation model available");
+          const model = translationModel(ctx, config);
+          const options = translationOptions(model, config, signal);
           modelName = `${model.provider}/${model.id}`;
+          thinkingLevel = options.reasoning ?? "off";
           started = true;
           pending++;
           if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translating prompt to English…");
-          return await ctx.modelRegistry.streamSimple(model, context, {
-            signal,
-            // Do not inherit the main agent's expensive thinking level or cache session.
-            cacheRetention: "none",
-            sessionId: randomUUID(),
-            maxRetries: 0,
-          }).result();
+          return await ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });
       if (result.status === "skipped") return { action: "continue" };
@@ -102,6 +97,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
         return { action: "handled" };
       }
       modelName ??= result.model;
+      thinkingLevel ??= result.thinkingLevel;
       const submitted = submittedPrompt(result.text, config);
       const data = saveOutcome({
         status: "translated", translated: result.text, submitted,

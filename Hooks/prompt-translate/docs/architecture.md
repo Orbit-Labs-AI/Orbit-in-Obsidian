@@ -35,6 +35,7 @@ prompt-translate/
 │   ├── controls.mjs                  # Slash commands, shortcuts, branch-relative modes
 │   ├── history.mjs                   # Pi active-branch / in-memory history adapter
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
+│   ├── model.mjs                     # Translator model + clamped thinking level
 │   └── backend.mjs                   # Optional tool-less Pi CLI subprocess backend
 │
 ├── claude-code/                      # ALL Claude-specific integration implementation
@@ -147,7 +148,10 @@ implicitly relocate or delete private logs.
    explicitly disabled translation.
 2. Write the original to the sidecar before any model call. Check the active
    branch/shared exact cache when enabled.
-3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`.
+3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`,
+   on the session's current model (or the `provider` / `model` override) at
+   `thinkingLevel` clamped to the model's supported levels, never the session's
+   own thinking level.
 4. Validate completion status, language and literal markers. Restore exact bytes.
 5. Save non-context entries and show the bilingual preview. Return `transform`
    with the English text and original images, or `handled` on failure.
@@ -159,11 +163,13 @@ implicitly relocate or delete private logs.
 The sandbox cannot directly import Node's filesystem/crypto modules. Preparation
 and completion validation are therefore split across the existing Node worker:
 
-1. Mod sends `input` / `output` to the worker on **JSON stdin**.
+1. Mod sends `input` / `output` to the worker on **JSON stdin**, with the
+   session's current model from `$.session.model()`, read per request.
 2. Worker loads config/modes, bypasses locally or reuses exact history. Otherwise
    it records `started`, masks literals, and returns `status: "prepared"` with:
-   - `request`: model, one masked user prompt, translation system text, time limit,
-     effort and output cap;
+   - `request`: model (`claudeModel` when set, else the session model; neither
+     fails closed), one masked user prompt, translation system text, time limit,
+     `thinkingLevel` as effort, and output cap;
    - `continuation`: the core's serializable protection state, original source,
      config snapshot, session/request IDs, contract version, expiry and end marker.
 3. Mod calls **`$.model.complete`**, not `$.model.fork`, through Claude's own client.

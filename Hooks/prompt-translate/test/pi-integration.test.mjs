@@ -76,7 +76,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
       api: "openai-completions", apiKey: "local-test-only",
       models: [{
-        id: "test", name: "Local fixture", reasoning: false, input: ["text"],
+        id: "test", name: "Local fixture", reasoning: true, input: ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 128000, maxTokens: 4096,
       }],
@@ -88,7 +88,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.equal(loader.getExtensions().extensions.length, 1);
       ({ session } = await createAgentSession({
         cwd: dir, agentDir, modelRuntime: runtime,
-        model: runtime.getModel("translate-test", "test"), thinkingLevel: "off",
+        model: runtime.getModel("translate-test", "test"), thinkingLevel: "max",
         noTools: "all", resourceLoader: loader, sessionManager: manager, settingsManager: settings,
       }));
       await session.bindExtensions({ mode: "print", onError: (error) => extensionErrors.push(error) });
@@ -105,6 +105,9 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     assert.equal(requests.length, 3, "Chinese should make one translation and one main request");
     const translation = requests[1];
     const main = requests[2];
+    assert.equal(translation.model, main.model, "Translation uses the session's current model");
+    assert.equal(translation.reasoning_effort, "medium", "Translation thinks at medium");
+    assert.equal(main.reasoning_effort, "high", "The main agent keeps its own level (max, clamped to the model)");
     assert.equal(translation.messages.length, 2, "Only translation system prompt plus submitted text");
     assert.equal(messageText(translation.messages.at(-1)), original);
     assert.ok(!translation.tools?.length, "Translation has no tools");
@@ -191,6 +194,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.match(messageText(requests[before].messages.at(-1)), /Use English for intermediate reasoning/);
       const outputRequest = requests[before + 1];
       assert.equal(outputRequest.messages.length, 2);
+      assert.equal(outputRequest.reasoning_effort, "medium");
       assert.equal(messageText(outputRequest.messages.at(-1)), "OK");
       assert.ok(!outputRequest.tools?.length);
       const outputEntries = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");

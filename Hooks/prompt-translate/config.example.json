@@ -6,6 +6,7 @@
   "provider": null,
   "model": null,
   "claudeBackend": "native",
-  "claudeModel": "haiku",
+  "claudeModel": null,
+  "thinkingLevel": "medium",
   "timeoutMs": 30000
 }

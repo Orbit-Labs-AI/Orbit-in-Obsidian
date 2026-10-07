@@ -92,6 +92,11 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     await run("请检查", ["--session-id", id]);
     assert.equal(requests.length, 1, "One main-agent request");
     assert.equal(translations.length, backend === "native" ? 2 : 0);
+    for (const request of translations) {
+      assert.equal(request.model, model, "Native translation uses the session's current model");
+      assert.equal(request.output_config?.effort, "medium", "...at medium effort, not the session's own");
+      assert.equal(request.max_tokens, 32000);
+    }
     assert.ok(!JSON.stringify(requests[0]).includes("请检查"), "Chinese original must never enter main request");
     assert.match(JSON.stringify(requests[0]), /Please check/);
     assert.match(JSON.stringify(requests[0]), /Use English for intermediate reasoning/);

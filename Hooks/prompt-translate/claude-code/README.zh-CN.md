@@ -34,10 +34,10 @@ claude --plugin-dir "$HOOK/claude-code"
 
 ## 独立翻译后端
 
-- `claudeBackend: "native"`（默认）：worker 准备遮蔽后的请求及内存 continuation，mod 调用 `$.model.complete`，再发送 `finish` 给 worker 校验、恢复字面量并保存。`claudeModel` 默认为 `haiku`。该 API 不包含工具或对话历史；**不能替换为 `$.model.fork`**，后者会继承 transcript。
+- `claudeBackend: "native"`（默认）：worker 准备遮蔽后的请求及内存 continuation，mod 调用 `$.model.complete`，再发送 `finish` 给 worker 校验、恢复字面量并保存。mod 每次请求都会读取 `$.session.model()`，因此翻译跟随会话当前模型，包括 `/model` 切换；设置 `claudeModel` 则固定使用该模型。两者都不可用时阻止输入。更新 checkout 后须重启 Claude Code：此次变更前加载的 mod 不会发送模型，worker 会阻止其输入并提示重启。该 API 不包含工具或对话历史；**不能替换为 `$.model.fork`**，后者会继承 transcript。
 - `claudeBackend: "pi"`：显式使用旧的隔离 Pi 子进程后端。只有这个模式依赖 Pi，并使用共享的 `provider` / `model` 覆盖配置。
 
-原生 completion 使用 low effort、8192-token 输出上限及配置的超时。API 不提供 provider stop reason，因此每个请求必须有随机末尾完成标记，以拒绝不完整或截断的回复。worker 在保存或提交前移除标记。API、worker 或校验失败都会阻止输入，不缓存失败结果。continuation 不会落盘成额外票据。
+原生 completion 以 `thinkingLevel` 作为 effort（默认 `medium`，而非会话自身的 effort），输出上限 32000 tokens（与 thinking 共用），并使用配置的超时。`$.session.model()` 返回主循环模型解析后的 ID（`opus` → `claude-opus-5-5`，`opus[1m]` → `claude-opus-5-5[1m]`），`$.model.complete` 可直接接受；已在 2.1.292 上通过本地 fixture 核验。API 不提供 provider stop reason，因此每个请求必须有随机末尾完成标记，以拒绝不完整或截断的回复。worker 在保存或提交前移除标记。API、worker 或校验失败都会阻止输入，不缓存失败结果。continuation 不会落盘成额外票据。
 
 ## 已验证的关键 API 区别
 

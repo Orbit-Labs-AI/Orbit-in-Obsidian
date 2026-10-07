@@ -23,7 +23,7 @@ export async function completeWithPi(context, { signal, config }) {
   const args = [
     "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
     "--no-tools", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "--no-context-files", "--no-approve", "--offline", "--thinking", "off",
+    "--no-context-files", "--no-approve", "--offline", "--thinking", config.thinkingLevel,
     "--system-prompt", context.systemPrompt,
   ];
   if (config.model) args.push("--provider", config.provider, "--model", config.model);

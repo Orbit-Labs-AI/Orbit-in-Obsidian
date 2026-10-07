@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { createInputHandler, ENTRY_TYPE } from "../pi/input.mjs";
+import { translationReasoning } from "../pi/model.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "prompt-translate-pi-test-"));
 process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");
@@ -13,7 +14,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 function harness({ failure = false, mode = "tui" } = {}) {
   const entries = [], notifications = [], statuses = [], calls = [];
   const ctx = {
-    model: { provider: "test", id: "translator" },
+    model: { provider: "test", id: "translator", reasoning: true },
     mode, hasUI: true,
     sessionManager: {
       getSessionFile: () => undefined,
@@ -55,7 +56,9 @@ test("Pi replaces the prompt, preserves images, and appends a display-only card"
   assert.ok(h.entries[0][1].completedAt);
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0].context.tools, undefined);
-  assert.equal(h.calls[0].options.reasoning, undefined);
+  assert.equal(h.calls[0].options.reasoning, "medium", "Translation thinks at medium, not the session level");
+  assert.equal(h.entries[0][1].model, "test/translator");
+  assert.equal(h.entries[0][1].thinkingLevel, "medium");
   assert.deepEqual(h.statuses.at(-1), [ENTRY_TYPE, undefined]);
 });
 
@@ -105,6 +108,35 @@ test("model override comes from the shared config without changing the main mode
   } finally {
     rmSync(process.env.AGENT_TRANSLATE_CONFIG);
   }
+});
+
+test("translation follows the current session model, including after a model switch", async () => {
+  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ cacheEnabled: false, thinkingLevel: "high" }));
+  try {
+    const h = harness();
+    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    h.ctx.model = { provider: "openai", id: "gpt-6-astra", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } };
+    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    h.ctx.model = { provider: "local", id: "plain" };
+    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    assert.deepEqual(h.calls.map((c) => [`${c.model.provider}/${c.model.id}`, c.options.reasoning]),
+      [["test/translator", "high"], ["openai/gpt-6-astra", "high"], ["local/plain", undefined]]);
+    assert.deepEqual(h.entries.map(([, data]) => data.thinkingLevel), ["high", "high", "off"]);
+  } finally {
+    rmSync(process.env.AGENT_TRANSLATE_CONFIG);
+  }
+});
+
+test("thinking level is clamped to the model's supported levels like Pi's own", () => {
+  const model = (thinkingLevelMap) => ({ reasoning: true, thinkingLevelMap });
+  assert.equal(translationReasoning({ reasoning: false }, "medium"), undefined);
+  assert.equal(translationReasoning(model(undefined), "medium"), "medium");
+  assert.equal(translationReasoning(model(undefined), "max"), "high", "max/xhigh need an explicit mapping");
+  assert.equal(translationReasoning(model({ max: "max" }), "max"), "max");
+  assert.equal(translationReasoning(model({ xhigh: "xhigh" }), "max"), "xhigh");
+  assert.equal(translationReasoning(model({ medium: null }), "medium"), "high", "Nearest supported level above first");
+  assert.equal(translationReasoning(model({ medium: null, high: null }), "medium"), "low", "Then the nearest below");
+  assert.equal(translationReasoning(model({ minimal: null, low: null, medium: null, high: null }), "low"), undefined, "Only off left: no reasoning option");
 });
 
 test("explicit cancellation does not send the prompt", async () => {

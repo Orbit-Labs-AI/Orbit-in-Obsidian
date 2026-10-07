@@ -7,6 +7,7 @@ for (const flag of ["--no-session", "--no-extensions", "--no-tools", "--no-conte
   assert.ok(flags.includes(flag), `Missing isolation flag: ${flag}`);
 }
 assert.equal(process.env.AGENT_TRANSLATE_DISABLE, "1");
+assert.equal(flags[flags.indexOf("--thinking") + 1], "medium", "Default translation thinking level");
 const input = readFileSync(0, "utf8");
 assert.ok(!flags.includes(input), "Prompt must be sent on stdin, not argv");
 const text = flags.some((flag) => flag.includes("response translator"))

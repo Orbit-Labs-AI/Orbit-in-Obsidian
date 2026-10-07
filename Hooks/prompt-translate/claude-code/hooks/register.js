@@ -16,6 +16,12 @@ async function modesFor($, sessionId) {
   if (await $.env.get('AGENT_TRANSLATE_NO_PERSIST') === '1') persistent = false;
   return persistent ? (await $.store.get(`modes:${sessionId}`)) || {} : memoryModes.get(sessionId) || {};
 }
+// Read per request, so a mid-session /model switch also switches the translator.
+// Always sent, null when unavailable: the worker fails closed unless claudeModel
+// pins a model, and a missing field identifies a mod loaded before this change.
+async function sessionModel($) {
+  try { return (await $.session.model()) || null; } catch { return null; }
+}
 async function worker($, input, signal) {
   if (!bridgePath) bridgePath = `${await $.env.get('HOME')}/.agents/hooks/prompt-translate/claude-code/bridge.mjs`;
   const invoke = async (payload) => {
@@ -98,7 +104,7 @@ async function translateAnswer($, answer, turnId) {
   // accidentally bill a second translation for the same finished answer.
   completedOutputs.set(key, answer);
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
-  const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, modes: await modesFor($, sessionId) });
+  const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: await sessionModel($), modes: await modesFor($, sessionId) });
   if (result.data) await showRecord($, result.data);
   if (['failed', 'cancelled'].includes(result.status)) await outputWarning($, 'Output translation unavailable; original answer retained.');
 }
@@ -126,7 +132,7 @@ export function register(on, options) {
     if (!['composer', 'sdk', 'bridge'].includes(e.origin.kind) || !/\p{Script=Han}/u.test(e.text)) return next(e);
     const sessionId = await $.session.id();
     const result = await worker($, {
-      operation: 'input', sessionId, text: e.text, modes: await modesFor($, sessionId),
+      operation: 'input', sessionId, text: e.text, model: await sessionModel($), modes: await modesFor($, sessionId),
       source: e.origin.kind, imageCount: e.attachments?.length || 0,
     }, next.signal);
     if (next.signal.aborted || await $.session.id() !== sessionId) return { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };

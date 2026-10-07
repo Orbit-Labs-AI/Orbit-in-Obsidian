@@ -10,9 +10,12 @@ export const DEFAULTS = Object.freeze({
   provider: null,
   model: null,
   claudeBackend: "native",
-  claudeModel: "haiku",
+  claudeModel: null,
+  thinkingLevel: "medium",
   timeoutMs: 30000,
 });
+// Levels both hosts accept: Claude's effort values, a subset of Pi's thinking levels.
+export const THINKING_LEVELS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
 
 export const SYSTEM_PROMPT = [
   "You are a Chinese-to-English prompt translator, not a task-solving assistant.",
@@ -65,7 +68,7 @@ export function validateConfig(overrides) {
   if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000) {
     throw new Error("timeoutMs must be between 1 and 120000");
   }
-  for (const key of ["provider", "model"]) {
+  for (const key of ["provider", "model", "claudeModel"]) {
     if (config[key] !== null && (typeof config[key] !== "string" || !config[key].trim())) {
       throw new Error(`${key} must be a nonempty string or null`);
     }
@@ -74,7 +77,7 @@ export function validateConfig(overrides) {
     throw new Error("Set both provider and model, or leave both null");
   }
   if (!["native", "pi"].includes(config.claudeBackend)) throw new Error("claudeBackend must be native or pi");
-  if (typeof config.claudeModel !== "string" || !config.claudeModel.trim()) throw new Error("claudeModel must be a nonempty string");
+  if (!THINKING_LEVELS.includes(config.thinkingLevel)) throw new Error(`thinkingLevel must be one of: ${THINKING_LEVELS.join(", ")}`);
   return config;
 }
 
@@ -233,7 +236,7 @@ export async function translatePrompt(text, { complete, config, signal, source, 
     onStart?.();
     signal?.throwIfAborted();
     const cached = config.cacheEnabled !== false && history?.get(text);
-    if (cached) return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model };
+    if (cached) return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
     const response = await withDeadline(
       (requestSignal) => complete(prepared.context, { signal: requestSignal, config }),
       config.timeoutMs,

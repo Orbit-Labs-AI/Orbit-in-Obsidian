@@ -10,7 +10,7 @@ English | [简体中文](README.zh-CN.md)
 
 A bidirectional translation hook in [Orbit Tools](../../README.md), supporting **Pi** and **Claude Code Mods**. Input translation replaces the prompt actually submitted; output translation is displayed and stored separately, never added to the main model's context.
 
-- Defaults: input translation and history reuse on; language instruction and output translation off.
+- Defaults: input translation and history reuse on; language instruction and output translation off. Translations run on the session's current model at `medium` thinking.
 - Requires **Node.js >=22.19**; verified with Pi **1.0.4** and Claude Code **2.1.292**.
 - **Either agent works independently:** Pi uses its own models; Claude defaults to its own isolated completion API and **does not require Pi**. Claude can explicitly select the legacy Pi backend instead.
 - No npm runtime dependencies. The installer does not download agents, copy authentication, or call paid models.
@@ -198,7 +198,8 @@ This changes only the selected field; session overrides take precedence. It does
   "provider": null,
   "model": null,
   "claudeBackend": "native",
-  "claudeModel": "haiku",
+  "claudeModel": null,
+  "thinkingLevel": "medium",
   "timeoutMs": 30000
 }
 ```
@@ -211,12 +212,15 @@ This changes only the selected field; session overrides take precedence. It does
 | `outputEnabled` | boolean / `false` | Translate final output for display only |
 | `provider`, `model` | Nonempty string or `null`; both default to `null` | **Pi backend** model override; set both together or leave both `null` |
 | `claudeBackend` | `"native"` / `"pi"`; default `"native"` | Use Claude's own completion API or explicitly use an installed Pi |
-| `claudeModel` | Nonempty string / `"haiku"` | Native Claude translation model alias or full ID; uses Claude's authentication and model allowlist |
+| `claudeModel` | Nonempty string or `null` / `null` | Native Claude translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins one model, checked against Claude's model allowlist |
+| `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"` / `"medium"` | Translation thinking level, independent of the session's own: Claude effort, Pi reasoning level |
 | `timeoutMs` | Integer `1`–`120000` / `30000` | Isolated translation deadline; includes startup time for the Pi subprocess backend |
 
-Without a Pi model override, the Pi extension uses the **current session model**; the standalone CLI and Claude's Pi backend use **Pi's global default model**. Native Claude ignores Pi's `provider` / `model`, uses `claudeModel`, and does not copy Pi credentials.
+By default, both hosts translate with the **model currently selected in the session**, at `thinkingLevel` instead of the session's own level: a session at `max` thinking translates with the same model at `medium`. The model is read for every request, so switching models mid-session also switches the translator. For Pi, `thinkingLevel` is clamped to the levels the model supports, the same way Pi clamps a session's own level, and a model without reasoning gets no reasoning option; Claude drops effort for a model that takes none.
 
-Native Claude completions have no tools or history, use low effort, and have an 8192-token output cap. Because the API does not expose a stop reason, the result must contain a request-specific terminal marker before it is accepted. This prevents truncated translations from reaching the main model. The marker is removed before display/caching. Very long translations may fail; split the input or explicitly use the Pi backend. Partial translations are never submitted.
+A Pi `provider` / `model` override replaces the session model for Pi translations only. The standalone CLI and Claude's Pi backend have no session model and use **Pi's global default model** (or that override), with `--thinking` set to `thinkingLevel`. Native Claude ignores Pi's `provider` / `model`, uses `claudeModel` only when it is set, and does not copy Pi credentials.
+
+Native Claude completions have no tools or history, run at `thinkingLevel` effort, and have a 32000-token output cap shared with any thinking. Because the API does not expose a stop reason, the result must contain a request-specific terminal marker before it is accepted. This prevents truncated translations from reaching the main model. The marker is removed before display/caching. Very long translations may fail; split the input or explicitly use the Pi backend. Partial translations are never submitted.
 
 The language suffix is fixed:
 
@@ -276,7 +280,7 @@ Claude's internal JSON worker is `claude-code/bridge.mjs`: `config` queries sett
 | Location | Contents |
 |---|---|
 | `history/input.jsonl` beside the configuration file | Successful original → English translation, rule version, and source; shared by Pi / Claude |
-| `claude-sessions/<session-id>.jsonl` beside the configuration file | Claude input/output write-ahead records, translations, submitted text, usage, and correlation IDs |
+| `claude-sessions/<session-id>.jsonl` beside the configuration file | Claude input/output write-ahead records, translations, submitted text, translator model and thinking level, usage, and correlation IDs |
 | Pi native session JSONL | Non-context custom entries: bilingual records and modes |
 | `prompt-translations/` / `output-translations/` beside Pi session files | Tool-owned write-ahead journals and results; no direct writes to host JSONL |
 | Claude native transcript | Bilingual system / informational notices, not model system prompts |
@@ -322,7 +326,9 @@ Missing Pi SDK / Claude installations cause explicit skips in the corresponding 
 | Pi still references old `pi.ts` | Rerun the installer for the actual `--pi-dir`; inspect project-level / command-line registrations too |
 | Claude worker not found | The default is now `claude-code/bridge.mjs`; check old nonempty `bridgePath` overrides |
 | Translation fails and blocks input | Check the selected backend's login, model, timeout, and network; use `/translate off` only when you intend to send the original |
-| Native Claude model unavailable | Select an allowed `claudeModel`, or explicitly set `claudeBackend: "pi"` and configure Pi |
+| Native Claude model unavailable | Pin an allowed `claudeModel`, or explicitly set `claudeBackend: "pi"` and configure Pi |
+| `Prompt NOT sent: The loaded translation mod is out of date` | The checkout was updated while Claude Code was running; restart Claude Code (every account using the link) |
+| Translation is slow or times out | Translation runs on the session model at `thinkingLevel`; raise `timeoutMs`, lower `thinkingLevel` to `low`, or pin a faster `claudeModel` / Pi `provider` + `model` |
 | Claude reports an incomplete / missing completion marker | The result may be truncated or incorrectly formatted. Input was not submitted; split it or change backends |
 | Global configuration appears ineffective | Session overrides take precedence; inspect `/translate status` / `/translation-status` |
 | Shortcuts do not work | Pi depends on terminal key reporting; Claude needs an empty composer or focused button band. Use commands instead |

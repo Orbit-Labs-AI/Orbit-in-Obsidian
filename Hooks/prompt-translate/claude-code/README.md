@@ -67,13 +67,22 @@ and the no-persistence opt-out.
 - `claudeBackend: "native"` (default): the worker prepares a masked request and
   an in-memory continuation; the mod invokes `$.model.complete`, then sends
   `finish` back to the worker to validate, restore literals and save the result.
-  `claudeModel` defaults to `haiku`. This API has no tools or conversation history;
-  **do not replace it with `$.model.fork`**, which would inherit the transcript.
+  The mod reads `$.session.model()` for every request, so translation follows
+  the session's current model, including `/model` switches; setting `claudeModel`
+  pins one model instead. With neither available, input is blocked. After updating
+  the checkout, restart Claude Code: a mod loaded before this change sends no
+  model, and the worker blocks its input with a restart message. This API has
+  no tools or conversation history; **do not replace it with `$.model.fork`**,
+  which would inherit the transcript.
 - `claudeBackend: "pi"`: opt into the previous isolated Pi subprocess backend.
   Only this mode requires Pi and uses the shared `provider` / `model` override.
 
-Native completion uses low effort, an 8192-token cap and the configured timeout.
-Because its result does not expose stop reason, a random terminal marker is
+Native completion uses `thinkingLevel` as its effort (default `medium`, not the
+session's own effort), a 32000-token cap shared with any thinking, and the
+configured timeout. `$.session.model()` returns the resolved ID of the main
+loop's model (`opus` → `claude-opus-5-5`, `opus[1m]` → `claude-opus-5-5[1m]`),
+which `$.model.complete` accepts unchanged; this was verified on 2.1.292 against
+a local fixture. Because its result does not expose stop reason, a random terminal marker is
 required to reject incomplete/truncated replies. The worker removes it before
 saving or submitting the translation. API/worker/validation failures block input;
 no failed reply is cached. Continuations are not saved as ticket files.

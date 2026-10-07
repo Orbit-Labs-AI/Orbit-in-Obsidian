@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { loadConfig, translateOutput } from "../shared/core.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { formatPreview } from "../shared/preview.mjs";
+import { translationModel, translationOptions } from "./model.mjs";
 
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 
@@ -18,7 +19,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
     // Avoid duplicate delivery on a boundary retry; follow the active branch.
     if ((ctx.sessionManager.getBranch?.() || []).some((e) => e.type === "custom" &&
       e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;
-    let writer, trace, modelName;
+    let writer, trace, modelName, thinkingLevel;
     const save = (outcome) => {
       if (!trace) {
         writer = createTraceWriter(ctx.sessionManager, "output");
@@ -27,7 +28,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
         writer.append({ ...trace, status: "started" });
       }
       if (!outcome) return;
-      const data = { ...trace, ...outcome, model: modelName, completedAt: new Date().toISOString() };
+      const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
       writer.append(data);
       if (ctx.sessionManager.getSessionId() !== writer.sessionId) throw new Error("Session changed while translating output");
       pi.appendEntry(OUTPUT_ENTRY_TYPE, data); // NEVER sendMessage or replace the assistant's message
@@ -40,13 +41,12 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       const result = await translateOutput(original, {
         config, signal: ctx.signal, onStart: () => save(),
         complete: async (context, { config, signal }) => {
-          const model = config.model ? ctx.modelRegistry.find(config.provider, config.model) : ctx.model;
-          if (!model) throw new Error("No translation model available");
+          const model = translationModel(ctx, config);
+          const options = translationOptions(model, config, signal);
           modelName = `${model.provider}/${model.id}`;
+          thinkingLevel = options.reasoning ?? "off";
           if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, "Translating final output to Chinese…");
-          return ctx.modelRegistry.streamSimple(model, context, {
-            signal, cacheRetention: "none", sessionId: randomUUID(), maxRetries: 0,
-          }).result();
+          return ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });
       if (result.status === "skipped") return;

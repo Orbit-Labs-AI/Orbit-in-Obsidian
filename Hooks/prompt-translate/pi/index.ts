@@ -10,6 +10,7 @@ interface TranslationEntry {
   translated?: string;
   error?: string;
   model?: string;
+  thinkingLevel?: string;
   requestId?: string;
   traceFile?: string;
   submitted?: string;
@@ -37,7 +38,7 @@ export default function (pi: ExtensionAPI) {
       box.addChild(new Text(displayText(data.submitted.slice((data.translated || "").length)), 0, 0));
     }
     if (expanded) {
-      if (data.model) box.addChild(new Text(theme.fg("dim", `Translator: ${displayText(data.model)}`), 0, 1));
+      if (data.model) box.addChild(new Text(theme.fg("dim", `Translator: ${displayText(data.model)}${data.thinkingLevel ? ` · thinking ${displayText(data.thinkingLevel)}` : ""}`), 0, 1));
       if (data.requestId) box.addChild(new Text(theme.fg("dim", `Trace ID: ${displayText(data.requestId)}`), 0, 0));
       if (data.traceFile) box.addChild(new Text(theme.fg("dim", `Local trace: ${displayText(data.traceFile)}`), 0, 0));
     }

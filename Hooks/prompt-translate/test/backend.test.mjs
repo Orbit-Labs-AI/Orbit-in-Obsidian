@@ -24,7 +24,7 @@ test("Pi subprocess receives all isolation flags, model override, and source onl
     import { realpathSync } from 'node:fs';
     const args = process.argv.slice(2);
     for (const flag of ['--no-session', '--no-extensions', '--no-mcp', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline']) assert.ok(args.includes(flag), flag);
-    assert.equal(args[args.indexOf('--thinking') + 1], 'off');
+    assert.equal(args[args.indexOf('--thinking') + 1], 'high');
     assert.equal(args[args.indexOf('--provider') + 1], 'fixture-provider');
     assert.equal(args[args.indexOf('--model') + 1], 'fixture-model');
     assert.equal(process.env.AGENT_TRANSLATE_DISABLE, '1');
@@ -34,7 +34,7 @@ test("Pi subprocess receives all isolation flags, model override, and source onl
     assert.ok(!args.some(arg => arg.includes('private source')));
     console.log(JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{type: 'text', text: 'Translated'}] } }));
   `);
-  const result = await completeWithPi(context, { config: { ...DEFAULTS, provider: "fixture-provider", model: "fixture-model" } });
+  const result = await completeWithPi(context, { config: { ...DEFAULTS, thinkingLevel: "high", provider: "fixture-provider", model: "fixture-model" } });
   assert.equal(result.content[0].text, "Translated");
 });
 

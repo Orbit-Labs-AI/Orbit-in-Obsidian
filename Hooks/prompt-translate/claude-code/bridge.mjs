@@ -9,9 +9,13 @@ import { finishTranslation, loadConfig, prepareTranslation, submittedPrompt, tra
 import { appendRecord, CONTRACT, createHistory, historyPath } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 
+// Thinking at the configured level shares this cap with the translation itself.
+const MAX_TOKENS = 32000;
+
 function checkSession(id) {
   if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error("Invalid session ID");
 }
+const sessionModel = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 function storage(config, persistent, trace) {
   checkSession(trace.sessionId);
   // Never trust a path received from the mod/continuation.
@@ -28,7 +32,8 @@ function saveResult(result, config, trace, { history, record }) {
     ...(result.status === "translated" ? {
       translated: result.text, ...(!output && { submitted: submittedPrompt(result.text, config) }),
       reused: result.reused === true, cachedFrom: result.cachedFrom, usage: result.usage,
-      model: result.model || (config.claudeBackend === "native" ? `claude-code/${config.claudeModel}` : config.model ? `${config.provider}/${config.model}` : "Pi configured default"),
+      // A reused translation keeps the translator that produced it.
+      ...(result.reused && { model: result.model, thinkingLevel: result.thinkingLevel }),
       languageInstruction: !output && config.appendLanguageInstruction,
     } : { error: result.error }),
   };
@@ -87,11 +92,16 @@ export async function runBridge(input, { complete, signal } = {}) {
   if (!["input", "output"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
   checkSession(input.sessionId);
   const output = input.operation === "output";
+  // Native translation follows the session's current model unless claudeModel pins one.
+  const model = config.claudeModel ?? sessionModel(input.model);
   const trace = {
     schemaVersion: 2, host: "claude-code", direction: output ? "output" : "input", contract: CONTRACT,
     sessionId: input.sessionId, turnId: input.turnId, requestId: randomUUID(),
     receivedAt: new Date().toISOString(), original: input.text,
     source: input.source, imageCount: input.imageCount || 0,
+    model: config.claudeBackend === "pi" ? (config.model ? `${config.provider}/${config.model}` : "Pi configured default")
+      : model && `claude-code/${model}`,
+    thinkingLevel: config.thinkingLevel,
   };
   const store = storage(config, persistent, trace);
   if (complete || config.claudeBackend === "pi") {
@@ -109,14 +119,19 @@ export async function runBridge(input, { complete, signal } = {}) {
     store.record({ status: "started" });
     signal?.throwIfAborted();
     const cached = !output && store.history?.get(input.text);
-    if (cached) return saveResult({ status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model }, config, trace, store);
+    if (cached) return saveResult({ status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel }, config, trace, store);
+    if (!model) {
+      throw new Error(Object.hasOwn(input, "model")
+        ? "No translation model: the session model is unavailable and claudeModel is not set"
+        : "The loaded translation mod is out of date: restart Claude Code to load the new version");
+    }
     const endMarker = `__TRANSLATION_END_${randomUUID().replaceAll("-", "")}__`;
     return {
       status: "prepared",
       request: {
-        model: config.claudeModel, prompt: prepared.context.messages[0].content[0].text,
+        model, prompt: prepared.context.messages[0].content[0].text,
         system: `${prepared.context.systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
-        effort: "low", maxTokens: 8192, timeoutMs: config.timeoutMs,
+        effort: config.thinkingLevel, maxTokens: MAX_TOKENS, timeoutMs: config.timeoutMs,
       },
       continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 },
     };
