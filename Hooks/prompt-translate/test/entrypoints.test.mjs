@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ const alias = join(dir, "legacy hooks with spaces");
 const sessions = join(dir, "empty sessions");
 symlinkSync(root, alias, "dir");
 mkdirSync(sessions);
+writeFileSync(join(dir, "config.json"), JSON.stringify({ claudeBackend: "pi" }));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const env = {
   ...process.env,
@@ -36,7 +37,7 @@ test("standalone CLI translates through the legacy directory alias", () => {
 });
 
 test("Claude worker translates through a directory alias without losing its JSON protocol", () => {
-  const result = JSON.parse(run("bridge.mjs", [], JSON.stringify({
+  const result = JSON.parse(run("claude-code/bridge.mjs", [], JSON.stringify({
     operation: "input", sessionId: "relocation-test", text: "请检查",
     modes: { appendLanguageInstruction: true },
   })));

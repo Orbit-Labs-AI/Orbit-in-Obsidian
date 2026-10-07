@@ -1,79 +1,10 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { translatePrompt } from "./core.mjs";
-import { formatPreview } from "./preview.mjs";
-
-export function finalResponse(jsonLines) {
-  let last;
-  for (const line of jsonLines.split("\n")) {
-    if (!line.trim()) continue;
-    let event;
-    try { event = JSON.parse(line); } catch { continue; }
-    if (event.type === "message_end" && event.message?.role === "assistant") last = event.message;
-  }
-  if (!last) throw new Error("Translation backend returned no assistant response");
-  return last;
-}
-
-// External agents reuse the installed Pi provider/authentication, but run NO
-// extensions, tools, context files, or persistent sessions. Never spawn Claude
-// or Codex from their own hooks. No auth.json parsing or credential copying.
-export async function completeWithPi(context, { signal, config }) {
-  const managed = join(homedir(), ".pi/agent/bin/pi");
-  const binary = process.env.AGENT_TRANSLATE_PI || (existsSync(managed) ? managed : "pi");
-  const args = [
-    "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
-    "--no-tools", "--no-skills", "--no-prompt-templates", "--no-themes",
-    "--no-context-files", "--no-approve", "--offline", "--thinking", "off",
-    "--system-prompt", context.systemPrompt,
-  ];
-  if (config.model) args.push("--provider", config.provider, "--model", config.model);
-
-  return await new Promise((resolveResult, reject) => {
-    const child = spawn(binary, args, {
-      cwd: tmpdir(),
-      stdio: ["pipe", "pipe", "pipe"],
-      shell: false,
-      signal,
-      killSignal: "SIGKILL",
-      env: { ...process.env, AGENT_TRANSLATE_DISABLE: "1" },
-    });
-    let stdout = "";
-    let outputBytes = 0;
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      outputBytes += Buffer.byteLength(chunk);
-      if (outputBytes > 8 * 1024 * 1024) {
-        child.kill("SIGKILL");
-        reject(new Error("Translation backend output exceeded its limit"));
-        return;
-      }
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-1000); });
-    child.on("error", reject);
-    child.stdin.on("error", (error) => {
-      if (error.code !== "EPIPE") reject(error);
-    });
-    child.on("close", (code) => {
-      if (code !== 0) {
-        // Do not copy backend diagnostics (which may contain sensitive input)
-        // into another agent's transcript.
-        reject(new Error(`Pi translation backend exited ${code ?? "on a signal"}${stderr ? "; check Pi login/model configuration" : ""}`));
-        return;
-      }
-      try { resolveResult(finalResponse(stdout)); } catch (error) { reject(error); }
-    });
-    // Input goes through stdin, never shell interpolation or process arguments.
-    child.stdin.end(context.messages[0].content[0].text);
-  });
-}
+import { translatePrompt } from "./shared/core.mjs";
+import { formatPreview } from "./shared/preview.mjs";
+import { completeWithPi } from "./pi/backend.mjs";
+export { completeWithPi, finalResponse } from "./pi/backend.mjs";
 
 export async function main(args = process.argv.slice(2)) {
   if (args.includes("--help")) {
@@ -84,6 +15,7 @@ export async function main(args = process.argv.slice(2)) {
       "English bypasses translation locally. No confirmation is requested.",
       "Failure: exit 1, NO prompt on stdout (JSON mode emits status without text).",
       "Use before submitting to an agent, NOT as a Claude/Codex context-only hook.",
+      "Backend: installed Pi (Claude's native backend is available only inside its plugin).",
       "Configuration: ~/.agents/hooks/prompt-translate/config.json",
       "",
     ].join("\n"));

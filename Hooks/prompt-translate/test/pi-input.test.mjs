@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { createInputHandler, ENTRY_TYPE } from "../pi-input.mjs";
+import { createInputHandler, ENTRY_TYPE } from "../pi/input.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "prompt-translate-pi-test-"));
 process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");

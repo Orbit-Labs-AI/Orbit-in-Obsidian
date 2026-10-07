@@ -29,10 +29,20 @@ Orbit Tools 是一个用于存放、整理和复用各类 AI 小工具的代码�
 - **仅供显示的中文回答**：保留主模型原始输出，另行展示中文译文；显示译文不作为新的用户或 assistant 消息进入主模型上下文。
 - **完整的本地双语记录**：原文、译文和实际提交文本分别保存；输入失败时也尽可能留下可诊断的本地轨迹。
 - **失败时不静默改变行为**：输入翻译失败会阻止该次提交，而不是悄悄发送原文；输出回译失败则保留原始回答。
-- **跨环境复用**：Pi 扩展和 Claude Code Mods 插件共用翻译逻辑、已配置的 Pi 后端及成功译文缓存；另有独立 JSON / 文本 CLI。
+- **跨环境复用**：Pi 扩展和 Claude Code Mods 插件共用翻译逻辑与成功译文缓存；两个宿主可独立使用自己的模型，Claude 不再必须安装 Pi；另有使用 Pi 后端的独立 JSON / 文本 CLI。
+- **一键安装**：检测本机 agent；只有一个时自动选择，两者都有时交互选择，两者都没有则报错且不安装。支持 dry-run、旧路径迁移、备份和失败回滚。
 - **离线验证**：测试使用本地模拟服务，检查真实主模型请求、会话恢复、译文缓存、快捷键和上下文隔离，不需要付费模型调用。
 
-**默认行为**：输入翻译与历史复用开启；附加语言要求、输出回译关闭。首次使用请先阅读 [安装说明](Hooks/prompt-translate/README.md#安装与接入)。安装完成后，可在 agent 中按需启用：
+**默认行为**：输入翻译与历史复用开启；附加语言要求、输出回译关闭。首次使用请先阅读 [安装说明](Hooks/prompt-translate/README.md#安装与接入)，然后执行：
+
+```sh
+cd "Hooks/prompt-translate"
+./install.sh
+# ./install.sh --agent pi|claude|both
+# ./install.sh --agent both --dry-run
+```
+
+安装完成后，可在 agent 中按需启用：
 
 ```text
 /translate-language on
@@ -51,15 +61,22 @@ Orbit Tools/
     └── prompt-translate/
         ├── README.md                 # 工具使用指南与完整参数参考
         ├── config.example.json       # 可提交的默认配置示例
-        ├── core.mjs                  # 共享翻译逻辑
-        ├── history.mjs               # 成功译文历史与复用
-        ├── pi.ts                     # Pi 扩展入口
-        ├── bridge.mjs                # Claude 与共享后端之间的 JSON worker
-        ├── cli.mjs                   # 独立翻译 CLI
+        ├── install.sh                # 一键安装入口
+        ├── scripts/install.mjs       # 检测、选择、计划、安装与回滚
+        ├── shared/                   # 翻译规则、字面量、缓存、模式和预览
+        ├── pi/                       # Pi 专属入口与所有 hook 实现
+        │   └── index.ts              # Pi 扩展入口
+        ├── claude-code/              # Claude 专属插件、worker 与原生测试
+        │   ├── bridge.mjs            # JSON worker
+        │   └── hooks/register.js     # Mods 事件入口
+        ├── cli.mjs                   # 公共独立翻译 CLI
         ├── control.mjs               # agent-translate 默认配置命令
-        ├── claude-code/              # Claude Code Mods 插件与专项说明
-        └── test/                     # 单元测试和真实宿主集成测试
+        ├── import-history.mjs        # 公共旧记录导入工具
+        ├── docs/                     # 详细目录规范、测试矩阵与结果
+        └── test/                     # 单元、安装器和真实宿主集成测试
 ```
+
+Pi 与 Claude 的宿主专属代码放在平行目录中；共享层不注册任何宿主 hook。完整目录和依赖规范见 [architecture.md](Hooks/prompt-translate/docs/architecture.md)。
 
 `config.json`、提示词历史、会话轨迹和 Claude 自动生成的类型声明属于本地运行数据，**不进入 Git**。工具源码统一位于本仓库；agent 配置目录中的入口可以通过符号链接引用它，避免维护多份代码。
 
@@ -78,12 +95,13 @@ Orbit Tools/
 
 ```sh
 cd "Hooks/prompt-translate"
-npm test
-npm run test:claude
+npm run test:all
+npm run test:coverage
 ```
 
-- `npm test`：共享逻辑、Pi 集成、Claude 真实请求及迁移兼容性测试；未安装相应宿主时，相关集成测试会跳过。
+- `npm test`：共享逻辑、全部安装检测组合、迁移/回滚、Pi 集成、Claude 原生/可选 Pi 后端真实请求；未安装相应宿主时，相关集成测试会明确跳过，不能算作验证通过。
 - `npm run test:claude`：校验 Claude 插件，并运行其原生 mod 测试；需要安装支持 Mods 的 Claude Code。
-- 测试不应调用真实付费模型，也不应修改个人提示词历史。
+- `npm run test:all`：组合上述两项；完整验证需两个宿主。`npm run test:coverage` 报告指定 Node 实现模块的覆盖率。
+- 测试不调用真实付费模型，不修改个人提示词历史；详细结果与未测试边界见 [testing.md](Hooks/prompt-translate/docs/testing.md)。
 
 新增工具时，沿用“**独立目录 + 专属 README + 可运行的验证方式**”的组织方式，并更新本页工具目录。示例配置可以提交；凭据、个人设置、缓存和会话内容应保留在本地。

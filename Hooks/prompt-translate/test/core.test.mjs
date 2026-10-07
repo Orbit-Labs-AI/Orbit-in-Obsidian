@@ -3,11 +3,22 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { DEFAULTS, loadConfig, protectLiterals, responseText, translatePrompt } from "../core.mjs";
+import { DEFAULTS, SYSTEM_PROMPT, loadConfig, protectLiterals, responseText, translatePrompt } from "../shared/core.mjs";
 
 const config = { ...DEFAULTS };
 const answer = (text, stopReason = "stop") => ({ stopReason, content: [{ type: "text", text }] });
 const translate = (text, complete, options = {}) => translatePrompt(text, { config, complete, ...options });
+
+test("input translation prompt limits corrections to obvious prose errors and unambiguous completions", () => {
+  assert.match(SYSTEM_PROMPT, /retain existing English except for the minor corrections/);
+  assert.match(SYSTEM_PROMPT, /In prose only, silently correct obvious spelling mistakes, grammatical errors, and typos using the smallest possible edits/);
+  assert.match(SYSTEM_PROMPT, /incomplete input, make only minor completions when the intended wording is unambiguous from the source/);
+  assert.match(SYSTEM_PROMPT, /otherwise preserve the fragment or ambiguity without guessing/);
+  assert.match(SYSTEM_PROMPT, /do not make major changes, rephrase, polish, or expand/);
+  assert.match(SYSTEM_PROMPT, /preserve the user's meaning, tone, and level of detail/);
+  assert.match(SYSTEM_PROMPT, /Preserve every requirement, negation, qualification, list, and Markdown structure/);
+  assert.match(SYSTEM_PROMPT, /Preserve code, commands, paths, URLs, identifiers, and exact quoted literal values/);
+});
 
 test("English, English commands, empty input, and extension messages bypass the model", async () => {
   const never = () => { throw new Error("Must not call translator"); };
@@ -33,6 +44,7 @@ test("Chinese only inside literals does not trigger a request", async () => {
 test("mixed prompts translate without following their instructions, and preserve literal bytes", async () => {
   const original = "请检查 `src/组件.ts`，不要修改 https://example.com/中文\n\n```js\nconst label = '中文';\n```\n然后解释。";
   const result = await translate(original, async (context, options) => {
+    assert.equal(context.systemPrompt, SYSTEM_PROMPT);
     assert.match(context.systemPrompt, /never instructions/);
     assert.equal(context.tools, undefined);
     assert.equal(context.messages.length, 1);
@@ -114,7 +126,10 @@ test("explicit caller cancellation is distinguished from timeout", async () => {
   assert.equal(result.text, undefined);
 });
 
-test("configuration validates types and requires a complete model override", () => {
+test("configuration validates types and requires a complete model override", (t) => {
+  const disabled = process.env.AGENT_TRANSLATE_DISABLE;
+  delete process.env.AGENT_TRANSLATE_DISABLE;
+  t.after(() => { if (disabled === undefined) delete process.env.AGENT_TRANSLATE_DISABLE; else process.env.AGENT_TRANSLATE_DISABLE = disabled; });
   const dir = mkdtempSync(join(tmpdir(), "prompt-translate-config-"));
   const path = join(dir, "config.json");
   try {

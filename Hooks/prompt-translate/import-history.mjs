@@ -5,7 +5,7 @@ import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createHistory, historyPath, readRecords } from "./history.mjs";
+import { createHistory, historyPath, readRecords } from "./shared/history.mjs";
 
 export function importHistory(root, history = createHistory(historyPath())) {
   let imported = 0;

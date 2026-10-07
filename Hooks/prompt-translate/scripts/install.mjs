@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { accessSync, chmodSync, constants, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { validateConfig } from "../shared/core.mjs";
+
+export const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const MINIMUM = { pi: "1.0.4", claude: "2.1.292" };
+const HELP = `Usage: ./install.sh [--agent auto|pi|claude|both] [--yes] [--dry-run]
+                    [--pi-dir PATH] [--claude-dir PATH]
+
+No agent: fail without writing anything. One agent: select it automatically.
+Both agents: choose interactively; --yes selects both, or use --agent explicitly.
+--dry-run     Show the complete plan without creating directories/files/backups.
+--pi-dir      Pi config directory (default: PI_CODING_AGENT_DIR or ~/.pi/agent).
+--claude-dir  Claude config directory (default: CLAUDE_CONFIG_DIR or ~/.claude).
+
+Requires Node >=22.19, Pi >=1.0.4 / Claude Code >=2.1.292 (selected hosts only).
+Installs local symlinks, never agents/dependencies; no network or credential access.
+Existing settings/config/history are preserved. Conflicting paths are not replaced.
+`;
+const info = (path) => { try { return lstatSync(path); } catch (e) { if (e.code === "ENOENT") return undefined; throw e; } };
+const canonical = (path) => {
+  try { return realpathSync(path); }
+  catch (e) { if (e.code !== "ENOENT") throw e; return join(canonical(dirname(path)), basename(path)); }
+};
+const expand = (path, home, base = process.cwd()) => resolve(base, path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
+
+export function atLeast(version, minimum) {
+  const a = version.split(".").map(Number), b = minimum.split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; }
+  return true;
+}
+export function parseArgs(args) {
+  const options = { agent: "auto", yes: false, dryRun: false };
+  const seen = new Set();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (seen.has(arg)) throw new Error(`Duplicate option: ${arg}`);
+    seen.add(arg);
+    if (arg === "--help" || arg === "-h") options.help = true;
+    else if (arg === "--yes") options.yes = true;
+    else if (arg === "--dry-run") options.dryRun = true;
+    else if (["--agent", "--pi-dir", "--claude-dir"].includes(arg)) {
+      const value = args[++i];
+      if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
+      options[{ "--agent": "agent", "--pi-dir": "piDir", "--claude-dir": "claudeDir" }[arg]] = value;
+    } else throw new Error(`Unknown option: ${arg}`);
+  }
+  if (!["auto", "pi", "claude", "both"].includes(options.agent)) throw new Error("--agent must be auto, pi, claude, or both");
+  return options;
+}
+
+export function discoverAgents({ home = homedir(), env = process.env } = {}) {
+  const result = {};
+  for (const name of ["pi", "claude"]) {
+    const candidates = (env.PATH || "").split(delimiter).filter(Boolean).map((dir) => resolve(dir, name));
+    candidates.push(...(name === "pi"
+      ? [join(home, ".pi/agent/bin/pi"), ...(env.PI_CODING_AGENT_DIR ? [join(expand(env.PI_CODING_AGENT_DIR, home), "bin/pi")] : [])]
+      : [join(home, ".local/bin/claude"), join(home, ".claude/local/claude")]));
+    for (const binary of new Set(candidates)) {
+      try { if (!statSync(binary).isFile()) continue; accessSync(binary, constants.X_OK); } catch { continue; }
+      const probe = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 5000, maxBuffer: 65536, env, shell: false });
+      const version = probe.status === 0 && `${probe.stdout}\n${probe.stderr}`.match(/\b(\d+\.\d+\.\d+)\b/)?.[1];
+      result[name] = { binary, version: version || null };
+      break; // Match the executable the user's shell would actually run.
+    }
+  }
+  return result;
+}
+
+export async function chooseAgents(found, { agent = "auto", yes = false, ask } = {}) {
+  const available = ["pi", "claude"].filter((name) => found[name]);
+  if (!available.length) throw new Error("Neither Pi nor Claude Code was found. Nothing was installed.");
+  let selected;
+  if (agent !== "auto") selected = agent === "both" ? ["pi", "claude"] : [agent];
+  else if (available.length === 1) selected = available;
+  else if (yes) selected = available;
+  else {
+    if (!ask) throw new Error("Both agents are installed. Use --agent pi|claude|both or --yes in non-interactive mode.");
+    const answer = (await ask("Install hooks for: [1] Pi  [2] Claude Code  [3] Both  [0] Cancel: ")).trim().toLowerCase();
+    selected = ({ "1": ["pi"], pi: ["pi"], "2": ["claude"], claude: ["claude"], "3": available, both: available, "0": [], cancel: [] })[answer];
+    if (!selected) throw new Error("Invalid selection. Nothing was installed.");
+  }
+  for (const name of selected) {
+    if (!found[name]) throw new Error(`${name} is not installed. Nothing was installed.`);
+    if (!found[name].version || !atLeast(found[name].version, MINIMUM[name])) {
+      throw new Error(`${name} >=${MINIMUM[name]} is required; detected ${found[name].version || "an unrecognized version"}. Nothing was installed.`);
+    }
+  }
+  return selected;
+}
+
+function readObject(path) {
+  const bytes = readFileSync(path, "utf8");
+  let value;
+  try { value = JSON.parse(bytes); } catch { throw new Error(`Invalid JSON: ${path}. Refusing to overwrite it.`); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Expected a JSON object: ${path}`);
+  return { bytes, value };
+}
+function writableParent(path) {
+  let parent = dirname(path);
+  while (!info(parent)) parent = dirname(parent);
+  if (!statSync(parent).isDirectory()) throw new Error(`Parent is not a directory: ${parent}`);
+  accessSync(parent, constants.W_OK);
+}
+
+export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir(), env = process.env, piDir, claudeDir } = {}) {
+  if (!selected.length || selected.some((name) => !["pi", "claude"].includes(name))) throw new Error("No valid agents selected");
+  sourceRoot = realpathSync(sourceRoot);
+  home = resolve(home);
+  piDir = expand(piDir || env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), home);
+  claudeDir = expand(claudeDir || env.CLAUDE_CONFIG_DIR || join(home, ".claude"), home);
+  const alias = join(home, ".agents/hooks/prompt-translate");
+  const operations = [], notes = [];
+  const link = (path, target, actualTarget = target) => {
+    const old = info(path);
+    if (old) {
+      if (canonical(path) === canonical(actualTarget) ||
+        (old.isSymbolicLink() && resolve(dirname(path), readlinkSync(path)) === resolve(target))) {
+        notes.push(`Already linked: ${path}`); return;
+      }
+      throw new Error(`Conflicting path: ${path}. Refusing to overwrite it.`);
+    }
+    writableParent(path);
+    operations.push({ type: "link", path, target });
+  };
+  const write = (path, content, before = null) => {
+    const existing = info(path);
+    if (existing?.isSymbolicLink()) path = realpathSync(path); // preserve dotfile symlinks
+    if (existing && !statSync(path).isFile()) throw new Error(`Not a regular file: ${path}`);
+    writableParent(path);
+    operations.push({ type: "write", path, content, before, mode: existing ? statSync(path).mode & 0o777 : 0o600,
+      backup: before === null ? undefined : `${path}.prompt-translate.bak.${Date.now()}.${randomUUID().slice(0, 8)}` });
+  };
+
+  for (const file of ["shared/core.mjs", "control.mjs", "config.example.json",
+    ...(selected.includes("pi") ? ["pi/index.ts"] : []),
+    ...(selected.includes("claude") ? ["claude-code/bridge.mjs", "claude-code/.claude-plugin/plugin.json"] : [])]) {
+    if (!statSync(join(sourceRoot, file)).isFile()) throw new Error(`Incomplete source checkout: ${file}`);
+  }
+  link(alias, sourceRoot);
+  link(join(home, ".local/bin/agent-translate"), join(alias, "control.mjs"), join(sourceRoot, "control.mjs"));
+  const configPath = expand(env.AGENT_TRANSLATE_CONFIG || join(sourceRoot, "config.json"), home);
+  if (info(configPath)) {
+    const { value } = readObject(configPath);
+    validateConfig(value);
+    notes.push(`Keep existing translation config: ${configPath}`);
+  } else {
+    const { bytes, value } = readObject(join(sourceRoot, "config.example.json"));
+    validateConfig(value);
+    write(configPath, bytes);
+  }
+  if (selected.includes("pi")) {
+    const settingsPath = join(piDir, "settings.json");
+    const { bytes, value: settings } = info(settingsPath) ? readObject(settingsPath) : { bytes: null, value: {} };
+    if (settings.extensions !== undefined && (!Array.isArray(settings.extensions) || settings.extensions.some((p) => typeof p !== "string"))) {
+      throw new Error(`extensions must be a string array: ${settingsPath}`);
+    }
+    const ownPaths = new Set([alias, sourceRoot].flatMap((base) => ["pi.ts", "pi", "pi/index.ts"].map((part) => canonical(join(base, part)))));
+    const extensions = (settings.extensions || []).filter((entry) => !ownPaths.has(canonical(expand(entry.replace(/^[+-]/, ""), home, piDir))));
+    extensions.push(join(alias, "pi/index.ts"));
+    if (JSON.stringify(extensions) !== JSON.stringify(settings.extensions)) {
+      write(settingsPath, JSON.stringify({ ...settings, extensions }, null, 2) + "\n", bytes);
+    } else notes.push(`Pi already registered: ${settingsPath}`);
+  }
+  if (selected.includes("claude")) {
+    link(join(claudeDir, "skills/local-translation"), join(alias, "claude-code"), join(sourceRoot, "claude-code"));
+  }
+  return { selected, sourceRoot, operations, notes };
+}
+
+function atomicWrite(path, content, mode, createOnly = false) {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, content, { flag: "wx", mode, flush: true });
+    chmodSync(temp, mode);
+    if (createOnly) linkSync(temp, path); // atomic create, never overwrite a racing writer
+    else renameSync(temp, path);
+  } finally { if (info(temp)) unlinkSync(temp); }
+}
+
+export function applyPlan(plan, { beforeOperation } = {}) {
+  const undo = [], createdDirs = [];
+  const ensureDir = (path) => {
+    if (info(path)) { if (!statSync(path).isDirectory()) throw new Error(`Not a directory: ${path}`); return; }
+    ensureDir(dirname(path));
+    mkdirSync(path, { mode: 0o700 });
+    createdDirs.push(path);
+  };
+  try {
+    for (const op of plan.operations) {
+      beforeOperation?.(op);
+      ensureDir(dirname(op.path));
+      if (op.type === "link") {
+        symlinkSync(op.target, op.path);
+        undo.push(() => { if (info(op.path)?.isSymbolicLink() && readlinkSync(op.path) === op.target) unlinkSync(op.path); });
+      } else {
+        if (op.before === null ? info(op.path) : readFileSync(op.path, "utf8") !== op.before) throw new Error(`Path changed during installation: ${op.path}`);
+        if (op.backup) {
+          atomicWrite(op.backup, op.before, 0o600, true);
+          undo.push(() => unlinkSync(op.backup));
+        }
+        atomicWrite(op.path, op.content, op.mode, op.before === null);
+        undo.push(() => {
+          if (readFileSync(op.path, "utf8") !== op.content) throw new Error(`Cannot roll back externally changed file: ${op.path}`);
+          if (op.before === null) unlinkSync(op.path);
+          else atomicWrite(op.path, op.before, op.mode);
+        });
+      }
+    }
+  } catch (error) {
+    const rollbackErrors = [];
+    for (const restore of undo.reverse()) { try { restore(); } catch (e) { rollbackErrors.push(e.message); } }
+    for (const dir of createdDirs.reverse()) { try { rmdirSync(dir); } catch (e) { if (e.code !== "ENOTEMPTY") rollbackErrors.push(e.message); } }
+    throw new Error(`${error.message}\nInstallation rolled back.${rollbackErrors.length ? ` Check: ${rollbackErrors.join("; ")}` : ""}`);
+  }
+}
+
+export async function main(args = process.argv.slice(2)) {
+  const options = parseArgs(args);
+  if (options.help) { process.stdout.write(HELP); return; }
+  if (!atLeast(process.versions.node, "22.19.0")) throw new Error("Node.js >=22.19 is required. Nothing was installed.");
+  if (process.platform === "win32") throw new Error("This symlink installer supports macOS/Linux. Windows is not supported.");
+  const found = discoverAgents();
+  for (const [name, { binary, version }] of Object.entries(found)) console.log(`Detected ${name} ${version || "(unknown version)"}: ${binary}`);
+  let rl;
+  try {
+    const ask = process.stdin.isTTY && process.stdout.isTTY ? async (question) => {
+      rl ??= createInterface({ input: process.stdin, output: process.stdout });
+      return rl.question(question);
+    } : undefined;
+    const selected = await chooseAgents(found, { ...options, ask });
+    if (!selected.length) { console.log("Cancelled. Nothing was installed."); return; }
+    const plan = buildPlan(selected, options);
+    console.log(`${options.dryRun ? "Dry run" : "Install"}: ${selected.join(" + ")}`);
+    for (const op of plan.operations) {
+      console.log(op.type === "link" ? `  Link ${op.path} -> ${op.target}` : `  ${op.before === null ? "Create" : "Update"} ${op.path}`);
+      if (op.backup) console.log(`    Backup: ${op.backup}`);
+    }
+    for (const note of plan.notes) console.log(`  ${note}`);
+    if (options.dryRun) { console.log("No changes made."); return; }
+    applyPlan(plan);
+    console.log("Installation complete. Keep this checkout in place; the installed entries are symlinks.");
+    if (selected.includes("pi")) console.log("Pi: run /reload or restart. Check /translate status.");
+    if (selected.includes("claude")) console.log("Claude: restart, then /translation-status. Native translation uses Claude's own login; Pi is not required.");
+    console.log("Ensure ~/.local/bin is on PATH for agent-translate. Existing config and history were not overwritten.");
+  } finally { rl?.close(); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch((error) => { console.error(`Error: ${error.message}`); process.exitCode = 1; });
+}

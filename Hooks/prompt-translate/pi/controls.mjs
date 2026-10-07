@@ -1,4 +1,5 @@
-import { loadConfig } from "./core.mjs";
+import { loadConfig } from "../shared/core.mjs";
+import { modeSummary, modeValue } from "../shared/modes.mjs";
 
 export const STATE_TYPE = "translation-mode";
 export const CONTROLS = [
@@ -6,16 +7,6 @@ export const CONTROLS = [
   { command: "translate-language", key: "ctrl+alt+l", field: "appendLanguageInstruction", label: "English reasoning / Chinese final instruction" },
   { command: "translate-output", key: "ctrl+alt+y", field: "outputEnabled", label: "Display-only Chinese output translation" },
 ];
-export function modeValue(arg, current) {
-  if (!arg || arg === "toggle") return !current;
-  if (arg === "on") return true;
-  if (arg === "off") return false;
-  throw new Error("Use on, off, toggle, or status");
-}
-export function modeSummary(config) {
-  return `Translation: input ${config.enabled ? "ON" : "OFF (original)"} · language instruction ${config.appendLanguageInstruction ? "ON" : "OFF"} · output ${config.outputEnabled ? "ON" : "OFF"}`;
-}
-
 export function createControls(pi) {
   const getConfig = (ctx) => {
     const config = loadConfig();

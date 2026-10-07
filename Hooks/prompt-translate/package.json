@@ -6,7 +6,9 @@
   "engines": { "node": ">=22.19" },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:claude": "claude plugin validate ./claude-code && claude plugin test ./claude-code"
+    "test:claude": "claude plugin validate ./claude-code && claude plugin test ./claude-code",
+    "test:all": "npm test && npm run test:claude",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='cli.mjs' --test-coverage-include='control.mjs' --test-coverage-include='import-history.mjs' --test-coverage-include='shared/*.mjs' --test-coverage-include='pi/*.mjs' --test-coverage-include='claude-code/bridge.mjs' --test-coverage-include='scripts/*.mjs' test/*.test.mjs"
   },
-  "pi": { "extensions": ["./pi.ts"] }
+  "pi": { "extensions": ["./pi/index.ts"] }
 }

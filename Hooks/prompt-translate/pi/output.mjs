@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { loadConfig, translateOutput } from "./core.mjs";
+import { loadConfig, translateOutput } from "../shared/core.mjs";
 import { createTraceWriter } from "./trace.mjs";
-import { formatPreview } from "./preview.mjs";
+import { formatPreview } from "../shared/preview.mjs";
 
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 

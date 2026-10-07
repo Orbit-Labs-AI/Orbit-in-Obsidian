@@ -13,15 +13,36 @@ function summary(modes) {
   return `Translation: input ${modes.enabled ? 'ON' : 'OFF (original)'} · language instruction ${modes.appendLanguageInstruction ? 'ON' : 'OFF'} · output ${modes.outputEnabled ? 'ON' : 'OFF'}`;
 }
 async function modesFor($, sessionId) {
+  if (await $.env.get('AGENT_TRANSLATE_NO_PERSIST') === '1') persistent = false;
   return persistent ? (await $.store.get(`modes:${sessionId}`)) || {} : memoryModes.get(sessionId) || {};
 }
-async function worker($, input) {
-  if (!bridgePath) bridgePath = `${await $.env.get('HOME')}/.agents/hooks/prompt-translate/bridge.mjs`;
-  const r = await $.process.run(['node', bridgePath], { stdin: JSON.stringify(input), timeoutMs: 125000 });
-  if (r.isStdoutTruncated) throw new Error('Translation worker output was truncated');
-  const result = JSON.parse(r.stdout);
-  if (r.exitCode !== 0 && !['failed', 'cancelled'].includes(result.status)) throw new Error('Translation worker failed');
-  return result;
+async function worker($, input, signal) {
+  if (!bridgePath) bridgePath = `${await $.env.get('HOME')}/.agents/hooks/prompt-translate/claude-code/bridge.mjs`;
+  const invoke = async (payload) => {
+    const r = await $.process.run(['node', bridgePath], { stdin: JSON.stringify(payload), timeoutMs: 125000 });
+    if (r.isStdoutTruncated) throw new Error('Translation worker output was truncated');
+    const result = JSON.parse(r.stdout);
+    if (r.exitCode !== 0 && !['failed', 'cancelled'].includes(result.status)) throw new Error('Translation worker failed');
+    return result;
+  };
+  const result = await invoke(input);
+  if (result.status !== 'prepared') return result;
+  // Isolated completion: no tools, transcript, or recursive agent process.
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  let response;
+  try {
+    if (signal?.aborted || await $.session.id() !== input.sessionId) stop.abort();
+    response = stop.signal.aborted ? { isAnswered: false, reason: 'aborted' }
+      : await $.model.complete(result.request, { signal: stop.signal });
+    if (signal?.aborted) response = { isAnswered: false, reason: 'aborted' };
+  } catch {
+    response = { isAnswered: false, reason: stop.signal.aborted ? 'aborted' : 'api-error' };
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+  return invoke({ operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, response });
 }
 async function showRecord($, data) {
   if (data.sessionId && await $.session.id() !== data.sessionId) throw new Error('Session changed while translating');
@@ -65,6 +86,10 @@ async function control($, command, arg) {
   return { text: summary(visible) }; // no context field, no model turn
 }
 
+async function outputWarning($, message) {
+  try { await $.ui.toast(message); } catch { /* A missing UI must not affect the completed answer. */ }
+}
+
 async function translateAnswer($, answer, turnId) {
   const sessionId = await $.session.id();
   const key = `${sessionId}:${turnId}`;
@@ -75,7 +100,7 @@ async function translateAnswer($, answer, turnId) {
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, modes: await modesFor($, sessionId) });
   if (result.data) await showRecord($, result.data);
-  if (['failed', 'cancelled'].includes(result.status)) await $.ui.toast('Output translation unavailable; original answer retained.');
+  if (['failed', 'cancelled'].includes(result.status)) await outputWarning($, 'Output translation unavailable; original answer retained.');
 }
 
 export function register(on, options) {
@@ -103,7 +128,7 @@ export function register(on, options) {
     const result = await worker($, {
       operation: 'input', sessionId, text: e.text, modes: await modesFor($, sessionId),
       source: e.origin.kind, imageCount: e.attachments?.length || 0,
-    });
+    }, next.signal);
     if (next.signal.aborted || await $.session.id() !== sessionId) return { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };
     if (result.data) await showRecord($, result.data);
     if (result.status === 'skipped') return next(e);
@@ -127,14 +152,14 @@ export function register(on, options) {
     const result = yield* next(e);
     if (!e.agentId && result.stopReason === 'end_turn' && !result.toolUses?.length && result.answer) {
       try { await translateAnswer($, result.answer, e.turnId); }
-      catch { await $.ui.toast('Output translation/recording unavailable; original answer retained.'); }
+      catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
     }
     return result;
   });
   on('turn.complete', async ($, e, next) => {
     if (e.agentId || e.reason !== 'answer' || e.isAborted || !e.answer) return next(e);
     try { await translateAnswer($, e.answer, e.turnId); }
-    catch { await $.ui.toast('Output translation/recording unavailable; original answer retained.'); }
+    catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
     return next(e); // fallback for a turn without a provider step; no context writes
   });
 

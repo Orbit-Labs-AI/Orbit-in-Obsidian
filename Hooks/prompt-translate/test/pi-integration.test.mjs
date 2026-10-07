@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { applyPlan, buildPlan } from "../scripts/install.mjs";
 
 let sdkPath = process.env.PI_SDK_PATH;
 if (!sdkPath) {
@@ -55,11 +56,16 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let session;
   try {
-    const settings = SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
+    const agentDir = join(dir, "pi agent");
+    applyPlan(buildPlan(["pi"], { home: dir, piDir: agentDir,
+      env: { AGENT_TRANSLATE_CONFIG: process.env.AGENT_TRANSLATE_CONFIG },
+      sourceRoot: fileURLToPath(new URL("..", import.meta.url)),
+    }));
+    const installedSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+    const settings = SettingsManager.inMemory({ ...installedSettings, retry: { enabled: false }, compaction: { enabled: false } });
     const loader = new DefaultResourceLoader({
-      cwd: dir, agentDir: dir, settingsManager: settings,
-      additionalExtensionPaths: [fileURLToPath(new URL("../pi.ts", import.meta.url))],
-      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+      cwd: dir, agentDir, settingsManager: settings,
+      noExtensions: false, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     });
     const runtime = await ModelRuntime.create({
       authPath: join(dir, "auth.json"), modelsPath: null,
@@ -81,7 +87,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.deepEqual(loader.getExtensions().errors, []);
       assert.equal(loader.getExtensions().extensions.length, 1);
       ({ session } = await createAgentSession({
-        cwd: dir, agentDir: dir, modelRuntime: runtime,
+        cwd: dir, agentDir, modelRuntime: runtime,
         model: runtime.getModel("translate-test", "test"), thinkingLevel: "off",
         noTools: "all", resourceLoader: loader, sessionManager: manager, settingsManager: settings,
       }));

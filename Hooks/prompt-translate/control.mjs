@@ -2,13 +2,13 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CONFIG_URL, loadConfig } from "./core.mjs";
-import { modeSummary, modeValue } from "./pi-controls.mjs";
+import { CONFIG_URL, loadConfig } from "./shared/core.mjs";
+import { modeSummary, modeValue } from "./shared/modes.mjs";
 
 export function configure(args) {
   const [feature = "status", action = "toggle", ...extra] = args;
   const fields = { input: "enabled", language: "appendLanguageInstruction", output: "outputEnabled", cache: "cacheEnabled" };
-  if (extra.length || (feature !== "status" && !fields[feature])) throw new Error("Usage: agent-translate status | input|language|output|cache [on|off|toggle|status]");
+  if (extra.length || (feature === "status" && args.length > 1) || (feature !== "status" && !fields[feature])) throw new Error("Usage: agent-translate status | input|language|output|cache [on|off|toggle|status]");
   const path = process.env.AGENT_TRANSLATE_CONFIG || fileURLToPath(CONFIG_URL);
   const effective = loadConfig(path);
   if (feature !== "status" && action !== "status") {

@@ -7,19 +7,19 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { readRecords } from "../history.mjs";
+import { readRecords } from "../shared/history.mjs";
+import { applyPlan, buildPlan } from "../scripts/install.mjs";
 const version = spawnSync("claude", ["--version"], { encoding: "utf8" });
 const plugin = fileURLToPath(new URL("../claude-code", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
 
-// Both model paths are local: an HTTP Anthropic fixture and a fake Pi process.
-// This deliberately tests the real host's wire context and native transcript,
-// not only what a mocked mods API returns.
-test("real Claude: prompt rewrite, system notice persistence, output isolation and cache on resume", {
+// Real host + local HTTP fixture, for both native Claude and optional Pi backends.
+// Native mode also exercises the installer-created plugin discovery link.
+for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt rewrite, notices, output isolation and cache on resume`, {
   skip: version.status !== 0 && "Claude Code not installed", timeout: 90000,
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "translation-claude-integration-"));
-  const requests = [];
+  const requests = [], translations = [];
   const model = "claude-sonnet-4-6";
   const server = createServer(async (req, res) => {
     let body = "";
@@ -29,9 +29,20 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
       return res.end(JSON.stringify({ input_tokens: 20 }));
     }
     const input = JSON.parse(body);
-    requests.push(input);
+    const system = JSON.stringify(input.system);
+    const isInput = system.includes("prompt translator"), isOutput = system.includes("response translator");
+    const translating = isInput || isOutput;
+    (translating ? translations : requests).push(input);
+    let text = "Result ready.";
+    if (translating) {
+      assert.equal(input.messages.length, 1, "Native completion gets only the current source text");
+      assert.ok(!input.tools?.length, "Native completion has no tools");
+      const source = JSON.stringify(input.messages[0].content);
+      text = isOutput ? "测试结果已准备好（仅供显示）。" : source.includes("这个输入不能") ? "尚未翻译" : "Please check";
+      text += "\n" + system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0];
+    }
     const usage = { input_tokens: 20, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-    const message = { id: "msg_test", type: "message", role: "assistant", model, content: [{ type: "text", text: "Result ready." }], stop_reason: "end_turn", stop_sequence: null, usage };
+    const message = { id: "msg_test", type: "message", role: "assistant", model, content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage };
     if (!input.stream) {
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(message));
@@ -39,7 +50,7 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
     const events = [
       { type: "message_start", message: { ...message, content: [], stop_reason: null } },
       { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Result ready." } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
       { type: "content_block_stop", index: 0 },
       { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage },
       { type: "message_stop" },
@@ -49,7 +60,7 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const configPath = join(dir, "translate.json");
-  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, timeoutMs: 5000 }));
+  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, timeoutMs: 5000, claudeBackend: backend }));
   // Test this checkout, not whichever translator the developer installed in HOME.
   // The same compatibility symlink used by Orbit Tools is exercised end to end.
   const hooksDir = join(dir, ".agents", "hooks");
@@ -61,12 +72,13 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
     CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0", CLAUDE_CODE_USE_FOUNDRY: "0",
-    AGENT_TRANSLATE_CONFIG: configPath, AGENT_TRANSLATE_PI: fake, AGENT_TRANSLATE_DISABLE: "0",
+    AGENT_TRANSLATE_CONFIG: configPath, AGENT_TRANSLATE_PI: backend === "pi" ? fake : "/no-pi-on-this-machine", AGENT_TRANSLATE_DISABLE: "0",
     AGENT_TRANSLATE_NO_PERSIST: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
   };
+  if (backend === "native") applyPlan(buildPlan(["claude"], { home: dir, env, sourceRoot: fileURLToPath(new URL("..", import.meta.url)) }));
   const run = (prompt, args) => new Promise((resolve, reject) => {
-    const child = spawn("claude", ["-p", prompt, "--plugin-dir", plugin,
-      "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    const child = spawn("claude", ["-p", prompt, ...(backend === "pi" ? ["--plugin-dir", plugin] : []),
+      "--setting-sources", backend === "native" ? "user" : "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--tools", "", "--system-prompt", "You are the offline test fixture.", "--model", model,
       "--output-format", "json", "--debug-file", join(dir, "debug.log"), ...args], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], timeout: 20000, killSignal: "SIGKILL" });
     let out = "", err = "";
@@ -78,7 +90,8 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
   try {
     const id = randomUUID();
     await run("请检查", ["--session-id", id]);
-    assert.equal(requests.length, 1, "Only the main model uses the HTTP fixture");
+    assert.equal(requests.length, 1, "One main-agent request");
+    assert.equal(translations.length, backend === "native" ? 2 : 0);
     assert.ok(!JSON.stringify(requests[0]).includes("请检查"), "Chinese original must never enter main request");
     assert.match(JSON.stringify(requests[0]), /Please check/);
     assert.match(JSON.stringify(requests[0]), /Use English for intermediate reasoning/);
@@ -120,6 +133,10 @@ test("real Claude: prompt rewrite, system notice persistence, output isolation a
     await run("Continue without output translation.", ["--resume", id]);
     assert.equal(requests.length, 5);
     assert.equal(readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").length, outputCount);
+    if (backend === "native") {
+      assert.equal(translations.length, 6, "Two input attempts, four display-only output translations");
+      assert.ok(translations.every((r) => !JSON.stringify(r.messages).includes("Continue in English")), "No main history in isolated translations");
+    }
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

@@ -4,13 +4,24 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-import { DEFAULTS, LANGUAGE_INSTRUCTION, submittedPrompt, translateOutput, translatePrompt } from "../core.mjs";
-import { appendRecord, CONTRACT, createHistory, readRecords, sessionHistory } from "../history.mjs";
-import { createOutputHandler } from "../pi-output.mjs";
-import { createControls } from "../pi-controls.mjs";
-import { runBridge } from "../bridge.mjs";
+import test, { after } from "node:test";
+import { DEFAULTS, LANGUAGE_INSTRUCTION, submittedPrompt, translateOutput, translatePrompt } from "../shared/core.mjs";
+import { appendRecord, CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
+import { sessionHistory } from "../pi/history.mjs";
+import { createOutputHandler } from "../pi/output.mjs";
+import { createControls } from "../pi/controls.mjs";
+import { runBridge } from "../claude-code/bridge.mjs";
 import { importHistory } from "../import-history.mjs";
+const defaultsDir = mkdtempSync(join(tmpdir(), "translation-feature-defaults-"));
+const testEnv = { AGENT_TRANSLATE_CONFIG: join(defaultsDir, "missing.json"), AGENT_TRANSLATE_DISABLE: "0", AGENT_TRANSLATE_NO_PERSIST: "0" };
+const previousEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
+Object.assign(process.env, testEnv);
+after(() => {
+  for (const [key, value] of Object.entries(previousEnv)) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+  rmSync(defaultsDir, { recursive: true, force: true });
+});
 const config = { ...DEFAULTS };
 const answer = (text) => ({ stopReason: "stop", content: [{ type: "text", text }] });
 const success = (original, translated) => ({ status: "translated", original, translated, requestId: "first" });

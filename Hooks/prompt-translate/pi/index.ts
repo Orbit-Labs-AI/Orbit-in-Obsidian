@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
-import { createInputHandler, ENTRY_TYPE } from "./pi-input.mjs";
-import { displayText } from "./preview.mjs";
-import { createOutputHandler, OUTPUT_ENTRY_TYPE } from "./pi-output.mjs";
-import { createControls } from "./pi-controls.mjs";
+import { createInputHandler, ENTRY_TYPE } from "./input.mjs";
+import { displayText } from "../shared/preview.mjs";
+import { createOutputHandler, OUTPUT_ENTRY_TYPE } from "./output.mjs";
+import { createControls } from "./controls.mjs";
 
 interface TranslationEntry {
   original: string;

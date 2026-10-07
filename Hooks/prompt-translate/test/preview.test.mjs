@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { displayText, formatPreview } from "../preview.mjs";
+import { displayText, formatPreview } from "../shared/preview.mjs";
 
 test("plain preview automatically shows full original and translated prompts", () => {
   const original = "请检查代码。\n不要修改文件。";

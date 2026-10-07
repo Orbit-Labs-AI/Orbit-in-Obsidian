@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { loadConfig, submittedPrompt, translatePrompt } from "./core.mjs";
-import { CONTRACT, sessionHistory } from "./history.mjs";
-import { formatPreview } from "./preview.mjs";
+import { loadConfig, submittedPrompt, translatePrompt } from "../shared/core.mjs";
+import { CONTRACT } from "../shared/history.mjs";
+import { sessionHistory } from "./history.mjs";
+import { formatPreview } from "../shared/preview.mjs";
 import { createTraceWriter } from "./trace.mjs";
 
 export const ENTRY_TYPE = "prompt-translation";

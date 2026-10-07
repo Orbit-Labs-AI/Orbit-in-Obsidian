@@ -22,6 +22,13 @@ function run(input, args = [], env = {}) {
   });
 }
 
+test("CLI help returns usage without reading config or starting a translator", () => {
+  const result = run("请检查", ["--help"], { AGENT_TRANSLATE_PI: "/nonexistent", AGENT_TRANSLATE_CONFIG: "/nonexistent/config.json" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Usage: node cli.mjs/);
+  assert.equal(result.stderr, "");
+});
+
 test("plain CLI returns translation on stdout and preview on stderr", () => {
   const result = run("请检查 `中文.ts`");
   assert.equal(result.status, 0, result.stderr);

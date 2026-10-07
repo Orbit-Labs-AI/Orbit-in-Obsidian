@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createTraceWriter } from "../trace.mjs";
+import { createTraceWriter } from "../pi/trace.mjs";
 
 const records = (path) => readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);
 
