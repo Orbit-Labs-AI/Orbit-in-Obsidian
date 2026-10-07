@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Write prompts in Chinese, send English to the model, and read the answers in Chinese if you like.**
 
-Prompt Translate is a translation layer for the **Pi** coding agent and **Claude Code**. When you submit a prompt that contains Chinese prose, it translates the prompt into English in a separate, isolated request and submits the English instead. With answer translation turned on, it also translates each final answer into Chinese and shows the translation after the original. Neither translation becomes part of the model's conversation.
+Prompt Translate is a translation layer for the **Pi** coding agent and **Claude Code**. When you submit a prompt that contains Chinese prose, it translates the prompt into English in a separate, isolated request and submits the English instead. With answer translation turned on, it also translates each final answer into Chinese and shows the translation after the original. The model receives the translated prompt; original prompts and Chinese answer translations remain display-only records.
 
 It is part of [Orbit Tools](../../README.md).
 
@@ -102,8 +102,13 @@ To change the defaults for new sessions, use [`agent-translate`](#default-settin
 
 - Without an argument, a command toggles the switch; `status` only reports it. Claude Code also has `/translation-status`, which shows all three.
 - The switches are independent, and running a command never starts a model call.
-- Switches apply to the current session: Pi keeps them per conversation branch, Claude Code per session ID.
+- Switches apply to the current session: Pi keeps them per conversation branch, Claude Code per session ID. Claude serializes overlapping switch updates within each mod session, including memory-only mode.
+- In Pi's fullscreen mode, click **Input EN**, **Language** or **Output ZH** below the editor. The bar wraps on narrow terminals without changing your draft or focus. Regular mode keeps keyboard controls; RPC/JSON/print do not create a terminal widget. Global defaults refresh at the next input/agent boundary or reload; `AGENT_TRANSLATE_DISABLE=1` visibly locks input off.
 - In Claude Code, the keys belong to the button row above the prompt. Press a digit while the prompt is empty and pause briefly, or press **Ctrl+X, then Tab** to focus the row first; the mouse works too. Your own key bindings are never overridden. If the row is hidden, for example by a survey, use the commands.
+
+### Cancel a pending Pi translation
+
+Use `/translate-cancel` or **Ctrl+Alt+C**. This cancels pending input translation and blocks submission of both the original and translation, without changing your mode. On Pi 1.0.4, input preprocessing has no host operation signal, so ordinary SDK/RPC `abort()` is unreliable here; native Esc is not claimed as supported. Reload/session replacement blocks late results. Bare SDK `dispose()` blocks submission but may leave the translation request running until completion or timeout.
 
 ### What you see
 
@@ -124,7 +129,7 @@ agent-translate cache off
 # agent-translate <input|language|output|cache> [on|off|toggle|status]
 ```
 
-It changes only the field you name. Session switches take precedence over these defaults. It does not translate text or change any other agent setting.
+It changes only the field you name. Concurrent invocations serialize read/modify/write on the canonical config path and preserve symlinks, permissions and unknown fields. Session switches take precedence. It does not translate text or change other agent settings; external writers must also respect the lock to prevent lost updates.
 
 ## How translation works
 
@@ -140,10 +145,17 @@ Your prompt
                                      English sent to the model
 
 The model's final answer ----------------------------------> left unchanged
-  `-- answer translation on --> isolated request --> Chinese shown to you, stored locally
+  |-- Chinese prose / no Latin prose after literal masking --> unchanged, no translation
+  `-- otherwise + answer translation on --> isolated request --> Chinese shown/stored only
 ```
 
 **A failed input translation blocks the prompt**: the tool never falls back to sending the Chinese original. To send the original on purpose, run `/translate off` first. **A failed answer translation keeps the original answer**: nothing is rewritten and the model is not asked again.
+
+### Local language detection
+
+Both directions inspect **prose after recognized literals are excluded**, before translation-model calls or records. Input translates only when Unicode Han remains in prose. Output translates only when Latin prose remains and no Han remains: Chinese or mixed Chinese/English prose skips the whole answer; Chinese only in a filename, path or code does not suppress English-output translation. Empty or literal-only output skips.
+
+`Read 报告.md` bypasses input translation but can be translated as output, keeping the filename. `请检查 报告.md` translates the instruction only. Ordinary quoted or parenthesized prose is not automatically protected.
 
 ### Which model translates
 
@@ -160,15 +172,26 @@ It must not rewrite, polish, expand or guess. Meaning, tone, detail, negation, c
 
 ### Protected literals
 
-Before translation, the tool masks fenced code, inline code, HTTP(S) URLs, `@file` references, and paths that begin with `/`, `./`, `../` or `~/`. After translation it checks that each masked item came back exactly once and unchanged (and, for input, in its original order), then restores the original bytes.
+The local scanner masks recognized literal spans with random placeholders, validates each returned marker, then restores the original bytes. It recognizes bounded syntax, not every Markdown, HTML or shell construct:
 
-Put other text that must stay exact, including bare relative paths, in backticks. In the sample below, the Chinese means "Please check the specified file, preserve the literal string, and do not modify the file":
+| Form | Recognized examples and boundaries |
+|---|---|
+| Code | Backtick/tilde fences, blockquoted and valid unclosed fences, exact-run inline backticks, paragraph-boundary indented code. Same-line triple-backtick spans do not consume later prose |
+| Files and paths | `报告.md`, explicit POSIX paths, `@file`, Windows drive/UNC paths, recognizable bare relative paths such as `src/组件.ts`, and quoted resource paths containing spaces |
+| Network resources | Scheme URIs, `mailto:`, `www.`, email and IPv4-shaped address tokens |
+| Markdown | Link destinations/titles, reference definitions/identifiers, footnote identifiers and wikilinks; ordinary link labels remain prose |
+| HTML | Tags/attributes/comments and opaque `pre`/`code`/`script`/`style` blocks; ordinary visible body text remains prose |
+| Structured values | Valid JSON objects/arrays, delimited math and quoted/single-token assignments |
+
+Wrap ambiguous directories, all-Han slash phrases, paths embedded without delimiters, raw commands and arbitrary exact strings in backticks or fences. Ordinary quotes/parentheses alone do not protect prose. Both system prompts also ask the model to preserve unrecognized technical literals, but instructions alone cannot guarantee exact bytes. The Chinese example below asks to check a file, preserve a literal string, and not modify the file:
 
 ```text
 请检查 `src/组件.ts`，保留字符串 `你好`，不要修改文件。
 ```
 
 A missing, duplicated or altered marker makes the translation fail, and so does a reordered marker in input. An answer translation, which is only displayed, may move a marker to where Chinese word order puts it. Images go to the main model unchanged and are never sent for translation; there is no OCR or translation of attachments.
+
+Pi and the shared worker use `shared/literals.mjs`. Claude's sandbox uses a generated, byte-identical mirror in `claude-code/hooks/literals.js`; it cannot import outside the plugin. Run `npm run sync:literals` after scanner changes, and `npm run check:literals` to check without writing. Do not maintain two algorithms.
 
 ### Translation reuse
 
@@ -177,7 +200,7 @@ A missing, duplicated or altered marker makes the translation fail, and so does 
 - Pi and Claude Code share the cache stored next to the configuration file. Changing the main model or translation backend does not clear it.
 - The language instruction is added after a cache hit, never twice. Reused records are marked `reused` and do not count usage again.
 - Your editor contents and prompt history are never changed. Pi reuses records from the active branch only, not abandoned branches.
-- Older, unversioned Pi records can still be imported or reused from the active branch. To force a fresh translation, turn the cache off.
+- Older, unversioned Pi records can still be imported or considered from the active branch, but every candidate must have no remaining Han prose and must preserve current literal bytes, count and order. Unsafe results trigger a fresh translation; its safe result replaces the cached value without erasing old journal records. The cache contract versions both the scanner and input prompt. To force a fresh translation, turn the cache off.
 
 ## Configuration
 
@@ -330,7 +353,9 @@ Configuration directories are chosen in this order: the `--pi-dir` and `--claude
 4. **Pi:** it adds `<stable link>/pi/index.ts` to the `extensions` list in Pi's `settings.json`, keeping all other fields and extensions. Known registrations of the old `pi.ts` entry are migrated and de-duplicated.
 5. **Claude Code:** it creates the link `<claude-dir>/skills/local-translation -> <stable link>/claude-code`. It does not change your settings hooks or replace an existing plugin with the same name.
 6. Before changing Pi's settings, it saves a **byte-for-byte backup** named `settings.json.prompt-translate.bak.<timestamp>.<random>`. File permissions and existing symlinks are preserved.
-7. Running it again changes nothing. If a filesystem operation fails, everything this run wrote is rolled back. Unrelated files, directories and conflicting links are never forcibly replaced, and if a settings file changes after the plan was made, the installer stops.
+7. Reinstallation is idempotent. File updates lock canonical targets and Pi's logical settings path, then recheck the baseline immediately before replacement. Detected changes abort installation. A failed rollback retains the original backup and reports its recovery path rather than claiming full restoration.
+
+Locks coordinate cooperating writers, not arbitrary editors; the final comparison and rename are not an OS compare-and-swap. Avoid concurrent host-setting changes, especially first-time creation or access through unknown symlink aliases. A lock wait times out after five seconds. After a crash, inspect the reported `.lock` and confirm no writer is active before removing it; the installer never steals unknown locks.
 
 ### Moving or updating your clone
 
@@ -384,7 +409,10 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Session switches take precedence; check `/translate status` or `/translation-status` |
 | Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty prompt or a focused button row. Use the commands instead |
-| A mostly Chinese answer is still sent for translation | The check looks for Latin letters outside protected literals, so English terms inside the answer can trigger it |
+| Chinese prose is still sent for translation | Reload Pi or restart Claude Code to load the updated local gate; Chinese prose now skips the whole answer, even when mixed with English |
+| An English answer containing a Chinese filename is translated | Expected: recognized literals are preserved and excluded from language detection |
+| Need to cancel Pi input translation | Use `/translate-cancel` or Ctrl+Alt+C, not ordinary abort/Esc during Pi 1.0.4 input preprocessing |
+| File lock timeout / incomplete rollback | Stop concurrent settings changes and inspect the reported lock and retained backup; never remove active locks or overwrite newer settings blindly |
 | Claude Code lists "Hooks (0)" for the plugin | That count covers classic settings hooks only. Run `claude plugin validate` to see the mod's events |
 
 ## Limitations
@@ -411,6 +439,7 @@ Do not delete a whole agent configuration directory, and do not restore an old s
 To load the tool for a single session without installing it, set `HOOK` to the `prompt-translate` directory and run `pi -e "$HOOK/pi/index.ts"` or `claude --plugin-dir "$HOOK/claude-code"`. Do not load the same integration through two entry points at once.
 
 ```sh
+npm run check:literals   # verify Claude's generated scanner matches the shared source
 npm test                 # Node tests, plus real Pi and Claude Code against local HTTP fixtures
 npm run test:claude      # validate the Claude Code plugin and run its mod tests
 npm run test:all         # both of the above; full verification needs both agents installed

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { needsTranslation } from "../shared/literals.mjs";
 import { loadConfig, translateOutput } from "../shared/core.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { formatPreview } from "../shared/preview.mjs";
@@ -15,7 +16,8 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
     if (event.outcome !== "completed" || message?.role !== "assistant" || message.stopReason !== "stop" ||
       message.content.some((p) => p.type === "toolCall")) return;
     const original = message.content.filter((p) => p.type === "text").map((p) => p.text).join("\n");
-    if (!original.trim()) return;
+    // Classify only prose, before config, branch scans or traces.
+    if (!needsTranslation(original, { output: true })) return;
     // Avoid duplicate delivery on a boundary retry; follow the active branch.
     if ((ctx.sessionManager.getBranch?.() || []).some((e) => e.type === "custom" &&
       e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;

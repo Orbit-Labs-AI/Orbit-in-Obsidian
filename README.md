@@ -16,7 +16,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 
 | Tool | What it does | Works with | Documentation |
 |---|---|---|---|
-| [Prompt Translate](Hooks/prompt-translate/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Neither translation enters the model's conversation | Pi, Claude Code | [English](Hooks/prompt-translate/README.md) · [简体中文](Hooks/prompt-translate/README.zh-CN.md) |
+| [Prompt Translate](Hooks/prompt-translate/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/prompt-translate/README.md) · [简体中文](Hooks/prompt-translate/README.zh-CN.md) |
 
 ### Prompt Translate
 
@@ -24,7 +24,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 
 - **Translates before sending.** Chinese prose is translated in a separate, isolated request; English passes through untouched.
 - **Keeps contexts apart.** Your original text and any Chinese answers are display-only records that the model never reads.
-- **Protects code.** Code blocks, inline code, URLs and paths are masked during translation and restored byte for byte.
+- **Protects technical literals.** Recognized code, filenames, paths, URLs and structured values are masked and restored byte for byte. Language checks inspect the remaining prose: a Chinese filename alone does not trigger input translation or suppress English-answer translation.
+- **Independent controls.** Pi has clickable switches below the editor and explicit pending-input cancellation; Claude keeps concurrent session switch updates in order.
 - **Fails safe.** If a prompt cannot be translated, it is not sent; if an answer cannot be translated, the original stays as it is.
 - **Reuses work.** An identical prompt reuses its earlier translation instead of calling a model again.
 

@@ -1,31 +1,37 @@
+import { needsTranslation } from './literals.js';
+
 // Tested against the locally generated Claude Code 2.1.292 declarations.
 // Do not replace notices with user rows, additionalContext, or prompt.submit:
 // only a system notice is guaranteed absent from model context.
 const FIELDS = { translate: 'enabled', 'translate-language': 'appendLanguageInstruction', 'translate-output': 'outputEnabled' };
 const DEFAULTS = { enabled: true, appendLanguageInstruction: false, outputEnabled: false };
 let bridgePath;
-let persistent = true;
 const memoryModes = new Map();
+const modeUpdates = new Map();
 let visible = { ...DEFAULTS };
+let visibleSessionId;
 const completedOutputs = new Map();
-// Display-only Chinese answers, keyed by the reply row's id or its text's hash.
+// Display-only Chinese answers belong to one stored reply row, never its text.
 const ANSWERS = { plugin: 'local-translation', key: 'answers' };
 let stepRows = []; // text rows the main loop stored during its current step
 
-// Mods have no Node crypto; length plus 32-bit FNV-1a keeps the state ids short.
-function textId(text) {
-  const s = text.replace(/\r\n?/g, '\n').trim();
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  return `text:${s.length}:${(h >>> 0).toString(36)}`;
+// $.store has no atomic update API (unlike the session-only $.state). Keep the
+// entire read/modify/write and refresh in order, without blocking other sessions.
+function inSessionQueue(sessionId, run) {
+  const pending = (modeUpdates.get(sessionId) || Promise.resolve()).then(run);
+  const settled = pending.catch(() => {}); // A failed update must not poison the queue.
+  modeUpdates.set(sessionId, settled);
+  return pending.finally(() => {
+    if (modeUpdates.get(sessionId) === settled) modeUpdates.delete(sessionId);
+  });
 }
 
 function summary(modes) {
   return `Translation: input ${modes.enabled ? 'ON' : 'OFF (original)'} · language instruction ${modes.appendLanguageInstruction ? 'ON' : 'OFF'} · output ${modes.outputEnabled ? 'ON' : 'OFF'}`;
 }
 async function modesFor($, sessionId) {
-  if (await $.env.get('AGENT_TRANSLATE_NO_PERSIST') === '1') persistent = false;
-  return persistent ? (await $.store.get(`modes:${sessionId}`)) || {} : memoryModes.get(sessionId) || {};
+  return await $.env.get('AGENT_TRANSLATE_NO_PERSIST') === '1'
+    ? memoryModes.get(sessionId) || {} : (await $.store.get(`modes:${sessionId}`)) || {};
 }
 // Read per request, so a mid-session /model switch also switches the translator.
 // Always sent, null when unavailable: the worker fails closed unless claudeModel
@@ -76,31 +82,41 @@ async function showRecord($, data) {
   if (kept.deny) throw new Error('Translation notice was refused');
   return kept.uuid;
 }
-async function refresh($) {
-  const id = await $.session.id();
-  const config = await worker($, { operation: 'config', modes: await modesFor($, id) });
-  if (config.status !== 'config') throw new Error('Translation configuration unavailable');
-  persistent = config.persistent;
-  visible = config.config;
-  await $.ui.status(summary(visible));
+async function refreshFor($, sessionId) {
+  if (await $.session.id() !== sessionId) return;
+  const result = await worker($, { operation: 'config', sessionId, modes: await modesFor($, sessionId) });
+  if (result.status !== 'config') throw new Error('Translation configuration unavailable');
+  if (await $.session.id() !== sessionId) return;
+  visible = result.config;
+  visibleSessionId = sessionId;
+  await $.ui.status(summary(result.config));
   $.ui.invalidate('ui.render');
+  return result.config;
+}
+async function refresh($) {
+  const sessionId = await $.session.id();
+  return inSessionQueue(sessionId, () => refreshFor($, sessionId));
 }
 async function control($, command, arg) {
   const sessionId = await $.session.id();
-  const modes = { ...await modesFor($, sessionId) };
-  const result = await worker($, { operation: 'config', modes });
-  if (result.status !== 'config') throw new Error('Translation configuration unavailable');
-  persistent = result.persistent;
-  const field = FIELDS[command];
-  arg = (arg || 'toggle').trim().toLowerCase();
-  if (field && arg !== 'status') {
-    if (!['toggle', 'on', 'off'].includes(arg)) return { text: 'Use on, off, toggle, or status.' };
-    modes[field] = arg === 'toggle' ? !result.config[field] : arg === 'on';
-    if (persistent) await $.store.set(`modes:${sessionId}`, modes);
-    else memoryModes.set(sessionId, modes);
-  }
-  await refresh($);
-  return { text: summary(visible) }; // no context field, no model turn
+  return inSessionQueue(sessionId, async () => {
+    const changed = { text: 'Translation session changed; check status in the active session.' };
+    if (await $.session.id() !== sessionId) return changed;
+    const modes = { ...await modesFor($, sessionId) };
+    const result = await worker($, { operation: 'config', sessionId, modes });
+    if (result.status !== 'config') throw new Error('Translation configuration unavailable');
+    if (await $.session.id() !== sessionId) return changed;
+    const field = FIELDS[command];
+    arg = (arg || 'toggle').trim().toLowerCase();
+    if (field && arg !== 'status') {
+      if (!['toggle', 'on', 'off'].includes(arg)) return { text: 'Use on, off, toggle, or status.' };
+      modes[field] = arg === 'toggle' ? !result.config[field] : arg === 'on';
+      if (result.persistent) await $.store.set(`modes:${sessionId}`, modes);
+      else memoryModes.set(sessionId, modes);
+    }
+    const config = await refreshFor($, sessionId);
+    return config ? { text: summary(config) } : changed; // no context field, no model turn
+  });
 }
 
 async function outputWarning($, message) {
@@ -111,11 +127,12 @@ async function outputWarning($, message) {
 // ctrl+o transcript or under --verbose, so the answer's own row draws the
 // translation too (the AssistantMessage hook). A reply of several text rows
 // draws it under the last one.
-async function showAnswer($, sessionId, answer, rows, translated) {
+async function showAnswer($, sessionId, rows, translated) {
   if (await $.session.id() !== sessionId) return;
   const last = rows.at(-1);
-  const ids = new Set([textId(answer), ...(last ? [textId(last.text), `row:${last.uuid}`] : [])]);
-  for (const id of ids) await $.state.set({ ...ANSWERS, id }, { translated });
+  // Without a stored message id, keep the native notice only. Identical text,
+  // especially a last row like "Done.", cannot identify the answer it belongs to.
+  if (last?.uuid) await $.state.set({ ...ANSWERS, id: `row:${last.uuid}` }, { translated });
 }
 
 async function translateAnswer($, answer, turnId, { rows = [], fallback = false } = {}) {
@@ -128,9 +145,12 @@ async function translateAnswer($, answer, turnId, { rows = [], fallback = false 
   if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return;
   completedOutputs.set(key, answer);
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
+  // Mark even a bypass as handled: turn.complete may carry only an English last
+  // row of an otherwise Chinese answer. Skip before model/mode reads or a worker.
+  if (!needsTranslation(answer, { output: true })) return;
   const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: await sessionModel($), modes: await modesFor($, sessionId) });
   if (result.status === 'translated' && typeof result.data?.translated === 'string') {
-    try { await showAnswer($, sessionId, answer, rows, result.data.translated); }
+    try { await showAnswer($, sessionId, rows, result.data.translated); }
     catch { await outputWarning($, 'Chinese answer could not be drawn; it remains in the ctrl+o transcript.'); }
   }
   if (result.data) await showRecord($, result.data);
@@ -157,7 +177,7 @@ export function register(on, options) {
   on('command.run', { command: 'translation-status' }, ($) => control($, 'translation-status', 'status'));
 
   on('prompt.submit', async ($, e, next) => {
-    if (!['composer', 'sdk', 'bridge'].includes(e.origin.kind) || !/\p{Script=Han}/u.test(e.text)) return next(e);
+    if (!['composer', 'sdk', 'bridge'].includes(e.origin.kind) || !needsTranslation(e.text)) return next(e);
     const sessionId = await $.session.id();
     const result = await worker($, {
       operation: 'input', sessionId, text: e.text, model: await sessionModel($), modes: await modesFor($, sessionId),
@@ -198,7 +218,7 @@ export function register(on, options) {
     try {
       const text = stored.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
       if (!e.agentId && stored.uuid && text.trim()) stepRows.push({ uuid: stored.uuid, text });
-    } catch { /* bookkeeping only; the text key still finds the row */ }
+    } catch { /* Bookkeeping only; without an id the native notice still remains. */ }
     return stored;
   }).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {
@@ -212,9 +232,8 @@ export function register(on, options) {
   // Reading the state subscribes the row, so showAnswer's write redraws it.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const drawn = await next(e);
-    if (e.props.isSummary || !e.props.text.trim()) return drawn;
-    let { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
-    value ??= (await $.state.get({ ...ANSWERS, id: textId(e.props.text) })).value;
+    if (e.props.isSummary || !e.props.text.trim() || !e.requestId) return drawn;
+    const { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
     if (typeof value?.translated !== 'string') return drawn;
     const { Box, Text, Markdown } = $.ui.resolve(e);
     return Box({ flexDirection: 'column', children: [
@@ -229,12 +248,13 @@ export function register(on, options) {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e);
     const { Box, Button } = $.ui.resolve(e);
+    const modes = visibleSessionId === await $.session.id() ? visible : DEFAULTS;
     return Box({ flexDirection: 'column', children: [
       await next(e),
       Box({ flexDirection: 'row', columnGap: 1, children: [
-        Button({ key: 'translation-input', hotkey: '1', label: `Input ${visible.enabled ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate', 'toggle') }),
-        Button({ key: 'translation-language', hotkey: '2', label: `EN→ZH instruction ${visible.appendLanguageInstruction ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate-language', 'toggle') }),
-        Button({ key: 'translation-output', hotkey: '3', label: `Chinese output ${visible.outputEnabled ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate-output', 'toggle') }),
+        Button({ key: 'translation-input', hotkey: '1', label: `Input ${modes.enabled ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate', 'toggle') }),
+        Button({ key: 'translation-language', hotkey: '2', label: `EN→ZH instruction ${modes.appendLanguageInstruction ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate-language', 'toggle') }),
+        Button({ key: 'translation-output', hotkey: '3', label: `Chinese output ${modes.outputEnabled ? 'ON' : 'OFF'}`, onPress: () => control($, 'translate-output', 'toggle') }),
       ] }),
     ] });
   });

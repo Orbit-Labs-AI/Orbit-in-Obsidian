@@ -27,7 +27,9 @@ prompt-translate/
 ├── shared/                           # No host lifecycle or UI registrations
 │   ├── core.mjs                      # Rules, config validation, masking, translation
 │   │                                 # preparation/finalization, deadlines, failures
+│   ├── literals.mjs                  # Canonical pure literal scanner and prose gates
 │   ├── history.mjs                   # Versioned input cache and durable JSONL helpers
+│   ├── file-update.mjs               # Canonical locks, checked writes, safe CLI detection
 │   ├── modes.mjs                     # Pure mode parsing / summary helpers
 │   └── preview.mjs                   # Text previews and terminal-control sanitizing
 │
@@ -37,7 +39,8 @@ prompt-translate/
 │   ├── index.ts                      # Extension entry; renderers and event wiring
 │   ├── input.mjs                     # input event: replace or block submission
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
-│   ├── controls.mjs                  # Slash commands, shortcuts, branch-relative modes
+│   ├── controls.mjs                  # Buttons/commands/shortcuts, lifecycle, branch modes
+│   ├── widget.mjs                    # Below-editor toggle bar + native mouse hit testing
 │   ├── history.mjs                   # Pi active-branch / in-memory history adapter
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
 │   ├── model.mjs                     # Translator model + clamped thinking level
@@ -55,17 +58,26 @@ prompt-translate/
 │   │   └── index.d.ts                # $.state contract: drawn Chinese answers
 │   ├── hooks/
 │   │   ├── hooks.json                # Module registration
+│   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
 │   │   └── register.js               # Sandboxed Mods events, controls, native completion
+│   ├── types/index.d.ts              # Authored display-only state-family contract
 │   └── tests/
 │       └── translation.test.ts       # Claude-native test-kit cases
 │
 ├── scripts/
-│   └── install.mjs                   # Detect → select → preflight → plan → apply/rollback
+│   ├── install.mjs                   # Detect → select → preflight → plan → apply/rollback
+│   └── sync-literals.mjs             # Generate / check the in-plugin scanner mirror
 ├── docs/
 │   ├── architecture.md              # This directory and protocol contract
 │   └── testing.md                   # Coverage matrix, reproduction, limitations
 ├── test/                            # Node tests; no hosted model calls
 │   ├── core.test.mjs                 # Shared input behavior and prompt guardrails
+│   ├── audit-regressions.test.mjs    # Fence boundaries, damaged cache, stdin imports
+│   ├── file-update.test.mjs          # File locks, snapshots, atomic-write helpers
+│   ├── pi-lifecycle-regression.test.mjs # Real SDK invalidation and explicit cancellation
+│   ├── claude-safety-regression.test.mjs # UUID association and concurrent session controls
+│   ├── literals.test.mjs             # Literal partitions, round trips, gates, cache safety
+│   ├── literal-edge-cases.test.mjs    # Delimiter/prose edge cases and safe cache replacement
 │   ├── features.test.mjs             # Cache, modes, importer and bridge integration
 │   ├── bridge.test.mjs               # Native two-phase worker / failure boundaries
 │   ├── backend.test.mjs              # Subprocess isolation, output limits, cancellation
@@ -78,6 +90,8 @@ prompt-translate/
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
+│   ├── pi-controls.test.mjs          # Toggle bar, mode sync, lifecycle, failure boundaries
+│   ├── pi-widget-integration.test.mjs # Real SDK + fullscreen renderer + raw SGR mouse
 │   ├── claude-integration.test.mjs   # Real Claude + native/Pi backends + resume
 │   ├── preview.test.mjs              # Full bilingual display and terminal safety
 │   ├── trace.test.mjs                # Write-ahead ordering and permissions
@@ -101,11 +115,25 @@ Supporting architecture and test records remain English. The root
 
 - `shared/` must not import agent adapters, register hooks, or use a host SDK.
 - Pi's entry point uses host-supplied Pi SDK/TUI packages. No separate copies are
-  bundled or installed by this project.
+  bundled or installed by this project. Local implementation dependencies load
+  through the synchronous `require` provided by Pi's jiti entry loader (with
+  module caching disabled), not Node's `createRequire` or static `.mjs` imports.
+  jiti's asynchronous `.mjs` path uses native ESM imports, whose cache survives
+  `/reload`; the synchronous path reevaluates the complete local dependency graph.
+  Keep host package imports separate so their shared runtime identity is retained.
 - Claude's sandboxed mod uses the Mods API, not Node imports. Node filesystem and
   crypto work stays in `claude-code/bridge.mjs` and `shared/`.
-- Both agents use the same core validation and cache contract. Moving code must
-  not create a second prompt definition or a second literal-protection algorithm.
+- `shared/literals.mjs` is the canonical pure scanner: no Node or host APIs. Pi
+  and the Node core import it directly. Claude Mods forbid imports outside the
+  plugin root, so `hooks/register.js` imports `hooks/literals.js` inside that root.
+  `scripts/sync-literals.mjs` generates this mirror: a generated-file header
+  followed by the byte-identical source body. From the package root, run
+  `npm run sync:literals` to regenerate it and `npm run check:literals` for a
+  read-only comparison. Ship the mirror; never edit it independently.
+- Both agents use the same scanner, core validation and cache contract. Moving
+  code must not create a second prompt definition or a second literal-protection
+  algorithm. Scanner-rule changes must update `LITERAL_RULES_VERSION` and the
+  generated mirror so versioned input caches cannot silently use older rules.
 - `pi/backend.mjs` is an **optional** subprocess implementation used by the public
   CLI or explicit `claudeBackend: "pi"`. Importing it does not require or launch Pi.
 - `scripts/install.mjs` has no model/client dependencies. Detection runs only
@@ -161,10 +189,81 @@ declarations or local data.
 
 ## 4. Translation paths
 
+Both adapters and the shared core use `needsTranslation` from the same scanner.
+It applies Unicode script tests to **prose after excluding recognized literal
+spans**, not to all visible characters:
+
+- Input requires Han in prose; no Han, or Han only in recognized literals, skips.
+- Output requires Latin prose and no Han prose. Chinese or mixed Chinese/English
+  prose skips the whole answer. Han only in recognized filenames, paths, code,
+  URLs or other opaque spans does not suppress translation of English prose.
+- Empty or literal-only text skips. Raw negative fast paths (no Han for input,
+  no Latin for output) avoid unnecessary scanning without changing these rules.
+
+These language gates run locally before Pi config/history/trace work and before
+Claude model/mode reads or worker startup, for both Claude backends. A language
+bypass creates no translation record or model call. Translation must also be
+enabled for its direction. Hidden thinking is never part of the visible-output
+check; the complete original answer remains unchanged.
+
+### Shared scanner and literal integrity
+
+`splitLiterals` produces non-overlapping prose/literal spans; `proseText` removes
+the literal spans for language classification. Recognized syntax includes:
+
+- Backtick/tilde fences, including blockquoted and unclosed fences; inline
+  backticks with exact matching runs; four-space/tab-indented code at paragraph
+  boundaries rather than arbitrary indented list prose.
+- Filenames with Latin extensions, explicit POSIX / `@file` / Windows drive /
+  UNC paths, recognizable bare relative paths, and quoted resource paths with
+  spaces. Bare slash phrases require a recognizable ASCII path component or an
+  explicit prefix; an all-Han slash phrase alone is ambiguous prose.
+- Scheme URIs, `mailto:`, `www.`, email and IPv4-shaped address tokens (optional
+  ports), not a general address validator.
+- Markdown link destinations/titles, reference definitions and identifiers,
+  footnote identifiers and wikilinks. Ordinary link labels remain prose.
+- HTML tags/attributes/comments and opaque `pre`, `code`, `script`, `style`
+  blocks; content between ordinary tags remains prose.
+- Valid JSON objects/arrays; delimited math (`$...$`, `$$...$$`, `\(...\)`,
+  `\[...\]`); quoted or single-token assignments to ASCII-style keys or `--flags`. Single-dollar
+  math is single-line and cannot start with whitespace or a digit.
+
+This scanner is not a complete Markdown, HTML or shell parser and cannot classify
+arbitrary bare strings reliably. Ambiguous unwrapped directories, all-Han slash
+phrases, undelimited embedded paths, commands and exact strings should use
+backticks or fences. Ordinary quoted/parenthesized prose remains translatable.
+Both system prompts also request preservation of unrecognized technical literals;
+that model-level fallback is not a byte-preservation guarantee.
+
+`shared/core.mjs` uses these spans to replace literal bytes locally with random
+`__PT_...` placeholders before calling a model. Restoration accepts only the exact
+expected markers, once each; missing, duplicated or corrupted markers fail.
+Input additionally enforces marker relative order. Display-only output may
+reorder markers for Chinese word order, but the exact set and counts must match.
+Only after validation are the saved original bytes restored. Input failures block
+submission; output failures retain the original answer.
+
+### Input cache contract
+
+`shared/history.mjs` hashes `LITERAL_RULES_VERSION` and the input `SYSTEM_PROMPT`
+into `CONTRACT`; the exact original input plus that contract forms the cache key.
+Changing either component isolates older versioned entries. Model/backend choice
+and the optional language suffix are intentionally outside the cache key.
+
+Before reuse, `canReuseTranslation` also checks that the candidate is nonempty,
+contains no remaining Han prose, and preserves the current scanner's literal byte
+sequence, including count and order. This applies to unversioned legacy Pi
+records as well as current cache entries. Importing a legacy record does not
+exempt it from the check; a literal-changing cached result triggers a fresh
+translation rather than silently renaming resources. A successful fresh result
+can replace an unsafe existing cache value; append-only history retains the old
+record but later lookups use the new safe result. Readers ignore torn lines and
+non-object JSON values without rewriting the journal or discarding valid neighbors.
+
 ### Pi
 
-1. `input` skips English, protected-only Chinese, extension-generated inputs, or
-   explicitly disabled translation.
+1. `input` skips when no Chinese prose remains after literal masking, for
+   extension-generated inputs, or for explicitly disabled translation.
 2. Write the original to the sidecar before any model call. Check the active
    branch/shared exact cache when enabled.
 3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`,
@@ -175,17 +274,52 @@ declarations or local data.
 5. Save non-context entries and show the bilingual preview. Return `transform`
    with the English text and original images, or `handled` on failure.
 6. `turn_end` independently translates only complete, final public assistant text.
-   It never replaces the answer, submits another turn, or forwards thinking/tools.
+   Han prose or no Latin prose after literal masking skips before config/history
+   reads or trace creation. Chinese filenames and other recognized literals do
+   not suppress English-prose translation. It never replaces the answer, submits
+   another turn, or forwards thinking/tools.
+
+Input preprocessing owns an AbortController and verifies both live context and
+session identity before accepting or recording results. All cleanup getters are
+inside exception guards so invalidation cannot override `handled` and fail open.
+`session_shutdown` cancels pending work; `/translate-cancel` and Ctrl+Alt+C offer
+explicit input cancellation. Pi 1.0.4 supplies no input-stage `ctx.signal`, so its
+ordinary SDK/RPC abort remains unreliable here. Bare SDK disposal blocks a late
+result but may not abort the network request until completion or timeout. No
+private host API or host-core patch is used.
+
+The `session_start` handler mounts `translation-controls` with
+`ctx.ui.setWidget(..., { placement: "belowEditor" })` only in TUI mode. The entry
+point injects Pi's terminal-width helpers into `widget.mjs`; rendering and mouse
+hit testing use the same wrapped button bounds. Fullscreen left-button presses
+are claimed so the native renderer can synthesize a click, but only a completed
+click toggles a mode. Dragging, modifiers, padding and stale/disposed targets do
+not toggle. The widget never requests focus or installs a raw terminal listener.
+Regular mode shows keyboard hints; RPC retains the text status without a widget.
+
+Buttons, commands and shortcuts append the same non-context `translation-mode`
+entries. The controller refreshes snapshots after changes, tree navigation,
+session start, input and agent completion; it does not read config/branch history
+on every streamed render. Each translation request still takes its own config
+snapshot, so a toggle does not rewrite an in-flight request. Input forced off by
+the environment is visibly locked. Unreadable config disables hit targets until
+refresh succeeds. Shutdown removes/disposes the bar and invalidates its callback
+owner, preventing old widgets from writing to replacement sessions. No timers,
+watchers, editor replacement, custom footer or host-core patch are needed.
 
 ### Claude native (default; Pi not required)
 
 The sandbox cannot directly import Node's filesystem/crypto modules. Preparation
 and completion validation are therefore split across the existing Node worker:
 
-1. Mod sends `input` / `output` to the worker on **JSON stdin**, with the
-   session's current model from `$.session.model()`, read per request.
-2. Worker loads config/modes, bypasses locally or reuses exact history. Otherwise
-   it records `started`, masks literals, and returns `status: "prepared"` with:
+1. Mod applies the local language gate before model/mode reads or worker startup.
+   For output, mark a skipped step as handled so `turn.complete` cannot translate
+   an English last row of an answer containing Chinese prose. Non-bypassed `input`
+   / `output` goes to the worker on **JSON stdin**, with the session's current model
+   from `$.session.model()`, read per request.
+2. Worker loads config/modes and applies the shared preparation and safe-cache
+   checks. A bypass or validated cache hit needs no model call. Otherwise it
+   prepares masked text, records `started`, and returns `status: "prepared"` with:
    - `request`: model (`claudeModel` when set, else the session model; neither
      fails closed), one masked user prompt, translation system text, time limit,
      `thinkingLevel` as effort, and output cap;
@@ -213,13 +347,20 @@ than accepting max-token truncation. The marker is removed before display,
 submission, literal restoration or caching. A complete response can still be
 semantically wrong: this framing is not a translation-quality proof.
 
+Display state is keyed only by the last stored response UUID, never by a text
+hash. A synthetic fallback without a stored UUID keeps the native notice only;
+repeated last rows cannot attach a whole answer's translation to another answer.
+Mode reads/updates/refreshes serialize per session in one mod instance, with
+failure recovery and session-switch checks; this is not cross-process locking.
+
 ### Claude's optional Pi backend
 
 With `claudeBackend: "pi"`, the worker completes `input` / `output` in one call via
 `pi/backend.mjs`. This retains the prior behavior for configured Pi providers.
 Pi runs with tools, extensions, MCP, skills, context files, prompts, themes and
-session persistence disabled. The source is stdin, never shell interpolation or
-process arguments. Only this explicitly chosen mode requires Pi on a Claude host.
+session persistence disabled. An explicit `--append-system-prompt ""` replaces
+Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
+that. The source is stdin, never shell interpolation or process arguments. Only this explicitly chosen mode requires Pi on a Claude host.
 
 ## 5. Installer transaction
 
@@ -230,18 +371,29 @@ process arguments. Only this explicitly chosen mode requires Pi on a Claude host
 4. Preflight **all** selected registrations, settings schemas, link conflicts,
    source files, translation config and writable parents before applying anything.
 5. Build a plan of symlink/file operations. `--dry-run` prints that plan and exits.
-6. Create only missing directories/links/config. Preserve unrelated settings
-   semantically and back up their original bytes before changing them. Use
-   exclusive/atomic file creation and atomic replacement; don't overwrite an
-   unexpected file that appeared after planning.
-7. On an application error, restore the previous settings, unlink this run's
-   files/links, and remove newly created empty directories. Externally changed
-   files are not silently clobbered during rollback; errors are reported.
+6. Create only missing directories/links/config. Lock canonical write targets and
+   Pi's logical settings path, re-read the planned baseline, and back up original
+   bytes. After preparing the temporary replacement, recheck content/fingerprint
+   and lock ownership immediately before committing. New files use atomic
+   no-replace creation; existing files retain permissions and symlinks.
+7. On an application error, restore previous settings under the same locks, unlink
+   this run's files/links, and remove newly created empty directories. One undo
+   owns restoration and backup cleanup. If restoration fails, retain the original
+   backup and report an incomplete rollback with its recovery path.
 
 The installer is not a general dotfile migration tool: no `--force`, recursive
 removal, credentials discovery, agent installation or shell-profile rewriting.
-Concurrent independent installers are not a supported coordination mechanism;
-conflicting writes fail rather than merging silently.
+`shared/file-update.mjs` also serializes global control read/modify/write through
+canonical paths, including symlink aliases. Locks use the same directory name as
+Pi 1.0.4's proper-lockfile `realpath: false` settings lock. An owner marker protects
+active locks from stale-lock removal; unknown locks are never stolen. Acquisition
+waits up to five seconds; a crash can require manual removal after verifying that
+no writer is active. Pi may report ELOCKED/ENOTEMPTY on contention; retry when idle.
+
+This coordinates cooperating writers, not arbitrary editors: the final comparison
+and rename are not OS CAS. Unknown logical symlink aliases and Pi's first-create
+read-before-lock path remain host boundaries. Conflicting installer snapshots
+fail instead of silently merging. Avoid concurrent settings edits during install.
 
 ## 6. Migration map and extension policy
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { isMainModule } from "./shared/file-update.mjs";
 import { translatePrompt } from "./shared/core.mjs";
 import { formatPreview } from "./shared/preview.mjs";
 import { completeWithPi } from "./pi/backend.mjs";
@@ -40,7 +40,7 @@ export async function main(args = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     process.stderr.write(`[prompt-translation] ${error.message}\n`);
     process.exitCode = 1;

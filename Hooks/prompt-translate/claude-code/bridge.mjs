@@ -2,10 +2,10 @@
 // Node-only persistence/literal worker. Native Claude completions run in the mod,
 // never in a recursive Claude process. The optional Pi backend remains available.
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { finishTranslation, loadConfig, prepareTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { isMainModule } from "../shared/file-update.mjs";
+import { canReuseTranslation, finishTranslation, loadConfig, prepareTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
 import { appendRecord, CONTRACT, createHistory, historyPath } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 
@@ -119,7 +119,7 @@ export async function runBridge(input, { complete, signal } = {}) {
     store.record({ status: "started" });
     signal?.throwIfAborted();
     const cached = !output && store.history?.get(input.text);
-    if (cached) return saveResult({ status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel }, config, trace, store);
+    if (cached && canReuseTranslation(input.text, cached.translated)) return saveResult({ status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel }, config, trace, store);
     if (!model) {
       throw new Error(Object.hasOwn(input, "model")
         ? "No translation model: the session model is unavailable and claudeModel is not set"
@@ -140,7 +140,7 @@ export async function runBridge(input, { complete, signal } = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort(new Error("Translation cancelled")));
   process.once("SIGINT", () => controller.abort(new Error("Translation cancelled")));

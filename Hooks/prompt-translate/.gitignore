@@ -1,5 +1,6 @@
 # Personal preferences and plaintext prompt/answer records stay local.
 /config.json
+/config.json.lock/
 /history/
 /claude-sessions/
 *.tmp

@@ -2,18 +2,22 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG_URL, SYSTEM_PROMPT } from "./core.mjs";
+import { canReuseTranslation, CONFIG_URL, SYSTEM_PROMPT } from "./core.mjs";
+import { LITERAL_RULES_VERSION } from "./literals.mjs";
 
 // A translation is context-free: intentionally independent of the current main
 // model and the optional language suffix. Changing this contract invalidates it.
-export const CONTRACT = createHash("sha256").update("literal-protection-v1\n" + SYSTEM_PROMPT).digest("hex");
+export const CONTRACT = createHash("sha256").update(LITERAL_RULES_VERSION + "\n" + SYSTEM_PROMPT).digest("hex");
 export const historyPath = () => join(dirname(process.env.AGENT_TRANSLATE_CONFIG || fileURLToPath(CONFIG_URL)), "history", "input.jsonl");
 export const promptKey = (text) => createHash("sha256").update(CONTRACT + "\n" + text).digest("hex");
 
 export function readRecords(path) {
   try {
     return readFileSync(path, "utf8").split("\n").filter(Boolean).flatMap((line) => {
-      try { return [JSON.parse(line)]; } catch { return []; } // tolerate an interrupted final append
+      try {
+        const record = JSON.parse(line);
+        return record && typeof record === "object" && !Array.isArray(record) ? [record] : [];
+      } catch { return []; } // Tolerate torn appends and non-record JSON without rewriting history.
     });
   } catch (error) {
     if (error.code === "ENOENT") return [];
@@ -51,7 +55,8 @@ export function createHistory(path) {
       if (!valid(data)) return;
       refresh();
       const key = promptKey(data.original);
-      if (values.has(key)) return;
+      const previous = values.get(key);
+      if (previous && canReuseTranslation(data.original, previous.translated)) return;
       const record = { ...data, contract: CONTRACT, key };
       if (path) appendRecord(path, record);
       values.set(key, record);

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { DEFAULTS, SYSTEM_PROMPT, loadConfig, protectLiterals, responseText, translateOutput, translatePrompt } from "../shared/core.mjs";
+import { DEFAULTS, SYSTEM_PROMPT, loadConfig, prepareTranslation, protectLiterals, responseText, translateOutput, translatePrompt } from "../shared/core.mjs";
 
 const config = { ...DEFAULTS };
 const answer = (text, stopReason = "stop") => ({ stopReason, content: [{ type: "text", text }] });
@@ -17,7 +17,7 @@ test("input translation prompt limits corrections to obvious prose errors and un
   assert.match(SYSTEM_PROMPT, /do not make major changes, rephrase, polish, or expand/);
   assert.match(SYSTEM_PROMPT, /preserve the user's meaning, tone, and level of detail/);
   assert.match(SYSTEM_PROMPT, /Preserve every requirement, negation, qualification, list, and Markdown structure/);
-  assert.match(SYSTEM_PROMPT, /Preserve code, commands, paths, URLs, identifiers, and exact quoted literal values/);
+  assert.match(SYSTEM_PROMPT, /Preserve code, commands, filenames, paths, URLs, addresses, identifiers, and exact quoted literal values verbatim; translate only prose/);
 });
 
 test("English, English commands, empty input, and extension messages bypass the model", async () => {
@@ -87,6 +87,51 @@ test("missing, duplicated, reordered, and corrupted markers fail closed in input
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
     assert.match(result.error, /protected literal/i);
+  }
+});
+
+test("output with Han prose bypasses preparation, trace and completion, retaining exact bytes", async () => {
+  const never = () => assert.fail("A language bypass must not start translation");
+  for (const text of [
+    "已经是中文。", "  已完成 API checks。\r\n", "繁體中文 with English terms.", "English with one 中", "Han extension: \u{20000}",
+    "已读取 `src/组件.ts`.", "示例：\n```js\nconst label = '你好';\n```",
+    "查看 https://example.com/文档", "读取 @src/组件.ts", "修改 ./中文.ts",
+  ]) {
+    const options = { config: { ...config, outputEnabled: true }, complete: never, onStart: never };
+    assert.deepEqual(prepareTranslation(text, { config: options.config, output: true }), { status: "skipped", text });
+    assert.deepEqual(await translateOutput(text, options), { status: "skipped", text });
+  }
+});
+
+test("English output with Chinese literals translates prose and restores the literals", async () => {
+  for (const text of ["Read `src/组件.ts`.", "Example:\n```js\nconst label = '你好';\n```",
+    "See https://example.com/文档", "Read @src/组件.ts", "Edit ./中文.ts"]) {
+    const replace = (value) => value.replace("Read", "读取").replace("Example", "示例").replace("See", "查看").replace("Edit", "修改");
+    const result = await translateOutput(text, { config: { ...config, outputEnabled: true }, complete: (context) => {
+      const masked = context.messages[0].content[0].text;
+      assert.doesNotMatch(masked, /\p{Script=Han}/u, "Literal contents never reach the translator");
+      return answer(replace(masked));
+    } });
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.text, replace(text));
+  }
+});
+
+test("opposite input/output prose gates bypass even unreadable config", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "translation-language-gate-"));
+  const previous = process.env.AGENT_TRANSLATE_CONFIG;
+  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");
+  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, "{broken");
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENT_TRANSLATE_CONFIG; else process.env.AGENT_TRANSLATE_CONFIG = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  assert.throws(() => loadConfig(), /Cannot read translation config/);
+  const never = () => assert.fail("A language bypass must not start translation");
+  for (const [text, output] of [["English input", false], ["Read 中文.md and `中文`", false], ["中文 output with API terms", true], ["`中文 English`", true]]) {
+    assert.deepEqual(prepareTranslation(text, { output }), { status: "skipped", text });
+    const translate = output ? translateOutput : translatePrompt;
+    assert.deepEqual(await translate(text, { complete: never, onStart: never }), { status: "skipped", text });
   }
 });
 

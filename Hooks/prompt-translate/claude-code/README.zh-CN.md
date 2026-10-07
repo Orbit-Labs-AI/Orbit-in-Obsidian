@@ -51,6 +51,8 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/prompt-translate/claude-code
 
 缓存、配置、存储位置、语言附加要求、`agent-translate` 命令和不持久化选项，见[主指南](../README.zh-CN.md)。
 
+同一 mod 实例内，按 session 串行处理控制项的读改写和刷新，包括仅内存模式。重叠开关保留双方修改；更新失败不会阻塞后续操作，会话变化使旧操作 / 状态刷新失效。这不是跨进程 store 锁。
+
 ## 工作原理
 
 ### 翻译后端
@@ -59,6 +61,12 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/prompt-translate/claude-code
 - **`claudeBackend: "pi"`。** 改用旧的隔离 Pi 子进程后端。只有这个模式需要 Pi，也只有它使用共享的 `provider` / `model` 覆盖配置。
 
 原生 completion 以 `thinkingLevel` 作为 effort（默认 `medium`，而不是会话自身的 effort），输出上限 32,000 tokens（与思考共用），并使用配置的超时。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
+
+### 排除字面量的本地判断
+
+两个方向在读取模型 / 模式或启动 worker 前排除已识别字面量，再判断正文。输入须含 Han 正文；输出须含 Latin 正文且无 Han 正文。中文或混排正文使输出跳过，但中文文件名、路径和代码不会阻止英文正文回译。空输出或仅含字面量的输出跳过。标记严格恢复，拒绝不安全的旧缓存。详见[受保护的字面量](../README.zh-CN.md#受保护的字面量)。
+
+沙箱禁止导入插件外文件，因此导入从纯共享扫描器逐字节生成的 `hooks/literals.js`。修改源码后运行 `npm run sync:literals`，用 `npm run check:literals` 只读检查一致性。Node worker 直接使用共享源码。
 
 ### 改写提交的提示词
 
@@ -105,18 +113,18 @@ await $.session.append({
 `turn.complete.answer` 是最终的**可见**文本，不是隐藏思考。但在 2.1.292 中，只在 `turn.complete` 追加的通知可能赶不上 `-p`（print）模式的最后一次 transcript 刷盘，真实二进制的集成测试发现了这个问题。因此正常路径用异步生成器包裹 `turn.step`：
 
 1. `yield* next(e)` 原样转发每个 chunk，并获得完整结果。
-2. 只翻译主循环中回答非空且没有工具调用的 `end_turn`。
+2. 只翻译主循环中回答非空、无工具调用、输出已开启且排除字面量后正文符合条件的 `end_turn`。
 3. 先在回答下方绘制中文（见下一节），再**在宿主最后一次刷盘前**追加为通知。
 4. 原样返回原始结果。
 
-`turn.complete` 是没有 provider step 的回合使用的去重 fallback。它的回答只是回复的最后一个文本行，而 step 的回答会合并全部文本行，因此只有没有任何 step 翻译过的回合才会运行 fallback。它的日志记录是持久的，但其通知能否进入原生 transcript 取决于宿主。本 mod 从不伪造 transcript ID，不直接写入 Claude Code 正在使用的 JSONL，也不为此修改 assistant 内容。
+`turn.complete` 是没有 provider step 的回合使用的去重 fallback。它的回答只是回复的最后一个文本行，而 step 的回答会合并全部文本行，因此只有没有任何 step 处理过的回合才会运行 fallback。因中文正文而跳过也算已处理，不能让英文末行触发第二次局部翻译。它的日志记录是持久的，但其通知能否进入原生 transcript 取决于宿主。本 mod 从不伪造 transcript ID，不直接写入 Claude Code 正在使用的 JSONL，也不为此修改 assistant 内容。
 
 ### 绘制中文回答
 
 由于通知在默认视图中不显示，本 mod 还会把译文直接绘制在回答下方：
 
 1. `session.append` 上针对 door `response` 的 hook 记录主循环存储的每个文本行的 ID，并原样转发每一行。
-2. 翻译成功后写入 mod 的会话 `$.state` family `answers`：一份以最后一个文本行的 ID 为键（`row:<uuid>`），一份以回答文本的哈希为键（`text:<length>:<FNV-1a>`），后者供 fallback 路径使用。该 family 声明在 `types/index.d.ts` 中，并由 `plugin.json` 引用。
+2. 翻译成功后写入 mod 的会话 `$.state` family `answers`，仅以最后一个已存储文本行的 UUID 为键（`row:<uuid>`）。不使用文本哈希：`Done.` 等重复结尾不能识别整段回答。没有可靠 UUID 时（包括合成 fallback 回合），只使用原生通知。该 family 声明在 `types/index.d.ts` 中，并由 `plugin.json` 引用。
 3. `AssistantMessage` 上的 `ui.render` hook 在绘制时读取该 family，因此写入会重绘这一行：先是引擎自身的绘制，再是一行淡色的 `Chinese translation · display only` 和以 Markdown 绘制的译文。
 
 由多个文本行组成的回复只在最后一行下方显示译文；摘要行从不显示。改变的只是绘制：存储的回复、transcript 和模型上下文仍保留英文回答。绘制内容保存在会话状态中，因此在新进程中恢复的会话会以英文显示之前的回答，它们的通知仍在 transcript 视图中。关闭回答翻译会停止新的翻译；已经绘制的回答保留其译文。
@@ -145,12 +153,15 @@ await $.session.append({
 在 `prompt-translate` 目录中运行：
 
 ```sh
+npm run check:literals
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
 node --test test/claude-integration.test.mjs
 ```
 
 这些命令都不调用托管模型。最后一条命令让真实的 Claude Code 二进制在两种后端下访问 HTTP fixture：Pi 后端连接一个假 Pi 进程，原生后端使用 Claude Code 真实的 completion API，并刻意让 Pi 不可用。它检查通知、模型收到的英文、缓存复用、失败阻止以及恢复会话后的隔离。原生模式通过安装器在临时 home 中创建的 skills 链接发现插件，因此测试的始终是本克隆，而不是另一份已安装的副本。mod test kit 覆盖命令、按钮行和译文回答的绘制；它尚不支持 2.1.292 新增的 `$.session.append` 方法的 stub。详见[测试矩阵](../docs/testing.md)（英文）。
+
+真实 fixture 还会核对多文本块消息 UUID 与显示状态。原生和 Node 回归覆盖重复回答结尾、并发开关、失败更新及会话切换，不调用付费模型。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `local-translation` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `prompt-translate` 目录，请保留它。本地记录和缓存不会被自动删除。
 

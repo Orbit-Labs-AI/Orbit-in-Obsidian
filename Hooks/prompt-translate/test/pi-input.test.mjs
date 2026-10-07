@@ -40,6 +40,14 @@ function harness({ failure = false, mode = "tui" } = {}) {
   return { ctx, handler, entries, notifications, statuses, calls };
 }
 
+test("Pi literal-only Han bypasses before config, history, trace and model work", async () => {
+  const never = () => assert.fail("A literal-only input must not read config or write a trace");
+  const handle = createInputHandler({ appendEntry: never }, { getConfig: never });
+  for (const text of ["Read 报告.md", "Read src/组件.ts", "Read [guide](./资料/说明.md)", '`echo 中文`', '```js\nconst label = "中文";\n```']) {
+    assert.deepEqual(await handle({ text, source: "interactive" }, {}), { action: "continue" });
+  }
+});
+
 test("Pi replaces the prompt, preserves images, and appends a display-only card", async () => {
   const h = harness();
   const images = [{ type: "image", data: "test", mimeType: "image/png" }];
@@ -139,12 +147,68 @@ test("thinking level is clamped to the model's supported levels like Pi's own", 
   assert.equal(translationReasoning(model({ minimal: null, low: null, medium: null, high: null }), "low"), undefined, "Only off left: no reasoning option");
 });
 
-test("explicit cancellation does not send the prompt", async () => {
+test("an already-aborted host turn signal blocks input (not proof of SDK abort during preprocessing)", async () => {
   const h = harness();
   h.ctx.signal = AbortSignal.abort();
   const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
   assert.equal(result.action, "handled");
   assert.equal(h.calls.length, 0);
+});
+
+test("invalidated context getters, including hasUI in finally, cannot escape the handler", async () => {
+  const h = harness();
+  const started = Promise.withResolvers(), response = Promise.withResolvers();
+  h.ctx.modelRegistry.streamSimple = () => {
+    started.resolve();
+    return { result: () => response.promise };
+  };
+  const pending = h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  await started.promise;
+  for (const key of ["sessionManager", "hasUI", "ui", "mode"]) {
+    Object.defineProperty(h.ctx, key, { get() { throw new Error("Context invalidated"); } });
+  }
+  response.resolve({ stopReason: "stop", content: [{ type: "text", text: "Please check." }] });
+  assert.deepEqual(await pending, { action: "handled" });
+  assert.deepEqual(h.entries, [], "No late save or fallback failure entry through an invalidated runtime");
+});
+
+test("changing session identity or ID blocks late translation metadata", async () => {
+  for (const change of ["identity", "id"]) {
+    const h = harness();
+    const started = Promise.withResolvers(), response = Promise.withResolvers();
+    h.ctx.modelRegistry.streamSimple = () => {
+      started.resolve();
+      return { result: () => response.promise };
+    };
+    const pending = h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    await started.promise;
+    if (change === "identity") h.ctx.sessionManager = { ...h.ctx.sessionManager };
+    else h.ctx.sessionManager.getSessionId = () => "replacement-session";
+    response.resolve({ stopReason: "stop", content: [{ type: "text", text: "Please check." }] });
+    assert.deepEqual(await pending, { action: "handled" });
+    assert.deepEqual(h.entries, []);
+  }
+});
+
+test("owned cancellation blocks even a translator ignoring AbortSignal, without cancelling the next input", async () => {
+  const h = harness();
+  const started = Promise.withResolvers(), response = Promise.withResolvers();
+  let signal;
+  h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    signal = options.signal;
+    started.resolve();
+    return { result: () => response.promise };
+  };
+  const pending = h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  await started.promise;
+  assert.equal(h.handler.cancel(), 1);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await pending, { action: "handled" });
+  assert.equal(h.entries.at(-1)[1].status, "cancelled");
+  response.resolve({ stopReason: "stop", content: [{ type: "text", text: "Please check." }] });
+  assert.deepEqual(await h.handler({ text: "English", source: "interactive" }, h.ctx), { action: "continue" });
+  assert.equal(h.entries.length, 1, "Late provider success must not be saved");
+  assert.equal(h.handler.cancel(), 0);
 });
 
 test("UI and runtime exceptions cannot trigger Pi's default fail-open behavior", async () => {

@@ -105,7 +105,7 @@ test("output translation has only public final text, protects literals, and is i
   assert.equal(result.status, "translated");
   assert.match(result.text, /const x = 'English literal'/);
   assert.match(result.text, /src\/组件.ts/);
-  for (const text of ["已经是中文。", "```ts\nconsole.log('hello')\n```", "`literal` https://example.com"]) {
+  for (const text of ["已经是中文。", "已经完成 API checks。", "`src/组件.ts`", "```ts\nconsole.log('hello')\n```", "`literal` https://example.com"]) {
     assert.equal((await translateOutput(text, { config: { ...config, outputEnabled: true }, complete })).status, "skipped");
   }
   assert.equal(calls, 1);
