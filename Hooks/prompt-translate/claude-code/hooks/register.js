@@ -8,6 +8,17 @@ let persistent = true;
 const memoryModes = new Map();
 let visible = { ...DEFAULTS };
 const completedOutputs = new Map();
+// Display-only Chinese answers, keyed by the reply row's id or its text's hash.
+const ANSWERS = { plugin: 'local-translation', key: 'answers' };
+let stepRows = []; // text rows the main loop stored during its current step
+
+// Mods have no Node crypto; length plus 32-bit FNV-1a keeps the state ids short.
+function textId(text) {
+  const s = text.replace(/\r\n?/g, '\n').trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return `text:${s.length}:${(h >>> 0).toString(36)}`;
+}
 
 function summary(modes) {
   return `Translation: input ${modes.enabled ? 'ON' : 'OFF (original)'} · language instruction ${modes.appendLanguageInstruction ? 'ON' : 'OFF'} · output ${modes.outputEnabled ? 'ON' : 'OFF'}`;
@@ -96,15 +107,32 @@ async function outputWarning($, message) {
   try { await $.ui.toast(message); } catch { /* A missing UI must not affect the completed answer. */ }
 }
 
-async function translateAnswer($, answer, turnId) {
+// The notice is an `info` row, which the 2.1.292 terminal draws only in the
+// ctrl+o transcript or under --verbose, so the answer's own row draws the
+// translation too (the AssistantMessage hook). A reply of several text rows
+// draws it under the last one.
+async function showAnswer($, sessionId, answer, rows, translated) {
+  if (await $.session.id() !== sessionId) return;
+  const last = rows.at(-1);
+  const ids = new Set([textId(answer), ...(last ? [textId(last.text), `row:${last.uuid}`] : [])]);
+  for (const id of ids) await $.state.set({ ...ANSWERS, id }, { translated });
+}
+
+async function translateAnswer($, answer, turnId, { rows = [], fallback = false } = {}) {
   const sessionId = await $.session.id();
   const key = `${sessionId}:${turnId}`;
-  if (completedOutputs.get(key) === answer) return;
   // Attempt once, even if the worker or notice fails; turn.complete must not
-  // accidentally bill a second translation for the same finished answer.
+  // accidentally bill a second translation for the same finished answer. Its
+  // answer is only a reply's last text row, while a step's joins them all, so
+  // the fallback skips any turn a step already handled.
+  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return;
   completedOutputs.set(key, answer);
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: await sessionModel($), modes: await modesFor($, sessionId) });
+  if (result.status === 'translated' && typeof result.data?.translated === 'string') {
+    try { await showAnswer($, sessionId, answer, rows, result.data.translated); }
+    catch { await outputWarning($, 'Chinese answer could not be drawn; it remains in the ctrl+o transcript.'); }
+  }
   if (result.data) await showRecord($, result.data);
   if (['failed', 'cancelled'].includes(result.status)) await outputWarning($, 'Output translation unavailable; original answer retained.');
 }
@@ -155,18 +183,47 @@ export function register(on, options) {
   // provider's finished end_turn at turn.step, before that flush, instead.
   // Relay every chunk and the result unchanged; do not replace assistant text.
   on('turn.step', async function* ($, e, next) {
+    if (!e.agentId) stepRows = [];
     const result = yield* next(e);
     if (!e.agentId && result.stopReason === 'end_turn' && !result.toolUses?.length && result.answer) {
-      try { await translateAnswer($, result.answer, e.turnId); }
+      try { await translateAnswer($, result.answer, e.turnId, { rows: stepRows }); }
       catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
     }
     return result;
   });
+  // Notes which stored row holds a reply's text, so its drawing can be found
+  // by id. Relays the stored row unchanged; a row is never refused here.
+  on('session.append', { door: 'response' }, async ($, e, next) => {
+    const stored = await next(e);
+    try {
+      const text = stored.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+      if (!e.agentId && stored.uuid && text.trim()) stepRows.push({ uuid: stored.uuid, text });
+    } catch { /* bookkeeping only; the text key still finds the row */ }
+    return stored;
+  }).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {
     if (e.agentId || e.reason !== 'answer' || e.isAborted || !e.answer) return next(e);
-    try { await translateAnswer($, e.answer, e.turnId); }
+    try { await translateAnswer($, e.answer, e.turnId, { fallback: true }); }
     catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
     return next(e); // fallback for a turn without a provider step; no context writes
+  });
+
+  // Display only: the stored reply, and what the model reads, stay English.
+  // Reading the state subscribes the row, so showAnswer's write redraws it.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    const drawn = await next(e);
+    if (e.props.isSummary || !e.props.text.trim()) return drawn;
+    let { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
+    value ??= (await $.state.get({ ...ANSWERS, id: textId(e.props.text) })).value;
+    if (typeof value?.translated !== 'string') return drawn;
+    const { Box, Text, Markdown } = $.ui.resolve(e);
+    return Box({ flexDirection: 'column', children: [
+      drawn,
+      Box({ flexDirection: 'column', marginTop: 1, paddingLeft: 2, children: [
+        Text({ dimColor: true, children: 'Chinese translation · display only' }),
+        Markdown({ text: value.translated }),
+      ] }),
+    ] });
   });
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

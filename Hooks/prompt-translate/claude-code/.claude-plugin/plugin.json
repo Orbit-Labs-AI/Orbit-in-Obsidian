@@ -1,11 +1,12 @@
 {
   "name": "local-translation",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Isolated prompt translation and display-only Chinese answers with local bilingual records",
   "author": { "name": "yhyfhgs", "url": "https://github.com/yhyfhgs" },
   "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Hooks/prompt-translate/claude-code",
   "repository": "https://github.com/Orbit-Labs-AI/orbit-tools",
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "keywords": ["ai-tools", "claude-code", "agent-hooks", "translation", "prompt-translation", "bilingual"],
   "userConfig": {
     "bridgePath": {

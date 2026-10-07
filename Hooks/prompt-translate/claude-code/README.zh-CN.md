@@ -90,7 +90,7 @@ await $.session.append({
 
 这里的 `system` 是 **transcript 通知**，不是 LLM system instruction。它由引擎分配 UUID，并作为 informational row 写入原生 JSONL。追加 `user` 消息即使没有普通用户输入的外观，也**会发给模型**，所以不能使用。名称相近的 `session.append` 事件用于改写现有存储行，可能改变上下文；本工具也不使用它替换主 assistant 输出。
 
-双语通知包含完整原文、译文、启用时的实际提交后缀，以及与私有 sidecar 对应的请求 ID/路径。通知折叠与显示方式由宿主控制，全文保存在原生 session 和日志中。翻译记录仅使用原生 system notices，不使用可能截断内容的 `$.ui.log`。
+双语通知包含完整原文、译文、启用时的实际提交后缀，以及与私有 sidecar 对应的请求 ID/路径。通知折叠与显示方式由宿主控制：2.1.292 把通知存为 `info` 级别的行，终端只在 ctrl+o transcript 视图或 `--verbose` 下绘制它。全文保存在原生 session 和日志中。翻译记录仅使用原生 system notices，不使用可能截断内容的 `$.ui.log`；中文回答另行绘制（见下文）。
 
 ### 最终输出翻译与已发现的宿主边界
 
@@ -100,10 +100,20 @@ await $.session.append({
 
 1. `yield* next(e)` 原样转发所有 chunk，并获得完整结果。
 2. 只翻译主循环的 `end_turn`，要求回答非空且没有工具调用。
-3. 在**宿主最后一次刷盘前**，将译文追加为 system notice。
+3. 先在回答下方绘制中文（见下一节），再在**宿主最后一次刷盘前**将译文追加为 system notice。
 4. 原样返回原始结果。
 
-`turn.complete` 是没有 provider step 时的去重 fallback。sidecar 仍然持久化，但这类合成回合中原生 notice 的持久化受宿主边界限制。mod 不伪造 transcript ID、不直接写 Claude 的活动 JSONL，也不修改 assistant 内容来绕过该问题。
+`turn.complete` 是没有 provider step 时的去重 fallback。它的回答只是回复的最后一个文本行，而 step 的回答会合并全部文本行，因此只有没有任何 step 翻译过的回合才会运行它。sidecar 仍然持久化，但这类合成回合中原生 notice 的持久化受宿主边界限制。mod 不伪造 transcript ID、不直接写 Claude 的活动 JSONL，也不修改 assistant 内容来绕过该问题。
+
+### 绘制中文回答
+
+由于通知在终端默认视图中不显示，mod 还会把译文直接绘制在回答下方：
+
+1. `session.append` 上针对 door `response` 的 hook 记录主循环存储的每个文本行的 id，并原样转发每一行。
+2. 翻译成功后写入 mod 的会话 `$.state` family `answers`：一份以最后一个文本行的 id 为键（`row:<uuid>`），一份以回答文本的哈希为键（`text:<length>:<FNV-1a>`），后者供 fallback 路径使用。该 family 声明在 `types/index.d.ts` 中，并在 `plugin.json` 里引用。
+3. `AssistantMessage` 上的 `ui.render` hook 在绘制时读取该 family，因此写入会重绘这一行：先是引擎自身的绘制，再是一行淡色的 `Chinese translation · display only` 和以 Markdown 绘制的译文。
+
+由多个文本行组成的回复只在最后一行下方显示译文；摘要行不显示。改变的只是绘制：存储的回复、transcript 和模型上下文仍保留英文回答。绘制内容保存在会话状态中，因此在新进程中恢复的会话会以英文显示此前的回答，其通知仍可在 ctrl+o 中查看。关闭输出翻译会停止新的翻译；已绘制的回答保留其译文。
 
 任何错误都保留已完成的原始回答。每个回答每轮只尝试一次，通知失败不会通过 fallback 再次触发翻译。
 
@@ -126,7 +136,7 @@ node --test "$HOOK/test/claude-integration.test.mjs"
 
 这些测试不调用托管模型。最后一条命令让真实 Claude 二进制在两个后端模式下访问 HTTP fixture：可选 Pi 后端使用假进程，原生后端使用 Claude 实际 completion API，同时明确让 Pi 不可用。测试检查原生 notices、模型接收英文、缓存复用、失败阻止，以及会话恢复后的隔离。原生模式通过临时 HOME 中安装器真正创建的 skills 链接发现插件。测试针对当前 checkout，不使用另一个已安装副本。详见[测试矩阵](../docs/testing.md)（英文）。
 
-自动生成的 `.claude-plugin/types/` 声明被 Git 忽略，可由 Claude 重新生成，不随源码分发。内置 mod test kit 覆盖命令和键盘按钮，但在 2.1.292 中尚不支持新 `$.session.append` 方法的 stub。
+自动生成的 `.claude-plugin/types/` 声明被 Git 忽略，可由 Claude 重新生成，不随源码分发。内置 mod test kit 覆盖命令、键盘按钮和译文回答的绘制，但在 2.1.292 中尚不支持新 `$.session.append` 方法的 stub。
 
 移除时，取消每个账号 `skills/` 下的 `local-translation` 符号链接并重启。如果 Pi 仍使用共享翻译器，不要删除共享目录。本地记录和缓存不会自动清除。
 
