@@ -1,0 +1,191 @@
+# local-translation — Claude Code mod
+
+The Claude adapter of [Orbit Tools](../../../README.md)'s
+[Prompt Translate hook](../README.md). Canonical source:
+`Hooks/prompt-translate/claude-code/` in this repository. The shared hook guide
+contains installation steps, every configuration parameter, and data-retention
+rules; this page documents the Claude-specific API and compatibility decisions.
+
+Tested with **Claude Code 2.1.292**. Requires that release's Mods API, Node >=22.19,
+and the sibling `../bridge.mjs` / isolated Pi translation installation. No Claude
+credential is copied and no recursive Claude subprocess is launched.
+
+## Installed locally
+
+The stable path `~/.agents/hooks/prompt-translate` is a directory symlink to
+`~/Projects/Orbit Tools/Hooks/prompt-translate`. The existing links below continue
+to work after migration; there is no second copy of the source in `.agents/`.
+
+```text
+~/.claude/skills/local-translation          -> ~/.agents/hooks/prompt-translate/claude-code
+~/.claude-account2/skills/local-translation -> the same plugin
+```
+
+Start a new Claude session. Claude discovers plugins in its user `skills/`
+directory; `claude plugin details local-translation` should report
+`local-translation@skills-dir`. The inventory's “Hooks (0)” counts classic
+settings hooks, not the hooks module; `claude plugin validate` lists its mod events.
+No edits to existing settings hooks, instructions, permission rules, model settings
+or keybindings are necessary.
+
+Development or explicit one-session loading:
+
+```sh
+HOOK="$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+claude --plugin-dir "$HOOK/claude-code"
+```
+
+Use only one loading method at a time. Don't also load the same plugin via
+`--plugin-dir` in an account that already discovers the user-directory link.
+When copying the plugin to another installation, also install the shared
+translator at `~/.agents/hooks/prompt-translate/`, or configure its `bridgePath`
+plugin option to the absolute worker path.
+
+Commands: `/translate`, `/translate-language`, `/translate-output`, with
+`on|off|toggle|status`; `/translation-status` shows all modes. No argument toggles.
+The band above the input supplies keys **1**, **2**, **3** in that order. Digits
+work when the composer is empty (press and pause), or after **Ctrl+X, Tab** focuses
+the band. They are supported button hotkeys, not invented custom keybinding IDs.
+No global Ctrl shortcuts or user's existing bindings are replaced. Commands work
+when the band is hidden/collapsed or a survey has priority.
+
+See [`../README.md`](../README.md) for cache semantics, configuration, precise
+storage locations, the language instruction, global `agent-translate` command,
+and the no-persistence opt-out.
+
+## Verified feasibility: the important API distinctions
+
+Official references:
+
+- [Mods overview](https://code.claude.com/docs/en/plugins/mods/overview)
+- [Mods events and methods](https://code.claude.com/docs/en/plugins/mods/reference)
+- [Generate declarations for the installed version](https://code.claude.com/docs/en/plugins/mods/create#get-the-types-for-your-build)
+- [UI and button keyboard rules](https://code.claude.com/docs/en/plugins/mods/interface)
+- [Test a mod](https://code.claude.com/docs/en/plugins/mods/test)
+- [Classic hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit)
+
+Public GitHub declarations can lag the installed binary. Implementation was
+checked against the **2.1.292 declarations generated locally** in
+`.claude-plugin/types/claude-code/index.d.ts`, plus real local-fixture requests.
+
+### Rewriting the prompt
+
+```js
+on('prompt.submit', async ($, e, next) => {
+  // Translate before calling next; the original remains in editor history.
+  return next({ ...e, text: english })
+}).catch(() => ({ drop: 'Prompt NOT sent: translation unavailable' }))
+```
+
+`prompt.submit` is an event. `$.prompt.submit(...)` is a different method that
+submits **another** prompt, and is not used here. Rewriting carries attachments,
+existing `context`, origin and queue flags on unchanged. Only composer, SDK/print,
+and remote-control user submissions are translated; other plugins, peer agents,
+notifications, schedules and subagents are left alone.
+
+No handler edits the user's history or fills/submits the editor. A separate,
+exact-text translation cache serves historical prompt recalls. Native transcript
+user messages contain the actual English input; original text is in a system
+notice and the local journal.
+
+A mod throwing without `.catch` is skipped by Claude (fail-open). This mod's
+input handler explicitly drops the input when translation, worker execution,
+local recording or preview fails **before** `next`. It never responds to a
+failure by adding a translation with `additionalContext`, which would preserve
+the Chinese original in model context.
+
+### Persisting display-only records
+
+The generated `SessionAppendArgs` declaration explicitly distinguishes:
+
+```ts
+message: {
+  type: 'user' | 'system';
+  content: ApiContentBlock[];
+}
+// user: the model reads it
+// system: a notice the model never reads; exactly one text block
+```
+
+So the safe append is:
+
+```js
+await $.session.append({
+  message: { type: 'system', content: [{ type: 'text', text: bilingualRecord }] }
+})
+```
+
+This `system` is a **transcript notice**, not an LLM system instruction. It gets
+an engine-issued UUID and is stored as an informational row in the native JSONL.
+A `user` append would be hidden from ordinary typed input but **sent to the model**,
+so it is deliberately never used. The similarly named `session.append` event
+rewrites an existing stored row and may therefore change context; it is not used
+to replace main assistant output.
+
+The bilingual notice contains full original and translated text, the submitted
+suffix when applicable, and a matching request ID/path to the private sidecar.
+The host controls notice folding/rendering; the full texts remain in the native
+session and journal. Only native system notices—not `$.ui.log`'s truncated lines—
+are used as translation records.
+
+### Final output translation and a discovered host edge case
+
+`turn.complete.answer` is final **visible** text, not hidden thinking.
+However, on 2.1.292 a system notice appended only there can miss `-p`'s last
+transcript flush. The real integration test caught this.
+
+The normal path therefore wraps `turn.step` as an async generator:
+
+1. `yield* next(e)` forwards all original chunks and obtains the complete result.
+2. Only main-loop `end_turn`, with a nonempty answer and no tools, is translated.
+3. Append the Chinese result as a **system notice before the host's final flush**.
+4. Return the original result unchanged.
+
+`turn.complete` is a deduplicated fallback for paths with no provider step. The
+sidecar is durable there; native-notice persistence on such synthetic paths is
+subject to the host edge case. The mod never forges transcript IDs, writes Claude's
+live JSONL directly, or modifies the assistant content to work around it.
+
+All errors keep the original completed answer. Each answer is attempted once per
+turn, so a failing notice cannot trigger a second translation in the fallback.
+
+## Restrictions and trust
+
+Mods are enabled by default on current supported versions. `--safe-mode`, `--bare`,
+`disableAllHooks`, untrusted workspaces, or managed-policy restrictions may disable
+the plugin. It cannot enforce translation when the host refuses to load it. Check
+`/translation-status` before relying on it in a new installation. The old early
+access `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` flag is not needed.
+
+The mod has permission to start its fixed Node worker, read/write its local
+translation records, and use Pi's configured provider. This is not a sandbox.
+Prompts go through JSON on stdin, not shell interpolation or process arguments.
+The main conversation is never passed to the worker.
+
+For `--no-session-persistence`, also set `AGENT_TRANSLATE_NO_PERSIST=1` to prevent
+our external history/journals and mode-store writes; mods cannot inspect that
+native CLI flag. Headless hosts may choose how to display system notices; local
+records and the main-context isolation remain in force.
+
+## Verify / remove
+
+```sh
+HOOK="$HOME/Projects/Orbit Tools/Hooks/prompt-translate"
+claude plugin validate "$HOOK/claude-code"
+claude plugin test "$HOOK/claude-code"
+node --test "$HOOK/test/claude-integration.test.mjs"
+```
+
+No hosted model calls are used. The last command runs the real Claude binary
+against an HTTP fixture, with a fake Pi translator, and verifies native notices,
+English model input, cache reuse, failure blocking, and isolation after resume.
+It uses a temporary HOME whose legacy worker path links to the tested checkout,
+so it also verifies relocation and never depends on another installed copy.
+Generated `.claude-plugin/types/` declarations are ignored by Git and can be
+regenerated by Claude; they are not distributed as part of this source tree.
+The built-in mod test kit tests commands and keyboard buttons, but does not yet
+implement a stub for the new `$.session.append` method in 2.1.292.
+
+To remove: unlink the `local-translation` link under each account's `skills/`
+and restart. Don't delete the shared translator directory if Pi still uses it.
+Local records and caches are not automatically erased.
