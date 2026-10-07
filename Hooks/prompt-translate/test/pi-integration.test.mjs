@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import test from "node:test";
+
+let sdkPath = process.env.PI_SDK_PATH;
+if (!sdkPath) {
+  try {
+    const root = join(homedir(), ".pi/agent/install");
+    const version = readFileSync(join(root, "current-version"), "utf8").trim();
+    sdkPath = join(root, "releases", version, "node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+  } catch { /* Core tests remain runnable without a Pi installation. */ }
+}
+const readRecords = (path) => readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);
+const journalFor = (sessionFile) => join(dirname(sessionFile), "prompt-translations", basename(sessionFile));
+const isPreview = (entry) => entry.type === "custom" && entry.customType === "prompt-translation";
+
+test("real Pi: dual preview, durable session trace, resume isolation, and fail-closed submission", {
+  skip: !sdkPath && "Pi SDK not installed; set PI_SDK_PATH to run integration test",
+  timeout: 30000,
+}, async (t) => {
+  const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(pathToFileURL(sdkPath).href);
+  const dir = mkdtempSync(join(tmpdir(), "prompt-translate-integration-"));
+  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "translate.json");
+  delete process.env.AGENT_TRANSLATE_DISABLE;
+  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ timeoutMs: 5000 }));
+  const requests = [], recordsAtRequest = [], extensionErrors = [];
+  let failTranslation = false;
+  let activeJournal;
+  const messageText = (message) => typeof message.content === "string"
+    ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    requests.push(request);
+    const isTranslation = JSON.stringify(request.messages[0]).includes("prompt translator");
+    if (isTranslation) {
+      recordsAtRequest.push(activeJournal && existsSync(activeJournal) ? readRecords(activeJournal).at(-1) : undefined);
+    }
+    const isOutputTranslation = JSON.stringify(request.messages[0]).includes("response translator");
+    const text = isTranslation
+      ? (failTranslation ? "尚未翻译" : "Please reply only with OK.")
+      : isOutputTranslation ? "好的，这是显示专用译文。" : "OK";
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const chunk = (delta, finish_reason) => JSON.stringify({
+      id: "test", object: "chat.completion.chunk", created: 1, model: "test",
+      choices: [{ index: 0, delta, finish_reason }],
+    });
+    res.end(`data: ${chunk({ role: "assistant", content: text }, null)}\n\ndata: ${chunk({}, "stop")}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let session;
+  try {
+    const settings = SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
+    const loader = new DefaultResourceLoader({
+      cwd: dir, agentDir: dir, settingsManager: settings,
+      additionalExtensionPaths: [fileURLToPath(new URL("../pi.ts", import.meta.url))],
+      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    });
+    const runtime = await ModelRuntime.create({
+      authPath: join(dir, "auth.json"), modelsPath: null,
+      modelsStorePath: join(dir, "models-store.json"),
+      allowModelNetwork: false, refreshOnCreate: false,
+    });
+    runtime.registerProvider("translate-test", {
+      baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+      api: "openai-completions", apiKey: "local-test-only",
+      models: [{
+        id: "test", name: "Local fixture", reasoning: false, input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128000, maxTokens: 4096,
+      }],
+    });
+    const openSession = async (manager) => {
+      session?.dispose();
+      await loader.reload();
+      assert.deepEqual(loader.getExtensions().errors, []);
+      assert.equal(loader.getExtensions().extensions.length, 1);
+      ({ session } = await createAgentSession({
+        cwd: dir, agentDir: dir, modelRuntime: runtime,
+        model: runtime.getModel("translate-test", "test"), thinkingLevel: "off",
+        noTools: "all", resourceLoader: loader, sessionManager: manager, settingsManager: settings,
+      }));
+      await session.bindExtensions({ mode: "print", onError: (error) => extensionErrors.push(error) });
+      activeJournal = journalFor(manager.getSessionFile());
+    };
+    const manager = SessionManager.create(dir, join(dir, "sessions"));
+    await openSession(manager);
+
+    await session.prompt("Please establish an English-only conversation history.");
+    assert.equal(requests.length, 1, "English should make only the main-agent request");
+    assert.equal(existsSync(activeJournal), false, "English input creates no translation journal");
+    const original = "  请只回复 OK。\r\n不要添加其他内容。\n";
+    await session.prompt(original);
+    assert.equal(requests.length, 3, "Chinese should make one translation and one main request");
+    const translation = requests[1];
+    const main = requests[2];
+    assert.equal(translation.messages.length, 2, "Only translation system prompt plus submitted text");
+    assert.equal(messageText(translation.messages.at(-1)), original);
+    assert.ok(!translation.tools?.length, "Translation has no tools");
+    assert.ok(!JSON.stringify(translation).includes("establish an English-only"), "No main history in translation request");
+    assert.ok(!JSON.stringify(main).includes("请只回复"), "Original never enters the main request");
+    assert.ok(!JSON.stringify(main).includes("prompt translator"), "Translation instructions never enter main context");
+    assert.equal(messageText(main.messages.at(-1)), "Please reply only with OK.");
+    assert.ok(!JSON.stringify(session.messages).includes("请只回复"), "Original is absent from model-visible session messages");
+
+    const previews = readRecords(manager.getSessionFile()).filter(isPreview);
+    assert.equal(previews.length, 1);
+    assert.equal(previews[0].data.original, original, "Exact original, including whitespace, persists in Pi's JSONL");
+    assert.equal(previews[0].data.translated, "Please reply only with OK.");
+    assert.ok(!readRecords(manager.getSessionFile()).filter((entry) => entry.type === "message").some((entry) => JSON.stringify(entry).includes("请只回复")));
+    const journal = readRecords(activeJournal);
+    assert.deepEqual(journal.map((entry) => entry.status), ["started", "translated"]);
+    assert.equal(journal[0].original, original);
+    assert.equal(journal[1].translated, previews[0].data.translated);
+    assert.equal(journal[0].requestId, previews[0].data.requestId);
+    assert.equal(journal[1].requestId, previews[0].data.requestId);
+    assert.equal(recordsAtRequest[0].status, "started", "Original is on disk before the isolated request begins");
+    assert.equal(recordsAtRequest[0].original, original);
+
+    const renderer = loader.getExtensions().extensions[0].entryRenderers.get("prompt-translation");
+    const theme = { fg: (_color, text) => text, bg: (_color, text) => text };
+    await t.test("both full prompts render without expanding; legacy session entries still render", () => {
+      for (const expanded of [false, true]) {
+        const rendered = renderer(previews[0], { expanded }, theme).render(100).join("\n");
+        assert.ok(rendered.includes("Original prompt"));
+        assert.ok(rendered.includes("请只回复 OK。"));
+        assert.ok(rendered.includes("不要添加其他内容。"));
+        assert.ok(rendered.includes("English translation"));
+        assert.ok(rendered.includes("Please reply only with OK."));
+      }
+      const legacy = { data: { original: "旧的输入", translated: "Old input" } };
+      const rendered = renderer(legacy, { expanded: false }, theme).render(80).join("\n");
+      assert.ok(rendered.includes("旧的输入") && rendered.includes("Old input"));
+    });
+    await t.test("failure cards show original input without expanding", () => {
+      const rendered = renderer({ data: { original: "失败的输入", error: "Prompt NOT sent" } }, { expanded: false }, theme).render(80).join("\n");
+      assert.ok(rendered.includes("失败的输入"));
+      assert.ok(rendered.includes("Prompt NOT sent"));
+    });
+
+    // An exact history replay makes NO second translation call.
+    await session.prompt(original);
+    assert.equal(requests.length, 4);
+    assert.ok(!JSON.stringify(requests[3]).includes("请只回复"));
+    assert.equal(readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data.reused, true);
+    const beforeFailure = session.messages.length;
+    failTranslation = true;
+    let disposition;
+    await session.prompt("这个输入绝不能进入主对话。", { preflightResult: (value) => { disposition = value; } });
+    assert.equal(disposition, "handled");
+    assert.equal(requests.length, 5, "Failed translation makes no main-agent request");
+    assert.equal(session.messages.length, beforeFailure, "Failure leaves the main trajectory unchanged");
+    assert.ok(!JSON.stringify(session.messages).includes("这个输入"));
+    assert.equal(readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data.original, "这个输入绝不能进入主对话。");
+
+    await t.test("disk reopen/resume retains originals but never sends them to the model", async () => {
+      const restored = SessionManager.open(manager.getSessionFile());
+      const restoredPreviews = restored.getEntries().filter(isPreview);
+      assert.equal(restoredPreviews[0].data.original, original);
+      assert.equal(restoredPreviews[0].data.translated, "Please reply only with OK.");
+      assert.equal(restoredPreviews.at(-1).data.status, "failed");
+      assert.ok(!JSON.stringify(restored.buildSessionContext().messages).includes("请只回复"));
+      await openSession(restored);
+      const before = requests.length;
+      await session.prompt("Continue in English.");
+      assert.equal(requests.length, before + 1);
+      assert.ok(!JSON.stringify(requests.at(-1)).includes("请只回复"));
+      assert.ok(!JSON.stringify(requests.at(-1)).includes("这个输入"));
+      await session.prompt(original);
+      assert.equal(requests.length, before + 2, "Resumed history replay still makes only a main request");
+    });
+
+    await t.test("independent controls, suffix, and display-only output survive disk reopen", async () => {
+      const before = requests.length;
+      await session.prompt("/translate-language on");
+      await session.prompt("/translate-output on");
+      assert.equal(requests.length, before, "Commands never call a model");
+      await session.prompt(original);
+      assert.equal(requests.length, before + 2, "Cached prompt + main answer + isolated output translation");
+      assert.match(messageText(requests[before].messages.at(-1)), /Use English for intermediate reasoning/);
+      const outputRequest = requests[before + 1];
+      assert.equal(outputRequest.messages.length, 2);
+      assert.equal(messageText(outputRequest.messages.at(-1)), "OK");
+      assert.ok(!outputRequest.tools?.length);
+      const outputEntries = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
+      assert.equal(outputEntries.at(-1).data.original, "OK");
+      assert.equal(outputEntries.at(-1).data.translated, "好的，这是显示专用译文。");
+      assert.ok(!JSON.stringify(session.messages).includes("显示专用译文"));
+      const inputEntry = readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data;
+      assert.equal(inputEntry.translated, "Please reply only with OK.");
+      assert.match(inputEntry.submitted, /Simplified Chinese/);
+      const restored = SessionManager.open(manager.getSessionFile());
+      await openSession(restored);
+      const resumedBefore = requests.length;
+      await session.prompt("Continue with another answer.");
+      assert.equal(requests.length, resumedBefore + 2, "Output mode restores on resume");
+      assert.ok(!JSON.stringify(requests[resumedBefore]).includes("显示专用译文"));
+      await session.prompt("/translate off");
+      await session.prompt("直接使用这次中文原文。");
+      assert.equal(requests.length, resumedBefore + 4, "Input off leaves output translation on");
+      assert.equal(messageText(requests[resumedBefore + 2].messages.at(-1)), "直接使用这次中文原文。");
+      await session.prompt("/translate-output off");
+      await session.prompt("No output translation now.");
+      assert.equal(requests.length, resumedBefore + 5);
+    });
+
+    await t.test("a failed FIRST input survives disposal even when Pi creates no session file", async () => {
+      const fresh = SessionManager.create(dir, join(dir, "sessions"));
+      await openSession(fresh);
+      const before = requests.length;
+      await session.prompt("第一次输入也必须保留。", { preflightResult: (value) => { disposition = value; } });
+      assert.equal(disposition, "handled");
+      assert.equal(requests.length, before + 1, "Only the isolated translator was called");
+      assert.equal(existsSync(fresh.getSessionFile()), false, "Pi has not persisted a conversation yet");
+      session.dispose();
+      session = undefined;
+      const persisted = readRecords(activeJournal);
+      assert.deepEqual(persisted.map((entry) => entry.status), ["started", "failed"]);
+      assert.equal(persisted[0].original, "第一次输入也必须保留。");
+      assert.equal(persisted[1].original, "第一次输入也必须保留。");
+      assert.ok(persisted[1].error);
+    });
+    assert.deepEqual(extensionErrors, []);
+  } finally {
+    session?.dispose();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

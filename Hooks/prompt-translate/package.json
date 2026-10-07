@@ -2,11 +2,16 @@
   "name": "local-prompt-translate",
   "private": true,
   "type": "module",
-  "description": "Isolated prompt translation, literal protection, and durable local translation history",
+  "description": "Pi translation hooks with history reuse, independent controls, and display-only Chinese output",
   "engines": {
     "node": ">=22.19"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./pi.ts"
+    ]
   }
 }
