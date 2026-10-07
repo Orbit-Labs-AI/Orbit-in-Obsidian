@@ -1,5 +1,7 @@
 # Pi adapter
 
+English | [简体中文](README.zh-CN.md)
+
 All Pi hook code lives in this directory. The entry point is **`index.ts`**, not
 `../pi.ts`. Shared policy lives in `../shared/`; this directory contains only Pi
 registration, event handlers, branch history, session traces and the optional Pi
@@ -79,3 +81,7 @@ Pi is not in the managed installation layout.
 
 See the [shared user guide](../README.md), [architecture](../docs/architecture.md)
 and [full test matrix](../docs/testing.md) for configuration, privacy and limitations.
+
+## License
+
+[MIT](../../../LICENSE) © 2026 Orbit Labs contributors.

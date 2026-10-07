@@ -1,5 +1,7 @@
 # local-translation — Claude Code mod
 
+English | [简体中文](README.zh-CN.md)
+
 The Claude adapter of [Orbit Tools](../../../README.md)'s
 [Prompt Translate hook](../README.md). Canonical source:
 `Hooks/prompt-translate/claude-code/` in this repository. The shared hook guide
@@ -215,3 +217,7 @@ implement a stub for the new `$.session.append` method in 2.1.292.
 To remove: unlink the `local-translation` link under each account's `skills/`
 and restart. Don't delete the shared translator directory if Pi still uses it.
 Local records and caches are not automatically erased.
+
+## License
+
+[MIT](../../../LICENSE) © 2026 Orbit Labs contributors.
