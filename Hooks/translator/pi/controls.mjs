@@ -3,6 +3,7 @@ import { translationModel, translationReasoning } from "./model.mjs";
 import { displayText } from "../shared/preview.mjs";
 import { COMMAND, FEATURES, featureSummary, LOCKED, modeValue, TOOL } from "../shared/features.mjs";
 
+// Stored in Pi session files; keep it, so earlier branch settings still apply.
 export const STATE_TYPE = "translation-mode";
 const KEYS = { input: "ctrl+alt+t", instruction: "ctrl+alt+l", output: "ctrl+alt+y" };
 export const CONTROLS = FEATURES.map(({ id, field, label, description }) => ({ command: id, key: KEYS[id], field, label, description }));
@@ -208,7 +209,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
   });
   for (const control of CONTROLS) {
     pi.registerShortcut(control.key, {
-      description: `Toggle translation ${control.label.toLowerCase()}`,
+      description: `Toggle ${TOOL} ${control.label}`,
       handler: async (ctx) => {
         try { change(control.field, "toggle", ctx, capture(ctx), true); } catch { /* Stale context. */ }
       },

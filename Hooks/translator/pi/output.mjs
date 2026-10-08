@@ -5,6 +5,7 @@ import { createTraceWriter } from "./trace.mjs";
 import { formatPreview } from "../shared/preview.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
 
+// Stored in Pi session files; keep it, so earlier records still render.
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 
 // turn_end has the authoritative saved message ID. Display-only metadata must

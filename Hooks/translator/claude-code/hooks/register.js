@@ -2,8 +2,8 @@ import { needsTranslation } from './literals.js';
 import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
-// Tested against the locally generated Claude Code 2.1.292 declarations.
-// Only a system notice is guaranteed absent from model context.
+// Tested on Claude Code 2.1.292 and 2.1.294. Of the rows this mod appends, only
+// a system notice is guaranteed absent from model context.
 const SETTINGS_PANE = 'translation-settings';
 // Pane presses step to the next value inside the serialized queue, so quick
 // repeated presses advance from the committed value. A typed command cannot pass it.
@@ -419,8 +419,6 @@ export function register(on, options) {
     ] });
   });
 
-  // Keyboard-first settings: every row is a plain hotkey Button the focused pane
-  // arms (arrows also walk them, Enter presses), so no Tab ring is needed.
   // The English row is what the model read; the Chinese original is drawn under
   // it for comparison, display only, like a translated answer.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
@@ -438,6 +436,8 @@ export function register(on, options) {
     ] });
   });
 
+  // Keyboard-first settings: every row is a plain hotkey Button the focused pane
+  // arms (arrows also walk them, Enter presses), so no Tab ring is needed.
   on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) => {
     const { Box, Text, Input, Button } = $.ui.resolve(e);
     const sessionId = await $.session.id();

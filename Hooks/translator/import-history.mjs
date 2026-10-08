@@ -15,6 +15,7 @@ export function importHistory(root, history = createHistory(historyPath())) {
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         for (const record of readRecords(path)) {
+          // Pi custom entries (ENTRY_TYPE in pi/input.mjs) and Pi journal records.
           const data = record.type === "custom" && record.customType === "prompt-translation" ? record.data
             : record.type === "prompt_translation" ? record : undefined;
           if (!data || data.error || (data.status && data.status !== "translated") ||

@@ -42,7 +42,7 @@ export async function main(args = process.argv.slice(2)) {
 
 if (isMainModule(import.meta.url)) {
   main().catch((error) => {
-    process.stderr.write(`[prompt-translation] ${error.message}\n`);
+    process.stderr.write(`[Translator] ${error.message}\n`);
     process.exitCode = 1;
   });
 }

@@ -11,7 +11,7 @@ export function sessionHistory(ctx, stores) {
       const branch = ctx.sessionManager.getBranch?.() || [];
       for (let i = branch.length - 1; i >= 0; i--) {
         const e = branch[i];
-        if (e.type === "custom" && e.customType === "prompt-translation" &&
+        if (e.type === "custom" && e.customType === "prompt-translation" && // ENTRY_TYPE in input.mjs
           e.data?.status === "translated" && e.data.original === text && e.data.translated &&
           (!e.data.contract || e.data.contract === CONTRACT)) return e.data;
       }
