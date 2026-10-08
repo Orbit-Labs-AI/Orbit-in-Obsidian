@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { needsTranslation } from "../shared/literals.mjs";
 import { loadConfig, submittedPrompt, translatePrompt } from "../shared/core.mjs";
 import { CONTRACT } from "../shared/history.mjs";
 import { sessionHistory } from "./history.mjs";
@@ -11,8 +12,10 @@ export const ENTRY_TYPE = "prompt-translation";
 // Kept separate from TUI rendering so the hook can be tested without Pi.
 export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) {
   let pending = 0;
+  let disposed = false;
+  const active = new Set();
   const stores = new Map();
-  return async (event, ctx) => {
+  const handler = async (event, ctx) => {
     const receivedAt = new Date().toISOString();
     let started = false;
     let modelName;
@@ -20,10 +23,19 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     let writer;
     let trace;
     let journalStarted = false;
+    let sessionManager, sessionId, controller;
 
+    const assertCurrent = () => {
+      // Read the live getter: Pi invalidates it on reload/disposal. Check the
+      // identity as well, before writing anything into a replacement session.
+      if (disposed || !sessionManager || ctx.sessionManager !== sessionManager || sessionManager.getSessionId() !== sessionId) {
+        throw new Error("Session changed while translating");
+      }
+    };
     const startTrace = () => {
+      assertCurrent();
       if (!trace) {
-        writer = createTraceWriter(ctx.sessionManager);
+        writer = createTraceWriter(sessionManager);
         trace = {
           schemaVersion: 2,
           contract: CONTRACT,
@@ -47,9 +59,6 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       // Write before allowing the main turn to start, including on a new session
       // with no on-disk Pi conversation file yet. Never write Pi's file directly.
       writer.append(data);
-      if (ctx.sessionManager.getSessionId() !== writer.sessionId) {
-        throw new Error("Session changed while translating");
-      }
       // CustomEntry is durable session metadata, NOT a CustomMessage. The main
       // model never receives either this record or the separate journal.
       pi.appendEntry(ENTRY_TYPE, data);
@@ -67,26 +76,39 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     };
 
     try {
-      // Preserve the existing local English/extension bypass, including no config read.
-      if (event.source === "extension" || !/\p{Script=Han}/u.test(event.text)) return { action: "continue" };
+      // Chinese inside resources/code is not prose and needs no translation.
+      if (event.source === "extension" || !needsTranslation(event.text)) return { action: "continue" };
+      sessionManager = ctx.sessionManager;
+      sessionId = sessionManager.getSessionId();
+      assertCurrent();
       const config = getConfig(ctx);
       const history = config.cacheEnabled ? sessionHistory(ctx, stores) : undefined;
-      const result = await translatePrompt(event.text, {
+      controller = new AbortController();
+      active.add(controller);
+      // Pi 1.0.4 has no operation signal during idle input preprocessing.
+      // Own cancellation independently; a host turn signal still cancels queued input.
+      const hostSignal = ctx.signal;
+      const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
+      let result = await translatePrompt(event.text, {
         config, history,
         source: event.source,
-        signal: ctx.signal,
+        signal,
         onStart: startTrace,
         complete: async (context, { signal, config }) => {
+          assertCurrent();
+          signal.throwIfAborted();
           const model = translationModel(ctx, config);
           const options = translationOptions(model, config, signal);
           modelName = `${model.provider}/${model.id}`;
           thinkingLevel = options.reasoning ?? "off";
           started = true;
           pending++;
-          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translating prompt to English…");
+          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translating prompt to English… (/translate-cancel to cancel)");
           return await ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });
+      assertCurrent();
+      if (signal.aborted) result = { status: "cancelled", error: "translation cancelled" };
       if (result.status === "skipped") return { action: "continue" };
       if (result.status === "cancelled" || result.status === "failed") {
         const data = saveOutcome({
@@ -113,14 +135,27 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       const error = "Prompt NOT sent: translation trace or preview failed.";
       try { saveOutcome({ status: "failed", error }); } catch { /* Storage may be unavailable. */ }
       try {
+        assertCurrent();
         if (ctx.hasUI) ctx.ui.notify(error, "warning");
         else process.stderr.write(`[prompt-translation] ${error}\n`);
       } catch { /* An invalidated UI must not cause the input hook to throw. */ }
       return { action: "handled" };
     } finally {
-      if (started && --pending === 0 && ctx.hasUI) {
-        try { ctx.ui.setStatus(ENTRY_TYPE, undefined); } catch { /* Never fail open during cleanup. */ }
+      active.delete(controller);
+      if (started && --pending === 0) {
+        // Even hasUI is a throwing getter on an invalidated Pi context.
+        try { if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, undefined); } catch { /* Never fail open during cleanup. */ }
       }
     }
   };
+  handler.cancel = () => {
+    const count = active.size;
+    for (const controller of active) controller.abort(new Error("Prompt translation cancelled"));
+    return count;
+  };
+  handler.dispose = () => {
+    disposed = true;
+    handler.cancel();
+  };
+  return handler;
 }

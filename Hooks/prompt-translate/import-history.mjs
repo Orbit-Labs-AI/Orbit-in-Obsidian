@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // One-time migration of existing local bilingual records. Does not rewrite a
 // host's session, editor history, or any model-visible message.
-import { readdirSync, realpathSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "./shared/file-update.mjs";
 import { createHistory, historyPath, readRecords } from "./shared/history.mjs";
 
 export function importHistory(root, history = createHistory(historyPath())) {
@@ -30,7 +30,7 @@ export function importHistory(root, history = createHistory(historyPath())) {
   walk(root);
   return imported;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
   const root = process.argv[2] || join(homedir(), ".pi/agent/sessions");
   console.log(`Imported ${importHistory(root)} existing translations into ${historyPath()}. Original session/history files unchanged.`);
 }

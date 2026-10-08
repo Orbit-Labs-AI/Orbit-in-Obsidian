@@ -1,20 +1,49 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { applyPlan, atLeast, buildPlan, chooseAgents, discoverAgents, parseArgs } from "../scripts/install.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const found = { pi: { version: "1.0.4" }, claude: { version: "2.1.292" } };
+let sdkPath = process.env.PI_SDK_PATH;
+if (!sdkPath) {
+  try {
+    const install = join(homedir(), ".pi/agent/install");
+    const version = readFileSync(join(install, "current-version"), "utf8").trim();
+    sdkPath = join(install, "releases", version, "node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+  } catch { /* Host-independent installer tests still run without Pi. */ }
+}
+const settingsStorageUrl = sdkPath && new URL("./core/settings-manager.js", pathToFileURL(sdkPath)).href;
+const hostTest = { skip: !sdkPath && "Pi SDK not installed; set PI_SDK_PATH to check settings lock interoperability", timeout: 20000 };
+
+function launch(t, script, env) {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "", stdout = "";
+  child.stderr.on("data", (data) => { stderr += data; });
+  child.stdout.on("data", (data) => { stdout += data; });
+  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (status) => resolve({ status, stderr, stdout }));
+  });
+}
+async function waitForFile(path) {
+  const deadline = Date.now() + 10000;
+  while (!existsSync(path)) {
+    assert.ok(Date.now() < deadline, `Timed out waiting for ${path}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "translate install spaces-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, "home"), sourceRoot = join(dir, "checkout with spaces"), bin = join(dir, "bin");
-  for (const path of [home, bin, ...["scripts", "shared", "pi", "claude-code/.claude-plugin"].map((p) => join(sourceRoot, p))]) mkdirSync(path, { recursive: true });
-  for (const file of ["install.sh", "scripts/install.mjs", "shared/core.mjs", "config.example.json", "control.mjs"]) copyFileSync(join(root, file), join(sourceRoot, file));
+  for (const path of [home, bin, ...["scripts", "shared", "pi", "claude-code/.claude-plugin", "claude-code/hooks"].map((p) => join(sourceRoot, p))]) mkdirSync(path, { recursive: true });
+  for (const file of ["install.sh", "scripts/install.mjs", "shared/core.mjs", "shared/literals.mjs", "shared/file-update.mjs", "claude-code/hooks/literals.js", "config.example.json", "control.mjs"]) copyFileSync(join(root, file), join(sourceRoot, file));
   for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
   const env = { HOME: home, PATH: bin };
   const options = { sourceRoot, home, env };
@@ -220,6 +249,218 @@ test("concurrent settings changes abort rather than overwriting the newer conten
   assert.throws(() => applyPlan(plan), /Path changed/);
   assert.equal(readFileSync(path, "utf8"), '{"changed":true}\n');
   assert.equal(existsSync(join(f.home, ".agents")), false);
+});
+
+for (const phase of ["backup", "replacement"]) {
+  test(`a noncooperating writer during ${phase} creation is detected before rename`, (t) => {
+    const f = fixture(t), path = join(f.home, ".pi/agent/settings.json");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '{"theme":"original"}\n');
+    const plan = buildPlan(["pi"], f.options);
+    const newer = '{"theme":"external change"}\n';
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const write = fs.writeFileSync;
+      let injected = false;
+      fs.writeFileSync = (path, ...args) => {
+        const result = write(path, ...args);
+        if (!injected && [process.env.SETTINGS, process.env.CANONICAL_SETTINGS].some((prefix) => String(path).startsWith(prefix + ".")) && String(path).endsWith(".tmp") &&
+            String(path).includes(".bak.") === (process.env.PHASE === "backup")) {
+          injected = true;
+          write(process.env.SETTINGS, process.env.NEWER);
+        }
+        return result;
+      };
+      syncBuiltinESMExports();
+      const { applyPlan } = await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});
+      try { applyPlan(JSON.parse(process.env.PLAN)); }
+      catch (error) { console.error(error.message); process.exitCode = 1; }
+      if (!injected) throw new Error("Fault injection did not run");
+    `], { env: { ...f.env, PLAN: JSON.stringify(plan), SETTINGS: path, CANONICAL_SETTINGS: realpathSync(path), PHASE: phase, NEWER: newer }, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Path changed/);
+    assert.equal(readFileSync(path, "utf8"), newer);
+    assert.equal(existsSync(join(f.home, ".agents")), false);
+    assert.equal(existsSync(join(f.sourceRoot, "config.json")), false);
+    assert.equal(readdirSync(dirname(path)).some((entry) => entry.endsWith(".tmp") || entry.endsWith(".lock")), false);
+  });
+}
+
+test("failed rollback retains the original backup and reports its exact recovery path", (t) => {
+  const f = fixture(t), path = join(f.home, ".pi/agent/settings.json");
+  mkdirSync(dirname(path), { recursive: true });
+  const original = '{"theme":"original"}\n', newer = '{"theme":"external change"}\n';
+  writeFileSync(path, original);
+  const plan = buildPlan(["pi", "claude"], f.options);
+  const { backup } = plan.operations.find((op) => op.path === path);
+  assert.throws(() => applyPlan(plan, { beforeOperation: (op) => {
+    if (op.path.endsWith("skills/local-translation")) {
+      writeFileSync(path, newer);
+      throw new Error("injected late failure");
+    }
+  } }), (error) => {
+    assert.match(error.message, /Cannot roll back externally changed file/);
+    assert.ok(error.message.includes(backup), error.message);
+    assert.match(error.message, /incomplete/i);
+    return true;
+  });
+  assert.equal(readFileSync(path, "utf8"), newer);
+  assert.equal(readFileSync(backup, "utf8"), original);
+  assert.equal(statSync(backup).mode & 0o777, 0o600);
+  assert.equal(existsSync(join(f.home, ".agents")), false);
+  assert.equal(existsSync(join(f.sourceRoot, "config.json")), false);
+});
+
+test("mutation while preparing a rollback also retains the backup and external file", (t) => {
+  const f = fixture(t), path = join(f.home, ".pi/agent/settings.json");
+  mkdirSync(dirname(path), { recursive: true });
+  const original = '{"theme":"original"}\n', newer = '{"theme":"changed during restore"}\n';
+  writeFileSync(path, original);
+  const plan = buildPlan(["pi", "claude"], f.options);
+  const { backup } = plan.operations.find((op) => op.path === path);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const write = fs.writeFileSync;
+    let replacements = 0;
+    fs.writeFileSync = (path, ...args) => {
+      const result = write(path, ...args);
+      if (String(path).startsWith(process.env.SETTINGS + ".") && String(path).endsWith(".tmp") && !String(path).includes(".bak.")) {
+        if (++replacements === 2) write(process.env.SETTINGS, process.env.NEWER);
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    const { applyPlan } = await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});
+    try { applyPlan(JSON.parse(process.env.PLAN), { beforeOperation: (op) => {
+      if (op.path.endsWith("skills/local-translation")) throw new Error("injected late failure");
+    } }); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+    if (replacements !== 2) throw new Error("Restore fault injection did not run");
+  `], { env: { ...f.env, PLAN: JSON.stringify(plan), SETTINGS: realpathSync(path), NEWER: newer }, encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Cannot roll back externally changed file/);
+  assert.match(result.stderr, /rollback incomplete/);
+  assert.ok(result.stderr.includes(backup), result.stderr);
+  assert.equal(readFileSync(path, "utf8"), newer);
+  assert.equal(readFileSync(backup, "utf8"), original);
+  assert.equal(readdirSync(dirname(path)).some((entry) => entry.endsWith(".tmp") || entry.endsWith(".lock")), false);
+});
+
+for (const symlink of [false, true]) {
+  test(`installer waits for real Pi settings storage, then rejects a changed plan${symlink ? " through a settings symlink" : ""}`, hostTest, async (t) => {
+    const f = fixture(t), piDir = join(f.home, ".pi/agent"), path = join(piDir, "settings.json");
+    mkdirSync(piDir, { recursive: true });
+    if (symlink) {
+      mkdirSync(join(f.home, "dotfiles"));
+      writeFileSync(join(f.home, "dotfiles/settings.json"), "{}\n");
+      symlinkSync("../../dotfiles/settings.json", path);
+    } else writeFileSync(path, "{}\n");
+    const plan = buildPlan(["pi"], f.options);
+    const ready = join(f.dir, "host-ready"), gate = join(f.dir, "release-host"), waiting = join(f.dir, "installer-waiting");
+    const host = launch(t, `
+      import fs from "node:fs";
+      import { FileSettingsStorage } from ${JSON.stringify(settingsStorageUrl)};
+      new FileSettingsStorage(process.env.HOME, process.env.PI_DIR).withLock("global", (current) => {
+        fs.writeFileSync(process.env.READY, "locked");
+        const deadline = Date.now() + 10000, pause = new Int32Array(new SharedArrayBuffer(4));
+        while (!fs.existsSync(process.env.GATE)) {
+          if (Date.now() > deadline) throw new Error("Host barrier timed out");
+          Atomics.wait(pause, 0, 0, 10);
+        }
+        return JSON.stringify({ ...JSON.parse(current), theme: "Pi wrote first" });
+      });
+    `, { ...f.env, PI_DIR: piDir, READY: ready, GATE: gate });
+    await waitForFile(ready);
+    const installer = launch(t, `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const mkdir = fs.mkdirSync;
+      fs.mkdirSync = (path, ...args) => {
+        try { return mkdir(path, ...args); }
+        catch (error) {
+          if (error.code === "EEXIST" && String(path).endsWith(".lock")) fs.writeFileSync(process.env.WAITING, "waiting");
+          throw error;
+        }
+      };
+      syncBuiltinESMExports();
+      const { applyPlan } = await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});
+      try { applyPlan(JSON.parse(process.env.PLAN)); }
+      catch (error) { console.error(error.message); process.exitCode = 1; }
+    `, { ...f.env, PLAN: JSON.stringify(plan), WAITING: waiting });
+    try { await waitForFile(waiting); } finally { writeFileSync(gate, "release"); }
+    const [hostResult, installerResult] = await Promise.all([host, installer]);
+    assert.equal(hostResult.status, 0, hostResult.stderr);
+    assert.equal(installerResult.status, 1, installerResult.stderr);
+    assert.match(installerResult.stderr, /Path changed during installation/);
+    assert.deepEqual(JSON.parse(readFileSync(path)), { theme: "Pi wrote first" });
+    assert.equal(lstatSync(path).isSymbolicLink(), symlink);
+    assert.equal(existsSync(join(f.home, ".agents")), false);
+    assert.equal(existsSync(join(f.sourceRoot, "config.json")), false);
+    assert.equal(existsSync(`${path}.lock`), false);
+    assert.equal(existsSync(`${realpathSync(path)}.lock`), false);
+  });
+}
+
+test("installer holds both Pi settings locks through the final temporary write, including stale-lock protection", hostTest, (t) => {
+  const f = fixture(t), piDir = join(f.home, ".pi/agent"), path = join(piDir, "settings.json"), targetDir = join(f.home, "dotfiles");
+  mkdirSync(piDir, { recursive: true }); mkdirSync(targetDir);
+  writeFileSync(join(targetDir, "settings.json"), '{"theme":"original"}\n');
+  symlinkSync("../../dotfiles/settings.json", path);
+  const plan = buildPlan(["pi"], f.options);
+  const hostScript = `
+    import { FileSettingsStorage } from ${JSON.stringify(settingsStorageUrl)};
+    try {
+      new FileSettingsStorage(process.env.HOME, process.env.PI_DIR).withLock("global", () => '{"theme":"must not write"}');
+    } catch (error) { console.log(error.code); process.exitCode = 75; }
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { spawnSync } from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const write = fs.writeFileSync;
+    let checked = false;
+    fs.writeFileSync = (path, ...args) => {
+      const result = write(path, ...args);
+      if (!checked && String(path).startsWith(process.env.TARGET + ".") && String(path).endsWith(".tmp") && !String(path).includes(".bak.")) {
+        checked = true;
+        for (const stale of [false, true]) {
+          if (stale) for (const lock of [process.env.SETTINGS + ".lock", process.env.TARGET + ".lock"]) fs.utimesSync(lock, new Date(0), new Date(0));
+          for (const piDir of JSON.parse(process.env.PI_DIRS)) {
+            const probe = spawnSync(process.execPath, ["--input-type=module", "-e", process.env.HOST_SCRIPT], {
+              env: { ...process.env, PI_DIR: piDir }, encoding: "utf8", timeout: 5000,
+            });
+            if (probe.status !== 75 || probe.stdout.trim() !== (stale ? "ENOTEMPTY" : "ELOCKED")) {
+              throw new Error("Pi bypassed installer lock: " + JSON.stringify(probe));
+            }
+          }
+        }
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    const { applyPlan } = await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});
+    applyPlan(JSON.parse(process.env.PLAN));
+    if (!checked) throw new Error("Lock probe did not run");
+  `], { env: { ...f.env, PLAN: JSON.stringify(plan), SETTINGS: path, TARGET: realpathSync(path), PI_DIRS: JSON.stringify([piDir, targetDir]), HOST_SCRIPT: hostScript }, encoding: "utf8", timeout: 15000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(readFileSync(path)).theme, "original");
+  assert.equal(JSON.parse(readFileSync(path)).extensions.length, 1);
+  assert.equal(lstatSync(path).isSymbolicLink(), true);
+  assert.equal(existsSync(`${path}.lock`), false);
+  assert.equal(existsSync(`${realpathSync(path)}.lock`), false);
+});
+
+test("installer module can be imported from stdin without running its main", (t) => {
+  const f = fixture(t);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-"], {
+    input: `await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});`,
+    env: f.env, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(readdirSync(f.home), []);
 });
 
 test("one-click shell entry works from an unrelated directory with spaces and an explicit config directory", (t) => {

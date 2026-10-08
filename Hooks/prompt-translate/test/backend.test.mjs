@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { completeWithPi } from "../pi/backend.mjs";
 import { DEFAULTS } from "../shared/core.mjs";
@@ -24,6 +26,8 @@ test("Pi subprocess receives all isolation flags, model override, and source onl
     import { realpathSync } from 'node:fs';
     const args = process.argv.slice(2);
     for (const flag of ['--no-session', '--no-extensions', '--no-mcp', '--no-tools', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline']) assert.ok(args.includes(flag), flag);
+    assert.ok(args.includes('--append-system-prompt'));
+    assert.equal(args[args.indexOf('--append-system-prompt') + 1], '', 'Disable discovered APPEND_SYSTEM.md without changing auth paths');
     assert.equal(args[args.indexOf('--thinking') + 1], 'high');
     assert.equal(args[args.indexOf('--provider') + 1], 'fixture-provider');
     assert.equal(args[args.indexOf('--model') + 1], 'fixture-model');
@@ -63,4 +67,74 @@ test("backend caller cancellation terminates a hanging subprocess", async (t) =>
   const pending = completeWithPi(context, { config: DEFAULTS, signal: controller.signal });
   const timer = setTimeout(() => controller.abort(), 30);
   try { await assert.rejects(pending, /abort/i); } finally { clearTimeout(timer); }
+});
+
+let cliPath;
+try {
+  if (process.env.PI_SDK_PATH) cliPath = join(dirname(process.env.PI_SDK_PATH), "cli.js");
+  else {
+    const root = join(homedir(), ".pi/agent/install");
+    const version = readFileSync(join(root, "current-version"), "utf8").trim();
+    cliPath = join(root, "releases", version, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+  }
+} catch { /* Host-dependent test explicitly skips without Pi. */ }
+
+test("real Pi backend wire prompt excludes global APPEND_SYSTEM and ancestor instructions", {
+  skip: (!cliPath || !existsSync(cliPath)) && "Pi CLI not installed; set PI_SDK_PATH",
+  timeout: 20000,
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-backend-isolation-"));
+  const home = join(dir, "home"), agentDir = join(home, ".pi", "agent"), cwd = join(home, "work", "nested");
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(join(cwd, ".pi"), { recursive: true });
+  for (const [path, name] of [
+    [join(agentDir, "AGENTS.md"), "GLOBAL_AGENTS"], [join(agentDir, "SYSTEM.md"), "GLOBAL_SYSTEM"],
+    [join(agentDir, "APPEND_SYSTEM.md"), "GLOBAL_APPEND_SYSTEM"],
+    [join(home, "work", "AGENTS.md"), "ANCESTOR_AGENTS"], [join(cwd, "CLAUDE.md"), "LOCAL_CLAUDE"],
+    [join(cwd, ".pi", "SYSTEM.md"), "PROJECT_SYSTEM"], [join(cwd, ".pi", "APPEND_SYSTEM.md"), "PROJECT_APPEND_SYSTEM"],
+  ]) writeFileSync(path, `ISOLATION_SENTINEL_${name}: never include this in a translator request.`);
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const chunk = (delta, finish_reason) => JSON.stringify({
+      id: "isolation", object: "chat.completion.chunk", created: 1, model: "local",
+      choices: [{ index: 0, delta, finish_reason }],
+    });
+    res.end(`data: ${chunk({ role: "assistant", content: "Translated" }, null)}\n\ndata: ${chunk({}, "stop")}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // Pi resolves a synthetic provider naturally; no user auth is read or copied.
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { "isolation-fixture": {
+    baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test-only",
+    models: [{ id: "local", name: "Local isolation fixture", reasoning: false, input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }],
+  } } }));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false } }));
+  const env = { HOME: home, PI_CODING_AGENT_DIR: agentDir, TMPDIR: cwd, PI_TELEMETRY: "0" };
+  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  fixture(t, `await import(${JSON.stringify(pathToFileURL(cliPath).href)});`);
+  const result = await completeWithPi(context, {
+    signal: AbortSignal.timeout(10000), config: { ...DEFAULTS, provider: "isolation-fixture", model: "local" },
+  });
+  assert.equal(result.content[0].text, "Translated");
+  assert.equal(requests.length, 1);
+  const request = requests[0];
+  assert.equal(request.messages.length, 2, "Only system rules and the source, never session history");
+  assert.equal(request.messages[0].role, "system");
+  assert.ok(JSON.stringify(request.messages[0]).includes(context.systemPrompt));
+  assert.ok(!JSON.stringify(request).includes("ISOLATION_SENTINEL"), "No discovered system append or context files on the wire");
+  assert.ok(JSON.stringify(request.messages[1]).includes("private source"));
+  assert.ok(!request.tools?.length, "Translator must have no tools");
 });

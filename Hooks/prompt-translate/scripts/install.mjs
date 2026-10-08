@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { accessSync, chmodSync, constants, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { defaultConfigPath, validateConfig } from "../shared/core.mjs";
+import { assertFileSnapshot, atomicWrite, canonicalPath as canonical, isMainModule, readFileSnapshot, withFileLock } from "../shared/file-update.mjs";
 
 export const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MINIMUM = { pi: "1.0.4", claude: "2.1.292" };
@@ -25,10 +26,6 @@ Installs local symlinks, never agents/dependencies; no network or credential acc
 Existing settings/config/history are preserved. Conflicting paths are not replaced.
 `;
 const info = (path) => { try { return lstatSync(path); } catch (e) { if (e.code === "ENOENT") return undefined; throw e; } };
-const canonical = (path) => {
-  try { return realpathSync(path); }
-  catch (e) { if (e.code !== "ENOENT") throw e; return join(canonical(dirname(path)), basename(path)); }
-};
 const expand = (path, home, base = process.cwd()) => resolve(base, path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 
 export function atLeast(version, minimum) {
@@ -135,17 +132,17 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
     operations.push({ type: "link", path, target });
   };
   const write = (path, content, before = null) => {
-    const existing = info(path);
+    const requestedPath = path, existing = info(path);
     if (existing?.isSymbolicLink()) path = realpathSync(path); // preserve dotfile symlinks
     if (existing && !statSync(path).isFile()) throw new Error(`Not a regular file: ${path}`);
     writableParent(path);
-    operations.push({ type: "write", path, content, before, mode: existing ? statSync(path).mode & 0o777 : 0o600,
+    operations.push({ type: "write", path, requestedPath, targetPath: canonical(path), content, before, mode: existing ? statSync(path).mode & 0o777 : 0o600,
       backup: before === null ? undefined : `${path}.prompt-translate.bak.${Date.now()}.${randomUUID().slice(0, 8)}` });
   };
 
-  for (const file of ["shared/core.mjs", "control.mjs", "config.example.json",
+  for (const file of ["shared/core.mjs", "shared/literals.mjs", "shared/file-update.mjs", "control.mjs", "config.example.json",
     ...(selected.includes("pi") ? ["pi/index.ts"] : []),
-    ...(selected.includes("claude") ? ["claude-code/bridge.mjs", "claude-code/.claude-plugin/plugin.json"] : [])]) {
+    ...(selected.includes("claude") ? ["claude-code/bridge.mjs", "claude-code/hooks/literals.js", "claude-code/.claude-plugin/plugin.json"] : [])]) {
     if (!statSync(join(sourceRoot, file)).isFile()) throw new Error(`Incomplete source checkout: ${file}`);
   }
   link(alias, sourceRoot);
@@ -179,16 +176,6 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
   return { selected, sourceRoot, operations, notes };
 }
 
-function atomicWrite(path, content, mode, createOnly = false) {
-  const temp = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temp, content, { flag: "wx", mode, flush: true });
-    chmodSync(temp, mode);
-    if (createOnly) linkSync(temp, path); // atomic create, never overwrite a racing writer
-    else renameSync(temp, path);
-  } finally { if (info(temp)) unlinkSync(temp); }
-}
-
 export function applyPlan(plan, { beforeOperation } = {}) {
   const undo = [], createdDirs = [];
   const ensureDir = (path) => {
@@ -205,16 +192,54 @@ export function applyPlan(plan, { beforeOperation } = {}) {
         symlinkSync(op.target, op.path);
         undo.push(() => { if (info(op.path)?.isSymbolicLink() && readlinkSync(op.path) === op.target) unlinkSync(op.path); });
       } else {
-        if (op.before === null ? info(op.path) : readFileSync(op.path, "utf8") !== op.before) throw new Error(`Path changed during installation: ${op.path}`);
-        if (op.backup) {
-          atomicWrite(op.backup, op.before, 0o600, true);
-          undo.push(() => unlinkSync(op.backup));
-        }
-        atomicWrite(op.path, op.content, op.mode, op.before === null);
-        undo.push(() => {
-          if (readFileSync(op.path, "utf8") !== op.content) throw new Error(`Cannot roll back externally changed file: ${op.path}`);
-          if (op.before === null) unlinkSync(op.path);
-          else atomicWrite(op.path, op.before, op.mode);
+        const requestedPath = op.requestedPath || op.path;
+        const locked = (fn) => withFileLock(requestedPath, (target, assertLocked) => {
+          if (target !== (op.targetPath || canonical(op.path))) throw new Error(`Path changed during installation: ${requestedPath}`);
+          return fn(target, assertLocked);
+        }, { lockAliases: [requestedPath] }); // Pi locks its logical settings path, not the symlink target.
+        locked((target, assertLocked) => {
+          const before = readFileSnapshot(target);
+          if ((before?.bytes ?? null) !== op.before) throw new Error(`Path changed during installation: ${op.path}`);
+          const mode = before?.mode ?? op.mode;
+          let wrote = false, backupCreated = false, installed, backupState;
+          // One undo owns both restoration and backup cleanup. Never delete the
+          // recovery copy independently when restoring the original has failed.
+          undo.push(() => {
+            if (!wrote && !backupCreated) return;
+            try {
+              locked((target, assertLocked) => {
+                const message = "Cannot roll back externally changed file";
+                const check = () => {
+                  assertLocked();
+                  if (wrote && (!installed || installed.bytes !== op.content)) throw new Error(`${message}: ${op.path}`);
+                  assertFileSnapshot(target, wrote ? installed : before, message);
+                };
+                check();
+                if (wrote) {
+                  if (before === null) unlinkSync(target);
+                  else atomicWrite(target, before.bytes, { mode: before.mode, beforeCommit: check });
+                }
+              });
+              if (backupCreated) {
+                if (!backupState) throw new Error(`Cannot verify backup: ${op.backup}`);
+                assertFileSnapshot(op.backup, backupState, "Cannot remove externally changed backup");
+                unlinkSync(op.backup);
+              }
+            } catch (error) {
+              throw new Error(`${error.message}${backupCreated ? `\nOriginal backup retained for recovery: ${op.backup}` : ""}`, { cause: error });
+            }
+          });
+          if (op.backup) {
+            atomicWrite(op.backup, before.bytes, { mode: 0o600, createOnly: true });
+            backupCreated = true;
+            backupState = readFileSnapshot(op.backup);
+          }
+          atomicWrite(target, op.content, {
+            mode, createOnly: before === null,
+            beforeCommit: () => { assertLocked(); assertFileSnapshot(target, before, "Path changed during installation"); },
+          });
+          wrote = true;
+          installed = readFileSnapshot(target);
         });
       }
     }
@@ -222,7 +247,7 @@ export function applyPlan(plan, { beforeOperation } = {}) {
     const rollbackErrors = [];
     for (const restore of undo.reverse()) { try { restore(); } catch (e) { rollbackErrors.push(e.message); } }
     for (const dir of createdDirs.reverse()) { try { rmdirSync(dir); } catch (e) { if (e.code !== "ENOTEMPTY") rollbackErrors.push(e.message); } }
-    throw new Error(`${error.message}\nInstallation rolled back.${rollbackErrors.length ? ` Check: ${rollbackErrors.join("; ")}` : ""}`);
+    throw new Error(`${error.message}\n${rollbackErrors.length ? `Installation rollback incomplete. Check: ${rollbackErrors.join("; ")}` : "Installation rolled back."}`, { cause: error });
   }
 }
 
@@ -257,6 +282,6 @@ export async function main(args = process.argv.slice(2)) {
   } finally { rl?.close(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => { console.error(`Error: ${error.message}`); process.exitCode = 1; });
 }

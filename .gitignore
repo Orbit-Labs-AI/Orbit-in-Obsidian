@@ -6,6 +6,7 @@
 # Dependencies, test output, and temporary files
 node_modules/
 coverage/
+.pi/
 *.log
 *.tmp
 

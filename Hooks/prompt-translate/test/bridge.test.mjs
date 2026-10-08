@@ -65,6 +65,40 @@ test("native output is independent, display-only, and never populates input cach
   assert.equal(existsSync(f.cache), false);
 });
 
+for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} output with Han prose bypasses completion, journals and cache`, async (t) => {
+  const f = setup(t, { outputEnabled: true, claudeBackend });
+  for (const text of ["已经是中文。", "已完成 API checks。", "已读取 `src/组件.ts`.", "Han extension: \u{20000}"]) {
+    const result = await runBridge({ operation: "output", sessionId: "session-a", model: null, text });
+    assert.deepEqual(result, { status: "skipped", text });
+  }
+  assert.deepEqual(readdirSync(f.dir), ["config.json"], "Bypasses write no sidecars or shared history");
+});
+
+for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} English output preserves Chinese filenames, destinations and code`, async (t) => {
+  const f = setup(t, { outputEnabled: true, claudeBackend });
+  const text = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
+  const translate = (text) => text.replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南");
+  const request = { operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text };
+  let result;
+  if (claudeBackend === "native") {
+    const prepared = await runBridge(request);
+    assert.equal(prepared.status, "prepared");
+    assert.doesNotMatch(prepared.request.prompt, /\p{Script=Han}/u);
+    result = await finish(prepared, translate(prepared.request.prompt));
+  } else {
+    result = await runBridge(request, { complete: (context) => {
+      const masked = context.messages[0].content[0].text;
+      assert.doesNotMatch(masked, /\p{Script=Han}/u);
+      return { stopReason: "stop", content: [{ type: "text", text: translate(masked) }] };
+    } });
+  }
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, translate(text));
+  assert.equal(result.data.submitted, undefined);
+  assert.equal(existsSync(f.cache), false);
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated"]);
+});
+
 test("native translation follows the session model and fails closed without one", async (t) => {
   const f = setup(t, { cacheEnabled: false });
   assert.equal((await runBridge({ ...input, model: "claude-sonnet-5-5" })).request.model, "claude-sonnet-5-5");

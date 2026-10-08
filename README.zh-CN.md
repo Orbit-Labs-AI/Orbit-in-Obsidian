@@ -16,7 +16,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 | 工具 | 功能 | 适用于 | 文档 |
 |---|---|---|---|
-| [Prompt Translate](Hooks/prompt-translate/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。两种译文都不会进入模型对话 | Pi、Claude Code | [简体中文](Hooks/prompt-translate/README.zh-CN.md) · [English](Hooks/prompt-translate/README.md) |
+| [Prompt Translate](Hooks/prompt-translate/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/prompt-translate/README.zh-CN.md) · [English](Hooks/prompt-translate/README.md) |
 
 ### Prompt Translate
 
@@ -24,7 +24,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 - **提交前翻译。** 中文正文由单独的隔离请求翻译；英文原样放行。
 - **上下文互不混淆。** 你的原文和中文回答都是仅供显示的记录，模型从不读取。
-- **保护代码。** 代码块、行内代码、URL 和路径在翻译期间被遮蔽，翻译后逐字节恢复。
+- **保护技术字面量。** 已识别的代码、文件名、路径、URL 和结构化值在翻译期间被遮蔽并逐字节恢复。语言判断只看剩余正文：仅中文文件名不会触发输入翻译，也不会阻止英文回答回译。
+- **独立控制。** Pi 提供输入框下方可点击开关及显式输入翻译取消；Claude 按顺序处理会话内并发开关更新。
 - **失败时保守处理。** 提示词无法翻译时不会被发送；回答无法翻译时，原回答保持不变。
 - **复用已有成果。** 完全相同的提示词直接复用之前的译文，不再调用模型。
 

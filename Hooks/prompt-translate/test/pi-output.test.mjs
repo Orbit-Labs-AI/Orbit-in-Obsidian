@@ -3,7 +3,7 @@ import test from "node:test";
 import { DEFAULTS, translateOutput } from "../shared/core.mjs";
 import { createOutputHandler } from "../pi/output.mjs";
 
-const answer = { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "SECRET" }, { type: "text", text: "Public final answer." }] };
+const answer = { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "SECRET 中文思考" }, { type: "text", text: "Public final answer." }] };
 function harness(config = {}) {
   const calls = [], entries = [], notices = [], statuses = [];
   const ctx = {
@@ -37,6 +37,43 @@ test("Pi output ignores unfinished/tool/non-assistant/empty answers and disabled
   const off = harness({ outputEnabled: false });
   await off.handle(off.event, off.ctx);
   assert.deepEqual(off.calls, []);
+});
+
+test("Pi output containing Han prose skips before config, history, model, trace and UI work", async () => {
+  const h = harness();
+  const never = () => assert.fail("A language bypass must not read config or session history");
+  h.handle = createOutputHandler(h.pi, { getConfig: never });
+  h.ctx.sessionManager.getBranch = never;
+  for (const text of ["已经是中文。", "已完成 API checks。", "已读取 `src/组件.ts`.", "Han extension: \u{20000}"]) {
+    const event = { ...h.event, message: { ...answer, content: [
+      { type: "text", text }, { type: "text", text: "Final English row." },
+    ] } };
+    const before = structuredClone(event);
+    await h.handle(event, h.ctx);
+    await h.handle(event, h.ctx);
+    assert.deepEqual(event, before);
+  }
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.entries, []);
+  assert.deepEqual(h.notices, []);
+  assert.deepEqual(h.statuses, []);
+});
+
+test("Pi English output with Chinese resources translates only prose without mutating the answer", async () => {
+  const h = harness();
+  const text = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
+  h.event.message.content = [{ type: "text", text }];
+  const translated = (value) => value.replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南");
+  h.ctx.modelRegistry.streamSimple = (_model, context) => {
+    h.calls.push(context);
+    const masked = context.messages[0].content[0].text;
+    assert.doesNotMatch(masked, /\p{Script=Han}/u);
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: translated(masked) }] }) };
+  };
+  await h.handle(h.event, h.ctx);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.event.message.content[0].text, text);
+  assert.equal(h.entries[0].data.translated, translated(text));
 });
 
 test("Pi output override/usage/preview does not leak thinking or replace the answer", async () => {

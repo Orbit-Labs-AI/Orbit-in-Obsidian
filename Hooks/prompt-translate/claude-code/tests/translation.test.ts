@@ -1,25 +1,34 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean } = {}) {
-  const calls = [], entered = [], store = new Map()
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean } = {}) {
+  const calls = [], entered = [], reads = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
+  let configFailed = false, storeFailed = false
   on('session.id', () => ({ value: id }))
-  on('session.model', () => options.noModel ? { deny: 'model unavailable' } : { value: model })
-  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/test-home' : options.noPersist ? '1' : '0' }))
-  on('store.get', (_, e) => ({ value: store.get(e.key) }))
-  on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
+  on('session.model', () => { reads.push('model'); return options.noModel ? { deny: 'model unavailable' } : { value: model } })
+  on('env.get', (_, e) => { reads.push('env'); return { value: e.name === 'HOME' ? '/test-home' : options.noPersist ? '1' : '0' } })
+  on('store.get', (_, e) => { reads.push('store'); return { value: store.get(e.key) } })
+  on('store.set', (_, e) => {
+    if (options.storeFailureOnce && !storeFailed) { storeFailed = true; return { deny: 'fixture store failure' } }
+    store.set(e.key, e.value)
+    return { value: undefined }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => options.toastThrows ? { deny: 'UI unavailable' } : { value: undefined })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', () => ({ cwd: '/work' }))
   on('classic.SessionStart', () => ({}))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['Existing band'] }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const req = JSON.parse(e.init.stdin)
     calls.push(req)
+    if (req.operation === 'config') {
+      await options.beforeConfig?.(req)
+      if (options.configFailureOnce && !configFailed) { configFailed = true; return { deny: 'fixture config failure' } }
+    }
     if (options.workerThrows && req.operation === 'input') return { deny: 'worker broke' }
     const config = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, ...req.modes }
     const result = req.operation === 'config' ? { status: 'config', config, persistent: !options.noPersist }
@@ -32,7 +41,7 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
   })
   on('prompt.submit', (_, e) => { entered.push(e); return { text: e.text } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { calls, entered, store, switchSession: () => { id = 'session-b' }, switchModel: (next: string) => { model = next } }
+  return { calls, entered, reads, store, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 const TRANSLATED = '保留这个回答。'
@@ -79,6 +88,53 @@ test('subagent answers and interrupted turns never reach the output translator',
   expect(h.calls).toEqual([])
 })
 
+test('Chinese and mixed prose bypasses the worker and metadata reads even with output enabled', async ($, on) => {
+  const h = setup(on, { translated: true })
+  await $.command.run({ command: 'translate-output', args: 'on' })
+  h.calls.length = 0
+  h.reads.length = 0
+  const texts = ['已经是中文。', '  已完成 API checks。\r\n', '已读取 `src/组件.ts`.', 'Han extension: \u{20000}']
+  for (const [index, text] of texts.entries()) {
+    const event = { ...finish, turnId: `chinese-${index}`, answer: text }
+    expect((await $.turn.complete(event)).text).toBe(text)
+    expect((await $.turn.complete(event)).text).toBe(text)
+  }
+  expect(h.calls).toEqual([])
+  expect(h.reads).toEqual([])
+  await $.turn.complete({ ...finish, turnId: 'english-after-bypass' })
+  expect(h.calls.filter(r => r.operation === 'output').length).toBe(1)
+})
+
+test('literal Han bypasses input locally but does not suppress English output translation', async ($, on) => {
+  const h = setup(on, { translated: true })
+  const texts = ['Read 报告.md', 'Read src/组件.ts', 'Read `echo 中文`', 'Read [guide](./资料/说明.md "中文标题")',
+    'Read <span title="中文属性">the guide</span>', 'Read "C:\\资料\\年度 报告.md"']
+  for (const text of texts) expect((await $.prompt.submit({ ...prompt, text })).text).toBe(text)
+  expect(h.calls).toEqual([])
+  expect(h.reads).toEqual([])
+  for (const [index, answer] of texts.entries()) {
+    expect((await $.turn.complete({ ...finish, turnId: `literal-${index}`, answer })).text).toBe(answer)
+  }
+  expect(h.calls.filter(r => r.operation === 'output').map(r => r.text)).toEqual(texts)
+})
+
+test('a Chinese step skips once even when turn.complete only carries its English last row', async ($, on) => {
+  const h = setup(on, { translated: true })
+  const answer = '已完成 API checks。\nFinal English row.'
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer, toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  for (let retry = 0; retry < 2; retry++) {
+    const stream = $.turn.step({ turnId: 'mixed-rows-turn', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+    let step = await stream.next()
+    while (!step.done) step = await stream.next()
+    expect(step.value).toMatchObject({ answer, stopReason: 'end_turn' })
+  }
+  expect((await $.turn.complete({ ...finish, turnId: 'mixed-rows-turn', answer: 'Final English row.' })).text).toBe('Final English row.')
+  expect(h.calls).toEqual([])
+  expect(h.reads).toEqual([])
+})
+
 test('band keyboard buttons toggle without a model call or editing the prompt', async ($, on) => {
   const h = setup(on)
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
@@ -114,6 +170,88 @@ test('no-persistence modes remain in memory and do not leak to a new session', a
   h.switchSession()
   expect((await $.command.run({ command: 'translation-status', args: '' })).text).toContain('input ON')
 })
+
+const deferred = () => {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+for (const noPersist of [false, true]) test(`overlapping independent controls commit in order (memory=${noPersist})`, async ($, on) => {
+  const clock = mock.clock(on)
+  const started = deferred(), releaseFirst = deferred(), releaseSecond = deferred()
+  let emptyReads = 0
+  const h = setup(on, { noPersist, beforeConfig: async (request) => {
+    if (Object.keys(request.modes).length) return
+    if (++emptyReads === 1) { started.resolve(); await releaseFirst.promise }
+    else await releaseSecond.promise
+  } })
+  const first = $.command.run({ command: 'translate', args: 'off' })
+  await started.promise
+  const second = $.command.run({ command: 'translate-output', args: 'on' })
+  await clock.settle()
+  releaseFirst.resolve()
+  await first
+  releaseSecond.resolve()
+  await second
+  const status = await $.command.run({ command: 'translation-status', args: '' })
+  expect(status.text).toContain('input OFF')
+  expect(status.text).toContain('output ON')
+  expect(emptyReads).toBe(1)
+  expect(h.store.get('modes:session-a')).toEqual(noPersist ? undefined : { enabled: false, outputEnabled: true })
+  expect(h.entered).toEqual([])
+})
+
+for (const noPersist of [false, true]) test(`switching sessions cancels old controls without blocking the new session (memory=${noPersist})`, async ($, on) => {
+  const clock = mock.clock(on)
+  const started = deferred(), release = deferred()
+  let held = false
+  const h = setup(on, { noPersist, beforeConfig: async (request) => {
+    if (request.sessionId === 'session-a' && !held) { held = true; started.resolve(); await release.promise }
+  } })
+  const first = $.command.run({ command: 'translate', args: 'off' })
+  await started.promise
+  const queued = $.command.run({ command: 'translate-output', args: 'on' })
+  await clock.settle()
+  h.switchSession()
+  const next = await $.command.run({ command: 'translate-language', args: 'on' })
+  expect(next.text).toContain('input ON')
+  expect(next.text).toContain('language instruction ON')
+  expect(next.text).toContain('output OFF')
+  release.resolve()
+  for (const result of await Promise.all([first, queued])) expect(result.text).toContain('session changed')
+  h.switchSession('session-a')
+  const original = await $.command.run({ command: 'translation-status', args: '' })
+  expect(original.text).toContain('input ON')
+  expect(original.text).toContain('language instruction OFF')
+  expect(original.text).toContain('output OFF')
+  expect(h.store.has('modes:session-a')).toBe(false)
+  if (noPersist) expect(h.reads.includes('store')).toBe(false)
+})
+
+for (const failure of [{ configFailureOnce: true }, { configFailureOnce: true, noPersist: true }, { storeFailureOnce: true }]) {
+  test('a rejected control does not poison queued updates: ' + JSON.stringify(failure), async ($, on) => {
+    const clock = mock.clock(on)
+    const started = deferred(), release = deferred()
+    let held = false
+    const h = setup(on, { ...failure, beforeConfig: async () => {
+      if (!held) { held = true; started.resolve(); await release.promise }
+    } })
+    // A command hook failure is skipped by the host; stub the remaining chain.
+    on('command.run', () => ({ text: 'Fixture: control failed.' }))
+    const first = $.command.run({ command: 'translate', args: 'off' })
+    await started.promise
+    const second = $.command.run({ command: 'translate-output', args: 'on' })
+    await clock.settle()
+    release.resolve()
+    expect((await first).text).toBe('Fixture: control failed.')
+    const result = await second
+    expect(result.text).toContain('input ON')
+    expect(result.text).toContain('output ON')
+    expect(h.entered).toEqual([])
+    expect(h.store.get('modes:session-a')).toEqual(failure.noPersist ? undefined : { outputEnabled: true })
+  })
+}
 
 test('failed output and unavailable UI retain the answer and do not retry the same turn', async ($, on) => {
   const h = setup(on, { failure: true, toastThrows: true })
@@ -157,22 +295,33 @@ test('native completion uses the isolated model API and failures still block inp
   expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish'])
 })
 
-test('a translated answer is drawn under its own reply row, display only', async ($, on) => {
-  setup(on, { translated: true })
-  const answer = await reply($, 'Keep this answer.')
-  const other = await reply($, 'Another reply.')
+test('reply rendering ignores legacy text keys, including another answer sharing its last row', async ($, on) => {
+  setup(on)
+  let published = false
+  const reads = []
+  // Model state left by an older mod: the unsafe last-row text key must never
+  // be used. The real-host fixture covers publishing by actual provider UUID.
+  on('state.get', (_, e) => {
+    reads.push(e.id)
+    return { value: { value: e.id.startsWith('text:') || (published && e.id === 'row:b-last') ? { translated: TRANSLATED } : undefined, version: 1 } }
+  })
+  const answer = await reply($, 'Done.', { requestId: 'b-last' })
+  const other = await reply($, 'Done.', { requestId: 'a-last' })
   expect(await answer.find({ type: 'Markdown' })).toBeUndefined()
-  // The row reads the translation while drawing, so the write redraws it.
-  await $.turn.complete({ ...finish, answer: 'Keep this answer.\n' })
+  published = true
+  await answer.redraw()
+  await other.redraw()
   expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
   expect(await answer.find({ text: 'Existing band' })).toBeDefined()
   expect(await answer.find({ text: 'Chinese translation · display only' })).toBeDefined()
   expect(await other.find({ type: 'Markdown' })).toBeUndefined()
-  const summary = await reply($, 'Keep this answer.', { isSummary: true })
+  expect(reads.every((id) => id.startsWith('row:'))).toBe(true)
+  await answer.unmount()
+  const summary = await reply($, 'Done.', { requestId: 'b-last', isSummary: true })
   expect(await summary.find({ type: 'Markdown' })).toBeUndefined()
 })
 
-test('the final step of a turn is translated once and drawn under its answer', async ($, on) => {
+test('a synthetic final step without a stored row is translated once but never matched by text', async ($, on) => {
   const h = setup(on, { translated: true })
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: 'Step answer.', toolUses: [], stopReason: 'end_turn', usage: null }
@@ -182,7 +331,7 @@ test('the final step of a turn is translated once and drawn under its answer', a
   let step = await stream.next()
   while (!step.done) step = await stream.next()
   expect(step.value).toMatchObject({ answer: 'Step answer.', stopReason: 'end_turn' }) // relayed unchanged
-  expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(await answer.find({ type: 'Markdown' })).toBeUndefined()
   await $.turn.complete({ ...finish, turnId: 'step-turn', answer: 'Step answer.' })
   expect(h.calls.filter(r => r.operation === 'output').length).toBe(1)
 })

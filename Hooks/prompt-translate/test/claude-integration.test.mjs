@@ -12,6 +12,8 @@ import { applyPlan, buildPlan } from "../scripts/install.mjs";
 const version = spawnSync("claude", ["--version"], { encoding: "utf8" });
 const plugin = fileURLToPath(new URL("../claude-code", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
+const messageText = (message) => typeof message.content === "string" ? message.content
+  : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 
 // Real host + local HTTP fixture, for both native Claude and optional Pi backends.
 // Native mode also exercises the installer-created plugin discovery link.
@@ -21,6 +23,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
   const dir = mkdtempSync(join(tmpdir(), "translation-claude-integration-"));
   const requests = [], translations = [];
   const model = "claude-sonnet-4-6";
+  let mainAnswer = "Result ready.";
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -33,25 +36,30 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     const isInput = system.includes("prompt translator"), isOutput = system.includes("response translator");
     const translating = isInput || isOutput;
     (translating ? translations : requests).push(input);
-    let text = "Result ready.";
+    let text = mainAnswer;
     if (translating) {
       assert.equal(input.messages.length, 1, "Native completion gets only the current source text");
       assert.ok(!input.tools?.length, "Native completion has no tools");
-      const source = JSON.stringify(input.messages[0].content);
-      text = isOutput ? "测试结果已准备好（仅供显示）。" : source.includes("这个输入不能") ? "尚未翻译" : "Please check";
+      const source = messageText(input.messages[0]);
+      text = isOutput ? source.replace("Result ready.", "测试结果已准备好（仅供显示）。").replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南")
+        .replace("This version is safe to deploy.", "这个版本可以安全部署。").replace("Done.", "完成。")
+        : source.includes("这个输入不能") ? "尚未翻译" : source.replaceAll("请检查", "Please check");
       text += "\n" + system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0];
     }
     const usage = { input_tokens: 20, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-    const message = { id: "msg_test", type: "message", role: "assistant", model, content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage };
+    const content = (Array.isArray(text) ? text : [text]).map((text) => ({ type: "text", text }));
+    const message = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model, content, stop_reason: "end_turn", stop_sequence: null, usage };
     if (!input.stream) {
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(message));
     }
     const events = [
       { type: "message_start", message: { ...message, content: [], stop_reason: null } },
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-      { type: "content_block_stop", index: 0 },
+      ...content.flatMap(({ text }, index) => [
+        { type: "content_block_start", index, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index, delta: { type: "text_delta", text } },
+        { type: "content_block_stop", index },
+      ]),
       { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage },
       { type: "message_stop" },
     ];
@@ -75,9 +83,25 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     AGENT_TRANSLATE_CONFIG: configPath, AGENT_TRANSLATE_PI: backend === "pi" ? fake : "/no-pi-on-this-machine", AGENT_TRANSLATE_DISABLE: "0",
     AGENT_TRANSLATE_NO_PERSIST: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
   };
-  if (backend === "native") applyPlan(buildPlan(["claude"], { home: dir, env, sourceRoot: fileURLToPath(new URL("..", import.meta.url)) }));
+  const observer = join(dir, "state-observer"), stateFile = join(dir, "answer-state.jsonl");
+  if (backend === "native") {
+    applyPlan(buildPlan(["claude"], { home: dir, env, sourceRoot: fileURLToPath(new URL("..", import.meta.url)) }));
+    // Observe the real host's state writes without changing them. Provider UUIDs
+    // are read back from its native transcript, never invented by this fixture.
+    mkdirSync(join(observer, ".claude-plugin"), { recursive: true });
+    mkdirSync(join(observer, "hooks"));
+    writeFileSync(join(observer, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "translation-state-observer", version: "1.0.0" }));
+    writeFileSync(join(observer, "hooks", "hooks.json"), JSON.stringify({ modules: ["./register.js"] }));
+    writeFileSync(join(observer, "hooks", "register.js"), `export function register(on) {
+      on('state.set', { plugin: 'local-translation', key: 'answers' }, async ($, e, next) => {
+        const result = await next(e);
+        await $.process.run(['node', '-e', 'require("node:fs").appendFileSync(process.argv[1], require("node:fs").readFileSync(0))', ${JSON.stringify(stateFile)}], { stdin: JSON.stringify(e) + '\\n' });
+        return result;
+      });
+    }`);
+  }
   const run = (prompt, args) => new Promise((resolve, reject) => {
-    const child = spawn("claude", ["-p", prompt, ...(backend === "pi" ? ["--plugin-dir", plugin] : []),
+    const child = spawn("claude", ["-p", prompt, "--plugin-dir", backend === "pi" ? plugin : observer,
       "--setting-sources", backend === "native" ? "user" : "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
       "--tools", "", "--system-prompt", "You are the offline test fixture.", "--model", model,
       "--output-format", "json", "--debug-file", join(dir, "debug.log"), ...args], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"], timeout: 20000, killSignal: "SIGKILL" });
@@ -141,6 +165,74 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     if (backend === "native") {
       assert.equal(translations.length, 6, "Two input attempts, four display-only output translations");
       assert.ok(translations.every((r) => !JSON.stringify(r.messages).includes("Continue in English")), "No main history in isolated translations");
+    }
+
+    await run("/translate-output on", ["--resume", id]);
+    const beforeTranslations = translations.length;
+    const beforeJournal = readFileSync(journal, "utf8");
+    for (const text of ["已经完成。", "已完成 API checks。\nFinal English row."]) {
+      mainAnswer = text;
+      const before = requests.length;
+      const result = JSON.parse(await run("Check the current status.", ["--resume", id]));
+      assert.equal(result.result, text, "Chinese/mixed answers are retained exactly");
+      assert.equal(requests.length, before + 1, "Only the main request; no input or output translation");
+      assert.equal(translations.length, beforeTranslations);
+      assert.equal(readFileSync(journal, "utf8"), beforeJournal, "Bypasses create no translation traces");
+    }
+
+    await run("/translate on", ["--resume", id]);
+    mainAnswer = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
+    const beforeLiteral = requests.length, beforeLiteralTranslations = translations.length;
+    await run(mainAnswer, ["--resume", id]);
+    assert.equal(requests.length, beforeLiteral + 1);
+    // Claude may group the preceding slash-command notices with this user row.
+    const submitted = messageText(requests.at(-1).messages.at(-1));
+    assert.ok(submitted.endsWith(mainAnswer), "Han only in literals bypasses input unchanged");
+    assert.doesNotMatch(submitted, /Use English for intermediate reasoning/, "A bypass must not add a language suffix");
+    const output = readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").at(-1);
+    assert.equal(output.original, mainAnswer);
+    assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
+    assert.equal(translations.length, beforeLiteralTranslations + (backend === "native" ? 1 : 0), "Only output is translated");
+    if (backend === "native") assert.doesNotMatch(messageText(translations.at(-1).messages[0]), /\p{Script=Han}/u, "The translator never receives Chinese literal bytes");
+
+    mainAnswer = "已经完成。";
+    await run("请检查 报告.md", ["--resume", id]);
+    assert.equal(requests.length, beforeLiteral + 2);
+    assert.match(messageText(requests.at(-1).messages.at(-1)), /Please check 报告\.md/);
+    const inputRecord = readRecords(journal).filter((r) => r.direction === "input" && r.status === "translated").at(-1);
+    assert.equal(inputRecord.translated, "Please check 报告.md", "Chinese filename survives input translation");
+
+    if (backend === "native") {
+      await run("/translate-output off", ["--resume", id]);
+      const beforeStates = readRecords(stateFile).length;
+      mainAnswer = ["Do not deploy this version.", "Done."];
+      await run("Evaluate the first version.", ["--resume", id]);
+      const rowsA = readRecords(transcript).filter((row) => row.type === "assistant").slice(-2);
+      assert.deepEqual(rowsA.map((row) => messageText(row.message)), mainAnswer, "Real provider text blocks become separate reply rows");
+      assert.equal(readRecords(stateFile).length, beforeStates, "Output OFF publishes no translation identity");
+
+      await run("/translate-output on", ["--resume", id]);
+      const beforeTranslations = translations.length;
+      mainAnswer = ["This version is safe to deploy.", "Done."];
+      await run("Evaluate the second version.", ["--resume", id]);
+      const rowsB = readRecords(transcript).filter((row) => row.type === "assistant").slice(-2);
+      assert.deepEqual(rowsB.map((row) => messageText(row.message)), mainAnswer);
+      const states = readRecords(stateFile).slice(beforeStates);
+      const translated = "这个版本可以安全部署。\n完成。";
+      assert.equal(states.length, 1, "One identity write: never a whole-answer or last-row text key");
+      assert.equal(states[0].id, `row:${rowsB.at(-1).uuid}`, "Publish under the final stored UUID, for immediate subscribed rendering");
+      assert.equal(states[0].value.translated, translated);
+      assert.ok(rowsA.every((row) => states[0].id !== `row:${row.uuid}`), "Answer A has no translation association");
+      assert.equal(translations.length, beforeTranslations + 1, "One whole-answer translation, not a second last-row translation");
+      const outputs = readRecords(journal).filter((row) => row.direction === "output" && row.status === "translated");
+      assert.equal(outputs.at(-1).original, mainAnswer.join("\n"));
+      assert.equal(outputs.at(-1).translated, translated);
+      assert.ok(readRecords(transcript).some((row) => row.type === "system" && JSON.stringify(row).includes("这个版本可以安全部署。")), "Native notice is durable before resume");
+      mainAnswer = "已经完成。";
+      await run("Continue after both evaluations.", ["--resume", id]);
+      assert.ok(!JSON.stringify(requests.at(-1)).includes("这个版本可以安全部署。"), "Display-only translation is still absent from resumed model context");
+      assert.ok(JSON.stringify(requests.at(-1)).includes("Do not deploy this version."));
+      assert.ok(JSON.stringify(requests.at(-1)).includes("This version is safe to deploy."));
     }
   } finally {
     server.closeAllConnections();

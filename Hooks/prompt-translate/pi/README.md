@@ -30,12 +30,23 @@ After changing the source or the registration, run `/reload` or restart Pi; `/tr
 
 To load only this entry during development, run `pi -e /path/to/orbit-tools/Hooks/prompt-translate/pi/index.ts`, and do not register it anywhere else at the same time. The package manifest likewise exposes only `./pi/index.ts`. Pi supplies the SDK and TUI dependencies, so there is nothing to install with npm.
 
+The entry loads its local dependency graph through Pi's synchronous jiti loader,
+so `/reload` refreshes nested `.mjs` code as well as the entry point instead of
+reusing Node's native ESM cache. Host SDK/TUI imports keep their shared identity.
+
 ## Using it in Pi
 
-- **Switches.** Use `/translate`, `/translate-language` and `/translate-output`, each with `on`, `off`, `toggle` or `status`, or the shortcuts **Ctrl+Alt+T**, **Ctrl+Alt+L** and **Ctrl+Alt+Y**. Switch states follow the active conversation branch.
+- **Switches.** Click **Input EN**, **Language** or **Output ZH** below the editor in fullscreen mode, or use `/translate`, `/translate-language` and `/translate-output`, each with `on`, `off`, `toggle` or `status`. Shortcuts **Ctrl+Alt+T/L/Y** remain available. States follow the active branch and restore on reload/resume. The bar wraps without stealing your draft or focus; regular mode uses keyboard controls, while RPC/JSON/print create no widget. Global defaults refresh at input/agent boundaries. Forced-disabled input is visibly locked; unreadable config disables stale controls.
+- **Cancel input translation.** Use `/translate-cancel` or **Ctrl+Alt+C**. Pending translations are cancelled without submitting a prompt or disabling subsequent input.
 - **Your prompts.** Each translated prompt is recorded as a conversation entry that shows the full original and English text, whether collapsed or expanded. The model does not read these entries.
 - **Answers.** With answer translation on, the status line shows "Translating final output to Chinese…" while it works, and the Chinese then appears as a separate entry after the answer.
 - **Failures and other modes.** Failures appear as warnings. In RPC mode, records arrive as notifications; without a UI, previews go to standard error, never to the protocol's standard output.
+
+Pi 1.0.4 treats input preprocessing as idle and supplies no operation signal.
+Ordinary SDK/RPC `abort()` is unreliable at that stage; native Esc is not claimed
+as supported. Reload/shutdown cancels pending work and session/context checks
+block late results. Bare SDK disposal blocks submission but may leave a request
+running until completion or timeout. Use the explicit cancellation command.
 
 ## How it works
 
@@ -44,7 +55,8 @@ To load only this entry during development, run `pi -e /path/to/orbit-tools/Hook
 | `index.ts` | Entry point: renderers for the records, the controls, and the `input` and `turn_end` handlers |
 | `input.mjs` | Translates or reuses input, journals it before any model call, keeps images, and replaces or blocks the prompt |
 | `output.mjs` | Translates only the complete, public final answer; shows and records it, never replaces or resubmits it |
-| `controls.mjs` | The three commands and shortcuts; rebuilds the switches from the active branch |
+| `controls.mjs` | Shared button/command/shortcut actions and branch-relative widget lifecycle |
+| `widget.mjs` | Below-editor toggle layout, theme, wrapping and native mouse hit testing |
 | `history.mjs` | Older records on the active branch, plus the shared, versioned exact-match cache |
 | `trace.mjs` | Journals kept beside the session; never writes to Pi's native session file |
 | `model.mjs` | Chooses the translator: the session model, at `thinkingLevel` clamped to what it supports |
@@ -53,6 +65,10 @@ To load only this entry during development, run `pi -e /path/to/orbit-tools/Hook
 **Input.** When translation fails for any reason, including UI, storage or runtime errors, the handler returns `action: "handled"`, which blocks the prompt; Pi's ordinary handling of extension errors could otherwise let the original through. On success it returns `action: "transform"` with the English prompt and the original images. Bilingual records go into custom entries that are excluded from the model's context.
 
 **Translation requests.** Each translation is a separate `ctx.modelRegistry.streamSimple` request with no conversation history, no tools, no cache session and no provider retries. It runs on the session's current model, read for every request, at the shared `thinkingLevel` (default `medium`) instead of the session's own level: a session at `max` translates with the same model at `medium`. The level is clamped to what the model supports, the same way Pi clamps a session's level, and a model without reasoning gets no reasoning option. The optional `provider` / `model` override selects only the translator, never the main model. The language instruction and answer translation are independent switches.
+
+**Language checks.** Both directions classify prose after excluding recognized literals, before config/history/model work. Input translates only Han prose. Output requires Latin prose and no Han prose: Chinese or mixed prose skips, but Chinese filenames or code do not suppress English-output translation. Empty/literal-only answers skip. The shared scanner masks and restores exact bytes; ambiguous strings need backticks or fences. Cached inputs must pass current literal-preservation checks. See [protected literals](../README.md#protected-literals).
+
+**Backend isolation.** The optional CLI subprocess explicitly passes `--append-system-prompt ""` to replace APPEND_SYSTEM discovery, in addition to disabling context files, tools, extensions, MCP and persistence.
 
 **Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation.
 
@@ -63,10 +79,17 @@ To load only this entry during development, run `pi -e /path/to/orbit-tools/Hook
 From the `prompt-translate` directory:
 
 ```sh
-node --test test/pi-input.test.mjs test/pi-output.test.mjs test/pi-integration.test.mjs
+node --test test/pi-*.test.mjs test/backend.test.mjs
 ```
 
 The integration test uses the real Pi SDK, a settings entry generated by the installer, an isolated agent directory and a local HTTP model fixture. It checks the requests actually sent, the renderers, cache reuse, resuming from disk, restoring switch states, the isolation of answers, and the journal written when the first input fails. If the SDK is missing, the test is skipped and says so, which is not a pass. Set `PI_SDK_PATH` when Pi is not installed in its usual managed layout.
+
+Additional regressions exercise the actual fullscreen renderer with raw mouse
+sequences, draft focus, narrow layouts, branch changes and live source upgrades.
+Real SDK tests suspend a local translator response during reload/dispose/session
+replacement, and verify explicit cancellation against actual requests; a separate
+test documents the ordinary-abort limitation. Real CLI wire tests exclude
+synthetic global/ancestor instructions. These are not physical-terminal tests.
 
 See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 

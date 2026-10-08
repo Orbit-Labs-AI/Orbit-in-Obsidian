@@ -30,6 +30,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ timeoutMs: 5000 }));
   const requests = [], recordsAtRequest = [], extensionErrors = [];
   let failTranslation = false;
+  let mainAnswer = "OK";
   let activeJournal;
   const messageText = (message) => typeof message.content === "string"
     ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
@@ -43,9 +44,11 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       recordsAtRequest.push(activeJournal && existsSync(activeJournal) ? readRecords(activeJournal).at(-1) : undefined);
     }
     const isOutputTranslation = JSON.stringify(request.messages[0]).includes("response translator");
+    const source = messageText(request.messages.at(-1));
     const text = isTranslation
-      ? (failTranslation ? "尚未翻译" : "Please reply only with OK.")
-      : isOutputTranslation ? "好的，这是显示专用译文。" : "OK";
+      ? (failTranslation ? "尚未翻译" : source.startsWith("请检查") ? source.replace("请检查", "Please check") : "Please reply only with OK.")
+      : isOutputTranslation ? source === "OK" ? "好的，这是显示专用译文。"
+        : source.replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南") : mainAnswer;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const chunk = (delta, finish_reason) => JSON.stringify({
       id: "test", object: "chat.completion.chunk", created: 1, model: "test",
@@ -217,6 +220,45 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       await session.prompt("/translate-output off");
       await session.prompt("No output translation now.");
       assert.equal(requests.length, resumedBefore + 5);
+    });
+
+    await t.test("Chinese and mixed final answers bypass output translation with no trace", async () => {
+      await session.prompt("/translate-output on");
+      const outputJournal = join(dirname(manager.getSessionFile()), "output-translations", basename(manager.getSessionFile()));
+      const beforeJournal = readFileSync(outputJournal, "utf8");
+      const beforeEntries = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
+      for (const text of ["已经完成。", "已完成 API checks。\nFinal English row."]) {
+        mainAnswer = text;
+        const before = requests.length;
+        await session.prompt("Check the current status.");
+        assert.equal(requests.length, before + 1, "Only the main request; no input or output translation");
+        assert.equal(messageText(session.messages.at(-1)), text, "The original answer is retained");
+      }
+      assert.equal(readFileSync(outputJournal, "utf8"), beforeJournal);
+      assert.deepEqual(readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation"), beforeEntries);
+      mainAnswer = "OK";
+    });
+
+    await t.test("Chinese resources bypass input but are protected during English-output and Chinese-input translation", async () => {
+      await session.prompt("/translate on");
+      mainAnswer = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
+      const before = requests.length;
+      await session.prompt(mainAnswer);
+      assert.equal(requests.length, before + 2, "Only the main model and output translator run");
+      assert.equal(messageText(requests[before].messages.at(-1)), mainAnswer, "No input translation or suffix");
+      assert.doesNotMatch(messageText(requests[before + 1].messages.at(-1)), /\p{Script=Han}/u);
+      const output = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation").at(-1).data;
+      assert.equal(output.original, mainAnswer);
+      assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
+      assert.equal(messageText(session.messages.at(-1)), mainAnswer);
+      failTranslation = false;
+      mainAnswer = "已经完成。";
+      await session.prompt("请检查 报告.md");
+      assert.equal(requests.length, before + 4, "Input translator and main model, but no output translator");
+      assert.match(messageText(requests.at(-1).messages.at(-1)), /^Please check 报告\.md/);
+      assert.equal(readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data.translated, "Please check 报告.md");
+      failTranslation = true;
+      mainAnswer = "OK";
     });
 
     await t.test("a failed FIRST input survives disposal even when Pi creates no session file", async () => {

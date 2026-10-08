@@ -1,9 +1,13 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Box, Text } from "@earendil-works/pi-tui";
-import { createInputHandler, ENTRY_TYPE } from "./input.mjs";
-import { displayText } from "../shared/preview.mjs";
-import { createOutputHandler, OUTPUT_ENTRY_TYPE } from "./output.mjs";
-import { createControls } from "./controls.mjs";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+// Pi loads this entry through jiti with moduleCache disabled. Use its synchronous
+// require for the entire local graph: static ESM imports of .mjs dependencies
+// enter Node's native module cache and otherwise survive /reload after upgrades.
+const { createInputHandler, ENTRY_TYPE } = require("./input.mjs");
+const { displayText } = require("../shared/preview.mjs");
+const { createOutputHandler, OUTPUT_ENTRY_TYPE } = require("./output.mjs");
+const { createControls } = require("./controls.mjs");
+const { createToggleWidget } = require("./widget.mjs");
 
 interface TranslationEntry {
   original: string;
@@ -44,7 +48,24 @@ export default function (pi: ExtensionAPI) {
     }
     return box;
   });
-  const controls = createControls(pi);
-  pi.on("input", createInputHandler(pi, controls));
+  const controls = createControls(pi, {
+    createWidget: (tui, theme, options) => createToggleWidget(tui, theme, options, { visibleWidth, truncateToWidth }),
+  });
+  const input = createInputHandler(pi, controls);
+  pi.on("input", input);
+  pi.on("session_shutdown", () => input.dispose());
+  const cancelInput = async (ctx: ExtensionContext) => {
+    const count = input.cancel();
+    try {
+      if (ctx.hasUI) ctx.ui.notify(count ? "Prompt translation cancelled. Prompt NOT sent." : "No pending prompt translation.", "info");
+    } catch { /* Cancellation must succeed even if the UI has been removed. */ }
+  };
+  // A separate extension command works while Pi considers input preprocessing
+  // idle. It does not pretend to fix the SDK's missing preflight abort signal.
+  pi.registerCommand("translate-cancel", {
+    description: "Cancel pending prompt translations without sending them (ctrl+alt+c)",
+    handler: async (_args, ctx) => cancelInput(ctx),
+  });
+  pi.registerShortcut("ctrl+alt+c", { description: "Cancel pending prompt translations", handler: cancelInput });
   pi.on("turn_end", createOutputHandler(pi, controls));
 }
