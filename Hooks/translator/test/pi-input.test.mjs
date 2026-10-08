@@ -100,11 +100,17 @@ test("RPC users see both the original and translation without expanding anything
   assert.match(h.notifications[0][0], /English translation:\nPlease check/);
 });
 
-test("steering and follow-up input are translated, not bypassed", async () => {
+test("steering and follow-up input are translated, not bypassed, and keep their side-by-side card", async () => {
   for (const streamingBehavior of ["steer", "followUp"]) {
     const h = harness();
     const result = await h.handler({ text: "请检查", source: "interactive", streamingBehavior }, h.ctx);
     assert.equal(result.action, "transform");
+    // A prompt typed while the agent works shows the original and the English too.
+    assert.equal(h.entries.length, 1);
+    assert.equal(h.entries[0][0], ENTRY_TYPE);
+    assert.equal(h.entries[0][1].original, "请检查");
+    assert.equal(h.entries[0][1].translated, "Please check.");
+    assert.equal(h.entries[0][1].streamingBehavior, streamingBehavior);
   }
 });
 
