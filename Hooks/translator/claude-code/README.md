@@ -6,9 +6,21 @@ English | [简体中文](README.zh-CN.md)
 
 This directory is the Claude Code adapter of [Translator](../README.md), packaged as a Claude Code mod named **`translator`**. The [main guide](../README.md) covers installation, every setting and privacy. This page explains how the mod behaves inside Claude Code and the design decisions behind it.
 
+## Features
+
+- **Prompt rewriting.** A `prompt.submit` hook translates Chinese prompts from the composer, the SDK, print mode and remote control, and passes the English on. Prompts from other plugins, subagents, notifications and schedules pass through. A failed translation drops the prompt with `Prompt NOT sent: …`.
+- **The original under your prompt.** Your prompt row shows the English the model received, with your Chinese original drawn under it. It is a drawing only and never enters a request.
+- **Chinese answers.** With Output on, the Chinese translation of each final answer is drawn under the answer. The stored reply stays in English.
+- **Redrawn after a resume.** Each drawing is linked to its transcript row in the session's local journal, so a restarted or resumed session draws it again.
+- **Settings pane.** `/translator` opens a pane where every row has a hotkey: `1` `2` `3` toggle Input, Instruction and Output, `m` and `t` step the model and thinking, `i` edits the model ID, and Esc closes it.
+- **Button row.** Input, Instruction and Output buttons (keys 1–3) sit above the prompt, joined by **Cancel translation** (key 4) while a translation runs.
+- **Quiet status.** A short status at the end of the hint line under the prompt, such as `Translator · Input + Output` or `Translator · Input: translating…`.
+- **Native translation.** Translations use Claude Code's isolated `$.model.complete`, with no tools, history or second Claude process; an end marker rejects truncated replies. An optional Pi backend is available.
+- **Records.** Each translation is also a transcript notice the model never reads, and a line in the local journal.
+
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. The historical full-suite baseline used 2.1.292; focused unified-settings and cancellation checks used **2.1.294**. See the [verification record](../docs/testing.md).
+- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. This release was tested on **2.1.292** and **2.1.294**; see the [verification record](../docs/testing.md).
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -153,7 +165,7 @@ on('prompt.submit', async ($, e, next) => {
 
 `prompt.submit` is an event; `$.prompt.submit(...)` is a different method that submits **another** prompt, and the mod does not use it. The rewrite keeps attachments, existing `context`, the origin and the queue flags unchanged. Only prompts from the composer, the SDK or print mode, and remote control are translated; prompts from other plugins, peer agents, notifications, schedules and subagents pass through untouched.
 
-No handler edits your prompt history or fills or submits the editor. Recalled prompts are served by the separate exact-text cache. In the native transcript, your message holds the English that was actually submitted; the original lives in a notice and in the local journal.
+No handler edits your prompt history or fills or submits the editor. Recalled prompts are served by the separate exact-text cache. In the native transcript, your message holds the English that was actually submitted; the original is drawn under it, display only, and kept in a notice and in the local journal.
 
 Claude Code skips a mod hook that throws without `.catch`, which would let the original prompt through. This mod's input handler therefore drops the prompt explicitly when translation, the worker, local recording or the preview fails **before** `next`. It never answers a failure by adding a translation as `additionalContext`, because that would still leave the Chinese original in the model's context.
 
@@ -232,7 +244,7 @@ The original is never part of the stored row, the transcript's model-facing text
 - [Test a mod](https://code.claude.com/docs/en/plugins/mods/test)
 - [Classic hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit)
 
-Public declarations can lag behind the installed binary. The original mod was written against the **2.1.292 declarations generated locally** in `.claude-plugin/types/claude-code/index.d.ts` and checked with real requests against local fixtures. The unified settings pane, native button cancellation and real-host output-abort path have focused evidence on **2.1.294**; this does not replace the historical full-suite record. The generated declarations are ignored by Git and are not part of the source; Claude Code regenerates them.
+Public declarations can lag behind the installed binary. The mod is written against the declarations Claude Code generates locally in `.claude-plugin/types/claude-code/index.d.ts`, and is checked with real requests against local fixtures on **2.1.292** and **2.1.294**. The generated declarations are ignored by Git and are not part of the source; Claude Code regenerates them.
 
 ## Verifying and removing
 
@@ -242,10 +254,10 @@ From the `translator` directory:
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs
 ```
 
-None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the unified command, native five-option pane, synchronized button row, pending-only key 4 and the drawing of translated answers. The kit's `$.session.append` limitation is covered by real-binary notice/resume tests rather than a fabricated stub. See the [test matrix](../docs/testing.md).
+None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the unified command, native five-option pane, synchronized button row, pending-only key 4, the prompt-hint status and the drawing of translated answers. The corpus test sends the hardest mixed-language prompts through the real binary. The kit's `$.session.append` limitation is covered by real-binary notice/resume tests rather than a fabricated stub. See the [test matrix](../docs/testing.md).
 
 The real fixtures also check multi-text-block message UUIDs against display
 state, both directions' pinned/follow model and thinking requests, unchanged main
@@ -255,8 +267,8 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host abort fixture verifies output cancellation in both backends. No paid
-model calls are made. See the test matrix for supplied focused results; a new
-full-suite run remains pending.
+model calls are made. See the test matrix for the results recorded for this
+release.
 
 To remove the mod, delete the `translator` link under each account's `skills/` directory and restart Claude Code. Keep the shared `translator` directory if Pi still uses it. Local records and caches are not deleted automatically.
 

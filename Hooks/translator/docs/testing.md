@@ -1,106 +1,48 @@
 # Test plan, coverage and verification record
 
-## Literal whitelist, hard corpus and prompt display verification
+## Verification record for 0.6.1
 
-Local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0**,
-Claude Code **2.1.294**.
+Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**. The full suite ran on
+Pi **1.1.0** and Claude Code **2.1.294**; the host-dependent tests also ran on
+Pi **1.0.4** and Claude Code **2.1.292**, the installer's minimum versions.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` | **751 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation (now with the `prompts` state family) and shared-copy parity passed |
-| `node --test test/hard-prompts.test.mjs` | **178 passed**: 43 input and 5 output corpus cases through the whitelist, the core (perfect, flawed-then-repaired and echoed drafts), Pi's input/output handlers, the Claude worker's native protocol and the Claude mod wired to the real worker |
-| `node --test test/corpus-hosts.test.mjs` | **2 passed**: 10 of the hardest prompts plus one repaired draft through the **real Pi SDK** and the **real `claude` CLI**, against local fake providers; no masked byte appeared in any real translation request |
-| `node --test test/claude-integration.test.mjs` | **2 passed** (native and Pi backends): the stored English prompt row is linked to its translation, and a real `--resume` redraws earlier Chinese answers and the original under the first prompt |
-| `git diff --check` | Passed |
+| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.294) | **751 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
+| `npm run test:coverage` | The same 751 tests passed; raw V8 report: **90.05% lines, 89.69% branches, 92.58% functions** (see the jiti caveat below) |
+| `PI_SDK_PATH=<Pi 1.0.4 dist/index.js> node --test test/pi-*.test.mjs test/hard-prompts.test.mjs test/corpus-hosts.test.mjs` | **272 passed, 0 failed, 0 skipped** |
+| Claude Code 2.1.292 on `PATH`: `claude plugin validate`, `claude plugin test`, then `node --test test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs` | Validation passed; **34 native tests and 6 real-binary tests passed** |
+| Hard corpus, `test/hard-prompts.test.mjs` (part of the full suite) | 178 tests: 43 input and 5 output cases through the whitelist, the core (perfect, flawed-then-repaired and echoed drafts), Pi's input and output handlers, the Claude worker's native protocol and the Claude mod wired to the real worker |
+| Real hosts, `test/corpus-hosts.test.mjs` (part of the full suite) | 10 of the hardest prompts plus one repaired draft through the **real Pi SDK** and the **real `claude` CLI**, against local fake providers; no masked byte appears in any real translation request |
+| `test/claude-integration.test.mjs` (part of the full suite) | Native and Pi backends: the stored English prompt row is linked to its translation, and a real `--resume` redraws earlier Chinese answers and the original under the first prompt |
+| `bash -n install.sh`, `git diff --check` | Passed |
+| Packed npm installation | The real 0.6.1 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator instruction on` worked, and `claude plugin validate` passed on the installed mod |
+| Documentation | Local links and anchors in every Markdown file, and reciprocal language links, checked |
 
 The screenshot regression (`请阅读https://…，然后…` leaving `请阅读` untranslated)
 is a corpus case and a literal test: the URL alone is masked, and a draft or echo
 that leaves `请阅读` fails the stray-Chinese check, gets one repair pass, then fails
-closed naming the leftover. All model traffic used local fixtures. `npm run
-eval:live` (the corpus against a real model) exists but was **not** run here, so
-hosted translation quality on the corpus is still not claimed.
-
-## Compact Pi settings verification
-
-Local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0**,
-Claude Code **2.1.294**.
-
-| Check | Result |
-|---|---|
-| `npm run test:all` | **604 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
-| `node --test test/pi-settings.test.mjs test/pi-widget-integration.test.mjs` | **18 passed, 0 failed, 0 skipped** on both Pi **1.1.0** and **1.0.4** (the latter via `PI_SDK_PATH`) |
-| `bash -n install.sh`; `node --check` on `pi/settings.mjs` and both changed Pi UI tests | Passed |
-| `git diff --check` | Passed |
-| Documentation | Local links/anchors, reciprocal language links and example-command parity checked |
-| LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
-
-The UI regressions cover the nine-line default, switch badges, contextual help,
-inline thinking differences, locks, unavailable models, Unicode, narrow widths,
-theme invalidation and disposal. Three input findings were reproduced as failing
-tests before fixing: shifted CSI-u `?` did not open help, search cursor/no-op keys
-reset a pinned model selection, and the custom search prompt offset mouse edits.
-All three now pass. The real TUI fixture mounts the panel in the editor slot (as
-production does, not an overlay), and checks raw mouse routing after resize,
-focus restoration, shortcuts and source reloads. All model traffic stays on local
-fixtures; physical-terminal compatibility and full static type checking are not
-claimed. No personal configuration or installation links were changed.
-
-## Unified settings verification
-
-Post-feature local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**,
-Pi **1.1.0**, Claude Code **2.1.294**.
-
-| Check | Result |
-|---|---|
-| `npm run test:all` | **594 Node tests + 33 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and scanner parity passed |
-| `PI_SDK_PATH=<Pi 1.0.4 dist/index.js> node --test test/pi-*.test.mjs` | **82 passed, 0 failed, 0 skipped**, including real SDK, native settings UI and cancellation regressions |
-| `bash -n install.sh` | Passed |
-| `node --check` on shared/Pi Node modules, Claude worker/hooks and Node tests | Passed |
-| LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
-| `git diff --check` | Passed |
-| Documentation | Local links/anchors, reciprocal language links and example command parity checked |
-
-This run covers the single command and five-option panels, direct subcommands,
-translator-only model/thinking changes, synchronized original toggle rows,
-branch/session persistence, and cancellation in both directions. Review findings
-were reproduced with failing regressions before fixing them: Pi now invalidates
-pending translations **before** changing branches, even when a post-navigation
-handler waits; Claude stops offering cancellation before irreversible completed
-result publication. Both regressions pass in the full suite.
-
-All model traffic used local fixtures with dummy keys. The checks did not call
-paid models, reinstall into personal configuration, or change existing local
-installation links. Physical keyboard routing, hosted translation quality and
-full static type checking are not claimed. Coverage was not rerun; the numbers
-below remain historical, not measurements of this change.
-
-## Historical full-suite baseline
-
-Recorded full local run **before the unified `/translator` feature**:
-**2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.0.4**, Claude Code **2.1.292**.
-The results below are retained as a historical baseline, not current-feature
-full-suite or coverage results.
-
-| Check | Result |
-|---|---|
-| `npm test` | **546 passed, 0 failed, 0 skipped** (includes literal-aware input/output, safety regressions, real-host, fullscreen TUI and live-upgrade tests) |
-| `npm run test:claude` | Plugin validation passed; **30 native tests passed, 0 failed** |
-| `npm run test:all` | Both suites passed together |
-| `npm run test:coverage` | Same 546 Node tests passed; raw V8 report: **92.20% lines, 88.68% branches, 93.16% functions** (see jiti caveat below) |
-| `npm run check:shared` | Generated Claude scanner matches the canonical shared scanner byte-for-byte after its header |
-| `bash -n install.sh` | Passed |
-| `node --check` on Node modules and Claude hook JS | Passed |
-| LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
-| `git diff --check` | Passed |
-| Changed documentation local links/anchors and README language links | Passed |
-| Existing local registrations | Read-only dry runs for Pi, Claude and an alternate Claude account had no operations; no personal config, links or records were modified |
-| npm package checks | Runtime/data separation, temporary npx-cache refusal, package/mod version agreement and tarball inclusion/exclusion tests passed |
-| Packed npm installation | Installed the real tarball into a temporary prefix/home; both host registrations, repeat-install idempotence, external config updates, scanner parity and Claude plugin validation passed |
+closed naming the leftover. `npm run eval:live`, the corpus against a real model,
+was **not** run because it makes paid calls, so hosted translation quality on the
+corpus is not claimed. Physical keyboard routing and full static type checking are
+not claimed either; no personal configuration or installation links were changed.
 
 All model responses in automated tests are **local fixtures**, not hosted model
 calls. The real installed host binaries/SDK are used, but their model requests go
 to local HTTP servers. Fixtures supply dummy keys; tests do not parse or copy
 credential files.
+
+### Earlier records
+
+| Date | State | Hosts | Result |
+|---|---|---|---|
+| 2026-10-08 | 0.6.0 release (then `prompt-translate`) | Pi 1.0.4, Claude Code 2.1.292 | 546 Node + 30 native tests passed; coverage 92.20% lines, 88.68% branches, 93.16% functions; the packed npm tarball installed into a temporary prefix and home |
+| 2026-10-08 | 0.6.1 in development: unified settings, compact Pi panel, literal whitelist | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 | 594 + 33, then 604 + 34, then 751 + 34 tests passed |
+
+Review findings from those runs were reproduced with failing tests before they
+were fixed. The Pi panel's shifted `?`, a search that reset a pinned model and
+an offset in mouse edits are examples, as is invalidating Pi translations before
+a branch change and withdrawing Claude cancellation before publication.
 
 ## Reproduce
 
@@ -149,21 +91,26 @@ they are not directly comparable to the earlier native-import-only percentages.
 The live-upgrade TUI test additionally runs a temporary copy of the source, which
 is outside the original-path coverage scope.
 
-Selected raw V8 line figures in the **historical baseline only** (not measurements
-of the new settings/cancellation code):
+Selected raw V8 line figures from the 0.6.1 run:
 
 | Module | Lines |
 |---|---:|
-| Shared translation core | 92.94% |
-| Shared literal scanner (jiti raw-script caveat above) | 63.43% |
+| Shared translation core | 97.26% |
+| Shared literal scanner | 93.55% |
+| Shared feature names, defaults and parsing | 91.53% |
 | Shared file-update helpers | 100% |
-| Shared history | 95.45% |
-| Pi history / trace / subprocess backend / toggle widget | 100% each |
-| Pi controls / output handler / model selection | 100% each |
-| Pi input handler | 97.52% |
-| Claude Node worker | 98.70% |
-| Public CLI / config command / history importer | 100% each |
+| Shared history | 96.97% |
+| Pi history / trace / subprocess backend / model selection | 100% each |
+| Pi input handler / output handler | 96.51% / 97.17% |
+| Pi settings panel | 98.73% |
+| Pi controls / toggle widget (jiti raw-script caveat above) | 68.16% / 8.22% |
+| Claude Node worker | 98.99% |
+| Public CLI / history importer | 100% each |
+| Public config command | 92.31% |
 | Installer implementation | 88.15% |
+
+The Pi controls and widget line figures are raw-script numbers affected by the
+jiti caveat above; the same run reports 77.00% and 100% of their branches.
 
 Coverage is **not** a percentage of all host behavior. Pi's TypeScript entry and
 Claude's sandboxed JS are validated by real-host/native tests outside these V8
@@ -390,6 +337,13 @@ real-host input-stage Escape behavior. No custom global Ctrl binding is installe
 
 The native test kit's `$.session.append` stub gap was documented on 2.1.292;
 real-binary HTTP integration tests cover actual notices and resume instead.
+
+Display rows are tested end to end. The kit tests that the prompt-hint status
+and the original drawn under a prompt row come from mod state, never from the
+stored row. The real-binary integration checks that the journal's `linkedRow`
+for a translated prompt matches the transcript's stored prompt row, and that
+`--resume` in a new process draws both the original prompts and the Chinese
+answers again.
 
 ### Installer and directory structure
 

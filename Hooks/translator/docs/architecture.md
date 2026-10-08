@@ -13,6 +13,8 @@ directories, and no Pi hook is left at the package root. See the
 translator/
 ├── README.md                         # English user guide, install, settings, privacy
 ├── README.zh-CN.md                   # Complete Simplified Chinese counterpart
+├── CHANGELOG.md                      # Release notes, newest first
+├── CHANGELOG.zh-CN.md                # Complete Simplified Chinese counterpart
 ├── LICENSE                           # Copy of the root MIT license, shipped on npm
 ├── package.json                      # Commands, Pi resource manifest, npm package
 │                                     # (bin: translator; files allowlist)
@@ -56,25 +58,24 @@ translator/
 │   │   ├── plugin.json               # Plugin identity/version, bridgePath option, types
 │   │   └── types/                    # GENERATED, ignored; not shipped
 │   ├── types/
-│   │   └── index.d.ts                # $.state contract: drawn Chinese answers
+│   │   └── index.d.ts                # $.state contract: drawn answers and original prompts
 │   ├── hooks/
 │   │   ├── hooks.json                # Module registration
 │   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
 │   │   ├── features.js               # GENERATED feature-name mirror; shipped, not hand-edited
 │   │   ├── settings.js               # Pure command/settings validation shared with bridge
 │   │   └── register.js               # Sandboxed Mods events, controls, native completion
-│   ├── types/index.d.ts              # Authored display-only state-family contract
 │   └── tests/
 │       └── translation.test.ts       # Claude-native test-kit cases
 │
 ├── scripts/
 │   ├── install.mjs                   # Detect → select → preflight → plan → apply/rollback
-│   ├── sync-shared.mjs             # Generate / check the in-plugin scanner mirror
-│   └── eval-corpus.mjs              # Opt-in live corpus run against a real model (paid)
+│   ├── sync-shared.mjs               # Generate / check the in-plugin shared copies
+│   └── eval-corpus.mjs               # Opt-in live corpus run against a real model (paid)
 ├── docs/
-│   ├── architecture.md              # This directory and protocol contract
-│   └── testing.md                   # Coverage matrix, reproduction, limitations
-├── test/                            # Node tests; no hosted model calls
+│   ├── architecture.md               # This directory and protocol contract
+│   └── testing.md                    # Coverage matrix, reproduction, limitations
+├── test/                             # Node tests; no hosted model calls
 │   ├── core.test.mjs                 # Shared input behavior and prompt guardrails
 │   ├── audit-regressions.test.mjs    # Fence boundaries, damaged cache, stdin imports
 │   ├── file-update.test.mjs          # File locks, snapshots, atomic-write helpers
@@ -86,7 +87,7 @@ translator/
 │   ├── corpus-hosts.test.mjs         # Hard corpus sample through the real Pi SDK and claude CLI
 │   ├── fixtures/hard-prompts.mjs     # The corpus: sources, expected literals, references
 │   ├── fixtures/reference-translator.mjs # Deterministic reference translator for the corpus
-│   ├── literal-edge-cases.test.mjs    # Delimiter/prose edge cases and safe cache replacement
+│   ├── literal-edge-cases.test.mjs   # Delimiter/prose edge cases and safe cache replacement
 │   ├── features.test.mjs             # Cache, modes, importer and bridge integration
 │   ├── bridge.test.mjs               # Native two-phase worker / failure boundaries
 │   ├── backend.test.mjs              # Subprocess isolation, output limits, cancellation
@@ -100,13 +101,14 @@ translator/
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
 │   ├── pi-controls.test.mjs          # Toggle bar, mode sync, lifecycle, failure boundaries
+│   ├── pi-settings.test.mjs          # Native settings panel layout, keys, help and model search
 │   ├── pi-widget-integration.test.mjs # Real SDK + fullscreen renderer + raw SGR mouse
 │   ├── claude-integration.test.mjs   # Real Claude + native/Pi backends + resume
 │   ├── preview.test.mjs              # Full bilingual display and terminal safety
 │   ├── trace.test.mjs                # Write-ahead ordering and permissions
 │   └── fixtures/fake-pi.mjs          # Offline, isolation-checking Pi replacement
 │
-├── history/input.jsonl              # LOCAL, ignored; successful input translations
+├── history/input.jsonl               # LOCAL, ignored; successful input translations
 └── claude-sessions/*.jsonl           # LOCAL, ignored; bilingual Claude sidecars
 ```
 
@@ -339,8 +341,9 @@ Cancellation does not change settings. Each handler verifies a generation, live
 context and session identity before accepting/recording results or clearing UI
 status. `session_before_tree` invalidates both directions before the host changes
 the leaf, so a slow earlier `session_tree` handler cannot allow a late write on
-the new branch; the post-event also invalidates. Shutdown/reload disposes them. Guarded cleanup cannot turn an input failure into a fail-open submission
-or let stale work clear another session's status.
+the new branch; the post-event also invalidates. Shutdown/reload disposes them.
+Guarded cleanup cannot turn an input failure into a fail-open submission or let
+stale work clear another session's status.
 
 Idle input preprocessing lacks a reliable ordinary SDK/RPC abort path; the
 regression documents this gap separately from shortcut cancellation. Bare SDK
@@ -488,7 +491,8 @@ clears the pair, selecting Pi's configured default rather than Claude's session
 model. Pi runs with tools, extensions, MCP, skills, context files, prompts, themes and
 session persistence disabled. An explicit `--append-system-prompt ""` replaces
 Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
-that. The source is stdin, never shell interpolation or process arguments. Only this explicitly chosen mode requires Pi on a Claude host.
+that. The source is stdin, never shell interpolation or process arguments. Only
+this explicitly chosen mode requires Pi on a Claude host.
 
 ## 5. Installer transaction
 
@@ -535,10 +539,20 @@ fail instead of silently merging. Avoid concurrent settings edits during install
 | Generic mode helpers inside Pi controls, later `shared/modes.mjs` | `shared/features.mjs` |
 | Pi subprocess inside `cli.mjs` | `pi/backend.mjs` (CLI re-exports preserved) |
 | `bridge.mjs` | `claude-code/bridge.mjs` |
+| `Hooks/prompt-translate/` (0.6.0) | `Hooks/translator/` |
+| Stable link `~/.agents/hooks/prompt-translate`, npm data `~/.agents/prompt-translate/` | `~/.agents/hooks/translator`, `~/.agents/translator/` |
+| Claude plugin `local-translation` (`skills/local-translation`) | `translator` (`skills/translator`) |
+| Command link `~/.local/bin/agent-translate`; npm bin `prompt-translate` | `~/.local/bin/translator`; npm bin `translator` (`translator install`) |
+| `AGENT_TRANSLATE_*` environment variables | `TRANSLATOR_*` |
+| `scripts/sync-literals.mjs` (`sync:literals`) | `scripts/sync-shared.mjs` (`sync:shared`) |
 
 The installer migrates known old Pi paths in the **selected personal settings
 file**. It does not edit arbitrary project configs or external callers. Update
-custom Claude `bridgePath` overrides manually. Keep no root-level Pi hook shim:
+custom Claude `bridgePath` overrides manually. The 0.6.1 rename is not migrated
+automatically: the README's upgrade steps remove the 0.6.0 links and
+registrations and move ignored data by hand. Stored Pi entry types
+(`prompt-translation`, `output-translation`, `translation-mode`) keep their
+names so that existing sessions still render, import and restore. Keep no root-level Pi hook shim:
 compatibility is handled at registration time, not by scattering adapters again.
 
 Future agents must receive their own sibling directory. Share policy/data helpers

@@ -22,6 +22,19 @@ working-tree changes.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a tool or changing its
   documentation. Supporting technical documents remain English by default.
 
+## Changes and releases
+
+- Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
+  small pull requests made of focused commits, merged with merge commits.
+- Record every user-visible change in the tool's `CHANGELOG.md` and
+  `CHANGELOG.zh-CN.md`, under `## Unreleased`.
+- Release by raising only the last version number (`0.6.1` → `0.6.2`), in
+  `package.json` and the Claude Code `plugin.json` together. Never raise the
+  middle or first number (`0.7.0`, `1.0.0`) without the maintainer's explicit
+  approval: those are periodic milestone releases.
+- Tag a merged release on `main` as `<tool>-v<version>`, for example
+  `translator-v0.6.1`.
+
 ## Verification and safety
 
 - Run the affected tool's documented tests. For Translator:

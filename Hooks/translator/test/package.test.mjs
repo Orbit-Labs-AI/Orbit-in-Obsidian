@@ -60,9 +60,9 @@ test("the installer refuses to link into the temporary npx cache", (t) => {
 test("the npm package ships the runtime and documentation, never tests or personal data", () => {
   const [packed] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" }));
   const paths = packed.files.map((file) => file.path);
-  for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
-    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/widget.mjs", "scripts/sync-shared.mjs",
-    "claude-code/bridge.mjs", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/literals.js",
+  for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
+    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/features.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/settings.mjs", "pi/widget.mjs", "scripts/sync-shared.mjs",
+    "claude-code/bridge.mjs", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/hooks/settings.js",
     "claude-code/.claude-plugin/plugin.json", "claude-code/types/index.d.ts", "docs/architecture.md"]) {
     assert.ok(paths.includes(required), `The package must include ${required}`);
   }
