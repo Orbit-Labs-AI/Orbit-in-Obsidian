@@ -11,7 +11,7 @@ Open a GitHub issue that describes what you expected, what happened and how to r
 Prompt Translate needs Node.js 22.19 or newer and has no npm dependencies to install. From the repository root:
 
 ```sh
-cd Hooks/prompt-translate
+cd Hooks/translator
 npm run test:all
 npm run test:coverage
 bash -n install.sh
@@ -20,7 +20,7 @@ git diff --check
 
 `npm run test:all` combines the Node tests, plugin validation and the Claude Code mod tests. Full verification needs both Pi and Claude Code installed in supported versions; tests for a missing agent are skipped and must be reported as skipped, not passed. The tests use local model fixtures and temporary configuration directories, never real paid completions or personal prompt history.
 
-The tool's [testing guide](Hooks/prompt-translate/docs/testing.md) describes the coverage scope, the test matrix and what is not verified. Other tools must document their own checks in both READMEs.
+The tool's [testing guide](Hooks/translator/docs/testing.md) describes the coverage scope, the test matrix and what is not verified. Other tools must document their own checks in both READMEs.
 
 ## Language and documentation policy
 
@@ -42,7 +42,7 @@ Chinese text that serves as translation input or output, literal-protection data
 
 ## Adding a tool
 
-1. Put the tool in its own clearly named directory under a suitable category, following the `Hooks/prompt-translate/` example. Use English paths, and do not rename existing public entry points just for stylistic consistency.
+1. Put the tool in its own clearly named directory under a suitable category, following the `Hooks/translator/` example. Use English paths, and do not rename existing public entry points just for stylistic consistency.
 2. Add `README.md` and `README.zh-CN.md` covering the same subjects:
    - purpose, supported hosts and concrete behavior;
    - dependencies, minimum versions, installation and a quick start;

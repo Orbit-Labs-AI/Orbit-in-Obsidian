@@ -34,7 +34,7 @@ Nothing else needs to change: no settings hooks, instructions, permission rules,
 To load the mod for a single session during development:
 
 ```sh
-claude --plugin-dir /path/to/orbit-tools/Hooks/prompt-translate/claude-code
+claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
 Use one loading method at a time: do not add `--plugin-dir` in an account that already discovers the `skills/` link. If the worker lives somewhere unusual, set the `bridgePath` plugin option to the absolute path of `claude-code/bridge.mjs`. An old, non-empty `bridgePath` that points to the former top-level `bridge.mjs` must be updated.

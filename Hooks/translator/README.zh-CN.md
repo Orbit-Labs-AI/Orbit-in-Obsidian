@@ -68,7 +68,7 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
 
    ```sh
    git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-   cd orbit-tools/Hooks/prompt-translate
+   cd orbit-tools/Hooks/translator
    ./install.sh
    ```
 

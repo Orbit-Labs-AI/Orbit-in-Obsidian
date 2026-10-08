@@ -68,7 +68,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
    ```sh
    git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-   cd orbit-tools/Hooks/prompt-translate
+   cd orbit-tools/Hooks/translator
    ./install.sh
    ```
 

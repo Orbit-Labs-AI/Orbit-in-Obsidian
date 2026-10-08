@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](Hooks/prompt-translate/README.zh-CN.md)
+[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](Hooks/translator/README.zh-CN.md)
 [![Documentation](https://img.shields.io/badge/docs-English%20%7C%20Simplified%20Chinese-blue)](CONTRIBUTING.md#language-and-documentation-policy)
 
 **为日常 AI agent 工作打造的小而实用的工具。**
@@ -16,7 +16,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 | 工具 | 功能 | 适用于 | 文档 |
 |---|---|---|---|
-| [Prompt Translate](Hooks/prompt-translate/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/prompt-translate/README.zh-CN.md) · [English](Hooks/prompt-translate/README.md) |
+| [Prompt Translate](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 
 ### Prompt Translate
 
@@ -33,13 +33,13 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Hooks/prompt-translate
+cd orbit-tools/Hooks/translator
 ./install.sh
 ```
 
-然后重启 agent，并参阅 [Prompt Translate 使用指南](Hooks/prompt-translate/README.zh-CN.md#快速开始)了解命令和设置。
+然后重启 agent，并参阅 [Prompt Translate 使用指南](Hooks/translator/README.zh-CN.md#快速开始)了解命令和设置。
 
-> 隔离不等于离线：待翻译的文本会发送给你配置的模型服务商，原文和译文以明文保存在本机。详见[数据与隐私](Hooks/prompt-translate/README.zh-CN.md#数据与隐私)。
+> 隔离不等于离线：待翻译的文本会发送给你配置的模型服务商，原文和译文以明文保存在本机。详见[数据与隐私](Hooks/translator/README.zh-CN.md#数据与隐私)。
 
 ## 仓库结构
 
@@ -53,18 +53,18 @@ orbit-tools/
     └── prompt-translate/        # Prompt Translate：源码、安装器、文档与测试
 ```
 
-每个工具都自成一体，内部结构见各自的文档，例如 [Prompt Translate 架构](Hooks/prompt-translate/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
+每个工具都自成一体，内部结构见各自的文档，例如 [Prompt Translate 架构](Hooks/translator/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
 
 ## 开发
 
 Prompt Translate 需要 Node.js 22.19 或更高版本，没有需要安装的 npm 依赖：
 
 ```sh
-cd Hooks/prompt-translate
+cd Hooks/translator
 npm run test:all
 ```
 
-测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵和最近一次结果见[测试文档](Hooks/prompt-translate/docs/testing.md)（英文）。
+测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵和最近一次结果见[测试文档](Hooks/translator/docs/testing.md)（英文）。
 
 ## 参与贡献
 

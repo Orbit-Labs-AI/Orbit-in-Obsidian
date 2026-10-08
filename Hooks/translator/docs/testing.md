@@ -28,7 +28,7 @@ credential files.
 
 ## Reproduce
 
-From `Hooks/prompt-translate/`:
+From `Hooks/translator/`:
 
 ```sh
 npm test

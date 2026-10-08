@@ -28,7 +28,7 @@ This shows the entry it adds, not a file to copy over your settings. `--pi-dir` 
 
 After changing the source or the registration, run `/reload` or restart Pi; `/translate status` confirms that the extension loaded. Changes to the configuration file alone are picked up at the next request.
 
-To load only this entry during development, run `pi -e /path/to/orbit-tools/Hooks/prompt-translate/pi/index.ts`, and do not register it anywhere else at the same time. The package manifest likewise exposes only `./pi/index.ts`. Pi supplies the SDK and TUI dependencies, so there is nothing to install with npm.
+To load only this entry during development, run `pi -e /path/to/orbit-tools/Hooks/translator/pi/index.ts`, and do not register it anywhere else at the same time. The package manifest likewise exposes only `./pi/index.ts`. Pi supplies the SDK and TUI dependencies, so there is nothing to install with npm.
 
 The entry loads its local dependency graph through Pi's synchronous jiti loader,
 so `/reload` refreshes nested `.mjs` code as well as the entry point instead of

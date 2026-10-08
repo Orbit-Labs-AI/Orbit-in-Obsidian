@@ -145,7 +145,7 @@ Default installation:
 
 ```text
 ~/.agents/hooks/
-└── prompt-translate -> /absolute/path/to/checkout/Hooks/prompt-translate
+└── prompt-translate -> /absolute/path/to/checkout/Hooks/translator
 
 ~/.local/bin/
 └── agent-translate -> ~/.agents/hooks/prompt-translate/control.mjs

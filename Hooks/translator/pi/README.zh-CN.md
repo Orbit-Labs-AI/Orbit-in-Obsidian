@@ -28,7 +28,7 @@
 
 修改源码或注册方式后，执行 `/reload` 或重启 Pi；用 `/translate status` 确认扩展已加载。只修改配置文件时，下一次请求就会生效。
 
-开发时只加载此入口：运行 `pi -e /path/to/orbit-tools/Hooks/prompt-translate/pi/index.ts`，同时不要在其他地方重复注册。包清单同样只暴露 `./pi/index.ts`。Pi 提供 SDK 和 TUI 依赖，因此无需用 npm 安装任何内容。
+开发时只加载此入口：运行 `pi -e /path/to/orbit-tools/Hooks/translator/pi/index.ts`，同时不要在其他地方重复注册。包清单同样只暴露 `./pi/index.ts`。Pi 提供 SDK 和 TUI 依赖，因此无需用 npm 安装任何内容。
 
 入口通过 Pi 的同步 jiti loader 加载本地依赖图，因此 `/reload` 会刷新深层 `.mjs` 和入口本身，不复用 Node 原生 ESM 缓存。宿主 SDK / TUI 的共享模块身份保持不变。
 

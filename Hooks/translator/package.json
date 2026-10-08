@@ -7,9 +7,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
-    "directory": "Hooks/prompt-translate"
+    "directory": "Hooks/translator"
   },
-  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Hooks/prompt-translate",
+  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Hooks/translator",
   "bugs": { "url": "https://github.com/Orbit-Labs-AI/orbit-tools/issues" },
   "keywords": [
     "ai-tools",

@@ -34,7 +34,7 @@
 开发时为单个会话加载本 mod：
 
 ```sh
-claude --plugin-dir /path/to/orbit-tools/Hooks/prompt-translate/claude-code
+claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
 每次只使用一种加载方式：账号已经通过 `skills/` 链接发现本插件时，不要再加 `--plugin-dir`。如果 worker 放在非常规位置，请把插件选项 `bridgePath` 设为 `claude-code/bridge.mjs` 的绝对路径。旧的、指向原顶层 `bridge.mjs` 的非空 `bridgePath` 必须更新。
