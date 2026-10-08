@@ -1,0 +1,78 @@
+// Pure validation shared by the sandbox controls and the Node bridge.
+import { FIELDS, featureSummary, LOCKED } from './features.js';
+export { FIELDS };
+export const THINKING = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const DEFAULTS = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, claudeBackend: 'native', claudeModel: null, provider: null, model: null, thinkingLevel: 'medium' };
+export const HELP = [
+  '/translator — open Translator settings (this session only)',
+  '/translator status | help',
+  '/translator input|instruction|output [on|off|toggle|status]',
+  '/translator model [follow|value]',
+  '/translator thinking [low|medium|high|xhigh|max]',
+  'Native model: follow the current session, or use an alias/full model ID. Pi backend: follow uses Pi’s configured default, or specify provider/model.',
+  'Cancel active input/output translation with band key 4: an empty composer, or Ctrl+X, Tab then 4. Escape cancels when the host aborts the dispatch/turn; it closes the settings pane when that pane has focus.',
+  'These controls never change the main conversation model or shared configuration.',
+].join('\n');
+
+export function parseCommand(args = '') {
+  const words = args.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return { command: 'menu' };
+  const [command, arg] = words;
+  if (words.length > 2) throw new Error('Too many arguments. Use /translator help.');
+  if (command === 'status' || command === 'help') {
+    if (arg) throw new Error(`Use /translator ${command} without arguments.`);
+  } else if (Object.hasOwn(FIELDS, command)) {
+    if (arg && !['on', 'off', 'toggle', 'status'].includes(arg)) throw new Error('Use on, off, toggle, or status.');
+  } else if (command === 'thinking') {
+    if (arg && !THINKING.includes(arg)) throw new Error(`Thinking must be one of: ${THINKING.join(', ')}.`);
+  } else if (command !== 'model') throw new Error('Unknown translation setting. Use /translator help.');
+  return { command, arg };
+}
+
+export function validateModel(value, backend) {
+  // Accept host aliases, full IDs (including gateway/Bedrock IDs) and [1m].
+  // Availability/allowlists are checked by the host on completion, not by a
+  // paid probe. Reject whitespace, control characters and malformed paths.
+  if (typeof value !== 'string' || value.trim() !== value || value.length > 512 ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+\-]*(?:\[[a-zA-Z0-9]+\])?$/.test(value) ||
+      value.endsWith('/') || value.includes('//')) throw new Error('Model must be a single alias or full model ID, without whitespace.');
+  if (value === 'follow') return value;
+  if (backend === 'pi' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9]/.test(value)) {
+    throw new Error('The Pi backend requires provider/model, or follow for Pi’s configured default.');
+  }
+  return value;
+}
+
+export function applySettings(base, modes = {}) {
+  if (!modes || typeof modes !== 'object' || Array.isArray(modes)) throw new Error('Session settings must be an object.');
+  const config = { ...base };
+  for (const key of Object.keys(modes)) {
+    if (Object.values(FIELDS).includes(key)) {
+      if (typeof modes[key] !== 'boolean') throw new Error(`${key} must be boolean.`);
+      config[key] = modes[key];
+    } else if (key === 'thinkingLevel') {
+      if (!THINKING.includes(modes[key])) throw new Error(`Thinking must be one of: ${THINKING.join(', ')}.`);
+      config.thinkingLevel = modes[key];
+    } else if (key === 'translatorModel') {
+      const value = validateModel(modes[key], config.claudeBackend);
+      if (config.claudeBackend === 'pi') {
+        const slash = value.indexOf('/');
+        config.provider = value === 'follow' ? null : value.slice(0, slash);
+        config.model = value === 'follow' ? null : value.slice(slash + 1);
+      } else config.claudeModel = value === 'follow' ? null : value;
+    } else throw new Error(`Unknown session setting: ${key}`);
+  }
+  return config;
+}
+
+export function modelSetting(config) {
+  return config.claudeBackend === 'pi' ? (config.model ? `${config.provider}/${config.model}` : 'follow')
+    : config.claudeModel || 'follow';
+}
+export function modelLabel(config) {
+  const value = modelSetting(config);
+  return value !== 'follow' ? value : config.claudeBackend === 'pi' ? 'follow (Pi configured default)' : 'follow (current session)';
+}
+export function summary(config, inputLocked = false) {
+  return `${featureSummary(config, inputLocked)}${inputLocked ? ` · ${LOCKED}` : ''} · Model ${modelLabel(config)} · Thinking ${config.thinkingLevel}`;
+}
