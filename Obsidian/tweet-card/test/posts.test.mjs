@@ -3,8 +3,8 @@ import test from "node:test";
 import * as fixtures from "./fixtures.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
 
-const { prunePost, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
-  "prunePost", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
+const { prunePost, visibleSegments, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
+  "prunePost", "visibleSegments", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
 ]);
 
 const plain = (segments) => segments.map((s) => (s.href ? `[${s.text}](${s.href})` : s.text)).join("");
@@ -34,9 +34,11 @@ test("replies list who they answer and drop the leading mentions", () => {
   assert.equal(plain(post.segments), "Thanks, both!");
 });
 
-test("a link shown as a preview card is dropped from the text", () => {
+test("a link shown as a preview card leaves the text only while the preview is shown", () => {
   const post = prunePost(fixtures.linkCard);
-  assert.equal(plain(post.segments), "Release notes are out");
+  assert.equal(plain(visibleSegments(post.segments, { card: true })), "Release notes are out");
+  assert.equal(plain(visibleSegments(post.segments, { card: false })),
+    "Release notes are out [example.com/blog/release](https://example.com/blog/release)");
   assert.equal(post.card.kind, "large");
   assert.equal(post.card.href, "https://example.com/blog/release");
   assert.equal(post.card.domain, "example.com");
@@ -102,7 +104,9 @@ test("formatting helpers", () => {
 
 test("X Articles become an article card and their link leaves the text", () => {
   const post = prunePost(fixtures.article);
-  assert.equal(plain(post.segments), "Our long read");
+  assert.equal(plain(visibleSegments(post.segments, { article: true })), "Our long read");
+  assert.equal(plain(visibleSegments(post.segments, { article: false })),
+    "Our long read [x.com/i/article/2100…](http://x.com/i/article/2100217797129240576)", "the link returns when articles are hidden");
   assert.deepEqual({ ...post.article }, {
     id: "2100217797129240576", title: "Introducing the Sample Institute", text: "We are on the cusp of something new.",
     image: "https://pbs.twimg.com/media/COVER.png", w: 1343, h: 537,
@@ -133,4 +137,11 @@ test("player cards keep their image proportions and say they play video", () => 
   const { card } = prunePost(fixtures.player);
   assert.deepEqual([card.kind, card.player, card.w, card.h], ["large", true, 1280, 720]);
   assert.equal(card.href, "https://www.youtube.com/watch?v=abc");
+});
+
+test("a quoted post's trailing permalink returns when quotes are hidden", () => {
+  const post = prunePost(fixtures.quoteLink);
+  assert.equal(plain(visibleSegments(post.segments, { quote: true })), "Worth a read");
+  assert.equal(plain(visibleSegments(post.segments, { quote: false })),
+    "Worth a read [x.com/quoted/status/1006](https://x.com/quoted/status/1006)");
 });

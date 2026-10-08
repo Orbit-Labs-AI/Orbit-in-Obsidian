@@ -278,3 +278,19 @@ export const player = {
     },
   },
 };
+
+const quoteLinkText = "Worth a read https://t.co/quote00001";
+export const quoteLink = {
+  ...quote,
+  id_str: "1017",
+  text: quoteLinkText,
+  display_text_range: [0, codePoints(quoteLinkText)],
+  entities: {
+    urls: [{
+      url: "https://t.co/quote00001",
+      expanded_url: "https://x.com/quoted/status/1006",
+      display_url: "x.com/quoted/status/1006",
+      indices: span(quoteLinkText, "https://t.co/quote00001"),
+    }],
+  },
+};

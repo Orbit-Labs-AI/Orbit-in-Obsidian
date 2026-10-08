@@ -332,17 +332,27 @@ function textSegments(raw, hidden) {
   }
   plain(cursor, end);
 
-  // X drops a trailing link that is shown as a preview, an article or a quoted post.
-  while (segments.length) {
-    const last = segments[segments.length - 1];
-    if (last.href ? !last.hidden : last.text.trim()) break;
-    segments.pop();
+  // A trailing link that X shows as a preview, an article or a quoted post is
+  // kept, tagged with that block, so it can stay in the text when the block is
+  // turned off in the settings (see visibleSegments).
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const segment = segments[i];
+    if (segment.href ? !segment.hidden : segment.text.trim()) break;
+    if (segment.href) segment.shownAs = segment.hidden;
   }
   segments.forEach((segment) => delete segment.hidden);
   if (segments.length && !segments[0].href) segments[0].text = segments[0].text.replace(/^\s+/, '');
-  const tail = segments[segments.length - 1];
+  return visibleSegments(segments.filter((segment) => segment.text), {});
+}
+
+// Drops the links whose block (`card`, `article` or `quote`) the card shows, then
+// trailing whitespace.
+function visibleSegments(segments, shown) {
+  const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
+  while (visible.length && !visible[visible.length - 1].href && !visible[visible.length - 1].text.trim()) visible.pop();
+  const tail = visible[visible.length - 1];
   if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
-  return segments.filter((segment) => segment.text);
+  return visible;
 }
 
 function pruneMedia(item) {
@@ -473,9 +483,10 @@ function prunePost(raw, quoted) {
   const { card, quote, article } = post;
   const hidden = (e) => {
     const target = String(e.expanded_url || '');
-    return Boolean((card && card.kind !== 'poll' && e.url === raw.card.url)
-      || (quote && quote.id && target.includes(`/status/${quote.id}`))
-      || (article && article.id && target.includes(`/i/article/${article.id}`)));
+    if (card && card.kind !== 'poll' && e.url === raw.card.url) return 'card';
+    if (quote && quote.id && target.includes(`/status/${quote.id}`)) return 'quote';
+    if (article && article.id && target.includes(`/i/article/${article.id}`)) return 'article';
+    return '';
   };
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
   post.replyTo = (entities.user_mentions || [])
@@ -878,9 +889,10 @@ function renderQuote(parent, quote, opts) {
   header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
   if (quote.user.badge) icon(header, 'badge', `tweet-card__badge tweet-card__badge--${quote.user.badge}`, T.verified);
   header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
-  if (quote.segments.length) {
+  const segments = visibleSegments(quote.segments, { article: Boolean(quote.article && opts.showPreviews) });
+  if (segments.length) {
     const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
-    renderSegments(text, quote.segments, false);
+    renderSegments(text, segments, false);
     if (quote.note) text.appendText('…');
   }
   if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
@@ -913,9 +925,14 @@ function renderPost(host, post, opts) {
     });
   }
 
-  if (post.segments.length || post.note) {
+  const segments = visibleSegments(post.segments, {
+    card: Boolean(post.card && opts.showPreviews),
+    article: Boolean(post.article && opts.showPreviews),
+    quote: Boolean(post.quote && opts.showQuotes),
+  });
+  if (segments.length || post.note) {
     const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
-    renderSegments(text, post.segments, true);
+    renderSegments(text, segments, true);
     if (post.note) {
       text.appendText('… ');
       link(text, post.url, 'tweet-card__more', T.showMore);
