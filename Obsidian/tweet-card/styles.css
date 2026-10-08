@@ -256,12 +256,14 @@
 /*
  * Media: the box takes the aspect ratio of the whole arrangement and is never
  * taller than the height limit; when it would be, it gets narrower instead.
- * Rows and items grow in proportion to their heights and ratios, so every image
- * fits its cell (the 2px gaps change a cell's shape by well under one percent).
+ * Rows and items grow in proportion to their heights and ratios, so each cell
+ * has its image's shape to within a pixel or two (the 2px gaps and the border
+ * are not part of the ratio). Images are fitted inside their cells rather than
+ * covering them, so that small difference never cuts an image.
  */
 
 .tweet-card__media {
-  --tc-media-height: min(var(--tweet-card-media-height), 75vh);
+  --tc-media-height: min(var(--tweet-card-media-height, 440px), 75vh);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -297,11 +299,10 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .tweet-card__media-item video {
-  object-fit: contain;
   background: #000;
 }
 
@@ -464,7 +465,7 @@
   -webkit-line-clamp: 3;
 }
 
-/* Small previews use X's square thumbnail beside the text. */
+/* Small previews put X's square thumbnail beside the text; the thumbnail is fitted, not cut, when the text is taller. */
 .tweet-card-host .tweet-card .tweet-card__preview--small {
   display: flex;
 }
@@ -478,7 +479,7 @@
 }
 
 .tweet-card-host .tweet-card .tweet-card__preview--small .tweet-card__preview-media img {
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .tweet-card__preview--small .tweet-card__preview-body {
@@ -522,7 +523,8 @@
   width: 28px;
   height: 28px;
   border-radius: 4px;
-  object-fit: cover;
+  background: var(--tc-soft);
+  object-fit: contain;
 }
 
 .tweet-card__poll-label {
