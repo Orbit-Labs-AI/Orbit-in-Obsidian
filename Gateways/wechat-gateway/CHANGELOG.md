@@ -1,0 +1,12 @@
+# WeChat Gateway changelog
+
+English | [简体中文](CHANGELOG.zh-CN.md)
+
+## Unreleased
+
+- Import the existing 0.2.0 local gateway into Orbit Tools, with source, locked dependencies, offline tests and retained third-party notices. Credentials, runtime state and machine-specific deployment reports are excluded.
+- Add complete bilingual guides, safe example configuration and independent `wechat-gateway` branch maintenance. Preserve existing Chinese WeChat behavior and external state locations.
+
+## 0.2.0 — Imported baseline
+
+Previously deployed locally, without a repository release tag. Includes durable parallel tasks, media input, bounded collaboration, cron schedules, readable task labels, quoted follow-ups and per-turn Pi configuration synchronization. Historical deployment reports remain private; this entry does not claim new phone end-to-end verification.

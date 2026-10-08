@@ -1,0 +1,12 @@
+node_modules/
+*.log
+*.sqlite*
+.env
+credentials.json
+config.json
+UPGRADE-STATUS.md
+state/
+sessions/
+smoke-sessions/
+media/
+backups/
