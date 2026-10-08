@@ -20,7 +20,7 @@ const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 
-const SCHEMA = 1;                  // bump when the cached post shape changes
+const SCHEMA = 2;                  // bump when the cached post shape changes
 const CACHE_LIMIT = 300;           // posts kept per device
 const STALE_AFTER = 12 * 3600e3;   // refresh counts in the background after 12 h
 const RETRY_AFTER = 60e3;          // failed loads are retried after a minute
@@ -235,7 +235,6 @@ function pruneMedia(item) {
     alt: String(item.ext_alt_text || ''),
     w: info.width || 0,
     h: info.height || 0,
-    focus: (info.focus_rects || []).map((r) => [r.x, r.y, r.w, r.h]),
   };
   if (!media.src) return null;
   if (kind !== 'photo') {
@@ -412,6 +411,54 @@ class PostStore {
   }
 }
 
+/* ---------- Media layout ---------- */
+
+// Media are never cropped. Items keep their own aspect ratio and sit in rows of
+// equal height; among all ways to split 1–4 items into rows, the one whose row
+// heights are closest to a comfortable target wins. A box that would be taller
+// than the height limit is scaled down as a whole instead of being cut.
+const ROW_TARGET = 0.45;  // preferred row height, as a share of the box width
+const HEIGHT_CAP = 0.85;  // nominal height limit (440px over a 518px box)
+
+function ratioOf(media) {
+  return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
+}
+
+// Flex grow factors whose sum is below 1 leave part of the box unfilled, so the
+// proportions are scaled up before they are used.
+function growOf(share) {
+  return String(Math.round(share * 10000));
+}
+
+// Every way to split n items, in order, into consecutive rows: 3 → [1,1,1], [1,2], [2,1], [3].
+function compositions(n) {
+  if (n === 0) return [[]];
+  const out = [];
+  for (let first = 1; first <= n; first += 1) {
+    for (const rest of compositions(n - first)) out.push([first, ...rest]);
+  }
+  return out;
+}
+
+function mediaLayout(items) {
+  const ratios = items.map(ratioOf);
+  let best = null;
+  for (const rows of compositions(ratios.length)) {
+    let index = 0;
+    const heights = rows.map((size) => {
+      const sum = ratios.slice(index, index + size).reduce((total, ratio) => total + ratio, 0);
+      index += size;
+      return 1 / sum;
+    });
+    const total = heights.reduce((sum, height) => sum + height, 0);
+    const fit = Math.min(1, HEIGHT_CAP / total);
+    const cost = heights.reduce((sum, height) => sum + Math.log((fit * height) / ROW_TARGET) ** 2, 0)
+      + 2 * Math.log(fit) ** 2 + 0.1 * (rows.length - 1);
+    if (!best || cost < best.cost) best = { cost, rows, heights, aspect: 1 / total };
+  }
+  return best;
+}
+
 /* ---------- Rendering ---------- */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -507,32 +554,6 @@ function renderSegments(parent, segments, linked) {
   }
 }
 
-// One media box per post: a single landscape item and every grid are 16:9, a
-// single square or portrait item is 1:1, so card heights stay predictable.
-function shapeOf(media) {
-  return media.w && media.h && media.w / media.h < 1.2 ? 'square' : 'wide';
-}
-
-const SHAPE_RATIO = { wide: 16 / 9, square: 1 };
-const GRID_RATIOS = { 2: [8 / 9, 8 / 9], 3: [8 / 9, 16 / 9, 16 / 9], 4: [16 / 9, 16 / 9, 16 / 9, 16 / 9] };
-
-// Uses X's crop hints so cropped photos keep their subject in view.
-function focusPosition(media, ratio) {
-  if (!media.w || !media.h || !media.focus.length) return null;
-  let best = media.focus[0];
-  for (const rect of media.focus) {
-    if (Math.abs(Math.log(rect[2] / rect[3] / ratio)) < Math.abs(Math.log(best[2] / best[3] / ratio))) best = rect;
-  }
-  const [x, y, w, h] = best;
-  const wide = media.w / media.h > ratio;
-  const viewW = wide ? media.h * ratio : media.w;
-  const viewH = wide ? media.h : media.w / ratio;
-  const clamp = (n) => Math.min(Math.max(n, 0), 1);
-  const px = media.w > viewW ? clamp((x + w / 2 - viewW / 2) / (media.w - viewW)) : 0.5;
-  const py = media.h > viewH ? clamp((y + h / 2 - viewH / 2) / (media.h - viewH)) : 0.5;
-  return `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
-}
-
 function playVideo(cell, media) {
   cell.empty();
   const video = cell.createEl('video', { attr: { src: media.video, poster: media.src, playsinline: '', preload: 'auto' } });
@@ -546,11 +567,31 @@ function playVideo(cell, media) {
   if (started) started.catch(() => { video.controls = true; });
 }
 
+function renderMediaItem(row, media, post, interactive, single) {
+  const playable = interactive && media.kind !== 'photo' && media.video;
+  const cell = interactive && !playable
+    ? link(row, media.href || post.url, 'tweet-card__media-item')
+    : row.createDiv({ cls: 'tweet-card__media-item' });
+  cell.addClass(`tweet-card__media-item--${media.kind}`);
+  cell.style.flexGrow = growOf(ratioOf(media));
+  image(cell, sized(media.src, single ? 'medium' : 'small'), media.alt);
+  if (media.kind === 'photo') return;
+  cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
+  if (!playable) return;
+  const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': T.play } });
+  icon(play, 'play');
+  cell.addEventListener('click', (event) => {
+    if (cell.querySelector('video')) return;
+    event.preventDefault();
+    playVideo(cell, media);
+  });
+}
+
 function renderMedia(parent, post, interactive) {
   const items = post.media;
-  const shape = items.length === 1 && interactive ? shapeOf(items[0]) : 'wide';
-  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length, 'data-shape': shape } });
-  const ratios = GRID_RATIOS[items.length] || [SHAPE_RATIO[shape]];
+  const layout = mediaLayout(items);
+  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length } });
+  box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
   if (post.sensitive) {
     box.addClass('is-sensitive');
     if (interactive) {
@@ -562,25 +603,12 @@ function renderMedia(parent, post, interactive) {
       });
     }
   }
-  items.forEach((media, index) => {
-    const playable = interactive && media.kind !== 'photo' && media.video;
-    const cell = interactive && !playable
-      ? link(box, media.href || post.url, 'tweet-card__media-item')
-      : box.createDiv({ cls: 'tweet-card__media-item' });
-    cell.addClass(`tweet-card__media-item--${media.kind}`);
-    const img = image(cell, sized(media.src, items.length === 1 ? 'medium' : 'small'), media.alt);
-    const position = focusPosition(media, ratios[index] || 16 / 9);
-    if (position) img.style.objectPosition = position;
-    if (media.kind === 'photo') return;
-    cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
-    if (!playable) return;
-    const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': T.play } });
-    icon(play, 'play');
-    cell.addEventListener('click', (event) => {
-      if (cell.querySelector('video')) return;
-      event.preventDefault();
-      playVideo(cell, media);
-    });
+  let index = 0;
+  layout.rows.forEach((size, row) => {
+    const rowEl = box.createDiv({ cls: 'tweet-card__media-row' });
+    rowEl.style.flexGrow = growOf(layout.heights[row]);
+    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, items.length === 1);
+    index += size;
   });
 }
 

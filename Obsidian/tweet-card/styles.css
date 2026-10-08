@@ -1,12 +1,15 @@
 /*
- * Tweet Card (Orbit Labs). Every card shares one width (up to 550px, narrower
- * panes shrink it) and media boxes use only two shapes: 16:9 and 1:1.
- * Colours follow the active Obsidian theme; override the width with
- * `.tweet-card-host { --tweet-card-width: 600px; }` in a snippet.
+ * Tweet Card (Orbit Labs). Cards share one width (550px by default; narrower
+ * panes shrink them). Photos and videos keep their own proportions and are never
+ * cropped: several items share rows of equal height, and anything taller than
+ * the media height limit is scaled down whole. The settings write
+ * --tweet-card-width and --tweet-card-media-height on each card; a snippet can
+ * override them, for example `.tweet-card-host { --tweet-card-width: 600px; }` in a snippet.
  */
 
 .tweet-card-host {
   --tweet-card-width: 550px;
+  --tweet-card-media-height: 440px;
   display: block;
   width: 100%;
   max-width: var(--tweet-card-width);
@@ -214,41 +217,38 @@
   font-weight: 600;
 }
 
-/* Media: 16:9, or 1:1 for a single square or portrait item */
+/*
+ * Media: the box takes the aspect ratio of the whole arrangement and is never
+ * taller than the height limit; when it would be, it gets narrower instead.
+ * Rows and items grow in proportion to their heights and ratios, so every image
+ * fits its cell (the 2px gaps change a cell's shape by well under one percent).
+ */
 
 .tweet-card__media {
+  --tc-media-height: min(var(--tweet-card-media-height), 75vh);
   position: relative;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+  width: min(100%, calc(var(--tc-media-height) * var(--tc-aspect, 1.7778)));
+  aspect-ratio: var(--tc-aspect, 1.7778);
   overflow: hidden;
-  aspect-ratio: 16 / 9;
   border: 1px solid var(--tc-border);
   border-radius: 14px;
   background: var(--tc-soft);
 }
 
-.tweet-card__media[data-shape="square"] {
-  aspect-ratio: 1;
-}
-
-.tweet-card__media[data-count="2"],
-.tweet-card__media[data-count="3"],
-.tweet-card__media[data-count="4"] {
-  grid-template-columns: 1fr 1fr;
-}
-
-.tweet-card__media[data-count="3"],
-.tweet-card__media[data-count="4"] {
-  grid-template-rows: 1fr 1fr;
-}
-
-.tweet-card__media[data-count="3"] > :first-child {
-  grid-row: span 2;
+.tweet-card__media-row {
+  display: flex;
+  flex: 1 1 0;
+  gap: 2px;
+  min-height: 0;
 }
 
 .tweet-card-host .tweet-card .tweet-card__media-item {
   position: relative;
   display: block;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -493,7 +493,9 @@
   color: var(--tc-blue);
 }
 
+/* Quoted media are half as tall, still uncropped. */
 .tweet-card__quote .tweet-card__media {
+  --tc-media-height: min(calc(var(--tweet-card-media-height) / 2), 50vh);
   border-radius: 10px;
 }
 
