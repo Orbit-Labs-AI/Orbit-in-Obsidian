@@ -205,6 +205,14 @@ export function canReuseTranslation(original, translated) {
   return values.every((value) => count(translated, value) === count(original, value));
 }
 
+// A cached translation of exactly `text` that passes today's checks, as a
+// result that keeps the translator which produced it; otherwise undefined.
+export function reusedTranslation(text, history) {
+  const cached = history?.get(text);
+  if (!cached || !canReuseTranslation(text, cached.translated)) return undefined;
+  return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
+}
+
 // Run the prepared call, and one repair pass if its draft fails a local check.
 async function completeChecked(prepared, complete, config, signal) {
   const call = (context) => withDeadline((requestSignal) => complete(context, { signal: requestSignal, config }), config.timeoutMs, signal);
@@ -273,9 +281,8 @@ export async function translatePrompt(text, { complete, config, signal, source, 
     if (prepared.status === "skipped") return prepared;
     onStart?.();
     signal?.throwIfAborted();
-    const cached = config.cacheEnabled !== false && history?.get(text);
-    if (cached && canReuseTranslation(text, cached.translated)) return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
-    return await completeChecked(prepared, complete, config, signal);
+    const reused = config.cacheEnabled !== false && reusedTranslation(text, history);
+    return reused || await completeChecked(prepared, complete, config, signal);
   } catch (error) {
     return {
       status: signal?.aborted ? "cancelled" : "failed",
