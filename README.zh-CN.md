@@ -17,7 +17,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | 工具 | 功能 | 适用于 | 文档 |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
-| [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、媒体、引用帖、链接预览或投票的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
+| [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
 
 ### Translator
 
@@ -48,7 +48,8 @@ cd orbit-tools/Hooks/translator
 面向引用 X 帖子的笔记的 Obsidian 插件。把帖子链接单独粘贴成一行，它就变成一张卡片，实时预览和阅读视图都支持。
 
 - **只在需要的地方显示卡片。** 单独成行的链接才变成卡片；句中的链接、带自定义文字的链接和代码里的链接保持普通链接。
-- **完整的帖子。** 作者、带链接的正文、图片、视频和 GIF、引用帖、链接预览和投票。
+- **完整、不裁切。** 作者、带链接的正文、按原始比例完整显示的图片、视频和 GIF、引用帖、链接预览、投票、X 文章和社区笔记。
+- **可按需调整。** 带实时预览的设置页可以调整宽度、媒体高度、配色、密度、语言、卡片显示的内容以及缓存数量。
 - **轻量、本地。** 没有依赖，也没有构建步骤。数据来自 X 的公开嵌入接口，只缓存在你的设备上。
 
 快速开始：

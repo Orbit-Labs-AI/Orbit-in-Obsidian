@@ -4,6 +4,28 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+Images are never cropped, more kinds of posts display properly, and a settings page lets you shape the cards.
+
+### Changed
+
+- **Photos, videos and GIFs are shown whole.** Each keeps its own proportions. Two to four items share rows of equal height, arranged to suit their shapes, and anything taller than the media height limit (440 px by default) is scaled down as a whole instead of being cropped. In 0.0.1 a single item was cut to 16:9 or 1:1 and grids to 16:9.
+- Link previews and article covers keep their proportions.
+- The cache format changed, so posts cached by 0.0.1 are downloaded again once.
+
+### Added
+
+- **X Articles** show their cover, title and opening lines, linked to the article.
+- **Community Notes** appear under the post and under quoted posts, with their links.
+- **Edited posts** are marked next to the date; an outdated version links to the newest one.
+- **Unavailable quoted posts** show a notice instead of disappearing.
+- Video link previews show a play badge, and poll choices show their images when they have them.
+- **A settings page with a live preview card:**
+  - *Display:* cards in Live Preview, cards in Reading view, cards for named links `[text](post link)`, card width, media height limit, alignment, colours (follow the theme, always light or always dark), density, language and date format.
+  - *Content:* photos and videos, playing videos in the card, blurring sensitive media, quoted posts, link previews with polls and articles, Community Notes, reply context, and reply and like counts.
+  - *Data:* how often counts refresh, how many posts the device keeps, clearing the cache, and resetting every setting.
+
 ## 0.0.1 — 2026-10-09
 
 The first version: links to X posts become cards in Obsidian.

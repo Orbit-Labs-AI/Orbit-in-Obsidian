@@ -17,7 +17,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | Tool | What it does | Works with | Documentation |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
-| [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, media, quoted post, link preview or poll | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 
 ### Translator
 
@@ -48,7 +48,8 @@ Then restart your agent and see the [Translator guide](Hooks/translator/README.m
 An Obsidian plugin for notes that cite posts on X. Paste a post link on its own line and it becomes a card, in Live Preview and in Reading view.
 
 - **Cards only where you want them.** A link that stands alone becomes a card; links inside sentences, links with their own text and links in code stay ordinary links.
-- **The whole post.** Author, text with links, photos, videos and GIFs, quoted posts, link previews and polls.
+- **The whole post, uncropped.** Author, text with links, photos, videos and GIFs shown whole in their own proportions, quoted posts, link previews, polls, X Articles and Community Notes.
+- **Yours to adjust.** A settings page with a live preview controls width, media height, colours, density, language, what each card shows and how much is cached.
 - **Light and local.** No dependencies or build step. Data comes from X's public embed endpoint and is cached only on your device.
 
 Quick start:
