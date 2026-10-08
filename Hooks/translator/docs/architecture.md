@@ -28,10 +28,9 @@ translator/
 │   ├── core.mjs                      # Rules, config validation, masking, translation
 │   │                                 # preparation/finalization, deadlines, failures
 │   ├── literals.mjs                  # Canonical pure literal scanner and prose gates
-│   ├── features.mjs                  # Feature names, labels and display wording
+│   ├── features.mjs                  # Names, wording, defaults, thinking levels, on/off parsing
 │   ├── history.mjs                   # Versioned input cache and durable JSONL helpers
 │   ├── file-update.mjs               # Canonical locks, checked writes, safe CLI detection
-│   ├── modes.mjs                     # Pure mode parsing / summary helpers
 │   └── preview.mjs                   # Text previews and terminal-control sanitizing
 │
 ├── pi/                               # ALL Pi-specific integration implementation
@@ -142,9 +141,11 @@ Supporting architecture and test records remain English. The root
   read-only comparison. Ship the mirror; never edit it independently.
 - `shared/features.mjs` is the single source for the tool name, the three
   feature names (`input`, `instruction`, `output`), their labels (**Input**,
-  **Instruction**, **Output**), descriptions, status summary and notice titles.
-  Pi imports it directly; Claude imports the `hooks/features.js` mirror, which
-  the same sync script generates. Never hard-code a feature label in an adapter.
+  **Instruction**, **Output**), descriptions, status summary and notice titles,
+  plus the default settings, the thinking levels and on/off/toggle parsing.
+  Pi and the Node core import it directly; Claude imports the `hooks/features.js`
+  mirror, which the same sync script generates. Never hard-code a feature label,
+  default or thinking level in an adapter.
 - Both agents use the same scanner, core validation and cache contract. Moving
   code must not create a second prompt definition or a second literal-protection
   algorithm. Scanner-rule changes must update `LITERAL_RULES_VERSION` and the
@@ -531,7 +532,7 @@ fail instead of silently merging. Avoid concurrent settings edits during install
 | `trace.mjs` | `pi/trace.mjs` |
 | Pi `sessionHistory` in root `history.mjs` | `pi/history.mjs` |
 | `core.mjs`, `history.mjs`, `preview.mjs` | `shared/` with the same filenames |
-| Generic mode helpers inside Pi controls | `shared/modes.mjs` |
+| Generic mode helpers inside Pi controls, later `shared/modes.mjs` | `shared/features.mjs` |
 | Pi subprocess inside `cli.mjs` | `pi/backend.mjs` (CLI re-exports preserved) |
 | `bridge.mjs` | `claude-code/bridge.mjs` |
 

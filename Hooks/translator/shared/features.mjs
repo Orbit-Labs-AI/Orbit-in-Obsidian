@@ -1,8 +1,23 @@
-// Host-neutral names and wording for Translator's three features. Pi imports
-// this file directly; Claude uses a generated in-plugin copy, so every host
-// shows the same command, label and description for each feature.
+// Host-neutral constants every host shares: the tool and feature names and
+// wording, the default settings and the thinking levels. Pi imports this file
+// directly; Claude uses a generated in-plugin copy, so every host shows the
+// same command, label and description for each feature.
 export const TOOL = "Translator";
 export const COMMAND = "translator";
+export const DEFAULTS = Object.freeze({
+  enabled: true,
+  cacheEnabled: true,
+  appendLanguageInstruction: false,
+  outputEnabled: false,
+  provider: null,
+  model: null,
+  claudeBackend: "native",
+  claudeModel: null,
+  thinkingLevel: "medium",
+  timeoutMs: 30000,
+});
+// Levels both hosts accept: Claude's effort values, a subset of Pi's thinking levels.
+export const THINKING_LEVELS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
 export const FEATURES = [
   { id: "input", field: "enabled", label: "Input", hint: "Chinese prompts go out in English",
     description: "Translate Chinese prompts into English before they are sent. Off sends the original unchanged." },
@@ -14,6 +29,13 @@ export const FEATURES = [
 export const FIELDS = Object.fromEntries(FEATURES.map(({ id, field }) => [id, field]));
 export const LOCKED = "Input is locked OFF by TRANSLATOR_DISABLE=1.";
 
+// A switch's next value for on, off or toggle (the default).
+export function modeValue(arg, current) {
+  if (!arg || arg === "toggle") return !current;
+  if (arg === "on") return true;
+  if (arg === "off") return false;
+  throw new Error("Use on, off, toggle, or status.");
+}
 export function featureState(config, field, inputLocked = false) {
   return field === "enabled" && inputLocked ? "LOCKED" : config[field] ? "ON" : "OFF";
 }

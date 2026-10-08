@@ -1,8 +1,6 @@
 // Pure validation shared by the sandbox controls and the Node bridge.
-import { FIELDS, featureSummary, LOCKED } from './features.js';
-export { FIELDS };
-export const THINKING = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const DEFAULTS = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, claudeBackend: 'native', claudeModel: null, provider: null, model: null, thinkingLevel: 'medium' };
+import { DEFAULTS, FIELDS, featureSummary, LOCKED, THINKING_LEVELS } from './features.js';
+export { DEFAULTS, FIELDS };
 export const HELP = [
   '/translator — open Translator settings (this session only)',
   '/translator status | help',
@@ -24,7 +22,7 @@ export function parseCommand(args = '') {
   } else if (Object.hasOwn(FIELDS, command)) {
     if (arg && !['on', 'off', 'toggle', 'status'].includes(arg)) throw new Error('Use on, off, toggle, or status.');
   } else if (command === 'thinking') {
-    if (arg && !THINKING.includes(arg)) throw new Error(`Thinking must be one of: ${THINKING.join(', ')}.`);
+    if (arg && !THINKING_LEVELS.includes(arg)) throw new Error(`Thinking must be one of: ${THINKING_LEVELS.join(', ')}.`);
   } else if (command !== 'model') throw new Error('Unknown translation setting. Use /translator help.');
   return { command, arg };
 }
@@ -51,7 +49,7 @@ export function applySettings(base, modes = {}) {
       if (typeof modes[key] !== 'boolean') throw new Error(`${key} must be boolean.`);
       config[key] = modes[key];
     } else if (key === 'thinkingLevel') {
-      if (!THINKING.includes(modes[key])) throw new Error(`Thinking must be one of: ${THINKING.join(', ')}.`);
+      if (!THINKING_LEVELS.includes(modes[key])) throw new Error(`Thinking must be one of: ${THINKING_LEVELS.join(', ')}.`);
       config.thinkingLevel = modes[key];
     } else if (key === 'translatorModel') {
       const value = validateModel(modes[key], config.claudeBackend);

@@ -349,15 +349,17 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
     await t.test("subsequent source edits refresh the entire local graph, including shared config defaults", async () => {
       await session.navigateTree(rootId, { summarize: false });
       const widgetPath = join(sourceRoot, "pi/widget.mjs");
-      const corePath = join(sourceRoot, "shared/core.mjs");
+      const defaultsPath = join(sourceRoot, "shared/features.mjs");
+      const defaults = readFileSync(defaultsPath, "utf8");
+      assert.ok(defaults.includes("enabled: true,"), "The default this test edits lives in shared/features.mjs");
       writeFileSync(widgetPath, readFileSync(widgetPath, "utf8").replace("click to toggle", "updated widget"));
       writeFileSync(controlsPath, currentControls.replace("key: KEYS[id], field, label,", 'key: KEYS[id], field, label: label === "Output" ? "Output CN" : label,'));
-      writeFileSync(corePath, readFileSync(corePath, "utf8").replace("enabled: true,", "enabled: false,"));
+      writeFileSync(defaultsPath, defaults.replace("enabled: true,", "enabled: false,"));
       await session.reload();
       const lines = screen().join("\n");
       assert.match(lines, /updated widget/, "The widget implementation is fresh");
       assert.match(lines, /Output CN/, "The controller implementation is fresh");
-      assert.match(lines, /Input: OFF/, "Nested shared/core.mjs defaults are fresh too");
+      assert.match(lines, /Input: OFF/, "Nested shared defaults are fresh too");
       assert.match(click("Output CN").join("\n"), /Output CN: ON /);
       assert.deepEqual(session.messages, messages);
     });

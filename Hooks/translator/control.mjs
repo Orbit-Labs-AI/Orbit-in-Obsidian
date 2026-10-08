@@ -2,8 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { CONFIG_URL, loadConfig, validateConfig } from "./shared/core.mjs";
 import { assertFileSnapshot, atomicWrite, isMainModule, readFileSnapshot, withFileLock } from "./shared/file-update.mjs";
-import { modeSummary, modeValue } from "./shared/modes.mjs";
-import { FIELDS } from "./shared/features.mjs";
+import { featureSummary, FIELDS, modeValue } from "./shared/features.mjs";
 
 export function configure(args) {
   const [feature = "status", action = "toggle", ...extra] = args;
@@ -25,7 +24,7 @@ export function configure(args) {
     });
   }
   const config = loadConfig(path);
-  return `${modeSummary(config, process.env.TRANSLATOR_DISABLE === "1")} · History reuse ${config.cacheEnabled ? "ON" : "OFF"}\nGlobal defaults: ${path}\nSession slash-command overrides take precedence.\n`;
+  return `${featureSummary(config, process.env.TRANSLATOR_DISABLE === "1")} · History reuse ${config.cacheEnabled ? "ON" : "OFF"}\nGlobal defaults: ${path}\nSession slash-command overrides take precedence.\n`;
 }
 if (isMainModule(import.meta.url)) {
   const args = process.argv.slice(2);
