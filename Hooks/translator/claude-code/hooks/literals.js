@@ -1,53 +1,82 @@
-// Generated from shared/literals.mjs; run npm run sync:literals. Do not edit.
-// Host-neutral literal scanner. Keep Node/host APIs out: Claude uses a generated
+// Generated from shared/literals.mjs; run npm run sync:shared. Do not edit.
+// Host-neutral literal whitelist. Keep Node/host APIs out: Claude uses a generated
 // in-plugin copy because Mods cannot import files outside the plugin directory.
-export const LITERAL_RULES_VERSION = "literal-protection-v3";
+//
+// Only spans that are certainly not prose are masked locally, and a masked span
+// can never swallow prose: explicit code, math and link syntax, quoted paths, and
+// ASCII URLs, emails and paths whose ends are unambiguous. Everything uncertain
+// (Chinese file names in running text, JSON, HTML attributes, quoted strings) is
+// left to the translator, which keeps or translates it; `strayHan` then rejects
+// any Chinese prose the translator left behind.
+export const LITERAL_RULES_VERSION = "literal-whitelist-v4";
 const HAN = /\p{Script=Han}/u;
 const LATIN = /\p{Script=Latin}/u;
-const TOKEN_BREAK = /[\s<>"'`，。！？；：、「」『』,;]/u;
-const BOUNDARY = /[\s([{<>"'`=:，。！？；：、（）【】「」『』]/u;
+// Characters an ASCII URL may contain (RFC 3986), and those of an ASCII path.
+const URL_CHAR = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/u;
+const PATH_CHAR = /[A-Za-z0-9\-._~+@%=,:\\/]/u;
+// A file extension at the very end: a hard right edge even before Han prose.
+const EXTENSION_END = /\.[A-Za-z][A-Za-z0-9]{0,9}$/u;
+const PATH_PREFIX = /^(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/u;
+// Spans that read as kept text inside a translation: quoted, backticked or path-like.
+const QUOTED = /“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|《[^》\n]*》|"[^"\n]*"|`[^`\n]*`/gu;
+// A token reads as a literal when it starts with a URL scheme, a path prefix or a
+// mention, ends in a file extension (optionally :line:col), or joins ASCII and
+// Chinese segments with code punctuation: 用户表_v2, LABEL=中文, 源码/src. Chinese
+// glued before a URL (看看https://…) or inside a segment (test文件夹) is prose.
+function literalLike(token) {
+  if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.|@)/iu.test(token) || PATH_PREFIX.test(token)) return true;
+  if (/[a-z][a-z\d+.-]*:\/\/|www\./iu.test(token)) return false;
+  if (/\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?$/u.test(token)) return true;
+  const segments = token.split(/[\\/=_#]/u);
+  return segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
+    segments.every((part) => /^[A-Za-z0-9.~+@%-]*$/u.test(part) || /^[\p{Script=Han}\p{N}-]+$/u.test(part));
+}
+const EDGE_PUNCTUATION = /^[\s(（【[{<“‘「『《]+|[\s)）】\]}>.,;:!?，。；：！？、”’」』》]+$/gu;
+// Tokens for the literal-like test: tag brackets and Chinese sentence punctuation
+// split them too, so 中文正文</span> or ./报告.md，然后解释 keeps its prose visible.
+const TOKEN_SPLIT = /[\s<>，。；！？]+/u;
 
-// Only trim punctuation outside the resource, never balanced URL/path brackets.
-function resourceToken(text, start) {
+// The end of an ASCII run that starts at `start` and may contain `allowed`;
+// trailing sentence punctuation and unbalanced closing brackets are left out.
+function asciiRun(text, start, allowed) {
   let end = start;
-  const brackets = [], pairs = { "(": ")", "[": "]", "{": "}", "（": "）", "【": "】" };
-  while (end < text.length && !TOKEN_BREAK.test(text[end])) {
-    const ch = text[end];
-    if (pairs[ch]) {
-      if (end === start) break; // Surrounding Markdown/prose is not part of a URL.
-      if (!brackets.length && !/[\\/.@:]/u.test(text.slice(start, end))) {
-        const close = text.indexOf(pairs[ch], end + 1);
-        // A bracket can be part of a basename (Report(final).md), not an
-        // arbitrary prose wrapper whose contents happen to contain a URL.
-        if (close < 0 || !/^(?:\.[a-z][a-z\d]*|[\\/])/iu.test(text.slice(close + 1))) break;
-      }
-      brackets.push(pairs[ch]);
-    } else if (")]}）】".includes(ch)) {
-      if (brackets.at(-1) !== ch) break;
-      brackets.pop();
-    }
-    end++;
-  }
-  let value = text.slice(start, end).replace(/[.!?:]+$/u, "");
+  while (end < text.length && allowed.test(text[end])) end++;
   for (;;) {
-    const close = value.at(-1), open = { ")": "(", "]": "[", "}": "{" }[close];
-    if (!open || value.split(close).length <= value.split(open).length) break;
-    value = value.slice(0, -1).replace(/[.!?:]+$/u, "");
+    const last = text[end - 1];
+    if (/[.,;:!?'"]/u.test(last)) { end--; continue; }
+    const open = { ")": "(", "]": "[" }[last];
+    if (open && text.slice(start, end).split(last).length > text.slice(start, end).split(open).length) { end--; continue; }
+    return end;
   }
-  return value;
 }
 
-function isResource(value) {
-  if (!value || /[\r\n]/u.test(value)) return false;
-  if (/^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.)/iu.test(value)) return true;
-  if (/^[^\s@]+@[^\s@]+\.[\p{L}]{2,}$/u.test(value)) return true;
-  if (/^(?:@|~\/|\.{1,2}[\\/]|\/|[a-z]:[\\/]|\\\\)\S/iu.test(value)) return true;
-  if (/^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$/u.test(value)) return true;
-  if (/^\.[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(value)) return true;
-  if (/\.[a-z][a-z\d]{0,15}(?::\d+(?::\d+)?)?$/iu.test(value)) return true;
-  // A bare Han/Han phrase is ambiguous prose, not reliably a directory. Use
-  // backticks for those; ASCII path segments or an explicit prefix disambiguate.
-  return !/\s/u.test(value) && /[\\/]/u.test(value) && /[a-z\d_.-]/iu.test(value);
+// Han, or another letter, directly after an ASCII run may continue it (an IRI,
+// a Chinese file name) or start prose: ambiguous unless a file extension ends it.
+function clearRightEdge(text, start, end) {
+  return end >= text.length || !/[\p{L}\p{N}]/u.test(text[end]) || EXTENSION_END.test(text.slice(start, end));
+}
+
+function urlEnd(text, start) {
+  if (start > 0 && /[A-Za-z0-9_.+-]/u.test(text[start - 1])) return 0;
+  const scheme = /^(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:)/iu.exec(text.slice(start, start + 40));
+  if (!scheme) return 0;
+  const end = asciiRun(text, start, URL_CHAR);
+  return end > start + scheme[0].length && clearRightEdge(text, start, end) ? end : 0;
+}
+
+function emailEnd(text, start) {
+  if (start > 0 && /[A-Za-z0-9._%+-]/u.test(text[start - 1])) return 0;
+  const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])/u.exec(text.slice(start, start + 320));
+  return email ? start + email[0].length : 0;
+}
+
+// Explicit paths only: a bare `src/app.ts` or `README.md` is left to the translator.
+function pathEnd(text, start) {
+  if (start > 0 && /[A-Za-z0-9_.~\-+@%:\\/<]/u.test(text[start - 1])) return 0; // not mid-word, not </tag>
+  const prefix = /^(?:~[\\/]|\.{1,2}[\\/]|\/(?=[A-Za-z0-9_.~-])|[A-Za-z]:[\\/]|\\\\(?=[A-Za-z0-9])|@(?=[A-Za-z0-9_.~-]+\/))/u.exec(text.slice(start, start + 256));
+  if (!prefix) return 0;
+  const end = asciiRun(text, start, PATH_CHAR);
+  return end > start + prefix[0].length && clearRightEdge(text, start, end) ? end : 0;
 }
 
 function pairedEnd(text, start, open, close, markdown = false) {
@@ -68,6 +97,7 @@ function pairedEnd(text, start, open, close, markdown = false) {
   return 0;
 }
 
+// Block literals start a line: code fences and Markdown reference definitions.
 function lineLiteralEnd(text, start) {
   const lineEnd = text.indexOf("\n", start);
   const end = lineEnd < 0 ? text.length : lineEnd;
@@ -86,106 +116,65 @@ function lineLiteralEnd(text, start) {
     }
     return text.length; // Unclosed fences remain opaque, never translate code.
   }
-  // Reference identifiers, destinations and titles must continue matching uses.
-  if (/^ {0,3}\[(?!\^)[^\]\r\n]+\]:[ \t]*\S/u.test(line)) {
-    // A reference title may occupy the next line, but not after an existing title.
-    if (lineEnd >= 0 && /^ {0,3}\[[^\]]+\]:[ \t]*(?:<[^>\r\n]*>|\S+)[ \t]*\r?$/u.test(line)) {
-      const title = /^[ \t]*(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^)\\\r\n])*\))[ \t]*\r?(?=\n|$)/u.exec(text.slice(lineEnd + 1));
-      if (title) return lineEnd + 1 + title[0].length;
-    }
-    return end;
-  }
-  // Indented code is recognized only at a paragraph boundary (not list prose).
-  const before = text.slice(0, start);
-  if (/^(?: {4}|\t)[ \t]*\S/u.test(line) && (start === 0 || /\n[ \t]*\r?\n$/u.test(before))) {
-    let next = lineEnd < 0 ? text.length : lineEnd + 1, stop = end;
-    while (next < text.length) {
-      const newline = text.indexOf("\n", next), last = newline < 0 ? text.length : newline;
-      if (!/^(?: {4}|\t)/u.test(text.slice(next, last))) break;
-      stop = last; next = last + 1;
-    }
-    return stop;
-  }
-  return 0;
+  // A reference definition's label and destination must keep matching its uses;
+  // a title after the destination is prose.
+  const definition = /^ {0,3}\[(?!\^)[^\]\r\n]+\]:[ \t]*(?:<[^>\r\n]*>|[^\s"'(]+)/u.exec(line);
+  return definition ? start + definition[0].length : 0;
 }
 
 function inlineLiteralEnd(text, start, references) {
-  const rest = text.slice(start), ch = text[start];
+  const rest = text.slice(start, start + 4), ch = text[start];
   if (ch === "`") {
-    const run = /^`+/u.exec(rest)[0];
+    const run = /^`+/u.exec(text.slice(start))[0];
     let next = start + run.length;
     while ((next = text.indexOf(run, next)) >= 0) {
       if (text[next - 1] !== "`" && text[next + run.length] !== "`") return next + run.length;
       next += run.length;
     }
+    return 0;
   }
   if (rest.startsWith("[[")) {
     const end = text.indexOf("]]", start + 2);
     if (end >= 0 && !text.slice(start, end).includes("\n")) return end + 2;
   }
-  if (ch === "(") {
-    // Keep the destination/title opaque; the Markdown link label stays prose.
-    if (text[start - 1] === "]") return pairedEnd(text, start, "(", ")", true);
-  }
+  // A Markdown link or image destination (and its title) after `]`; the label stays prose.
+  if (ch === "(" && text[start - 1] === "]") return pairedEnd(text, start, "(", ")", true);
   if (ch === "[") {
-    const match = /^\[([^\]\r\n]*)\]/u.exec(rest);
+    const match = /^\[([^\]\r\n]*)\]/u.exec(text.slice(start, start + 512));
     if (match && (text[start - 1] === "]" || match[1].startsWith("^") ||
       (references.has(match[1].trim().toLowerCase()) && text[start + match[0].length] !== "("))) return start + match[0].length;
   }
-  if (rest.startsWith("<!--")) {
-    const end = text.indexOf("-->", start + 4);
-    return end < 0 ? text.length : end + 3;
-  }
   if (ch === "<") {
-    const tag = /^(?:<\/?[a-z][\w:-]*(?:\s+(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*\/?>|<[^<>\s]+>)/iu.exec(rest);
-    if (tag) {
-      const block = /^<(pre|code|script|style)(?=[\s/>])/iu.exec(tag[0]);
-      if (block && !/\/\s*>$/u.test(tag[0])) {
-        const close = new RegExp(`</${block[1]}\\s*>`, "iu").exec(rest.slice(tag[0].length));
-        return close ? start + tag[0].length + close.index + close[0].length : text.length;
-      }
-      return start + tag[0].length;
-    }
-  }
-  if (ch === "{" || ch === "[") {
-    const end = pairedEnd(text, start, ch, ch === "{" ? "}" : "]");
-    if (end) {
-      try { JSON.parse(text.slice(start, end)); return end; } catch { /* Not JSON: keep prose. */ }
+    const block = /^<(pre|code|script|style)(?=[\s/>])[^<>]*>/iu.exec(text.slice(start, start + 2048));
+    if (block && !/\/\s*>$/u.test(block[0])) {
+      const close = new RegExp(`</${block[1]}\\s*>`, "iu").exec(text.slice(start + block[0].length));
+      return close ? start + block[0].length + close.index + close[0].length : text.length;
     }
   }
   if (ch === "$" && text[start - 1] !== "\\") {
-    const delimiter = rest.startsWith("$$") ? "$$" : "$";
-    if (delimiter === "$$" || !/[\s\d]/u.test(text[start + 1] || " ")) {
-      const end = text.indexOf(delimiter, start + delimiter.length);
-      if (end > start + delimiter.length && (delimiter === "$$" || !text.slice(start, end).includes("\n"))) return end + delimiter.length;
+    if (rest.startsWith("$$")) {
+      const end = text.indexOf("$$", start + 2);
+      if (end > start + 2) return end + 2;
+    } else if (!/[\s\d$]/u.test(text[start + 1] || " ")) {
+      // Inline math: one line, no space just inside either dollar, and no digit
+      // after the closing one, so "$5 and $10" stays prose.
+      const end = text.indexOf("$", start + 1);
+      if (end > start + 1 && !/[\s\\]/u.test(text[end - 1]) && !/\d/u.test(text[end + 1] || "") &&
+        !text.slice(start, end).includes("\n")) return end + 1;
     }
   }
   if (rest.startsWith("\\(") || rest.startsWith("\\[")) {
     const end = text.indexOf(rest[1] === "(" ? "\\)" : "\\]", start + 2);
     if (end >= 0) return end + 2;
   }
+  // A whole quoted path, which may contain spaces and Han: the quotes are its edges.
   const closingQuote = { '"': '"', "'": "'", "“": "”", "‘": "’" }[ch];
-  if (closingQuote) {
-    let end = start + 1;
-    while (end < text.length && text[end] !== "\n") {
-      if (text[end] === "\\" && closingQuote !== "”" && closingQuote !== "’") { end += 2; continue; }
-      if (text[end] === closingQuote) break;
-      end++;
-    }
-    if (text[end] === closingQuote && isResource(text.slice(start + 1, end))) return end + 1;
+  if (closingQuote && (start === 0 || !/[A-Za-z0-9_]/u.test(text[start - 1]))) {
+    const close = text.indexOf(closingQuote, start + 1);
+    const inner = close > start + 1 ? text.slice(start + 1, close) : "";
+    if (inner && !inner.includes("\n") && inner.trim() === inner && (PATH_PREFIX.test(inner) || EXTENSION_END.test(inner))) return close + 1;
   }
-  if ((start === 0 || BOUNDARY.test(text[start - 1])) && /^[\p{L}\p{N}_.~@/\\-]/u.test(rest)) {
-    const assignment = /^(?:--[\w-]+|[a-z_][\w.-]*)=/iu.exec(rest);
-    if (assignment) {
-      const valueStart = start + assignment[0].length;
-      const quoted = /^(?:"(?:\\.|[^"\\])*"|'[^']*')/u.exec(text.slice(valueStart));
-      const value = quoted?.[0] || resourceToken(text, valueStart);
-      if (value) return valueStart + value.length;
-    }
-    const token = resourceToken(text, start);
-    if (isResource(token)) return start + token.length;
-  }
-  return 0;
+  return urlEnd(text, start) || emailEnd(text, start) || pathEnd(text, start);
 }
 
 /** Non-overlapping spans; no placeholder is ever nested inside another one. */
@@ -194,10 +183,13 @@ export function splitLiterals(text) {
   const references = new Set([...text.matchAll(/^ {0,3}\[([^\]\r\n]+)\]:/gmu)].map((m) => m[1].trim().toLowerCase()));
   let plain = 0;
   for (let i = 0; i < text.length;) {
-    const end = (i === 0 || text[i - 1] === "\n" ? lineLiteralEnd(text, i) : 0) || inlineLiteralEnd(text, i, references);
+    const lineStart = i === 0 || text[i - 1] === "\n";
+    const blockEnd = lineStart ? lineLiteralEnd(text, i) : 0;
+    const end = blockEnd || inlineLiteralEnd(text, i, references);
     if (end > i) {
       if (plain < i) parts.push({ text: text.slice(plain, i), literal: false });
-      parts.push({ text: text.slice(i, end), literal: true });
+      const value = text.slice(i, end);
+      parts.push({ text: value, literal: true, block: blockEnd > i && /^(?: {0,3}> ?)* {0,3}(?:`{3,}|~{3,})/u.test(value) });
       plain = i = end;
     } else i++;
   }
@@ -209,9 +201,49 @@ export function proseText(text) {
   return splitLiterals(text).filter((part) => !part.literal).map((part) => part.text).join(" ");
 }
 
+// What reads as prose: the text outside the whitelist, quoted spans and
+// literal-like tokens. With `kept`, a quoted or literal-like span only counts as
+// kept when that exact text occurs in `kept` (the source), so Chinese a translator
+// invented is still prose. Placeholders (`__PT_…__`) are ignored.
+function residual(text, kept) {
+  const keep = (value) => kept === undefined || kept.includes(value);
+  let rest = kept === undefined ? proseText(text) : text;
+  // Checked against a source: its whitelisted literals, restored verbatim, are kept too.
+  if (kept !== undefined) for (const part of splitLiterals(kept)) if (part.literal) rest = rest.split(part.text).join(" ");
+  rest = rest.replace(/__PT_[a-f0-9]+_\d+__/gu, " ");
+  // A quoted Chinese string (no ASCII letters) is a literal; a quoted English
+  // sentence that names a Chinese file is still checked word by word.
+  rest = rest.replace(QUOTED, (span) => HAN.test(span) && !/[A-Za-z]/u.test(span) && keep(span.slice(1, -1)) ? " " : span);
+  return rest.split(TOKEN_SPLIT).filter((token) => {
+    const bare = token.replace(EDGE_PUNCTUATION, "");
+    return !(HAN.test(bare) && literalLike(bare) && keep(bare));
+  }).join(" ");
+}
+
+/** Han literal-like tokens standing alone in the prose, such as " 中文说明.md ". */
+export function hanLiterals(text) {
+  return proseText(text).split(/\s+/u).map((token) => token.replace(EDGE_PUNCTUATION, ""))
+    .filter((token) => HAN.test(token) && literalLike(token) && !/[，。；！？]/u.test(token));
+}
+
+/** The Chinese prose snippets in `text`; see `residual` for `kept`. */
+export function strayHan(text, { kept } = {}) {
+  if (!HAN.test(text)) return [];
+  return [...new Set((residual(text, kept).match(/\p{Script=Han}[\p{Script=Han}\p{N}\s，、·]*/gu) || []).map((run) => run.trim()))];
+}
+
 export function needsTranslation(text, { output = false } = {}) {
   // These raw negative checks are safe and avoid scanning irrelevant text.
   if (!(output ? LATIN : HAN).test(text)) return false;
-  const prose = proseText(text);
-  return output ? !HAN.test(prose) && LATIN.test(prose) : HAN.test(prose);
+  const rest = residual(text);
+  // An English prompt that only quotes or names Chinese literals stays as typed;
+  // Chinese prose, or a prompt with no English words at all, is translated.
+  if (!output) {
+    if (HAN.test(rest)) return true;
+    const words = proseText(text).split(TOKEN_SPLIT).filter((token) => !literalLike(token.replace(EDGE_PUNCTUATION, "")));
+    return HAN.test(proseText(text)) && !LATIN.test(words.join(" "));
+  }
+  // An English answer that names a Chinese file or quotes a Chinese string is
+  // still English; Chinese prose anywhere means it needs no translation.
+  return LATIN.test(rest) && !HAN.test(rest);
 }

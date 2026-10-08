@@ -1,31 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULTS, protectLiterals, translateOutput, translatePrompt } from "../shared/core.mjs";
-import { needsTranslation, proseText } from "../shared/literals.mjs";
+import { needsTranslation, proseText, splitLiterals } from "../shared/literals.mjs";
 import { createHistory } from "../shared/history.mjs";
 
 const config = { ...DEFAULTS, outputEnabled: true };
 const answer = (text) => ({ stopReason: "stop", content: [{ type: "text", text }] });
 
+// English text that only names Chinese literals: no input translation, and the
+// Chinese names do not suppress output translation. Bytes always come back.
 for (const [name, text] of [
   ["fullwidth filename brackets", "Read ./报告（最终）.md and 资料/说明【终稿】.md."],
   ["apostrophe in Markdown destination", "Read [guide](./Alice's笔记)."],
   ["angle-bracket Markdown destination", 'Read [guide](<./资料/a(b.md> "中文标题").'],
   ["reference title on the next line", 'Read [guide][g].\n\n[g]: ./报告.md\n  "中文标题"'],
-  ["eight-space indented code", "Read:\n\n        中文变量();"],
-  ["tab plus indented code", "Read:\n\n\t    中文变量();"],
+  ["a quoted Chinese UI string", "Change the dialog title to “确认删除？”."],
+  ["a Chinese commit message argument", 'Run git commit -m "修复：登录页样式" and push.'],
 ]) {
   test(`literal edge preserves bytes and does not suppress English output: ${name}`, async () => {
     assert.equal(needsTranslation(text), false, proseText(text));
     assert.equal(needsTranslation(text, { output: true }), true, proseText(text));
     const protectedText = protectLiterals(text);
-    assert.doesNotMatch(protectedText.text, /\p{Script=Han}/u);
     assert.equal(protectedText.restore(protectedText.text), text);
-    const result = await translateOutput(text, { config, complete: (context) => answer(context.messages[0].content[0].text.replace("Read", "阅读")) });
+    const result = await translateOutput(text, { config, complete: (context) => answer(context.messages[0].content[0].text.replace(/Read|Change|Run/u, "请")) });
     assert.equal(result.status, "translated", result.error);
-    assert.equal(result.text, text.replace("Read", "阅读"));
+    assert.equal(result.text, text.replace(/Read|Change|Run/u, "请"));
   });
 }
+
+test("indented code holding Chinese is uncertain, so it goes to the translator", () => {
+  for (const text of ["Read:\n\n        中文变量();", "Read:\n\n\t    中文变量();"]) {
+    assert.deepEqual(splitLiterals(text).filter((part) => part.literal), []);
+    assert.equal(needsTranslation(text), true);
+    assert.equal(needsTranslation(text, { output: true }), false, "Bare Chinese makes an answer mixed");
+  }
+});
 
 test("quoted instructions containing a resource remain prose, not one opaque path", () => {
   const zh = "“请阅读 ./报告.md，然后解释原因。”";
@@ -35,7 +44,7 @@ test("quoted instructions containing a resource remain prose, not one opaque pat
   assert.equal(needsTranslation(en, { output: true }), true);
   assert.match(proseText(zh), /请阅读/);
   assert.match(proseText(en), /and explain/);
-  assert.deepEqual(protectLiterals(zh).state.literals.map((p) => p.value), ["./报告.md"]);
+  assert.deepEqual(protectLiterals(zh).state.literals, [], "A Chinese path in running text is the translator's to keep");
 });
 
 for (const tag of ["code-example", "pre-config", "script-data", "style-guide", "code:example"]) {
@@ -44,7 +53,7 @@ for (const tag of ["code-example", "pre-config", "script-data", "style-guide", "
     assert.equal(needsTranslation(text), true);
     assert.match(proseText(text), /请检查/);
     assert.match(proseText(text), /然后解释/);
-    assert.deepEqual(protectLiterals(text).state.literals.map((p) => p.value), [`<${tag}>`, `</${tag}>`]);
+    assert.deepEqual(protectLiterals(text).state.literals, [], "Neither tag is masked, and </tag> is not a path");
   });
 }
 

@@ -17,7 +17,10 @@ test("input translation prompt limits corrections to obvious prose errors and un
   assert.match(SYSTEM_PROMPT, /do not make major changes, rephrase, polish, or expand/);
   assert.match(SYSTEM_PROMPT, /preserve the user's meaning, tone, and level of detail/);
   assert.match(SYSTEM_PROMPT, /Preserve every requirement, negation, qualification, list, and Markdown structure/);
-  assert.match(SYSTEM_PROMPT, /Preserve code, commands, filenames, paths, URLs, addresses, identifiers, and exact quoted literal values verbatim; translate only prose/);
+  assert.match(SYSTEM_PROMPT, /Preserve code, commands, filenames, paths, URLs, addresses, identifiers, formulas, and exact quoted literal values verbatim; translate only prose/);
+  assert.match(SYSTEM_PROMPT, /leave no Chinese prose behind/);
+  assert.match(SYSTEM_PROMPT, /keep it inside quotes or backticks/);
+  assert.match(SYSTEM_PROMPT, /copy each token exactly once, unchanged, where English word order needs it/);
 });
 
 test("English, English commands, empty input, and extension messages bypass the model", async () => {
@@ -35,7 +38,7 @@ test("disabled translation bypasses the provider", async () => {
   assert.equal(result.status, "skipped");
 });
 
-test("Chinese only inside literals does not trigger a request", async () => {
+test("Chinese only inside literals or literal-like names does not trigger a request", async () => {
   for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档", "Read @src/组件.ts", "Edit ./中文.ts"]) {
     assert.equal((await translate(text, () => assert.fail())).status, "skipped", text);
   }
@@ -71,23 +74,36 @@ test("fence variants and multiline inline code round-trip exactly", () => {
   }
 });
 
-test("missing, duplicated, reordered, and corrupted markers fail closed in input translation", async () => {
+test("missing, duplicated and corrupted markers fail closed in input translation, after one repair pass", async () => {
   const original = "请检查 `a` 和 `b`";
   const changes = [
     (text, markers) => text.replace(markers[0], ""),
     (text, markers) => text + markers[0],
-    (text, markers) => text.replace(markers[0], "SWAP").replace(markers[1], markers[0]).replace("SWAP", markers[1]),
     (text, markers) => text.replace(markers[0], markers[0].replace("__PT_", "__BROKEN_")),
   ];
   for (const change of changes) {
+    let draft, calls = 0;
     const result = await translate(original, async (context) => {
-      const text = context.messages[0].content[0].text.replace("请检查", "Please check").replace(" 和 ", " and ");
-      return answer(change(text, text.match(/__PT_\w+?__+/g)));
+      calls++;
+      if (!draft) {
+        const text = context.messages[0].content[0].text.replace("请检查", "Please check").replace(" 和 ", " and ");
+        draft = change(text, text.match(/__PT_\w+?__+/g));
+      }
+      return answer(draft);
     });
+    assert.equal(calls, 2);
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
     assert.match(result.error, /protected literal/i);
   }
+  // Swapping two inline literals is English word order, not corruption.
+  const swapped = await translate(original, async (context) => {
+    const text = context.messages[0].content[0].text;
+    const [a, b] = text.match(/__PT_\w+?__+/g);
+    return answer(`Please check ${b} and ${a}`);
+  });
+  assert.equal(swapped.status, "translated", swapped.error);
+  assert.equal(swapped.text, "Please check `b` and `a`");
 });
 
 test("output with Han prose bypasses preparation, trace and completion, retaining exact bytes", async () => {
@@ -104,12 +120,13 @@ test("output with Han prose bypasses preparation, trace and completion, retainin
 });
 
 test("English output with Chinese literals translates prose and restores the literals", async () => {
-  for (const text of ["Read `src/组件.ts`.", "Example:\n```js\nconst label = '你好';\n```",
-    "See https://example.com/文档", "Read @src/组件.ts", "Edit ./中文.ts"]) {
+  for (const [text, whitelisted] of [["Read `src/组件.ts`.", true], ["Example:\n```js\nconst label = '你好';\n```", true],
+    ["See https://example.com/文档", false], ["Read @src/组件.ts", false], ["Edit ./中文.ts", false]]) {
     const replace = (value) => value.replace("Read", "读取").replace("Example", "示例").replace("See", "查看").replace("Edit", "修改");
     const result = await translateOutput(text, { config: { ...config, outputEnabled: true }, complete: (context) => {
       const masked = context.messages[0].content[0].text;
-      assert.doesNotMatch(masked, /\p{Script=Han}/u, "Literal contents never reach the translator");
+      // Whitelisted code never reaches the translator; a Chinese name in running text is its to keep.
+      assert.equal(/\p{Script=Han}/u.test(masked), !whitelisted, masked);
       return answer(replace(masked));
     } });
     assert.equal(result.status, "translated", result.error);
@@ -119,11 +136,11 @@ test("English output with Chinese literals translates prose and restores the lit
 
 test("opposite input/output prose gates bypass even unreadable config", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "translation-language-gate-"));
-  const previous = process.env.AGENT_TRANSLATE_CONFIG;
-  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, "{broken");
+  const previous = process.env.TRANSLATOR_CONFIG;
+  process.env.TRANSLATOR_CONFIG = join(dir, "config.json");
+  writeFileSync(process.env.TRANSLATOR_CONFIG, "{broken");
   t.after(() => {
-    if (previous === undefined) delete process.env.AGENT_TRANSLATE_CONFIG; else process.env.AGENT_TRANSLATE_CONFIG = previous;
+    if (previous === undefined) delete process.env.TRANSLATOR_CONFIG; else process.env.TRANSLATOR_CONFIG = previous;
     rmSync(dir, { recursive: true, force: true });
   });
   assert.throws(() => loadConfig(), /Cannot read translation config/);
@@ -190,10 +207,10 @@ test("explicit caller cancellation is distinguished from timeout", async () => {
 });
 
 test("configuration validates types and requires a complete model override", (t) => {
-  const disabled = process.env.AGENT_TRANSLATE_DISABLE;
-  delete process.env.AGENT_TRANSLATE_DISABLE;
-  t.after(() => { if (disabled === undefined) delete process.env.AGENT_TRANSLATE_DISABLE; else process.env.AGENT_TRANSLATE_DISABLE = disabled; });
-  const dir = mkdtempSync(join(tmpdir(), "prompt-translate-config-"));
+  const disabled = process.env.TRANSLATOR_DISABLE;
+  delete process.env.TRANSLATOR_DISABLE;
+  t.after(() => { if (disabled === undefined) delete process.env.TRANSLATOR_DISABLE; else process.env.TRANSLATOR_DISABLE = disabled; });
+  const dir = mkdtempSync(join(tmpdir(), "translator-config-"));
   const path = join(dir, "config.json");
   try {
     assert.deepEqual(loadConfig(path), DEFAULTS);
