@@ -1,15 +1,15 @@
-# Prompt Translate
+# Translator
 
 [English](README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
-[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](#环境要求)
 
 **用中文写提示词，向模型发送英文；需要时，再把回答翻译成中文阅读。**
 
-Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提交含中文正文的提示词时，它会通过一个独立、隔离的请求把提示词译成英文，再提交英文版本。开启回答翻译后，它还会把每个最终回答译成中文，显示在原回答之后。模型会收到译后的提示词；原始提示词和中文回答译文仅供显示，不进入模型上下文。
+Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提交含中文正文的提示词时，它会通过一个独立、隔离的请求把提示词译成英文，再提交英文版本。开启回答翻译后，它还会把每个最终回答译成中文，显示在原回答之后。模型会收到译后的提示词；原始提示词和中文回答译文仅供显示，不进入模型上下文。
 
 它是 [Orbit Tools](../../README.zh-CN.md) 的一部分。
 
@@ -41,17 +41,17 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
 
 - **提交前翻译。** 中文正文由单独的请求翻译，该请求只能看到当前提示词。英文提示词，以及中文只出现在代码或路径里的提示词，直接放行，不调用模型。
 - **上下文互不混淆。** 你的原文和中文回答都作为仅供显示的记录保存；模型对话中只有它实际处理的英文。
-- **保护代码与数据。** 代码块、行内代码、URL 和路径在翻译期间被遮蔽，翻译后逐字节恢复。
+- **保护代码与数据。** 代码、公式、URL、邮箱和显式路径在翻译期间被遮蔽，翻译后逐字节恢复。不确定的内容交给翻译器处理，它遗留的中文会在发送前被拦下。
 - **失败时保守处理。** 输入翻译失败时，提示词**不会**被发送；回答翻译失败时，原回答保持不变。
 - **复用译文。** 再次提交完全相同的提示词时，直接复用之前的译文，不再调用模型。
-- **三个独立开关。** 输入翻译、可选的“英文推理、中文回答”要求、回答翻译，均可按会话分别开关。
+- **统一设置入口。** `/translator` 打开原生面板，提供输入翻译、可选的“英文推理、中文回答”要求、回答翻译这三个独立开关，以及翻译模型和思考档位。
 - **保留本地记录。** 原文、译文和实际提交的文本分别保存在本机，输入失败时也会留下诊断信息。
 - **两个 agent 均可独立使用。** Pi 与 Claude Code 共用翻译规则和输入缓存，各自使用自己的模型；Claude Code 不需要 Pi。
 
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**。安装器要求这些版本，它们也是本工具已验证的版本。Claude Code 集成是基于该版本 Mods API 的 mod。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**。这些仍是安装器要求的最低版本，也是历史全套测试的基线版本。统一设置功能的定向检查使用 **Pi 1.1.0** 和 **Claude Code 2.1.294**；详见[验证记录](docs/testing.md)（英文）。Claude Code 集成使用 Mods API。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -60,8 +60,8 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
 1. 从 npm 安装本工具，然后运行它的安装器：
 
    ```sh
-   npm install -g @orbit-labs-ai/prompt-translate
-   prompt-translate
+   npm install -g @orbit-labs-ai/translator
+   translator install
    ```
 
    或者克隆仓库，在克隆目录中运行安装器：
@@ -72,43 +72,51 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
    ./install.sh
    ```
 
-   安装器会查找本机的 Pi 和 Claude Code：只装了一个时直接配置它，两个都装了时询问使用哪个。`prompt-translate` 与 `./install.sh` 接受相同的选项，后者也可以在任意目录用完整路径运行；各选项见[安装详解](#安装详解)。请保留已安装的包或克隆下来的目录：agent 从这里加载本工具。
+   安装器会查找本机的 Pi 和 Claude Code：只装了一个时直接配置它，两个都装了时询问使用哪个。`translator` 与 `./install.sh` 接受相同的选项，后者也可以在任意目录用完整路径运行；各选项见[安装详解](#安装详解)。请保留已安装的包或克隆下来的目录：agent 从这里加载本工具。
 
-2. 重启 agent（Pi 中也可执行 `/reload`），然后确认工具已加载：
-
-   - Pi：`/translate status`
-   - Claude Code：`/translation-status`
+2. 重启 agent（Pi 中也可执行 `/reload`），然后运行 `/translator status` 确认工具已加载。在任一 agent 的终端 UI 中，不带参数的 `/translator` 都会打开其原生设置面板。
 
 3. 用中文输入提示词。输入翻译默认开启。
 
 4. 可按需为当前会话开启另外两项功能：
 
    ```text
-   /translate-output on      # 为每个最终回答显示中文译文
-   /translate-language on    # 要求模型用英文推理、用中文作答
+   /translator output on         # 为每个最终回答显示中文译文
+   /translator instruction on    # 要求模型用英文推理、用中文作答
    ```
 
-要修改新会话的默认值，使用 [`agent-translate`](#新会话的默认设置)。它安装在 `~/.local/bin` 中，该目录须在 `PATH` 里；安装器不会修改你的 shell 启动文件。
+要修改新会话的默认值，使用 [`translator`](#新会话的默认设置)。它安装在 `~/.local/bin` 中，该目录须在 `PATH` 里；安装器不会修改你的 shell 启动文件。
 
 ## 使用方法
 
 ### 命令与快捷键
 
-| 功能 | 命令（Pi 与 Claude Code 通用） | Pi 快捷键 | Claude Code 按键 |
+**`/translator` 是本工具唯一的斜杠命令。** 不带参数时打开原生设置面板，包含五项：**Input**（输入）、**Instruction**（语言要求）、**Output**（输出）、**Model**（翻译模型）和 **Thinking**（思考档位）。修改设置不调用模型，也从不改变主对话的模型或思考档位。
+
+| 操作 | 命令（Pi 与 Claude Code 通用） | Pi 快捷键 | Claude Code 按钮热键 |
 |---|---|---|---|
-| 输入翻译 | `/translate [on\|off\|toggle\|status]` | Ctrl+Alt+T | 1 |
-| “英文推理、中文回答”要求 | `/translate-language [on\|off\|toggle\|status]` | Ctrl+Alt+L | 2 |
-| 回答翻译 | `/translate-output [on\|off\|toggle\|status]` | Ctrl+Alt+Y | 3 |
+| 打开设置 | `/translator` | — | — |
+| 显示全部设置 / 帮助 | `/translator status` / `/translator help` | — | — |
+| **Input**：把提示词译为英文 | `/translator input [on\|off\|toggle\|status]` | Ctrl+Alt+T | 1 |
+| **Instruction**：附加“英文推理、中文回答”要求 | `/translator instruction [on\|off\|toggle\|status]` | Ctrl+Alt+L | 2 |
+| **Output**：以中文显示回答 | `/translator output [on\|off\|toggle\|status]` | Ctrl+Alt+Y | 3 |
+| **Model**（翻译模型） | `/translator model [follow\|MODEL]` | — | — |
+| **Thinking**（思考档位） | `/translator thinking [low\|medium\|high\|xhigh\|max]` | — | — |
 
-- 命令不带参数时切换开关；`status` 只报告状态。Claude Code 还提供 `/translation-status`，一次显示三个开关。
-- 三个开关相互独立，执行命令不会启动任何模型调用。
-- 开关作用于当前会话：Pi 按对话分支保存，Claude Code 按 session ID 保存。同一 Claude mod 会话内串行处理重叠开关操作，包括仅内存模式。
-- Pi fullscreen 模式下可点击输入框下方的 **Input EN**、**Language**、**Output ZH**。按钮栏适应窄终端，不修改草稿或抢占焦点。regular 模式保留键盘控制；RPC / JSON / print 不创建终端控件。全局默认值在下一次输入 / agent 边界或重载时刷新；`AGENT_TRANSLATE_DISABLE=1` 会把输入显示为锁定关闭。
-- 在 Claude Code 中，这些按键属于输入框上方的按钮行。输入框为空时按数字并稍停；或先按 **Ctrl+X，再按 Tab** 聚焦按钮行；也可以用鼠标。不会覆盖你自己的快捷键设置。按钮行被隐藏时（例如被调查问卷占据），请使用命令。
+- 两个 agent 使用同一套名称，统一定义在 `shared/features.mjs` 中：开关显示为 `Input: ON`、`Instruction: OFF`、`Output: OFF`，状态行显示为 `Translator: Input ON · Instruction OFF · Output OFF`，通知以 `Translator · Input` 或 `Translator · Output` 开头。
+- `input`、`instruction`、`output` 不带值时切换对应开关；其 `status` 操作只读。`model`、`thinking` 不带值时只报告设置。无效参数不会改变设置。
+- **Pi** 的 `MODEL` 是注册表中的 `provider/model` ID；紧凑面板包含 ON/OFF 标记、同一行内的模型 / 思考档位反馈，以及可搜索的模型选择器。在设置列表中按 `?` 查看当前选项的帮助，再按一次即可回到仅显示控件的视图。**Claude Code 原生后端**接受 `sonnet` 等别名或完整模型 ID；面板提供常用别名及 ID 输入框。Claude 的可选 Pi 后端则使用 `provider/model`。Claude 后端的模型可用性和允许列表在 completion 时检查，不会为了保存设置而发起测试模型调用。
+- `model follow` 显式覆盖配置文件中的模型固定值。它跟随 Pi 当前会话模型或 Claude 原生当前会话模型；Claude 的 Pi 后端则跟随 **Pi 配置的默认模型**，而不是 Claude 模型。思考档位独立，默认 `medium`；`follow` 不会采用主对话的思考档位。Pi 同时显示请求档位和实际生效档位，包括按模型能力限制或不支持推理的情况。
+- 五项设置均作用于当前范围：Pi 按**对话分支**保存覆盖值，Claude 按 **session ID** 保存。它们优先于文件默认值，不修改共享配置。新会话使用文件默认值；持久化设置在恢复会话时还原，Pi 树导航会恢复活动分支的值。不持久化模式只在内存中保存。修改影响后续翻译，不改变正在进行的请求所持有的设置快照。
+- 原有开关栏与面板、命令和快捷键保持同步。Pi fullscreen 模式下可点击输入框下方的 **Input**、**Instruction**、**Output**。按钮栏支持换行，不修改草稿或抢占焦点；regular 模式保留键盘控制。RPC / JSON / print 不创建终端控件或面板；无参数命令改为报告状态和帮助。全局默认值在输入 / agent 边界或重载时刷新；`TRANSLATOR_DISABLE=1` 会把输入显示为锁定关闭。
+- 在 Claude Code 中，**1/2/3** 属于输入框上方按钮行。输入框为空时按数字并稍停；或先按 **Ctrl+X，再按 Tab** 聚焦按钮行；也可以用鼠标。不覆盖全局 Ctrl 快捷键或已有绑定。按钮行或设置面板不可用时，使用直接子命令。Claude 按会话串行处理重叠的面板、按钮和命令更新，包括仅内存模式。
 
-### 取消 Pi 待处理的翻译
+### 取消待处理的翻译
 
-使用 `/translate-cancel` 或 **Ctrl+Alt+C**。它取消待处理的输入翻译，阻止原文和译文提交，不改变模式。Pi 1.0.4 的输入预处理没有宿主操作 signal，因此普通 SDK / RPC `abort()` 在此阶段不可靠，也不宣称支持原生 Esc。重载 / 会话替换会阻止迟到结果。直接调用 SDK `dispose()` 也会阻止提交，但翻译请求可能继续到完成或超时。
+取消通过快捷键或按钮完成，**不是斜杠命令，也没有 `cancel` 子命令**。取消不会关闭任何设置：取消输入时既不提交原文，也不提交译文；取消输出时保留已完成的原回答。后续翻译仍按你的设置启用。
+
+- **Pi：** **Ctrl+Alt+C** 取消待处理的**输入和输出**翻译，包括两者同时进行或设置面板获得焦点时。宿主提供操作 signal 时会使用它，但 idle 输入预处理期间的普通 SDK / RPC `abort()` 不是可靠的取消方式。树导航、重载和会话替换会使待处理结果失效。直接调用 SDK `dispose()` 会阻止迟到写入，但请求可能持续到完成或超时。
+- **Claude Code：** 仅在翻译待处理期间，输入框上方按钮行及已打开的设置面板才显示按键为 **4** 的 **Cancel translation** 按钮。输入框为空时按 **4**，或依次按 **Ctrl+X、Tab、4** 聚焦并触发按钮行；也可点击按钮。取消会传递至原生 completion 和 worker，包括其可选的 Pi 子进程。完整结果开始发布后，按钮即消失：取消不撤销已完成的翻译或不可逆的宿主记录 / 显示写入。mod 也监听宿主 dispatch signal 和 `turn.abort`，不接管快捷键。在 2.1.294 上的真实宿主检查验证了两种后端待处理输出的原生 `turn.abort` 路径，但不能据此认定物理 Escape 键的行为。证据边界见 [Claude 适配器](claude-code/README.zh-CN.md#取消翻译)。
 
 ### 你会看到什么
 
@@ -118,51 +126,57 @@ Prompt Translate 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层�
 
 ### 新会话的默认设置
 
-安装器会添加 `agent-translate` 命令，用于修改 `config.json` 中的默认值：
+安装器会添加 `translator` 命令，用于修改 `config.json` 中的默认值：
 
 ```sh
-agent-translate                           # 显示当前默认值
-agent-translate input on
-agent-translate language on
-agent-translate output off
-agent-translate cache off
-# agent-translate <input|language|output|cache> [on|off|toggle|status]
+translator                           # 显示当前默认值
+translator input on
+translator instruction on
+translator output off
+translator cache off
+# translator <input|instruction|output|cache> [on|off|toggle|status]
 ```
 
-它只修改指定字段。并发命令在规范化的配置路径上串行读改写，保留符号链接、权限和未知字段。会话开关优先。它不翻译文本，也不修改其他 agent 设置；外部写入者也须遵守锁协议，才能避免丢失更新。
+它只修改指定字段。并发命令在规范化的配置路径上串行读改写，保留符号链接、权限和未知字段。分支 / 会话设置优先。它不翻译文本，也不修改其他 agent 设置；外部写入者也须遵守锁协议，才能避免丢失更新。
 
 ## 翻译机制
 
 ```text
 你的提示词
-  |-- 输入翻译关闭 / 英文 / 中文只在受保护字面量中 --> 原样发送
+  |-- 输入翻译关闭 / 英文 / 中文只在代码、引号或文件名中 --> 原样发送
   `-- 中文正文
        |-- 相同原文、相同规则下翻译过 --> 复用该译文
-       `-- 隔离的翻译请求 --> 校验并恢复受保护字面量
-                                  |
-                  给你看的记录 + 可选的语言附加要求
-                                  |
-                             英文发送给模型
+       `-- 遮蔽白名单字面量 --> 隔离的翻译请求
+              --> 校验：占位符全部归还、没有遗留中文正文
+                    |-- 校验失败 --> 修复一次 --> 仍失败：拦下提示词
+                    `-- 恢复字面量 --> 给你看的记录 + 可选的语言附加要求
+                                              |
+                                英文发送给模型；中文原文显示在旁边，
+                                仅供显示
 
 模型的最终回答 ---------------------------------------> 保持不变
   |-- 遮蔽字面量后含中文正文 / 无拉丁字母正文 --> 原样保留，不翻译
   `-- 否则 + 回答翻译开启 --> 隔离请求 --> 中文仅显示并保存在本机
 ```
 
-**输入翻译失败会拦下提示词**：本工具绝不会退而发送中文原文。确实要发送原文时，先执行 `/translate off`。**回答翻译失败会保留原回答**：不改写任何内容，也不让模型重新回答。
+**输入翻译失败会拦下提示词**：本工具绝不会退而发送中文原文。确实要发送原文时，先执行 `/translator input off`。**回答翻译失败会保留原回答**：不改写任何内容，也不让模型重新回答。
 
 ### 本地语言判断
 
-两个方向都在翻译模型调用和记录之前，判断**排除已识别字面量后剩余的正文**。输入仅在正文仍含 Unicode Han 时翻译。输出仅在正文含 Latin 且不含 Han 时翻译：中文或中英混排正文会使整个回答跳过；只有文件名、路径或代码中含中文，不会阻止其余英文正文回译。空输出或仅含字面量的输出跳过。
+两个方向都在任何模型调用和记录之前于本地判断，判断对象是排除已遮蔽字面量、引号内的中文字符串和类代码名称（文件名、路径、`用户表_v2`、`LABEL=中文`）后剩余的文本：
 
-`Read 报告.md` 作为输入跳过翻译，作为输出则可以回译，并保留文件名。`请检查 报告.md` 只翻译指令。普通引号或括号包裹的正文不会自动受到保护。
+- **输入**：剩余部分仍含中文正文，或提示词完全没有英文单词时翻译。只是引用或提到中文字面量的英文提示词（`Change the title to “你好”`、`Read 报告.md`）原样发送。
+- **输出**：剩余部分含英文正文且不含中文正文时翻译。中文或中英混排正文会使整个回答跳过；中文文件名或引号内的字符串不会。
+
+`请检查 报告.md` 会被翻译，翻译器会保留文件名。
 
 ### 由哪个模型翻译
 
-默认情况下，翻译使用**会话当前选择的模型**，每次请求都会重新读取，因此会话中途切换模型时，翻译模型也随之切换。翻译使用 `thinkingLevel` 设置（默认 `medium`），而不是会话自身的档位：会话为 `max` 时，翻译使用同一模型的 `medium`。
+没有配置文件或会话固定值时，翻译使用**会话当前选择的模型**，每次请求都会重新读取，因此主模型切换时翻译模型也随之切换。翻译使用翻译器的 `thinkingLevel`（默认 `medium`），而不是会话自身的档位：会话为 `max` 时，只要未修改翻译设置，翻译仍请求 `medium`。
 
-- **Pi** 会把档位限制在模型支持的范围内，方式与会话本身相同；不支持推理的模型不会收到推理选项。设置 `provider` 和 `model` 可以只为 Pi 翻译另选模型。
-- **Claude Code** 默认使用自身的隔离 completion API；对不接受 effort 的模型会忽略该设置。设置 `claudeModel` 可固定一个模型。也可以设置 `claudeBackend: "pi"`，改由已安装的 Pi 翻译。
+- **Pi** 会把请求档位限制在翻译模型支持的范围内；不支持推理的模型不会收到推理选项。面板在同一行内显示选择 / 解析后的模型，仅在思考档位存在差异时显示“请求值 → 实际值”；选中 Thinking 后按 `?` 可查看原因。`/translator status` 保留完整信息。用 `/translator model provider/model` 固定模型，或将 `provider` 和 `model` 设为文件默认值。固定模型不可用时，不会静默回退到主模型。
+- **Claude Code** 默认使用自身的隔离 completion API。用 `/translator model sonnet`（或完整 ID）固定模型，或设置 `claudeModel` 文件默认值。请求的思考档位作为 effort 发送；宿主判断模型支持情况，对不接受 effort 的模型省略该值。也可设置 `claudeBackend: "pi"`，使用已安装的 Pi，并接受 `provider/model` 固定值。
+- `/translator thinking high` 只改变**两个翻译方向**的思考档位。即使文件里固定了模型，`/translator model follow` 也会为当前分支 / 会话清除实际使用的翻译固定值，但不改变思考档位。这两个命令均不改变主模型、主模型的思考档位或共享配置文件。
 
 ### 轻微纠错，不改写
 
@@ -170,41 +184,48 @@ agent-translate cache off
 
 翻译不得改写、润色、扩写或猜测。原意、语气、细节、否定、约束、列表和 Markdown 都会保留。这些规则只作用于被翻译的输入：英文提示词仍原样放行，回答翻译也不受影响。它们是给模型的指令，并不保证任何特定模型的翻译质量。
 
-### 受保护的字面量
+### 本地保护的内容
 
-本地扫描器用随机占位符遮蔽已识别的字面量区间，校验返回的每个标记，再恢复原始字节。它识别有边界的语法，不是完整的 Markdown、HTML 或 shell 解析器：
+本工具只遮蔽**确定不是正文**的内容，且被遮蔽的区间绝不会吞入正文。这是一套白名单：其余内容，包括所有不确定的部分，都交给翻译器，由它决定保留还是翻译。
 
-| 形式 | 可识别的例子与边界 |
+| 本地遮蔽 | 例子与边界 |
 |---|---|
-| 代码 | 反引号 / 波浪线围栏、引用块围栏、合法的未闭合围栏、精确反引号数量匹配的行内代码、段落边界的缩进代码。同一行的三反引号代码不会吞掉后续正文 |
-| 文件与路径 | `报告.md`、显式 POSIX 路径、`@file`、Windows 盘符 / UNC 路径、`src/组件.ts` 等可识别的裸相对路径、引号包裹的含空格资源路径 |
-| 网络资源 | scheme URI、`mailto:`、`www.`、邮箱和形如 IPv4 的地址 token |
-| Markdown | 链接目标 / 标题、引用定义 / 标识符、脚注标识符和 wikilink；普通链接标签仍属于正文 |
-| HTML | 标签 / 属性 / 注释，以及不透明的 `pre` / `code` / `script` / `style` 块；普通可见正文仍可翻译 |
-| 结构化值 | 有效 JSON 对象 / 数组、定界数学表达式、带引号或单 token 的赋值 |
+| 代码 | 反引号和波浪线围栏（含引用块中的围栏和未闭合围栏）、反引号数量精确匹配的行内代码、`<pre>`、`<code>`、`<script>` 和 `<style>` 块。代码中的中文保持原样 |
+| 数学公式 | `$…$`（单行，不包括 `$5 到 $10`）、`$$…$$`、`\(…\)`、`\[…\]` |
+| URL 和邮箱 | ASCII URL（`https://…`、`www.…`、`mailto:`）和 ASCII 邮箱地址。`请阅读https://…，然后` 只遮蔽 URL；URL 直接连着中文时（如 `看看https://a.com/docs然后`）整体交给翻译器 |
+| 路径 | 有显式开头的 ASCII 路径（`/`、`~/`、`./`、`../`、`C:\`、`\\server`、`@src/…`），以及引号内的任意路径或文件名（可含空格和中文）。直接连着中文的路径只有以文件扩展名结尾时才遮蔽 |
+| Markdown 链接 | 链接和图片目标、引用定义和标识符、脚注标识符以及 wikilink；链接文字和标题属于正文 |
 
-有歧义的目录名、全汉字斜杠短语、无分隔符嵌入的路径、原始命令和任意精确字符串，应使用反引号或围栏包裹。普通引号 / 括号本身不保护正文。两个方向的系统提示词也要求保留未识别的技术字面量，但仅靠指令不能保证字节不变。例如：
+**交给翻译器：** 正文中的中文文件名和路径、JSON、HTML 标签和属性、命令行参数值、引号内的字符串、缩进文本以及没有定界符的公式。系统提示词要求翻译器原样保留代码、名称、路径、URL、公式和引号内的值，并把保留的中文放在引号或反引号中。
+
+随后在本地校验结果：
+
+- **每个占位符恰好归还一次。** 占位符很短（`__PT_` 加 8 位随机十六进制，保证不出现在你的文本中），以减少 token 用量。英文语序可以移动行内字面量；独占一行的代码块须保持顺序。仅供显示的回答译文可以移动任何字面量。
+- **不遗留中文正文。** 中文只能以从你的提示词中原样复制的形式保留：位于引号或反引号中，或作为文件名、路径、类代码名称的一部分。`请阅读https://…` 原样返回时无法通过此检查。
+- **修复一次。** 未通过校验的译稿会带着问题说明交回翻译器一次。再次失败时，提示词不会发送，错误信息会列出遗留的中文。
+
+例如：
 
 ```text
-请检查 `src/组件.ts`，保留字符串 `你好`，不要修改文件。
+请阅读https://claude.dev/blog/getting-started-with-claude-code-mods/，然后告诉我mods的工作原理
 ```
 
-标记缺失、重复或被修改时翻译失败；输入翻译中的标记顺序被打乱也会失败。回答译文只用于显示，因此可以按中文语序移动标记。图片原样交给主模型，从不送去翻译；本工具不做 OCR，也不翻译附件内容。
+URL 被遮蔽；翻译器看到的是 `请阅读__PT_…_0__，然后告诉我mods的工作原理`，返回 `Please read __PT_…_0__, then tell me how mods work`。图片原样交给主模型，从不送去翻译；本工具不做 OCR，也不翻译附件内容。
 
-Pi 和共享 worker 使用 `shared/literals.mjs`。Claude 沙箱无法导入插件外文件，因此使用 `claude-code/hooks/literals.js` 中生成的逐字节相同镜像。修改扫描器后运行 `npm run sync:literals`；`npm run check:literals` 只读检查一致性。不要维护两套算法。
+Pi 和共享 worker 使用 `shared/literals.mjs`。Claude 沙箱无法导入插件外文件，因此使用 `claude-code/hooks/literals.js` 中生成的逐字节相同镜像。修改扫描器后运行 `npm run sync:shared`；`npm run check:shared` 只读检查一致性。不要维护两套算法。
 
 ### 译文复用
 
 - 只有原文与规则版本**完全相同**时才复用缓存译文。空格、换行和标点都参与匹配，没有模糊匹配。
 - 只缓存成功的译文；截断、取消或失败的结果从不缓存。翻译规则变化时，旧条目会自动被搁置。
-- Pi 与 Claude Code 共用配置文件旁的缓存。更换主模型或翻译后端不会清空缓存。
+- Pi 与 Claude Code 共用配置文件旁的缓存。更换主模型、翻译模型、翻译思考档位或后端，不会清空或绕过缓存：相同的有效缓存输入仍可复用。要用新译文比较模型，请关闭缓存。
 - 命中缓存后才附加语言要求，不会重复附加。复用的记录标记为 `reused`，不会重复计算用量。
 - 从不修改编辑器内容或提示词历史。Pi 只复用当前活动分支的记录，不读取已放弃的分支。
-- 没有版本标记的旧 Pi 记录仍可导入或从当前分支作为候选，但每个候选都不得残留 Han 正文，并须保留当前规则识别的字面量字节、数量和顺序。不安全结果会触发重新翻译；安全的新结果替换缓存值，但不抹去旧日志。缓存契约同时版本化扫描器和输入提示词。要强制重新翻译，请关闭缓存。
+- 没有版本标记的旧 Pi 记录仍可导入或从当前分支作为候选，但每个候选都不得遗留中文正文，并须按原文中的出现次数保留每个被遮蔽的字面量和每个独立的中文文件名。不安全结果会触发重新翻译；安全的新结果替换缓存值，但不抹去旧日志。缓存契约同时版本化扫描器和输入提示词。要强制重新翻译，请关闭缓存。
 
 ## 配置
 
-设置保存在工具目录中的 `config.json`；通过 npm 安装时，保存在 `~/.agents/prompt-translate/` 中。安装器从 `config.example.json` 生成该文件，Git 会忽略它。文件不存在时，使用以下内置默认值：
+设置保存在工具目录中的 `config.json`；通过 npm 安装时，保存在 `~/.agents/translator/` 中。安装器从 `config.example.json` 生成该文件，Git 会忽略它。文件不存在时，使用以下内置默认值：
 
 ```json
 {
@@ -233,9 +254,9 @@ Pi 和共享 worker 使用 `shared/literals.mjs`。Claude 沙箱无法导入插�
 | `thinkingLevel` | `"low"`、`"medium"`、`"high"`、`"xhigh"` 或 `"max"`，`"medium"` | 翻译的思考档位，独立于会话自身设置：Claude Code 中为 effort，Pi 中为推理档位 |
 | `timeoutMs` | `1` 到 `120000` 的整数，`30000` | 每个翻译请求的时限；Pi 子进程后端包含启动时间 |
 
-设置按以下顺序生效，后者优先：内置默认值、配置文件、会话的三个开关，最后是 `AGENT_TRANSLATE_DISABLE=1`（强制关闭输入翻译）。配置文件在每次请求时读取，修改后无需重启；**代码或注册方式的变化需要重载或重启**。
+设置按以下顺序生效，后者优先：内置默认值、配置文件、分支 / 会话对三个开关**以及翻译模型和思考档位**的覆盖，最后是 `TRANSLATOR_DISABLE=1`（强制关闭输入翻译）。没有设置会话覆盖的字段保留文件默认值；显式的 `model follow` 为该范围清除文件中的模型固定值。配置文件在每次请求时读取，修改后无需重启；**代码或注册方式的变化需要重载或重启**。
 
-Pi 的 `provider` 与 `model` 覆盖只改变 Pi 翻译所用的模型。独立命令行工具和 Claude Code 的 Pi 后端没有会话模型，因此使用 **Pi 的全局默认模型**（或上述覆盖），并以 `thinkingLevel` 作为 `--thinking`。Claude Code 原生后端忽略 Pi 覆盖，只在设置了 `claudeModel` 时使用它，也从不读取 Pi 的配置或凭据。使用 Pi 后端时，由 Pi 管理自己的登录。安装器不检查模型登录，安装后请确认 agent 本身能正常工作。
+Pi 的 `provider` 与 `model` 覆盖只改变 Pi 翻译所用的模型。独立命令行工具和 Claude Code 的 Pi 后端没有 Pi 会话模型，因此使用 **Pi 的全局默认模型**或文件覆盖值；Claude 的 Pi 后端还可使用会话的 `provider/model` 固定值。它们把 `thinkingLevel` 作为 `--thinking` 传入。Claude Code 原生后端忽略 Pi 模型默认值，使用实际生效的 `claudeModel`（包括会话固定值或显式 `follow`），也从不读取 Pi 的配置或凭据。使用 Pi 后端时，由 Pi 管理自己的登录。安装器不检查模型登录，安装后请确认 agent 本身能正常工作。
 
 Claude Code 原生翻译不带工具和历史，以 `thinkingLevel` 作为 effort，输出上限 32,000 tokens（与思考共用）。由于 API 不报告回复停止的原因，每个请求都要求一个唯一的结束标记，缺少标记的回复会被拒绝，因此截断的译文永远不会到达模型。标记在显示或缓存前移除。很长的提示词可能翻译失败，请拆分或改用 Pi 后端。不会提交不完整的译文。
 
@@ -247,26 +268,26 @@ Claude Code 原生翻译不带工具和历史，以 `thinkingLevel` 作为 effor
 Use English for intermediate reasoning. Write your final response in Simplified Chinese.
 ```
 
-它只附加到翻译或复用的输入上；英文提示词、中文只在受保护字面量中的提示词，以及关闭翻译时的输入都不附加。记录中 `translated` 只含译文，`submitted` 是实际发送的内容（含该要求）。它不改变思考档位，也不要求模型公开隐藏推理。
+它只附加到翻译或复用的输入上；英文提示词、中文只在代码、引号或文件名中的提示词，以及关闭翻译时的输入都不附加。记录中 `translated` 只含译文，`submitted` 是实际发送的内容（含该要求）。它不改变思考档位，也不要求模型公开隐藏推理。
 
 ### 环境变量与插件选项
 
 | 变量或选项 | 用途 |
 |---|---|
-| `AGENT_TRANSLATE_CONFIG` | 配置文件的绝对路径。输入缓存和 Claude Code 会话记录也随之移动，它们保存在配置文件旁 |
-| `AGENT_TRANSLATE_DISABLE=1` | 无论会话开关如何都关闭输入翻译；不影响回答翻译 |
-| `AGENT_TRANSLATE_NO_PERSIST=1` | Claude Code：不写入本工具的历史、会话记录和开关存储，开关只保存在内存中。应与 Claude Code 的 `--no-session-persistence` 一起使用 |
-| `AGENT_TRANSLATE_PI` | Pi 可执行文件路径，仅供命令行工具和 Claude Code 的 Pi 后端使用 |
+| `TRANSLATOR_CONFIG` | 配置文件的绝对路径。输入缓存和 Claude Code 会话记录也随之移动，它们保存在配置文件旁 |
+| `TRANSLATOR_DISABLE=1` | 无论会话开关如何都关闭输入翻译；不影响回答翻译 |
+| `TRANSLATOR_NO_PERSIST=1` | Claude Code：不写入本工具的历史、会话记录和设置存储，五项会话设置均只保存在内存中。应与 Claude Code 的 `--no-session-persistence` 一起使用 |
+| `TRANSLATOR_PI` | Pi 可执行文件路径，仅供命令行工具和 Claude Code 的 Pi 后端使用 |
 | `PI_CODING_AGENT_DIR` | Pi 的配置目录；安装器会遵循它 |
 | `CLAUDE_CONFIG_DIR` | Claude Code 的配置目录；安装器会遵循它 |
-| `HOME` | 安装链接、`agent-translate` 命令、默认 agent 目录以及 npm 安装数据目录的基准位置 |
-| Claude Code 插件选项 `bridgePath` | 默认为空，即 `$HOME/.agents/hooks/prompt-translate/claude-code/bridge.mjs`。自定义安装时可设为 worker 的绝对路径 |
+| `HOME` | 安装链接、`translator` 命令、默认 agent 目录以及 npm 安装数据目录的基准位置 |
+| Claude Code 插件选项 `bridgePath` | 默认为空，即 `$HOME/.agents/hooks/translator/claude-code/bridge.mjs`。自定义安装时可设为 worker 的绝对路径 |
 
 设置 `bridgePath` 的方法（插件 ID 取决于插件的安装方式）：
 
 ```sh
-printf '%s\n' '{"bridgePath":"/absolute/path/to/prompt-translate/claude-code/bridge.mjs"}' |
-  claude plugin configure local-translation@skills-dir --values-stdin
+printf '%s\n' '{"bridgePath":"/absolute/path/to/translator/claude-code/bridge.mjs"}' |
+  claude plugin configure translator@skills-dir --values-stdin
 ```
 
 ## 数据与隐私
@@ -279,17 +300,17 @@ printf '%s\n' '{"bridgePath":"/absolute/path/to/prompt-translate/claude-code/bri
 |---|---|
 | 配置文件旁的 `history/input.jsonl` | 成功的译文（原文、英文、规则版本和来源），Pi 与 Claude Code 共用 |
 | 配置文件旁的 `claude-sessions/<session-id>.jsonl` | Claude Code 输入与回答的写前记录：译文、实际提交的文本、翻译模型与思考档位、用量和请求 ID |
-| Pi 自身的会话文件 | 模型不读取的条目：双语记录和开关状态 |
+| Pi 自身的会话文件 | 模型不读取的条目：双语记录和分支设置（开关、翻译模型、思考档位） |
 | Pi 会话文件旁的 `prompt-translations/` 和 `output-translations/` | 本工具自己的写前日志和结果；从不直接写入 Pi 的会话文件 |
 | Claude Code 自身的 transcript | 双语通知，模型从不读取（它们不是系统提示词） |
-| Claude Code 的私有插件存储 | 三个会话开关，按 session ID 保存 |
+| Claude Code 的私有插件存储 | 三个开关、翻译模型和思考档位覆盖值，按 session ID 保存 |
 
 新建的日志目录权限为 `0700`，文件为 `0600`，每次追加都会刷入磁盘。默认位置已被 Git 忽略；如果把配置或日志放进其他仓库，请自行添加忽略规则。
 
 不在磁盘上留下任何记录：
 
 - **Pi：** `--no-session` 只在内存中保留记录和缓存。
-- **Claude Code：** 同时使用 `--no-session-persistence` **和** `AGENT_TRANSLATE_NO_PERSIST=1`；mod 无法读取前一个命令行参数。Claude Code 的翻译请求只通过内存和标准输入在插件与 worker 之间传递，从不生成额外文件。
+- **Claude Code：** 同时使用 `--no-session-persistence` **和** `TRANSLATOR_NO_PERSIST=1`；mod 无法读取前一个命令行参数。Claude Code 的翻译请求只通过内存和标准输入在插件与 worker 之间传递，从不生成额外文件。
 
 只有 `started` 而没有结果的记录表示翻译被中断。`translated` 只说明翻译本身成功，不代表模型的整轮回答成功。在 agent 中删除会话不会删除这些记录或缓存，升级和卸载也不会删除；请按上表自行清理。
 
@@ -298,12 +319,12 @@ printf '%s\n' '{"bridgePath":"/absolute/path/to/prompt-translate/claude-code/bri
 从旧 Pi 会话导入记录：
 
 ```sh
-HOOK="$HOME/.agents/hooks/prompt-translate"
+HOOK="$HOME/.agents/hooks/translator"
 node "$HOOK/import-history.mjs"                    # 默认读取 ~/.pi/agent/sessions
 node "$HOOK/import-history.mjs" "/path/to/sessions"
 ```
 
-导入是幂等的，不会修改原会话。删除共享的 `history/input.jsonl` 不会移除 Pi 活动分支中的旧记录；要强制重新翻译，请执行 `agent-translate cache off`。
+导入是幂等的，不会修改原会话。删除共享的 `history/input.jsonl` 不会移除 Pi 活动分支中的旧记录；要强制重新翻译，请执行 `translator cache off`。
 
 ## 安装详解
 
@@ -337,44 +358,45 @@ node "$HOOK/import-history.mjs" "/path/to/sessions"
 
 没有可交互的终端且两个 agent 都已安装时，必须传入 `--agent` 或 `--yes`；安装器不会擅自选择。`--yes` **不会**跳过冲突或版本检查。
 
-配置目录按以下顺序确定：`--pi-dir` 和 `--claude-dir` 选项，然后是 `PI_CODING_AGENT_DIR` 和 `CLAUDE_CONFIG_DIR`，最后是默认目录。要把配置文件放在别处，请将 `AGENT_TRANSLATE_CONFIG` 设为绝对路径，并确保之后的每个 agent 进程也设置了它。
+配置目录按以下顺序确定：`--pi-dir` 和 `--claude-dir` 选项，然后是 `PI_CODING_AGENT_DIR` 和 `CLAUDE_CONFIG_DIR`，最后是默认目录。要把配置文件放在别处，请将 `TRANSLATOR_CONFIG` 设为绝对路径，并确保之后的每个 agent 进程也设置了它。
 
 ### 安装器会修改什么
 
 1. 写入任何内容之前，先检查 Node、agent 版本、源码是否完整以及每个目标位置。只要有冲突就中止整个安装，不会只配置好一个 agent。
-2. 创建指向源码的稳定链接和 `agent-translate` 命令：
+2. 创建指向源码的稳定链接和 `translator` 命令：
 
    ```text
-   ~/.agents/hooks/prompt-translate  ->  克隆目录中的 prompt-translate 目录
-   ~/.local/bin/agent-translate      ->  ~/.agents/hooks/prompt-translate/control.mjs
+   ~/.agents/hooks/translator  ->  克隆目录中的 translator 目录
+   ~/.local/bin/translator      ->  ~/.agents/hooks/translator/control.mjs
    ```
 
 3. 仅在没有配置时，从 `config.example.json` 创建 `config.json`，权限为 `0600`。已有设置、历史和日志从不被覆盖。
 4. **Pi：** 把 `<稳定链接>/pi/index.ts` 加入 Pi `settings.json` 的 `extensions` 列表，保留其他所有字段和扩展。已知的旧 `pi.ts` 注册会被迁移并去重。
-5. **Claude Code：** 创建链接 `<claude-dir>/skills/local-translation -> <稳定链接>/claude-code`。不修改你的 settings hooks，也不替换已有的同名插件。
-6. 修改 Pi 设置前，保存一份**逐字节备份**，文件名为 `settings.json.prompt-translate.bak.<时间戳>.<随机值>`。文件权限和已有的符号链接都会保留。
+5. **Claude Code：** 创建链接 `<claude-dir>/skills/translator -> <稳定链接>/claude-code`。不修改你的 settings hooks，也不替换已有的同名插件。
+6. 修改 Pi 设置前，保存一份**逐字节备份**，文件名为 `settings.json.translator.bak.<时间戳>.<随机值>`。文件权限和已有的符号链接都会保留。
 7. 重复安装无变化。文件更新锁住规范化目标及 Pi 的逻辑设置路径，最终替换前再核对基线。检测到修改会中止安装。回滚失败时保留原始备份并报告恢复路径，不宣称已完整恢复。
 
 锁只能协调遵守锁协议的写入者，不能约束任意编辑器；最终比较与 rename 不是操作系统级 compare-and-swap。避免并发修改宿主设置，尤其是首次创建或通过未知符号链接别名访问时。争用锁最多等待五秒。崩溃后应检查报错中的 `.lock`，确认没有活动写入者后再移除；安装器不会抢占未知锁。
 
 ### 移动或更新仓库副本
 
-agent 通过这些链接加载本工具，因此**安装后不要删除克隆目录**。要移动它，请把 `~/.agents/hooks/prompt-translate` 指向新位置，更新所有直接引用旧绝对路径的注册或环境变量，然后重载 Pi 或重启 Claude Code。`config.json`、历史和日志随克隆目录一起移动；保存在自定义外部路径中的数据可以留在原处。安装器拒绝替换链接位置上已存在的实体目录，或指向另一个克隆的链接：请先备份配置和数据，再手动解决。
+agent 通过这些链接加载本工具，因此**安装后不要删除克隆目录**。要移动它，请把 `~/.agents/hooks/translator` 指向新位置，更新所有直接引用旧绝对路径的注册或环境变量，然后重载 Pi 或重启 Claude Code。`config.json`、历史和日志随克隆目录一起移动；保存在自定义外部路径中的数据可以留在原处。安装器拒绝替换链接位置上已存在的实体目录，或指向另一个克隆的链接：请先备份配置和数据，再手动解决。
 
 拉取更新后，请重载 Pi 或重启 Claude Code。如果 Claude Code 提示 `The loaded translation mod is out of date`，请重启它。
 
 ### 通过 npm 安装
 
-`npm install -g @orbit-labs-ai/prompt-translate` 会把本工具放进 npm 的全局包目录，并添加 `prompt-translate` 命令；它运行与 `./install.sh` 相同的安装器，接受相同的选项。此时 `~/.agents/hooks/prompt-translate` 链接指向 npm 的全局目录。
+`npm install -g @orbit-labs-ai/translator` 会把本工具放进 npm 的全局包目录，并添加 `translator` 命令：`translator install` 运行与 `./install.sh` 相同的安装器，接受相同的选项；其他参数用于修改默认设置，见上文。此时 `~/.agents/hooks/translator` 链接指向 npm 的全局目录。
 
-npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.json`、翻译缓存和 Claude Code 会话记录保存在 `~/.agents/prompt-translate/` 中，而不是源码旁边。
+npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.json`、翻译缓存和 Claude Code 会话记录保存在 `~/.agents/translator/` 中，而不是源码旁边。
 
-- **更新：** 运行 `npm install -g @orbit-labs-ai/prompt-translate@latest`，然后重载 Pi 或重启 Claude Code。链接仍然有效，无需再次运行安装器。
-- **切换 Node.js 安装**（例如使用版本管理器）会改变 npm 的全局目录。请删除 `~/.agents/hooks/prompt-translate` 链接，在新的 Node.js 下安装本包，再运行一次 `prompt-translate`。
+- **更新：** 运行 `npm install -g @orbit-labs-ai/translator@latest`，然后重载 Pi 或重启 Claude Code。链接仍然有效，无需再次运行安装器。
+- **切换 Node.js 安装**（例如使用版本管理器）会改变 npm 的全局目录。请删除 `~/.agents/hooks/translator` 链接，在新的 Node.js 下安装本包，再运行一次 `translator`。
 - **不要使用 `npx`：** 它从临时缓存运行包，因此安装器会拒绝在那里运行。
 
 ### 从早期版本升级
 
+- 两个适配器现在都只注册 `/translator`。重载 Pi 或重启 Claude Code，让统一面板和子命令替代原有翻译命令。既有的三个开关会话记录仍受支持；模型和思考档位覆盖值是在其基础上的扩展。
 - Pi 的入口已从旧的顶层 `pi.ts` 移到 **`pi/index.ts`**，所有 Pi 代码现在位于 `pi/` 中，顶层不再保留兼容 shim。安装器会迁移它所管理的 Pi 设置中的旧路径；其他手动注册、项目级注册和外部调用方需要你自行更新。
 - Claude Code 的 worker 已从顶层移到 **`claude-code/bridge.mjs`**。默认插件设置无需修改，但请更新任何自定义的非空 `bridgePath`。`cli.mjs`、`control.mjs` 和 `import-history.mjs` 的路径不变。
 - Claude Code 现在默认使用 `claudeBackend: "native"`。若要继续通过 Pi 翻译，请在配置中加入 `"claudeBackend": "pi"`；安装器从不覆盖已有的选择。
@@ -384,7 +406,7 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 独立命令可以在把文本交给任何 agent 之前先翻译它。**它需要 Pi**：Claude Code 原生后端只能在其插件内部使用。下面的中文示例意为“请检查代码”：
 
 ```sh
-HOOK="$HOME/.agents/hooks/prompt-translate"
+HOOK="$HOME/.agents/hooks/translator"
 printf '%s' '请检查代码。' | node "$HOOK/cli.mjs"
 printf '%s' '请检查代码。' | node "$HOOK/cli.mjs" --json
 node "$HOOK/cli.mjs" --help
@@ -402,16 +424,17 @@ node "$HOOK/cli.mjs" --help
 | 安装器报告冲突 | 检查已有的文件、目录或链接，不要直接覆盖。先备份，再决定保留或迁移哪些内容 |
 | Pi 仍引用旧的 `pi.ts` | 用你实际使用的 `--pi-dir` 重新运行安装器，并检查项目级或命令行中的注册 |
 | Claude Code 找不到 worker | worker 现在是 `claude-code/bridge.mjs`；检查是否有旧的非空 `bridgePath` |
-| 翻译失败，提示词被拦下 | 检查后端的登录、模型、超时和网络。只有确实想发送原文时才使用 `/translate off` |
+| 翻译失败，提示词被拦下 | 检查后端的登录、模型、超时和网络。只有确实想发送原文时才使用 `/translator input off` |
 | Claude Code 原生模型不可用 | 固定一个允许的 `claudeModel`，或设置 `claudeBackend: "pi"` 并配置 Pi |
 | `Prompt NOT sent: The loaded translation mod is out of date` | Claude Code 运行期间克隆目录被更新。重启 Claude Code，包括其他使用同一链接的账号 |
-| 翻译变慢或超时 | 翻译使用会话模型和 `thinkingLevel`。可以调大 `timeoutMs`、把 `thinkingLevel` 降为 `low`，或固定更快的 `claudeModel` 或 Pi `provider` 与 `model` |
+| 翻译变慢或超时 | 检查 `/translator status`，调大文件中的 `timeoutMs`，使用 `/translator thinking low`，或通过 `/translator model MODEL` 固定更快的翻译模型 |
 | Claude Code 报告完成标记不完整或缺失 | 回复可能被截断或格式不对。内容没有被提交；请拆分提示词或更换后端 |
-| 默认设置似乎不起作用 | 会话开关优先；用 `/translate status` 或 `/translation-status` 检查 |
-| 快捷键没有反应 | Pi 依赖终端上报组合键；Claude Code 需要输入框为空或按钮行已聚焦。请改用命令 |
+| 默认设置似乎不起作用 | 分支 / 会话设置优先；用 `/translator status` 检查。可用 `/translator model follow` 覆盖文件中的模型固定值 |
+| 快捷键没有反应 | Pi 依赖终端上报组合键；Claude Code 需要输入框为空或按钮行已聚焦。设置请用 `/translator`；取消通过下述控制项完成，不是斜杠命令 |
 | 中文正文仍被送去翻译 | 重载 Pi 或重启 Claude Code 以加载新判断；现在中文正文会使整个回答跳过，即使夹带英文 |
-| 含中文文件名的英文回答被翻译 | 这是预期行为：已识别字面量原样保留，不参与语言判断 |
-| 需要取消 Pi 输入翻译 | 使用 `/translate-cancel` 或 Ctrl+Alt+C；Pi 1.0.4 输入预处理期间不要依赖普通 abort / Esc |
+| 含中文文件名的英文回答被翻译 | 这是预期行为：中文文件名、路径或引号内的字符串不会让回答被视为中文，翻译器会保留它们 |
+| 提示词被拦下，提示 `Chinese left untranslated: …` | 翻译器两次（含修复）都遗留了中文正文。请换种说法，把要保留的中文放进反引号或引号，或换一个翻译模型 |
+| 需要取消翻译 | Pi：Ctrl+Alt+C。Claude：仅待处理时显示的 **Cancel translation**，输入框为空时按 4，或依次按 Ctrl+X、Tab、4。两者都取消输入 / 输出且不改变设置；Pi idle 输入预处理期间不要依赖普通 abort |
 | 文件锁超时 / 回滚不完整 | 停止并发修改设置，检查报错中的锁和保留备份；不要移除活动锁或直接覆盖更新后的设置 |
 | Claude Code 为插件显示“Hooks (0)” | 该计数只包含 classic settings hooks。运行 `claude plugin validate` 查看 mod 的事件 |
 
@@ -420,26 +443,26 @@ node "$HOOK/cli.mjs" --help
 - 中文检测依据汉字，因此日文汉字也会被识别。
 - 从不翻译隐藏推理、工具调用和未完成的回答。其他模板或插件在本工具之后添加的文本，不在其保证范围内。
 - classic `UserPromptSubmit` hook 无法安全地替换原始提示词（它的 `additionalContext` 只能追加文本），因此本工具不提供这种退路，也没有 Codex hook。
-- Claude Code 的 safe 和 bare 模式、已禁用的 hooks、未受信任的工作区或组织策略，都可能阻止插件加载。新安装后，请先用 `/translation-status` 确认再依赖它。
+- Claude Code 的 safe 和 bare 模式、已禁用的 hooks、未受信任的工作区或组织策略，都可能阻止插件加载。新安装后，请先用 `/translator status` 确认再依赖它。
 - Claude Code 中绘制在回答下方的中文保存在会话状态里，因此在新进程中恢复的会话，之前的回答只显示英文；它们的通知仍在 transcript 视图中。
 - 少数 Claude Code 回合在结束时没有常规的模型步骤。这些回答通过去重的 fallback 翻译，其 transcript 通知能否保存取决于宿主；详见 [Claude Code 适配器说明](claude-code/README.zh-CN.md)。
 
 ## 卸载
 
 1. **Pi：** 从你所用 Pi 目录下 `settings.json` 的 `extensions` 中删除本工具的 `pi/index.ts` 条目，然后重载或重启 Pi。
-2. **Claude Code：** 删除你配置过的每个账号下的 `skills/local-translation` **符号链接**，然后重启 Claude Code。
-3. 不再需要时，删除 `~/.local/bin/agent-translate` 链接。
-4. 确认没有其他 agent 仍在使用后，再删除 `~/.agents/hooks/prompt-translate` 链接或源码本身。
-5. 如果是通过 npm 安装的，用 `npm uninstall -g @orbit-labs-ai/prompt-translate` 删除该包。
+2. **Claude Code：** 删除你配置过的每个账号下的 `skills/translator` **符号链接**，然后重启 Claude Code。
+3. 不再需要时，删除 `~/.local/bin/translator` 链接。
+4. 确认没有其他 agent 仍在使用后，再删除 `~/.agents/hooks/translator` 链接或源码本身。
+5. 如果是通过 npm 安装的，用 `npm uninstall -g @orbit-labs-ai/translator` 删除该包。
 
 不要删除整个 agent 配置目录，也不要用旧的设置备份覆盖已经改动过的文件。以上步骤会保留你的配置、翻译历史和日志；请参照[数据与隐私](#数据与隐私)单独删除。
 
 ## 开发与测试
 
-不安装、只为单个会话加载本工具：把 `HOOK` 设为 `prompt-translate` 目录，然后运行 `pi -e "$HOOK/pi/index.ts"` 或 `claude --plugin-dir "$HOOK/claude-code"`。不要同时通过两个入口加载同一个集成。
+不安装、只为单个会话加载本工具：把 `HOOK` 设为 `translator` 目录，然后运行 `pi -e "$HOOK/pi/index.ts"` 或 `claude --plugin-dir "$HOOK/claude-code"`。不要同时通过两个入口加载同一个集成。
 
 ```sh
-npm run check:literals   # 校验生成的 Claude 扫描器与共享源码一致
+npm run check:shared   # 校验生成的 Claude 扫描器与共享源码一致
 npm test                 # Node 测试，以及真实 Pi 与 Claude Code 对本地 HTTP fixture 的测试
 npm run test:claude      # 校验 Claude Code 插件并运行它的 mod 测试
 npm run test:all         # 以上两项；完整验证需要两个 agent 都已安装
@@ -454,7 +477,7 @@ bash -n install.sh
 - `PI_SDK_PATH`：Pi SDK 的 `dist/index.js` 路径，用于 Pi 不在常规 managed 布局中的情况。
 - `KEEP_TRANSLATION_TEST=1`：保留 Claude Code 集成测试的临时目录。
 
-[测试文档](docs/testing.md)（英文）列出了完整的测试矩阵、最近一次的记录结果，以及尚未验证的范围。
+[测试文档](docs/testing.md)（英文）列出了完整的测试矩阵、历史全套测试基线、新设置功能已提供的定向测试结果，以及尚未验证的范围。新一轮全套测试尚待运行；旧总数不是本功能的测试结果。
 
 ## 延伸阅读
 

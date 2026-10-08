@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Prompt Translate is built: the source layout, the
+This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
 prompt or an answer. It describes the implemented layout, not a proposal. Agent
 entry points and host-specific code live in parallel `pi/` and `claude-code/`
@@ -10,24 +10,25 @@ directories, and no Pi hook is left at the package root. See the
 ## 1. Source tree
 
 ```text
-prompt-translate/
+translator/
 ├── README.md                         # English user guide, install, settings, privacy
 ├── README.zh-CN.md                   # Complete Simplified Chinese counterpart
 ├── LICENSE                           # Copy of the root MIT license, shipped on npm
 ├── package.json                      # Commands, Pi resource manifest, npm package
-│                                     # (bin: prompt-translate; files allowlist)
+│                                     # (bin: translator; files allowlist)
 ├── .gitignore                        # Personal config, history, generated types
 ├── config.example.json               # Committed default configuration
 ├── config.json                       # LOCAL, ignored; never overwritten on install
 ├── install.sh                        # Executable one-command installer entry point
 ├── cli.mjs                           # Public standalone translation CLI (Pi backend)
-├── control.mjs                       # Public agent-translate config command
+├── control.mjs                       # Public translator config command
 ├── import-history.mjs                # Public, idempotent old-record importer
 │
 ├── shared/                           # No host lifecycle or UI registrations
 │   ├── core.mjs                      # Rules, config validation, masking, translation
 │   │                                 # preparation/finalization, deadlines, failures
 │   ├── literals.mjs                  # Canonical pure literal scanner and prose gates
+│   ├── features.mjs                  # Feature names, labels and display wording
 │   ├── history.mjs                   # Versioned input cache and durable JSONL helpers
 │   ├── file-update.mjs               # Canonical locks, checked writes, safe CLI detection
 │   ├── modes.mjs                     # Pure mode parsing / summary helpers
@@ -39,7 +40,8 @@ prompt-translate/
 │   ├── index.ts                      # Extension entry; renderers and event wiring
 │   ├── input.mjs                     # input event: replace or block submission
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
-│   ├── controls.mjs                  # Buttons/commands/shortcuts, lifecycle, branch modes
+│   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
+│   ├── settings.mjs                  # Native five-option panel, model search, thinking feedback
 │   ├── widget.mjs                    # Below-editor toggle bar + native mouse hit testing
 │   ├── history.mjs                   # Pi active-branch / in-memory history adapter
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
@@ -59,6 +61,8 @@ prompt-translate/
 │   ├── hooks/
 │   │   ├── hooks.json                # Module registration
 │   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
+│   │   ├── features.js               # GENERATED feature-name mirror; shipped, not hand-edited
+│   │   ├── settings.js               # Pure command/settings validation shared with bridge
 │   │   └── register.js               # Sandboxed Mods events, controls, native completion
 │   ├── types/index.d.ts              # Authored display-only state-family contract
 │   └── tests/
@@ -66,7 +70,8 @@ prompt-translate/
 │
 ├── scripts/
 │   ├── install.mjs                   # Detect → select → preflight → plan → apply/rollback
-│   └── sync-literals.mjs             # Generate / check the in-plugin scanner mirror
+│   ├── sync-shared.mjs             # Generate / check the in-plugin scanner mirror
+│   └── eval-corpus.mjs              # Opt-in live corpus run against a real model (paid)
 ├── docs/
 │   ├── architecture.md              # This directory and protocol contract
 │   └── testing.md                   # Coverage matrix, reproduction, limitations
@@ -75,8 +80,13 @@ prompt-translate/
 │   ├── audit-regressions.test.mjs    # Fence boundaries, damaged cache, stdin imports
 │   ├── file-update.test.mjs          # File locks, snapshots, atomic-write helpers
 │   ├── pi-lifecycle-regression.test.mjs # Real SDK invalidation and explicit cancellation
-│   ├── claude-safety-regression.test.mjs # UUID association and concurrent session controls
-│   ├── literals.test.mjs             # Literal partitions, round trips, gates, cache safety
+│   ├── claude-safety-regression.test.mjs # UUID association, settings queues, cancellation
+│   ├── claude-cancellation.test.mjs  # Real native turn.abort, HTTP closure and Pi-child exit
+│   ├── literals.test.mjs             # Whitelist partitions, round trips, gates, checks, repair
+│   ├── hard-prompts.test.mjs         # Hard corpus through core, Pi handlers, worker, Claude mod
+│   ├── corpus-hosts.test.mjs         # Hard corpus sample through the real Pi SDK and claude CLI
+│   ├── fixtures/hard-prompts.mjs     # The corpus: sources, expected literals, references
+│   ├── fixtures/reference-translator.mjs # Deterministic reference translator for the corpus
 │   ├── literal-edge-cases.test.mjs    # Delimiter/prose edge cases and safe cache replacement
 │   ├── features.test.mjs             # Cache, modes, importer and bridge integration
 │   ├── bridge.test.mjs               # Native two-phase worker / failure boundaries
@@ -126,10 +136,15 @@ Supporting architecture and test records remain English. The root
 - `shared/literals.mjs` is the canonical pure scanner: no Node or host APIs. Pi
   and the Node core import it directly. Claude Mods forbid imports outside the
   plugin root, so `hooks/register.js` imports `hooks/literals.js` inside that root.
-  `scripts/sync-literals.mjs` generates this mirror: a generated-file header
+  `scripts/sync-shared.mjs` generates this mirror: a generated-file header
   followed by the byte-identical source body. From the package root, run
-  `npm run sync:literals` to regenerate it and `npm run check:literals` for a
+  `npm run sync:shared` to regenerate it and `npm run check:shared` for a
   read-only comparison. Ship the mirror; never edit it independently.
+- `shared/features.mjs` is the single source for the tool name, the three
+  feature names (`input`, `instruction`, `output`), their labels (**Input**,
+  **Instruction**, **Output**), descriptions, status summary and notice titles.
+  Pi imports it directly; Claude imports the `hooks/features.js` mirror, which
+  the same sync script generates. Never hard-code a feature label in an adapter.
 - Both agents use the same scanner, core validation and cache contract. Moving
   code must not create a second prompt definition or a second literal-protection
   algorithm. Scanner-rule changes must update `LITERAL_RULES_VERSION` and the
@@ -145,17 +160,17 @@ Default installation:
 
 ```text
 ~/.agents/hooks/
-└── prompt-translate -> /absolute/path/to/checkout/Hooks/translator
+└── translator -> /absolute/path/to/checkout/Hooks/translator
 
 ~/.local/bin/
-└── agent-translate -> ~/.agents/hooks/prompt-translate/control.mjs
+└── translator -> ~/.agents/hooks/translator/control.mjs
 
 ~/.pi/agent/
 └── settings.json
-    extensions includes: /absolute/HOME/.agents/hooks/prompt-translate/pi/index.ts
+    extensions includes: /absolute/HOME/.agents/hooks/translator/pi/index.ts
 
 ~/.claude/skills/
-└── local-translation -> ~/.agents/hooks/prompt-translate/claude-code
+└── translator -> ~/.agents/hooks/translator/claude-code
 ```
 
 Only the **selected** agent's registration is created. The shared source link and
@@ -171,16 +186,16 @@ registration mechanism.
 
 In a clone, the default translation config remains at the **package root**, not
 inside `shared/` or an agent directory. `CONFIG_URL` is resolved relative to the
-source module's URL, not the process working directory. `AGENT_TRANSLATE_CONFIG` changes
+source module's URL, not the process working directory. `TRANSLATOR_CONFIG` changes
 both the config and adjacent shared-cache / Claude-sidecar locations. Pi sidecars
 remain adjacent to Pi's native session files. Source relocation does not
 implicitly relocate or delete private logs.
 
-An npm install (`npm install -g @orbit-labs-ai/prompt-translate`, then the
-`prompt-translate` command) creates the same entries, with the stable source link
+An npm install (`npm install -g @orbit-labs-ai/translator`, then
+`translator install`) creates the same entries, with the stable source link
 pointing into npm's global package directory. Because npm replaces that directory
 on every update, a copy whose real path lies under `node_modules` keeps its
-default config, shared cache and Claude journals in `~/.agents/prompt-translate/`
+default config, shared cache and Claude journals in `~/.agents/translator/`
 instead (`defaultConfigPath` in `shared/core.mjs`, used by every entry point and
 the installer). The installer refuses to run from npm's temporary `_npx` cache,
 whose links would later break. The published tarball is limited by the `files`
@@ -190,13 +205,16 @@ declarations or local data.
 ## 4. Translation paths
 
 Both adapters and the shared core use `needsTranslation` from the same scanner.
-It applies Unicode script tests to **prose after excluding recognized literal
-spans**, not to all visible characters:
+It applies Unicode script tests to the **residual**: the text outside whitelisted
+literal spans, pure-Chinese quoted spans and literal-like tokens (see below), not
+to all visible characters:
 
-- Input requires Han in prose; no Han, or Han only in recognized literals, skips.
-- Output requires Latin prose and no Han prose. Chinese or mixed Chinese/English
-  prose skips the whole answer. Han only in recognized filenames, paths, code,
-  URLs or other opaque spans does not suppress translation of English prose.
+- Input is translated when Han remains in the residual, or when the prose has
+  Han and no English words outside literal-like tokens. An English prompt that
+  only quotes or names Chinese literals skips.
+- Output requires Latin and no Han in the residual. Chinese or mixed
+  Chinese/English prose skips the whole answer; a Chinese file name, path,
+  code-like name or quoted string does not.
 - Empty or literal-only text skips. Raw negative fast paths (no Han for input,
   no Latin for output) avoid unnecessary scanning without changing these rules.
 
@@ -206,59 +224,92 @@ bypass creates no translation record or model call. Translation must also be
 enabled for its direction. Hidden thinking is never part of the visible-output
 check; the complete original answer remains unchanged.
 
-### Shared scanner and literal integrity
+### Shared scanner: a whitelist, then checks
 
-`splitLiterals` produces non-overlapping prose/literal spans; `proseText` removes
-the literal spans for language classification. Recognized syntax includes:
+`splitLiterals` masks only spans that are **certainly not prose**, and a masked
+span can never swallow prose. Everything else, including anything uncertain, is
+the translator's to keep or translate (`literal-whitelist-v4`):
 
-- Backtick/tilde fences, including blockquoted and unclosed fences; inline
-  backticks with exact matching runs; four-space/tab-indented code at paragraph
-  boundaries rather than arbitrary indented list prose.
-- Filenames with Latin extensions, explicit POSIX / `@file` / Windows drive /
-  UNC paths, recognizable bare relative paths, and quoted resource paths with
-  spaces. Bare slash phrases require a recognizable ASCII path component or an
-  explicit prefix; an all-Han slash phrase alone is ambiguous prose.
-- Scheme URIs, `mailto:`, `www.`, email and IPv4-shaped address tokens (optional
-  ports), not a general address validator.
-- Markdown link destinations/titles, reference definitions and identifiers,
-  footnote identifiers and wikilinks. Ordinary link labels remain prose.
-- HTML tags/attributes/comments and opaque `pre`, `code`, `script`, `style`
-  blocks; content between ordinary tags remains prose.
-- Valid JSON objects/arrays; delimited math (`$...$`, `$$...$$`, `\(...\)`,
-  `\[...\]`); quoted or single-token assignments to ASCII-style keys or `--flags`. Single-dollar
-  math is single-line and cannot start with whitespace or a digit.
+- Explicit syntax, which may hold Han: backtick/tilde fences (blockquoted and
+  unclosed too), inline backticks with exact runs, `pre`/`code`/`script`/`style`
+  blocks, delimited math (`$...$` single-line and not before a digit, `$$...$$`,
+  `\(...\)`, `\[...\]`), wikilinks, Markdown link destinations, reference
+  definitions and identifiers, footnote identifiers, and a quoted path or file
+  name (quotes are its edges; spaces and Han allowed).
+- ASCII-only resources whose edges are unambiguous: URLs (`scheme://`, `www.`,
+  `mailto:`), emails, and paths with an explicit start (`/`, `~/`, `./`, `../`,
+  drive letters, UNC, `@…/`). Their characters stop at Han, so `请阅读https://…`
+  masks the URL alone. A run that continues straight into a letter (`/tmp/test文件`,
+  `https://a.com/docs然后`) is ambiguous and left whole to the translator, unless a
+  file extension ends it.
 
-This scanner is not a complete Markdown, HTML or shell parser and cannot classify
-arbitrary bare strings reliably. Ambiguous unwrapped directories, all-Han slash
-phrases, undelimited embedded paths, commands and exact strings should use
-backticks or fences. Ordinary quoted/parenthesized prose remains translatable.
-Both system prompts also request preservation of unrecognized technical literals;
-that model-level fallback is not a byte-preservation guarantee.
+Not masked: Chinese file names and paths in running text, bare relative paths,
+JSON, HTML tags and attributes, assignments, quoted strings, indented text and
+undelimited formulas. The system prompt asks the model to keep code, names,
+paths, URLs, formulas and quoted values verbatim, and to put Chinese it keeps
+in quotes or backticks.
 
-`shared/core.mjs` uses these spans to replace literal bytes locally with random
-`__PT_...` placeholders before calling a model. Restoration accepts only the exact
-expected markers, once each; missing, duplicated or corrupted markers fail.
-Input additionally enforces marker relative order. Display-only output may
-reorder markers for Chinese word order, but the exact set and counts must match.
-Only after validation are the saved original bytes restored. Input failures block
-submission; output failures retain the original answer.
+`shared/core.mjs` replaces masked bytes with short placeholders
+(`__PT_` + 8 random hex digits + index, regenerated until absent from the
+source). After the model answers, `finishTranslation` checks the draft:
+
+- **Placeholders**: each exactly once. Input keeps the relative order of fenced
+  code blocks only; inline literals may move for English word order. Display-only
+  output may move any.
+- **Stray Chinese** (input): `strayHan(draft, { kept: source })` removes
+  placeholders, the source's own masked values, pure-Chinese quoted spans and
+  literal-like tokens copied verbatim from the source, then reports any Han
+  left. A token is literal-like when it starts with a scheme, path prefix or
+  mention, ends in a file extension, or joins ASCII and pure-Chinese segments
+  with `/ \ = _ #` (`用户表_v2`, `LABEL=中文`). Han glued before a URL or inside a
+  segment is prose, so an untranslated echo never passes.
+- **Output** must contain Han.
+
+A failed check raises `TranslationCheckError`. The shared path makes **one
+repair call** with the note, the masked source and the draft; Claude's native
+worker returns the same as a second `prepared` request (`attempt: 2`), which the
+mod completes like the first. A second failure fails closed: input is blocked
+with the stray Chinese named, output keeps the original answer. Only validated
+results are restored, recorded as translated and cached.
 
 ### Input cache contract
 
 `shared/history.mjs` hashes `LITERAL_RULES_VERSION` and the input `SYSTEM_PROMPT`
 into `CONTRACT`; the exact original input plus that contract forms the cache key.
-Changing either component isolates older versioned entries. Model/backend choice
-and the optional language suffix are intentionally outside the cache key.
+Changing either component isolates older versioned entries. Main/translator model,
+translator thinking, backend choice and the optional language suffix are
+intentionally outside the cache key. A session model/thinking change therefore
+still permits exact-input reuse; it is not a request to retranslate with the new
+model. Disable the cache when a fresh translation is needed.
 
 Before reuse, `canReuseTranslation` also checks that the candidate is nonempty,
-contains no remaining Han prose, and preserves the current scanner's literal byte
-sequence, including count and order. This applies to unversioned legacy Pi
+leaves no stray Chinese, and keeps each masked literal and each stand-alone
+Chinese literal-like token of the original exactly as often as it occurs (order
+may change, as in a live translation). This applies to unversioned legacy Pi
 records as well as current cache entries. Importing a legacy record does not
 exempt it from the check; a literal-changing cached result triggers a fresh
 translation rather than silently renaming resources. A successful fresh result
 can replace an unsafe existing cache value; append-only history retains the old
 record but later lookups use the new safe result. Readers ignore torn lines and
 non-object JSON values without rewriting the journal or discarding valid neighbors.
+
+### Unified session settings
+
+Each adapter registers only `/translator`. No arguments open a native panel
+with five options: input, instruction, output, translator model and thinking.
+Direct syntax is `status|help`, `input|instruction|output [on|off|toggle|status]`,
+`model [follow|MODEL]` and `thinking [low|medium|high|xhigh|max]`. Switch subcommands
+without a value toggle; model/thinking without a value only report settings.
+There is no cancel subcommand or cancellation slash command.
+
+These are branch/session overrides over validated file defaults, not edits to
+the shared config or the main model/thinking. Explicit `follow` masks a file pin;
+missing overrides retain file defaults. Both translation directions use the
+resolved settings, while requests already in flight keep their own snapshots.
+Thinking defaults to `medium` independently of the main conversation. The
+forced-input-disable environment setting wins over all UI/command overrides.
+Existing toggle rows and shortcuts share the same control path as the panels.
+No setting operation makes a model call.
 
 ### Pi
 
@@ -267,9 +318,9 @@ non-object JSON values without rewriting the journal or discarding valid neighbo
 2. Write the original to the sidecar before any model call. Check the active
    branch/shared exact cache when enabled.
 3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`,
-   on the session's current model (or the `provider` / `model` override) at
-   `thinkingLevel` clamped to the model's supported levels, never the session's
-   own thinking level.
+   on the effective branch/file `provider` / `model` pin or the current session
+   model when following. Use the translator's branch/file `thinkingLevel`, clamped
+   to the model's supported levels, never the session's own thinking level.
 4. Validate completion status, language and literal markers. Restore exact bytes.
 5. Save non-context entries and show the bilingual preview. Return `transform`
    with the English text and original images, or `handled` on failure.
@@ -279,14 +330,23 @@ non-object JSON values without rewriting the journal or discarding valid neighbo
    not suppress English-prose translation. It never replaces the answer, submits
    another turn, or forwards thinking/tools.
 
-Input preprocessing owns an AbortController and verifies both live context and
-session identity before accepting or recording results. All cleanup getters are
-inside exception guards so invalidation cannot override `handled` and fail open.
-`session_shutdown` cancels pending work; `/translate-cancel` and Ctrl+Alt+C offer
-explicit input cancellation. Pi 1.0.4 supplies no input-stage `ctx.signal`, so its
-ordinary SDK/RPC abort remains unreliable here. Bare SDK disposal blocks a late
-result but may not abort the network request until completion or timeout. No
-private host API or host-core patch is used.
+Input and output each own AbortControllers, combined with `ctx.signal` when
+available. Ctrl+Alt+C cancels all pending controllers in both directions, including
+while the settings panel owns focus. Input returns `handled` rather than sending
+either original or translation; output retains the completed original answer.
+Cancellation does not change settings. Each handler verifies a generation, live
+context and session identity before accepting/recording results or clearing UI
+status. `session_before_tree` invalidates both directions before the host changes
+the leaf, so a slow earlier `session_tree` handler cannot allow a late write on
+the new branch; the post-event also invalidates. Shutdown/reload disposes them. Guarded cleanup cannot turn an input failure into a fail-open submission
+or let stale work clear another session's status.
+
+Idle input preprocessing lacks a reliable ordinary SDK/RPC abort path; the
+regression documents this gap separately from shortcut cancellation. Bare SDK
+disposal blocks late results but may leave a network request running until
+completion or timeout. Focused evidence uses Pi 1.1.0's real SDK and registered
+shortcut handler, not physical Escape-key delivery. No private host API or
+host-core patch is used.
 
 The `session_start` handler mounts `translation-controls` with
 `ctx.ui.setWidget(..., { placement: "belowEditor" })` only in TUI mode. The entry
@@ -297,15 +357,31 @@ click toggles a mode. Dragging, modifiers, padding and stale/disposed targets do
 not toggle. The widget never requests focus or installs a raw terminal listener.
 Regular mode shows keyboard hints; RPC retains the text status without a widget.
 
-Buttons, commands and shortcuts append the same non-context `translation-mode`
-entries. The controller refreshes snapshots after changes, tree navigation,
-session start, input and agent completion; it does not read config/branch history
-on every streamed render. Each translation request still takes its own config
-snapshot, so a toggle does not rewrite an in-flight request. Input forced off by
-the environment is visibly locked. Unreadable config disables hit targets until
-refresh succeeds. Shutdown removes/disposes the bar and invalidates its callback
-owner, preventing old widgets from writing to replacement sessions. No timers,
-watchers, editor replacement, custom footer or host-core patch are needed.
+Buttons, commands, panel edits and Ctrl+Alt+T/L/Y append the same non-context
+`translation-mode` field patches. Old boolean records remain valid. Model patches
+always contain both `provider` and `model`, with `null`/`null` for explicit follow;
+malformed patches are ignored atomically. New pins must resolve in the registry.
+The controller refreshes snapshots after changes, model selection, tree navigation,
+session start, input and agent completion, not on every streamed render. Input
+forced off by the environment is visibly locked; unreadable config disables stale
+controls until refresh succeeds.
+
+`settings.mjs` composes injected host `SettingsList`, `SelectList` and `Input`
+components through `ctx.ui.custom`. Its default nine-line, five-option panel uses
+ON/OFF badges, inline selected/resolved model and requested/effective thinking,
+and one keyboard hint. `?` toggles the selected setting's explanation without
+changing state; inside the searchable available-model/follow picker it remains
+ordinary search text. Thinking arrows appear only for a difference, preserving
+raw native cycling values. Unsupported thinking is clamped; non-reasoning models
+show `off`. Locks and unavailable persisted pins stay visible in the compact view;
+`/translator status` retains the full details. Rendering is capped at 80 columns,
+and mouse coordinates account for the compact header and width.
+The panel and existing below-editor bar stay synchronized. TUI mode gets the
+panel; RPC/JSON/print get status/help for the no-argument command instead. Panel
+callbacks belong to one interaction and branch/session generation. Tree navigation
+closes the panel; shutdown also disposes the bar, so stale callbacks cannot write
+to replacement sessions. No timers, watchers, editor replacement or custom footer
+are needed.
 
 ### Claude native (default; Pi not required)
 
@@ -315,19 +391,24 @@ and completion validation are therefore split across the existing Node worker:
 1. Mod applies the local language gate before model/mode reads or worker startup.
    For output, mark a skipped step as handled so `turn.complete` cannot translate
    an English last row of an answer containing Chinese prose. Non-bypassed `input`
-   / `output` goes to the worker on **JSON stdin**, with the session's current model
-   from `$.session.model()`, read per request.
-2. Worker loads config/modes and applies the shared preparation and safe-cache
-   checks. A bypass or validated cache hit needs no model call. Otherwise it
-   prepares masked text, records `started`, and returns `status: "prepared"` with:
-   - `request`: model (`claudeModel` when set, else the session model; neither
-     fails closed), one masked user prompt, translation system text, time limit,
-     `thinkingLevel` as effort, and output cap;
+   / `output` goes to the worker on **JSON stdin**, with the current model from
+   `$.session.model()` and the session settings, read per request.
+2. Worker loads file defaults and applies validated session overrides via the
+   same pure `hooks/settings.js` helper used by the controls, then reapplies the
+   input environment lock. `modes` retains the existing three boolean fields and
+   adds `translatorModel` and `thinkingLevel`. In native mode a pin overrides
+   `claudeModel`; `follow` sets it to `null`. Preparation and safe-cache checks
+   need no model call for a bypass or valid hit. Otherwise the worker prepares
+   masked text, records `started`, and returns `status: "prepared"` with:
+   - `request`: effective `claudeModel` or the session model (input is blocked if
+     neither is available), one masked user prompt, translation system text, time limit,
+     translator `thinkingLevel` as requested effort, and output cap;
    - `continuation`: the core's serializable protection state, original source,
      config snapshot, session/request IDs, contract version, expiry and end marker.
 3. Mod calls **`$.model.complete`**, not `$.model.fork`, through Claude's own client.
-   No transcript/tools are inherited, and no Claude process is spawned. Abort
-   signals are propagated; a session switch blocks submission.
+   No transcript/tools are inherited, and no Claude process is spawned. Owned
+   cancellation and host dispatch signals are propagated; a session switch
+   blocks submission. A cancelled native response is never sent to `finish`.
 4. Mod sends `finish`, the same session ID, continuation and completion response
    back to the worker. Continuations remain in memory/stdin, not ticket files.
 5. Worker checks the contract, session, expiry, completion marker, language and
@@ -350,14 +431,60 @@ semantically wrong: this framing is not a translation-quality proof.
 Display state is keyed only by the last stored response UUID, never by a text
 hash. A synthetic fallback without a stored UUID keeps the native notice only;
 repeated last rows cannot attach a whole answer's translation to another answer.
-Mode reads/updates/refreshes serialize per session in one mod instance, with
-failure recovery and session-switch checks; this is not cross-process locking.
+
+The original prompt is drawn the same way. `prompt.submit` notes the translation
+for its session before calling `next` with the English; a `session.append` hook on
+door `prompt` sees the stored row (its text contains that English), writes
+`{ original, translated }` to the `$.state` family `prompts` under `row:<uuid>`, and
+relays the row unchanged; `ui.render` on `UserMessage` draws the engine's row and
+then the original, dimly labelled, display only. Neither drawing changes a
+stored row or a request.
+
+`$.state` lasts for the running process only. Each drawn row is therefore linked
+to its translation in the session journal (worker op `link`: a `linkedRow`
+record beside the bilingual record), and `session.start` / `classic.SessionStart`
+call worker op `rows`, which pairs links with translated records and returns up
+to 500 display rows to redraw. Memory-only mode writes and reads no links.
+
+The native settings `Pane` is keyboard-first: each setting is a row with a plain
+hotkey `Button` (`1`/`2`/`3` toggle the switches, `m` and `t` step the model and
+thinking, `i` focuses the model-ID `Input`), so it needs no Tab ring. Steps are
+computed inside the serialized queue from the committed value. The short status is
+a `tail` on the `PromptHint` line, not a pinned `$.ui.status` line.
+Its five settings and the original AbovePrompt buttons (keys 1/2/3) share serialized
+per-session reads/updates/refreshes with failure recovery and stale-session checks;
+this is not cross-process locking. Overrides live under `modes:<session-id>` in
+`$.store`, or memory with `TRANSLATOR_NO_PERSIST=1`. The native model chooser
+offers follow, common aliases and a full-ID input; validation is syntactic, with
+availability/allowlists left to the backend's completion. The status/pane reports
+requested thinking, not a locally computed Claude capability clamp.
+
+Pending input/output tasks add a conditional Cancel translation button, native
+hotkey 4, to the above-prompt band and open pane. The keyboard path is an empty
+composer or Ctrl+X, Tab, then 4; no arbitrary Ctrl shortcut is intercepted.
+The mod owns per-task controllers, observes dispatch `next.signal` and
+`turn.abort`, and cancels old-session tasks on refresh. Translation worker calls
+use `$.process.spawn` streams; cancellation closes them with `stream.return()`.
+The bridge's SIGTERM handler aborts its optional Pi child. Config-only calls use
+`$.process.run` and do not initiate translations. Cancelled input is dropped;
+cancelled output cannot draw/append a late translation or retry via the fallback.
+Once a complete result is ready for publication, its task leaves the cancellable
+set before any asynchronous state/notice write. Those irreversible host writes
+are not advertised as cancellable or rolled back. The host dispatch signal still
+guards input submission after recording; cancellation is not an undo action.
+
+Native-kit/Node tests cover button actions in both directions and host-signal/
+session invalidation. Real Claude 2.1.294 fixtures verify `turn.abort` for pending
+output with native HTTP closure and optional Pi-child termination. This is not a
+physical Escape-key claim: the focused pane may consume Escape to close itself.
 
 ### Claude's optional Pi backend
 
 With `claudeBackend: "pi"`, the worker completes `input` / `output` in one call via
-`pi/backend.mjs`. This retains the prior behavior for configured Pi providers.
-Pi runs with tools, extensions, MCP, skills, context files, prompts, themes and
+`pi/backend.mjs`. The same session validator maps `translatorModel` to an atomic
+`provider`/`model` pair and passes the effective thinking level. Explicit follow
+clears the pair, selecting Pi's configured default rather than Claude's session
+model. Pi runs with tools, extensions, MCP, skills, context files, prompts, themes and
 session persistence disabled. An explicit `--append-system-prompt ""` replaces
 Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
 that. The source is stdin, never shell interpolation or process arguments. Only this explicitly chosen mode requires Pi on a Claude host.

@@ -1,33 +1,33 @@
-# Prompt Translate for Claude Code
+# Translator for Claude Code
 
 English | [简体中文](README.zh-CN.md)
 
-[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/prompt-translate?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/prompt-translate)
+[![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 
-This directory is the Claude Code adapter of [Prompt Translate](../README.md), packaged as a Claude Code mod named **`local-translation`**. The [main guide](../README.md) covers installation, every setting and privacy. This page explains how the mod behaves inside Claude Code and the design decisions behind it.
+This directory is the Claude Code adapter of [Translator](../README.md), packaged as a Claude Code mod named **`translator`**. The [main guide](../README.md) covers installation, every setting and privacy. This page explains how the mod behaves inside Claude Code and the design decisions behind it.
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, for the Mods API this mod uses. It has been verified with 2.1.292.
+- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. The historical full-suite baseline used 2.1.292; focused unified-settings and cancellation checks used **2.1.294**. See the [verification record](../docs/testing.md).
 - **Node.js 22.19 or newer.**
-- The **complete `prompt-translate` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
+- The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
 
 ## Installing
 
-From the `prompt-translate` directory, run `./install.sh --agent claude`, or just `./install.sh` to let it choose. The installer links the mod into Claude Code's user `skills/` directory:
+From the `translator` directory, run `./install.sh --agent claude`, or just `./install.sh` to let it choose. The installer links the mod into Claude Code's user `skills/` directory:
 
 ```text
-<claude-config>/skills/local-translation  ->  ~/.agents/hooks/prompt-translate/claude-code
-~/.agents/hooks/prompt-translate          ->  the prompt-translate directory in your clone
+<claude-config>/skills/translator  ->  ~/.agents/hooks/translator/claude-code
+~/.agents/hooks/translator          ->  the translator directory in your clone
 ```
 
 `<claude-config>` is `~/.claude` unless you pass `--claude-dir` or set `CLAUDE_CONFIG_DIR`. To use the mod in another Claude Code account, run the installer again with that account's directory; each account gets its own link to the same source.
 
 Then start a new Claude Code session and check:
 
-- `/translation-status` shows the three switches.
-- `claude plugin details local-translation` reports `local-translation@skills-dir`. Its "Hooks (0)" counts classic settings hooks only; `claude plugin validate` lists the mod's events.
+- `/translator status` shows the three switches plus translator model and thinking; `/translator` opens the native settings pane.
+- `claude plugin details translator` reports `translator@skills-dir`. Its "Hooks (0)" counts classic settings hooks only; `claude plugin validate` lists the mod's events.
 
 Nothing else needs to change: no settings hooks, instructions, permission rules, model settings or key bindings.
 
@@ -41,42 +41,105 @@ Use one loading method at a time: do not add `--plugin-dir` in an account that a
 
 ## Using it
 
-- **Commands.** `/translate`, `/translate-language` and `/translate-output` take `on`, `off`, `toggle` or `status`; without an argument they toggle. `/translation-status` shows all three switches.
-- **Button row.** The row above the prompt shows **Input**, **EN→ZH instruction** and **Chinese output** buttons with keys **1**, **2** and **3**. Press a digit while the prompt is empty and pause briefly, or press **Ctrl+X, then Tab** to focus the row first. These are supported button hotkeys, not custom key bindings, and no global Ctrl shortcut or existing binding is replaced. When the row is collapsed or hidden, or a survey takes its place, use the commands.
+**`/translator` is the only translation slash command.** With no arguments, it opens a native `Pane` with two groups. **Switches** lists **Input**, **Instruction** and **Output**, each with its state and a one-line hint. **Translation model** lists **Model**, **Thinking** and a **Model ID** field. Every row has a hotkey, so the pane needs no Tab navigation:
+
+| Key | Action |
+|---|---|
+| `1` `2` `3` | Toggle Input, Instruction, Output |
+| `m` | Next model: follow the session, `haiku`, `sonnet`, `opus` (Pi backend: follow Pi's configured default) |
+| `t` | Next thinking level: `low` → `max`, then back to `low` |
+| `i` | Move to the Model ID field; type an alias, a full ID or `provider/model` (Pi backend), then Enter |
+| `4` | Cancel a running translation (shown only while one runs) |
+| ↑ ↓ · Enter · Esc | Move between rows · press the row · close |
+
+Changes apply immediately to subsequent translations, and quick repeated presses step from the saved value. If the pane cannot be placed, the command reports that and directs you to the subcommands.
+
+```text
+/translator
+/translator status
+/translator help
+/translator input [on|off|toggle|status]
+/translator instruction [on|off|toggle|status]
+/translator output [on|off|toggle|status]
+/translator model [follow|MODEL]
+/translator thinking [low|medium|high|xhigh|max]
+```
+
+The three switch subcommands toggle when no value is given; their `status` action is read-only. `model` and `thinking` without a value only report settings. Use a native alias/full ID for `MODEL`, or `provider/model` with `claudeBackend: "pi"`. Invalid syntax is rejected before storage. Saving a model does not probe its availability: the backend checks availability and allowlists when translating, and an unavailable model blocks input rather than falling back to the original.
+
+- **Translator only.** Model and thinking apply to both translation directions, never to the main conversation's model or thinking. `model follow` explicitly overrides a file pin: native mode follows the current Claude model, including later `/model` switches; the Pi backend uses **Pi's configured default**, not Claude's session model. Thinking stays independent (default `medium`); `follow` leaves it unchanged. No setting action calls a model or edits the shared config. In-flight translations retain their settings snapshot. Valid input cache entries are still reused after changing translator model or thinking; disable the cache to force fresh translations.
+- **Button row.** The existing row above the prompt retains **Input**, **Instruction** and **Output** with keys **1**, **2** and **3**. It stays synchronized with the pane and commands. Press a digit while the composer is empty and pause briefly, or press **Ctrl+X, then Tab** to focus the row first; clicking also works. These are native button hotkeys, not custom key bindings: no global Ctrl shortcut or existing binding is replaced. When the row is collapsed or hidden, or a survey takes its place, use the direct settings subcommands.
 - **What appears.**
-  - Each translated prompt produces a `[Prompt translation · …]` notice with the original and the English. Claude Code shows these notices in the transcript view (Ctrl+O), not in the default view.
+  - Your prompt row shows the English the model received, with your original Chinese drawn directly under it, labelled `Translator · Input · original · display only`. It is a drawing only: the stored row and the model's context hold the English.
+  - Each translated prompt also produces a `[Translator · Input · …]` notice with the original and the English. Claude Code shows these notices in the transcript view (Ctrl+O), not in the default view.
   - A prompt that cannot be translated is dropped with a `Prompt NOT sent: …` message.
-  - With answer translation on, the Chinese appears directly under each final answer, labelled `Chinese translation · display only`. The same text is kept in a `[Chinese output translation · display only]` notice.
+  - With answer translation on, the Chinese appears directly under each final answer, labelled `Translator · Output · display only`. The same text is kept in a `[Translator · Output · display only]` notice.
+  - A short status sits at the end of the dim hint line under the prompt: the switches that are on (`Translator · Input + Output`, or `Translator · off`), or `Translator · Input: translating…` while a translation runs. It replaces the pinned status line, which Claude Code draws with a warning glyph and the plugin name.
   - A failed answer translation shows a short toast; the answer itself is unchanged.
 
-The [main guide](../README.md) covers the cache, configuration, storage locations, the language instruction, the `agent-translate` command and the no-persistence option.
+The [main guide](../README.md) covers the cache, configuration, storage locations, the language instruction, the `translator` command and the no-persistence option.
 
-Within one mod instance, controls serialize read/modify/write and refresh per
-session, including memory-only mode. Overlapping switches retain both changes;
-failed updates do not block later ones, and session changes invalidate stale
-actions/status refreshes. This is not cross-process store locking.
+All five settings are overrides stored per **session ID**, not global preferences.
+Unspecified fields inherit file defaults; a new session starts with those
+defaults, and resuming the same ID restores its saved overrides. With
+`TRANSLATOR_NO_PERSIST=1`, all five stay in memory instead. The environment
+input-disable lock cannot be bypassed through the pane, commands or buttons.
+Within one mod instance, all controls serialize read/modify/write and refresh per
+session. Overlapping changes are retained; failed updates do not block later ones,
+and session changes invalidate stale pane/button actions and status refreshes.
+This is not cross-process store locking.
+
+### Cancelling translation
+
+A **Cancel translation** button with native hotkey **4** appears only while input
+or output translation is pending, in the above-prompt row and an open settings
+pane. With an empty composer, press **4** and pause briefly; otherwise use
+**Ctrl+X, then Tab, then 4** to focus and activate the row, or click the button.
+There is **no cancellation slash command or subcommand**, and no arbitrary Ctrl
+shortcut is intercepted. The usual **1/2/3** buttons keep their functions.
+
+Cancellation during translation blocks submission of both the original and
+translated input. For output it keeps the completed original answer and publishes
+no late result from that cancelled translation. Once a completed result begins
+publication, the button disappears: host state/notice writes cannot be rolled back,
+and cancellation is not an undo action. Native abort still guards input submission
+after recording. Cancellation does not change settings or disable future translations. The mod owns a
+controller for each translation, observes the host's dispatch signal and
+`turn.abort`, and cancels old-session work on session refresh. Native completion
+receives the abort signal; closing the worker stream also terminates the optional
+Pi subprocess. A cancelled output is not retried through the fallback handler.
+
+The evidence is deliberately specific: native-kit/Node tests exercise the button
+for both directions, dispatch signals, session changes and late results. Real
+Claude Code **2.1.294** fixtures verify `turn.abort` during pending **output** for
+both backends, including native HTTP closure and Pi-child termination. This is
+not verification of physical Escape-key routing in every host phase; the
+settings pane's close-on-Escape behavior is a UI dismissal, not a translation
+cancel binding.
 
 ## How it works
 
 ### Translation backends
 
-- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete`, and the mod then sends `finish` back to the worker, which validates the reply, restores literals and saves the result. The mod reads `$.session.model()` for every request, so translation follows the session's current model, including `/model` switches; setting `claudeModel` pins one model instead. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
-- **`claudeBackend: "pi"`.** Uses the older isolated Pi subprocess backend instead. Only this mode needs Pi, and only it uses the shared `provider` / `model` override.
+- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete`, and the mod then sends `finish` back to the worker, which validates the reply, restores literals and saves the result. The mod reads `$.session.model()` for every request, so translation follows the current model, including `/model` switches, unless a file `claudeModel` or session `/translator model` pin overrides it. An explicit session `follow` clears the effective file pin without editing that file. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
+- **`claudeBackend: "pi"`.** Uses the isolated Pi subprocess backend instead. Only this mode needs Pi. Its file `provider` / `model` defaults can be overridden with a session `/translator model provider/model` pin; `follow` clears both fields and uses Pi's configured default. The session thinking override is passed as `--thinking`.
 
-Native completions run at `thinkingLevel` effort (default `medium`, not the session's own effort), with a 32,000-token limit shared with thinking, and the configured timeout. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this was checked on 2.1.292 against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
+Native completions run at the effective translator `thinkingLevel` effort (file default `medium`, or `/translator thinking`; never the main session's own effort), with a 32,000-token limit shared with thinking, and the configured timeout. The pane/status reports the requested thinking; the host handles model support and omits effort for models that take none. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this was checked on 2.1.292 against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
 
 ### Literal-aware local checks
 
-Before model/mode reads or worker startup, both directions exclude recognized
-literals and classify the remaining prose. Input needs Han prose; output needs
-Latin prose and no Han prose. Chinese or mixed prose skips output, but Chinese
-filenames, paths and code do not suppress English-output translation. Empty or
-literal-only output skips. Markers are restored exactly; unsafe legacy cache
-values are rejected. See [protected literals](../README.md#protected-literals).
+Before model/mode reads or worker startup, both directions decide locally on the
+text outside masked literals, quoted Chinese strings and code-like names. Input is
+translated when Chinese prose remains or the prompt has no English words; output
+when English prose remains and no Chinese prose does. The worker masks only the
+whitelist, checks that every placeholder returns and no Chinese prose is left,
+and answers a failed check once with a repair request that the mod completes
+like the first. Unsafe legacy cache values are rejected. See
+[what is protected locally](../README.md#what-is-protected-locally).
 
 The sandbox imports `hooks/literals.js`, generated byte-for-byte from the pure
 shared scanner because imports outside the plugin are forbidden. Use
-`npm run sync:literals` after source changes and `npm run check:literals` to
+`npm run sync:shared` after source changes and `npm run check:shared` to
 verify consistency without writing. The Node worker uses the shared source.
 
 ### Rewriting the submitted prompt
@@ -115,7 +178,7 @@ await $.session.append({
 })
 ```
 
-This `system` row is a **transcript notice**, not a system prompt for the model. The engine gives it an ID and stores it as an informational row in the native JSONL. A `user` row would be hidden like other non-typed input but still **sent to the model**, so the mod never appends one. The `session.append` event, which every stored row passes through, can rewrite rows and so change context; the mod hooks it only to note which rows hold reply text (see [Drawing the Chinese answer](#drawing-the-chinese-answer)) and relays every row unchanged.
+This `system` row is a **transcript notice**, not a system prompt for the model. The engine gives it an ID and stores it as an informational row in the native JSONL. A `user` row would be hidden like other non-typed input but still **sent to the model**, so the mod never appends one. The `session.append` event, which every stored row passes through, can rewrite rows and so change context; the mod hooks it only to note which rows hold reply text and which row holds a translated prompt (see [Drawing the Chinese answer](#drawing-the-chinese-answer) and [Drawing the original prompt](#drawing-the-original-prompt)), and relays every row unchanged.
 
 The notice holds the full original and translated text, the submitted instruction when there is one, and a request ID and path that match the private local journal. How notices are shown is up to the host: 2.1.292 stores them as `info` rows, which the terminal draws only in the transcript view (Ctrl+O) or with `--verbose`. Only native notices, never the truncated lines of `$.ui.log`, serve as translation records; the Chinese answer is drawn separately.
 
@@ -136,17 +199,29 @@ Because the notice is hidden in the default view, the mod also draws the transla
 
 1. A `session.append` hook on door `response` notes the ID of each text row the main loop stores, and relays every row unchanged.
 2. A successful translation is written to the mod's session `$.state` family `answers`, keyed only by the last stored text row's UUID (`row:<uuid>`). Text hashes are never used: repeated endings such as `Done.` cannot identify a whole answer. Without a reliable UUID, including synthetic fallback turns, only the native notice is used. The family is declared in `types/index.d.ts`, which `plugin.json` names.
-3. A `ui.render` hook on `AssistantMessage` reads that family while drawing, so the write redraws the row: first the engine's own drawing, then a dim `Chinese translation · display only` line and the translation as Markdown.
+3. A `ui.render` hook on `AssistantMessage` reads that family while drawing, so the write redraws the row: first the engine's own drawing, then a dim `Translator · Output · display only` line and the translation as Markdown.
 
-A reply made of several text rows shows the translation under its last row; a summary row never shows one. Only the drawing changes: the stored reply, the transcript and the model's context keep the English answer. The drawings live in session state, so a session resumed in a new process shows its earlier answers in English, with their notices still in the transcript view. Turning answer translation off stops new translations; answers already drawn keep theirs.
+A reply made of several text rows shows the translation under its last row; a summary row never shows one. Only the drawing changes: the stored reply, the transcript and the model's context keep the English answer. Turning answer translation off stops new translations; answers already drawn keep theirs. The row's ID is also linked to the translation in the session's journal, so a resumed session draws it again (next section).
 
 Every error keeps the completed original answer. Each answer is attempted once per turn, so a failing notice cannot cause a second translation through the fallback.
 
+### Drawing the original prompt
+
+The model must read only English, but you should still see what you wrote:
+
+1. Before passing the English on, `prompt.submit` notes the translation for the session.
+2. A `session.append` hook on door `prompt` sees the stored prompt row, which holds that English. It writes the original to the `$.state` family `prompts`, keyed by the row's ID (`row:<uuid>`), and relays the row unchanged.
+3. A `ui.render` hook on `UserMessage` draws the engine's own row, then a dim `Translator · Input · original · display only` line and the Chinese original.
+
+The original is never part of the stored row, the transcript's model-facing text or any request.
+
+**Saved with the session.** `$.state` lasts only while Claude Code runs, so each drawn row is also linked to its translation in the session's journal (`claude-sessions/<session-id>.jsonl`: a `linkedRow` record next to the bilingual record). When a session starts or is resumed, the mod asks the worker for these links and draws the original prompts and Chinese answers again. Memory-only mode (`TRANSLATOR_NO_PERSIST=1`) keeps no links, so nothing is redrawn after a restart.
+
 ## Limits and trust
 
-- Mods are on by default in supported versions. `--safe-mode`, `--bare`, `disableAllHooks`, an untrusted workspace or a managed policy can disable the plugin, and it cannot enforce translation when the host refuses to load it. In a new installation, check `/translation-status` before relying on it. The old early-access flag `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is not needed.
+- Mods are on by default in supported versions. `--safe-mode`, `--bare`, `disableAllHooks`, an untrusted workspace or a managed policy can disable the plugin, and it cannot enforce translation when the host refuses to load it. In a new installation, check `/translator status` before relying on it. The old early-access flag `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is not needed.
 - The mod may start its fixed Node worker, read and write its local translation records, and use Claude Code's isolated completion API (or Pi's provider, when explicitly configured). This is not a sandbox. Prompts reach the worker as JSON on standard input, never through shell interpolation or process arguments, and the main conversation is never passed to it.
-- With `--no-session-persistence`, also set `AGENT_TRANSLATE_NO_PERSIST=1` so the mod writes no history, journals or switch store; a mod cannot see that command-line flag. Headless hosts decide for themselves how to show notices; local records and the isolation of the main context still apply.
+- With `--no-session-persistence`, also set `TRANSLATOR_NO_PERSIST=1` so the mod writes no history, journals or settings store; a mod cannot see that command-line flag. Headless hosts decide for themselves how to show notices; local records and the isolation of the main context still apply.
 
 ## API references
 
@@ -157,26 +232,33 @@ Every error keeps the completed original answer. Each answer is attempted once p
 - [Test a mod](https://code.claude.com/docs/en/plugins/mods/test)
 - [Classic hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit)
 
-Public declarations can lag behind the installed binary. This mod was written against the **2.1.292 declarations generated locally** in `.claude-plugin/types/claude-code/index.d.ts` and checked with real requests against local fixtures. The generated declarations are ignored by Git and are not part of the source; Claude Code regenerates them.
+Public declarations can lag behind the installed binary. The original mod was written against the **2.1.292 declarations generated locally** in `.claude-plugin/types/claude-code/index.d.ts` and checked with real requests against local fixtures. The unified settings pane, native button cancellation and real-host output-abort path have focused evidence on **2.1.294**; this does not replace the historical full-suite record. The generated declarations are ignored by Git and are not part of the source; Claude Code regenerates them.
 
 ## Verifying and removing
 
-From the `prompt-translate` directory:
+From the `translator` directory:
 
 ```sh
-npm run check:literals
+npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/claude-integration.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs
 ```
 
-None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the commands, the button row and the drawing of translated answers; it does not yet stub the `$.session.append` method added in 2.1.292. See the [test matrix](../docs/testing.md).
+None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the unified command, native five-option pane, synchronized button row, pending-only key 4 and the drawing of translated answers. The kit's `$.session.append` limitation is covered by real-binary notice/resume tests rather than a fabricated stub. See the [test matrix](../docs/testing.md).
 
-The real fixture also checks multi-text-block message UUIDs against display
-state. Native and Node regressions cover repeated answer endings, concurrent
-switches, failed updates and session changes without paid model calls.
+The real fixtures also check multi-text-block message UUIDs against display
+state, both directions' pinned/follow model and thinking requests, unchanged main
+model/config, settings restored on resume and defaults in a new session. Native
+and Node regressions cover malformed settings, environment locks, synchronized
+pane/command/button updates, persistent and memory-only queues, failed updates,
+stale session callbacks and repeated answer endings. Cancellation tests cover
+pending worker/model/finish phases and discarded late results; the separate
+real-host abort fixture verifies output cancellation in both backends. No paid
+model calls are made. See the test matrix for supplied focused results; a new
+full-suite run remains pending.
 
-To remove the mod, delete the `local-translation` link under each account's `skills/` directory and restart Claude Code. Keep the shared `prompt-translate` directory if Pi still uses it. Local records and caches are not deleted automatically.
+To remove the mod, delete the `translator` link under each account's `skills/` directory and restart Claude Code. Keep the shared `translator` directory if Pi still uses it. Local records and caches are not deleted automatically.
 
 ## License
 

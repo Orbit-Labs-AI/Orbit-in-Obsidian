@@ -1,9 +1,85 @@
 # Test plan, coverage and verification record
 
-## Verified result
+## Literal whitelist, hard corpus and prompt display verification
 
-Latest full local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.0.4**,
-Claude Code **2.1.292**.
+Local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0**,
+Claude Code **2.1.294**.
+
+| Check | Result |
+|---|---|
+| `npm run test:all` | **751 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation (now with the `prompts` state family) and shared-copy parity passed |
+| `node --test test/hard-prompts.test.mjs` | **178 passed**: 43 input and 5 output corpus cases through the whitelist, the core (perfect, flawed-then-repaired and echoed drafts), Pi's input/output handlers, the Claude worker's native protocol and the Claude mod wired to the real worker |
+| `node --test test/corpus-hosts.test.mjs` | **2 passed**: 10 of the hardest prompts plus one repaired draft through the **real Pi SDK** and the **real `claude` CLI**, against local fake providers; no masked byte appeared in any real translation request |
+| `node --test test/claude-integration.test.mjs` | **2 passed** (native and Pi backends): the stored English prompt row is linked to its translation, and a real `--resume` redraws earlier Chinese answers and the original under the first prompt |
+| `git diff --check` | Passed |
+
+The screenshot regression (`请阅读https://…，然后…` leaving `请阅读` untranslated)
+is a corpus case and a literal test: the URL alone is masked, and a draft or echo
+that leaves `请阅读` fails the stray-Chinese check, gets one repair pass, then fails
+closed naming the leftover. All model traffic used local fixtures. `npm run
+eval:live` (the corpus against a real model) exists but was **not** run here, so
+hosted translation quality on the corpus is still not claimed.
+
+## Compact Pi settings verification
+
+Local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0**,
+Claude Code **2.1.294**.
+
+| Check | Result |
+|---|---|
+| `npm run test:all` | **604 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
+| `node --test test/pi-settings.test.mjs test/pi-widget-integration.test.mjs` | **18 passed, 0 failed, 0 skipped** on both Pi **1.1.0** and **1.0.4** (the latter via `PI_SDK_PATH`) |
+| `bash -n install.sh`; `node --check` on `pi/settings.mjs` and both changed Pi UI tests | Passed |
+| `git diff --check` | Passed |
+| Documentation | Local links/anchors, reciprocal language links and example-command parity checked |
+| LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
+
+The UI regressions cover the nine-line default, switch badges, contextual help,
+inline thinking differences, locks, unavailable models, Unicode, narrow widths,
+theme invalidation and disposal. Three input findings were reproduced as failing
+tests before fixing: shifted CSI-u `?` did not open help, search cursor/no-op keys
+reset a pinned model selection, and the custom search prompt offset mouse edits.
+All three now pass. The real TUI fixture mounts the panel in the editor slot (as
+production does, not an overlay), and checks raw mouse routing after resize,
+focus restoration, shortcuts and source reloads. All model traffic stays on local
+fixtures; physical-terminal compatibility and full static type checking are not
+claimed. No personal configuration or installation links were changed.
+
+## Unified settings verification
+
+Post-feature local run: **2026-10-08**, macOS (Darwin), Node **26.8.2**,
+Pi **1.1.0**, Claude Code **2.1.294**.
+
+| Check | Result |
+|---|---|
+| `npm run test:all` | **594 Node tests + 33 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and scanner parity passed |
+| `PI_SDK_PATH=<Pi 1.0.4 dist/index.js> node --test test/pi-*.test.mjs` | **82 passed, 0 failed, 0 skipped**, including real SDK, native settings UI and cancellation regressions |
+| `bash -n install.sh` | Passed |
+| `node --check` on shared/Pi Node modules, Claude worker/hooks and Node tests | Passed |
+| LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
+| `git diff --check` | Passed |
+| Documentation | Local links/anchors, reciprocal language links and example command parity checked |
+
+This run covers the single command and five-option panels, direct subcommands,
+translator-only model/thinking changes, synchronized original toggle rows,
+branch/session persistence, and cancellation in both directions. Review findings
+were reproduced with failing regressions before fixing them: Pi now invalidates
+pending translations **before** changing branches, even when a post-navigation
+handler waits; Claude stops offering cancellation before irreversible completed
+result publication. Both regressions pass in the full suite.
+
+All model traffic used local fixtures with dummy keys. The checks did not call
+paid models, reinstall into personal configuration, or change existing local
+installation links. Physical keyboard routing, hosted translation quality and
+full static type checking are not claimed. Coverage was not rerun; the numbers
+below remain historical, not measurements of this change.
+
+## Historical full-suite baseline
+
+Recorded full local run **before the unified `/translator` feature**:
+**2026-10-08**, macOS (Darwin), Node **26.8.2**, Pi **1.0.4**, Claude Code **2.1.292**.
+The results below are retained as a historical baseline, not current-feature
+full-suite or coverage results.
 
 | Check | Result |
 |---|---|
@@ -11,7 +87,7 @@ Claude Code **2.1.292**.
 | `npm run test:claude` | Plugin validation passed; **30 native tests passed, 0 failed** |
 | `npm run test:all` | Both suites passed together |
 | `npm run test:coverage` | Same 546 Node tests passed; raw V8 report: **92.20% lines, 88.68% branches, 93.16% functions** (see jiti caveat below) |
-| `npm run check:literals` | Generated Claude scanner matches the canonical shared scanner byte-for-byte after its header |
+| `npm run check:shared` | Generated Claude scanner matches the canonical shared scanner byte-for-byte after its header |
 | `bash -n install.sh` | Passed |
 | `node --check` on Node modules and Claude hook JS | Passed |
 | LSP diagnostics | Tree-sitter syntax checks only; no language server/typecheck was available |
@@ -35,7 +111,7 @@ npm test
 npm run test:claude
 npm run test:all
 npm run test:coverage
-npm run check:literals
+npm run check:shared
 bash -n install.sh
 ```
 
@@ -73,7 +149,8 @@ they are not directly comparable to the earlier native-import-only percentages.
 The live-upgrade TUI test additionally runs a temporary copy of the source, which
 is outside the original-path coverage scope.
 
-Selected raw V8 line figures in the recorded run:
+Selected raw V8 line figures in the **historical baseline only** (not measurements
+of the new settings/cancellation code):
 
 | Module | Lines |
 |---|---:|
@@ -102,18 +179,21 @@ exhaustively testing all external API / operating-system failures.
 | Behavior / failure | Evidence |
 |---|---|
 | Chinese input, mixed prose, English/empty/extension bypass | `core.test.mjs` |
-| Pure literals containing Chinese bypass the input translator | `core.test.mjs`, `bridge.test.mjs` |
+| Pure literals containing Chinese bypass the input translator; English that only quotes or names Chinese literals is sent as typed | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs` |
+| Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
+| Stray-Chinese check after the call, one repair pass, fail closed naming the leftover; an untranslated echo never passes | `literals.test.mjs`, `bridge.test.mjs`, `hard-prompts.test.mjs`, `corpus-hosts.test.mjs`, both real-host integrations |
+| Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
 | Han **prose** in output skips unchanged; Han only in literals does not suppress English-output translation; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
-| Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments | `literals.test.mjs` |
+| Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments, whitelisted or left to the translator | `literals.test.mjs` |
 | Fullwidth path brackets, apostrophes/angle destinations, next-line reference titles, deeper indented code, quoted prose and custom/self-closing HTML tags | `literal-edge-cases.test.mjs` |
-| Claude uses the same scanner without forbidden cross-plugin imports; stale generated mirrors fail tests | `layout.test.mjs`, `npm run check:literals`, native Claude tests |
+| Claude uses the same scanner without forbidden cross-plugin imports; stale generated mirrors fail tests | `layout.test.mjs`, `npm run check:shared`, native Claude tests |
 | Spelling/grammar/typo and unambiguous-fragment correction policy; no rephrasing/guessing | Prompt-contract assertions in `core.test.mjs` |
 | Exact code, fences, inline code, CRLF, URLs and paths; same-line triple-backtick spans do not consume later prose | `core.test.mjs`, `cli.test.mjs`, `bridge.test.mjs`, `audit-regressions.test.mjs` |
-| Missing, reordered, duplicated or damaged literal markers, including identical repeated literals, Unicode/escape mutations and fabricated markers | `core.test.mjs`, `literals.test.mjs`, `bridge.test.mjs` |
+| Missing, duplicated or damaged literal markers, reordered code blocks, identical repeated literals, Unicode/escape mutations and fabricated markers; inline literals may move for English word order | `core.test.mjs`, `literals.test.mjs`, `bridge.test.mjs` |
 | Empty, truncated, tool-only, residual-Chinese or failed input replies | `core.test.mjs`, `bridge.test.mjs` |
 | Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs` |
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
-| Translator = session's current model per request (including switches) at `thinkingLevel`; `claudeModel` / Pi overrides; no model fails closed | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
+| Translator follows the current session or a branch/session/file pin; independent thinking applies to both directions; explicit follow clears file pins; a missing model blocks uncached input | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
 | Display control-character sanitizing and complete bilingual text | `preview.test.mjs`, real Pi renderer assertions |
 
@@ -125,7 +205,7 @@ model's ability to detect every linguistic mistake.
 
 | Behavior / failure | Evidence |
 |---|---|
-| Exact whitespace-sensitive matching and rule-version isolation | `features.test.mjs` |
+| Exact whitespace-sensitive matching and rule-version isolation; model/thinking/backend choice remains outside the cache key | `features.test.mjs`, `shared/history.mjs` cache contract |
 | Cross-store refresh, no double-counted usage, suffix applied after reuse | `features.test.mjs`, `bridge.test.mjs` |
 | Failed/empty/unchanged/obsolete entries rejected; torn and non-record JSON recovery | `control.test.mjs`, `audit-regressions.test.mjs` |
 | Legacy import idempotence and original session bytes unchanged | `features.test.mjs`, `entrypoints.test.mjs` |
@@ -134,7 +214,8 @@ model's ability to detect every linguistic mistake.
 | Every global mode: on/off/toggle/default/status, unknown fields/permissions | `control.test.mjs` |
 | Concurrent control processes retain independent changes and toggle order, including config symlink aliases | `control.test.mjs`, `file-update.test.mjs` |
 | Invalid global command arguments do not modify config | `control.test.mjs` |
-| Language suffix, input/output independence, session mode restoration | Both real-host integrations, `features.test.mjs` |
+| Language suffix, input/output independence, branch/session settings restoration, new-session defaults and unchanged shared config | Both real-host integrations, `features.test.mjs`, `pi-controls.test.mjs`, `claude-safety-regression.test.mjs` |
+| Only `/translator` registered; no-argument native five-option panel; strict status/help, switch, model and thinking subcommands; no cancellation command | `pi-controls.test.mjs`, `pi-widget-integration.test.mjs`, `claude-safety-regression.test.mjs`, native Claude tests |
 | Write-ahead original before request, durable failed first input | `trace.test.mjs`, real Pi integration, `bridge.test.mjs` |
 | New journal/cache file permissions and no-persistence behavior | `trace.test.mjs`, `features.test.mjs`, `bridge.test.mjs` |
 | CLI help, JSON/plain output separation, exit codes, no fallback text | `cli.test.mjs`, `entrypoints.test.mjs` |
@@ -142,7 +223,7 @@ model's ability to detect every linguistic mistake.
 | Source through stdin, all isolation flags, model override, no shell evaluation; real CLI wire excludes synthetic global APPEND_SYSTEM and ancestor instructions | `backend.test.mjs`, `fixtures/fake-pi.mjs` |
 | Subprocess stderr privacy, invalid protocol, oversized output, process abort | `backend.test.mjs` |
 
-The audit also tightened `agent-translate status`: stray arguments now fail
+The audit also tightened `translator status`: stray arguments now fail
 instead of being silently accepted.
 
 ### Pi-specific functionality
@@ -158,8 +239,23 @@ instead of being silently accepted.
   chat-dock layout with an in-memory terminal. A completed click appends exactly
   one mode entry, keeps editor focus/draft, and does not call a model or add
   model-visible messages. The bar stays fixed while the transcript scrolls.
-- Command/shortcut/click state stays synchronized without remounting the bar;
-  real tree navigation, reload and disk resume restore its branch-relative modes.
+- The only registered slash command is `/translator`. No arguments open the
+  native five-option `SettingsList` in TUI mode; RPC/JSON/print report status/help
+  without mounting terminal components. Direct input/instruction/output controls,
+  model follow/pin and all five thinking values are validated before persistence.
+- Panel/command/shortcut/click state stays synchronized without remounting the
+  existing bar. Ctrl+Alt+T/L/Y retain their toggles, including inside the panel.
+  Native components are exercised for model search, selection, focus/IME cursor,
+  requested/effective thinking feedback, compact/default versus contextual-help
+  layouts, CSI-u question marks, search selection stability, prompt mouse editing,
+  Unicode, theme changes, narrow widths and dismissal back to the editor without
+  draft mutation. The panel mounts in the production-style editor slot for raw
+  mouse/resize checks. Real tree navigation, reload and disk resume
+  restore branch settings; navigation closes the panel and rejects stale callbacks.
+- Branch state uses field patches over file defaults, including atomic model
+  pairs and explicit null/null follow. Malformed persisted patches are ignored;
+  invalid direct arguments and unavailable new pins leave state unchanged.
+  Persisted unavailable pins are reported rather than silently replaced.
 - Live-upgrade regression: first load a legacy controller via native `.mjs`
   imports, replace the installed source in a temporary checkout, then `/reload`
   in the same SDK process. The new bar must mount despite the old native ESM
@@ -173,10 +269,14 @@ instead of being silently accepted.
   change their state. Global defaults refresh at input/agent boundaries. Disposal
   and session replacement invalidate old widgets and callbacks. RPC retains text
   status; JSON/print install no widget.
-- Model overrides never change the main model; provider, storage, UI, config and
+- Translator model/thinking overrides never change the main model, its thinking
+  or shared config. The real SDK inspects isolated input/output requests using a
+  pinned reasoning model, requested `max` clamped to `xhigh`, a non-reasoning pin
+  with no reasoning option, and follow with `low`; the main request retains its
+  own model/level. Pins survive disk resume. Provider, storage, UI, config and
   session-switch failures cannot fail open to the original Chinese prompt.
-- Translation uses the session's current model, read per request, at
-  `thinkingLevel`. The real SDK run uses a reasoning-capable fixture model with
+- Default-follow checks use the session's current model, read per request, at
+  translator `thinkingLevel`. The real SDK fixture uses a reasoning-capable model with
   the session at `max`: translation requests carry `reasoning_effort: "medium"`
   while main requests keep the session's own level (`max`, clamped to `high` for
   that model). Unit tests cover clamping and models without reasoning.
@@ -198,13 +298,20 @@ instead of being silently accepted.
 - Real SDK pending-input tests suspend a local translator response, then reload,
   dispose or replace the runtime. No main request or late entry reaches the new
   context. Getter exceptions in cleanup cannot escape the input handler.
-- `/translate-cancel` cancels the actual translation HTTP request and blocks the
-  pending main request without disabling the next input. A separate regression
-  explicitly demonstrates Pi 1.0.4's remaining ordinary `session.abort()` gap;
-  passing that test documents the limitation, not successful abort behavior.
+- The registered **Ctrl+Alt+C** shortcut cancels actual translation HTTP requests
+  for input, output and both simultaneously. Cancelled input never reaches the
+  main model; cancelled output retains the completed answer; subsequent
+  translations remain usable. The panel also routes the shortcut while focused.
+  Signal-ignoring providers cannot publish late successes. Output cleanup covers
+  tree/session identity changes, throwing getters, reload and disposal without
+  stale entries, notifications or status clears.
+- A separate ordinary `session.abort()` regression, originally named for Pi
+  1.0.4, documents the idle-input abort gap rather than successful cancellation.
+  Focused evidence is on the installed 1.1.0 SDK; neither test establishes
+  physical Escape-key behavior.
 
 Files: `pi-input.test.mjs`, `pi-output.test.mjs`, `pi-integration.test.mjs`,
-`pi-controls.test.mjs`, `pi-widget-integration.test.mjs`, `features.test.mjs`,
+`pi-controls.test.mjs`, `pi-settings.test.mjs`, `pi-widget-integration.test.mjs`, `features.test.mjs`,
 `trace.test.mjs`, `pi-lifecycle-regression.test.mjs`.
 
 ### Claude-specific functionality
@@ -220,25 +327,35 @@ Two real-host end-to-end paths are tested:
 Both verify prompt rewriting, native system-notice persistence, unchanged main
 answers, independently enabled output, cache reuse after resume, failure blocking,
 slash-command behavior and absence of bilingual notices from main wire context.
-Native requests contain one source message and no tools/history, and use the
-session's `--model` with `output_config.effort: "medium"` and a 32000-token cap;
-the fake Pi executable requires `--thinking medium`.
+Native requests contain one source message and no tools/history. Default-follow
+checks use the session's `--model`, `output_config.effort: "medium"` and a
+32000-token cap; the fake Pi executable checks `--thinking medium` by default.
+The added real-host settings path pins a different translator and `high` thinking
+for both input and output, verifies the actual native requests / Pi worker traces,
+then restores follow. It checks unchanged main-model requests and config bytes,
+settings restored on resume, and file defaults in a new session.
 
-Worker tests additionally cover session-model selection, the `claudeModel` pin,
-fail-closed input without any model, a restart message for a mod loaded before
-the update, the translator recorded on cache reuse,
-preparation/finalization, JSON-round-tripped
-literal state, per-request terminal markers, missing/duplicate markers, native
+Worker tests additionally cover session-model selection, file and session pins,
+all five thinking overrides in both directions, explicit follow clearing a file
+pin, native versus Pi-default follow semantics, malformed session settings and
+environment-lock precedence. They also cover fail-closed input without any model,
+a restart message for a mod loaded before the update, the original translator
+recorded on cache reuse, preparation/finalization, JSON-round-tripped literal
+state, per-request terminal markers, missing/duplicate markers, native
 API failure/cancellation, expiry, obsolete contracts, wrong sessions, no-persist,
 cache-off and global-disable precedence.
 
 Claude-native test-kit cases cover malformed/truncated/nonzero worker output,
 unknown statuses, six fail-closed input paths, session-model forwarding (including
-a switch and an unavailable model), command validation, per-session
-modes, memory-only modes, subagent/interruption bypass, all three button actions
-and declared hotkeys, native completion dispatch, and output failure with an
-unavailable UI. Output warnings are now best-effort: even a failed toast cannot
-break or retry the completed answer.
+a switch and an unavailable model), unified command validation, per-session
+settings, memory-only settings, subagent/interruption bypass, the native five-option
+Pane and its alias/full-ID input, all three retained button actions and declared
+hotkeys, native completion dispatch, and output failure with an unavailable UI.
+The pane, commands and band are exercised together for immediate synchronization,
+model follow and invalid-input rejection without any main-model turn. Pending-only
+key 4 is tested on native input and output completions, rejecting late replies
+without invoking finish or publishing a translation. Output warnings are
+best-effort: even a failed toast cannot break or retry the completed answer.
 
 Chinese/mixed **prose** skips before model/mode reads or worker startup, with
 output explicitly enabled; Chinese resources alone do not. The native test kit
@@ -253,14 +370,26 @@ blocks: their stored message UUIDs are checked against display-state keys. Nativ
 and Node regression fixtures prove that repeated last rows cannot associate one
 answer's whole translation with another, and synthetic fallback uses no text key.
 
-Mode controls are tested with deterministic overlapping operations in persistent
-and memory-only modes, failed configuration/store/refresh calls, and session
-switches. Per-session queues retain both independent changes, unblock after
-failure, and never replace the active session's status with a stale refresh.
-Evidence: `claude-safety-regression.test.mjs`, native test kit and real integration.
+Settings controls are tested with deterministic overlapping panel, command and
+button operations in persistent and memory-only modes, failed config/store/
+refresh calls, environment locks, invalid syntax and session switches. Per-session
+queues retain independent changes, unblock after failure, and never replace the
+active session's status or settings through a stale pane/band callback. Evidence:
+`claude-safety-regression.test.mjs`, native test kit and real integration.
 
-The 2.1.292 native test kit does not stub `$.session.append`; the real-binary HTTP
-integration tests cover actual notices and resume instead.
+Cancellation Node regressions cover input/output during worker preparation,
+native completion and finish, plus host dispatch signals, `turn.abort` and session
+refresh. They check signal propagation, closed worker streams, discarded late
+results, no submitted input or drawn/appended output, and no fallback retry.
+`claude-cancellation.test.mjs` adds real **2.1.294** output-abort fixtures for both
+backends: a test mod calls the supported `$.turn.abort` API while translation is
+pending. The original answer remains, no translated output is published, the
+native HTTP exchange closes, and the optional Pi child exits when its bridge
+stream closes. This tests native abort integration, not physical key routing or
+real-host input-stage Escape behavior. No custom global Ctrl binding is installed.
+
+The native test kit's `$.session.append` stub gap was documented on 2.1.292;
+real-binary HTTP integration tests cover actual notices and resume instead.
 
 ### Installer and directory structure
 
@@ -298,9 +427,12 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   evaluations and may incur model charges. Latency and cost of particular session
   models at a given `thinkingLevel` are likewise not measured.
 - A complete Markdown/HTML/shell parser or infallible classification of arbitrary
-  unwrapped strings. The scanner covers documented syntax; use backticks/fences
-  for ambiguous paths, raw commands and exact strings. Model instructions for
-  unrecognized technical literals are a fallback, not a byte-integrity proof.
+  unwrapped strings. The whitelist masks only documented, certain syntax; the
+  rest is the translator's, and model instructions for it are not a
+  byte-integrity proof. The stray-Chinese check accepts Chinese copied verbatim
+  inside quotes, backticks or literal-like tokens, so a translator that keeps a
+  glued token such as `打开中文说明.md` whole is accepted. Use backticks for exact
+  strings.
 - Production provider credentials, billing, real network outages, organizational
   policies, or every future Pi/Claude release. No paid calls were made here.
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,
@@ -315,9 +447,14 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   cooperating processes only: no OS CAS against arbitrary editors, no guarantee
   for unknown symlink aliases or Pi's first-create read-before-lock race. Crashed
   owners can leave locks requiring manual inspection.
-- Ordinary Pi 1.0.4 SDK/RPC abort or native Esc during input preprocessing. Use
-  the tested `/translate-cancel` path. Bare SDK disposal blocks submission but
-  may leave the translator running until completion/timeout.
+- Reliable ordinary Pi SDK/RPC abort during idle input preprocessing, or physical
+  Escape-key cancellation in either host. Pi cancellation evidence invokes the
+  registered Ctrl+Alt+C handler against the real SDK and routes programmatic keys
+  through its native panel. Claude evidence includes native button actions for
+  input/output and real-host `turn.abort` during output in both backends, not a
+  guarantee that a physical key reaches an abort in every UI/dispatch phase.
+  Bare Pi SDK disposal blocks late writes but may leave the translator running
+  until completion/timeout.
 - Claude's special synthetic no-provider-step transcript flush edge case. The
   normal `turn.step` output path is verified; the fallback sidecar is durable but
   native-notice persistence there remains host-dependent.
