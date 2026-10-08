@@ -4,7 +4,7 @@
 
 Tweet Card 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.0.2 — 2026-10-09
 
 图片不再裁切，更多类型的帖子能正确显示，并新增设置页来调整卡片。
 
