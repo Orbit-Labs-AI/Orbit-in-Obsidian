@@ -28,8 +28,12 @@ working-tree changes.
   small pull requests made of focused commits, merged with merge commits.
 - Record every user-visible change in the tool's `CHANGELOG.md` and
   `CHANGELOG.zh-CN.md`, under `## Unreleased`.
-- Release by raising only the last version number (`0.6.1` → `0.6.2`), in
-  `package.json` and the Claude Code `plugin.json` together. Never raise the
+- Develop each tool on its own long-lived branch named after the tool, such as
+  `tweet-card`, apart from other tools' work. Never maintain a tool directly on
+  `main`: it receives a tool only through that tool's release pull requests.
+- Release by raising only the last version number (`0.6.1` → `0.6.2`), in every
+  version field of the tool together (Translator: `package.json` and the Claude
+  Code `plugin.json`; Tweet Card: `package.json` and `manifest.json`). Never raise the
   middle or first number (`0.7.0`, `1.0.0`) without the maintainer's explicit
   approval: those are periodic milestone releases.
 - Tag a merged release on `main` as `<tool>-v<version>`, for example
@@ -38,7 +42,8 @@ working-tree changes.
 ## Verification and safety
 
 - Run the affected tool's documented tests. For Translator:
-  `cd Hooks/translator && npm run test:all`.
+  `cd Hooks/translator && npm run test:all`. For Tweet Card:
+  `cd Obsidian/tweet-card && npm test`.
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.
 - Host-dependent tests may explicitly skip when the host is unavailable; report

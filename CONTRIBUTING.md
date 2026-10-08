@@ -22,6 +22,17 @@ git diff --check
 
 The tool's [testing guide](Hooks/translator/docs/testing.md) describes the coverage scope, the test matrix and what is not verified. Other tools must document their own checks in both READMEs.
 
+Tweet Card, an Obsidian plugin, has no dependencies or build step either:
+
+```sh
+cd Obsidian/tweet-card
+npm test
+bash -n install.sh
+git diff --check
+```
+
+Its tests use synthetic fixtures and never contact X; rendering inside Obsidian is checked by hand, as its [README](Obsidian/tweet-card/README.md#development-and-tests) records.
+
 ## Language and documentation policy
 
 English is the default for source identifiers, filenames, code comments, user-facing messages, technical documents, commit messages and project metadata.
@@ -68,9 +79,10 @@ Chinese text that serves as translation input or output, literal-protection data
 
 ### Iteration and releases
 
+- **One branch per tool.** Each tool is developed on its own long-lived branch named after it, such as `tweet-card`, so its work never mixes with another tool's. Topic branches for a tool start from and merge back into that branch. `main` is never edited directly; it receives a tool only through the tool's release pull requests.
 - **Small pull requests, many commits.** Keep each pull request to one topic, built from focused commits that each do one thing and say why. Merge with a merge commit rather than a squash, so the commits stay in the history.
 - **A changelog entry with every change.** Every pull request that changes behavior, commands, configuration or documentation adds an entry to the tool's `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, under `## Unreleased` at the top. Write for users: what changed, and what they need to do.
-- **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in the tool's `package.json` and its Claude Code `plugin.json` together, and turn `## Unreleased` into the version heading with the release date.
+- **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change every version field of the tool together (Translator: `package.json` and the Claude Code `plugin.json`; Tweet Card: `package.json` and the Obsidian `manifest.json`), and turn `## Unreleased` into the version heading with the release date.
 - **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the maintainer, `yhyfhgs`, and never on your own initiative.
 - **Tag merged releases.** After the release pull request is merged, tag the merge commit on `main` as `<tool>-v<version>`, for example `translator-v0.6.1`, and push the tag. Publishing to npm is a separate step that also needs explicit approval.
 

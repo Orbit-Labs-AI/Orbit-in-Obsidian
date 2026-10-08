@@ -1,0 +1,911 @@
+'use strict';
+
+/*
+ * Tweet Card (Orbit Labs) — renders X (Twitter) post links as tweet cards.
+ *
+ * A bare post link on its own line (also inside a list item or quote) becomes a
+ * card in Live Preview and Reading view; links inside sentences and links with
+ * custom text stay ordinary links. Post data comes from X's public syndication
+ * endpoint, the one X's own embeds use, with X's oEmbed as a text-only
+ * fallback. Results are cached on this device only (data.json, not synced).
+ *
+ * Plain CommonJS with no build step: this file is the source. Obsidian supplies
+ * `obsidian` and `@codemirror/*`; there are no other dependencies.
+ */
+
+const {
+  MarkdownView, Plugin, PluginSettingTab, Setting, debounce, moment, requestUrl, editorLivePreviewField,
+} = require('obsidian');
+const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
+const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
+const { syntaxTree } = require('@codemirror/language');
+
+const SCHEMA = 1;                  // bump when the cached post shape changes
+const CACHE_LIMIT = 300;           // posts kept per device
+const STALE_AFTER = 12 * 3600e3;   // refresh counts in the background after 12 h
+const RETRY_AFTER = 60e3;          // failed loads are retried after a minute
+const GONE_AFTER = 3600e3;         // deleted or private posts are re-checked hourly
+const MAX_PARALLEL = 4;
+const TIMEOUT = 15e3;
+
+/* ---------- Strings ---------- */
+
+const LOCALE = (() => {
+  const locale = (moment && moment.locale()) || 'en';
+  try { new Intl.NumberFormat(locale); return locale; } catch (_) { return 'en'; }
+})();
+
+const T = /^zh/i.test(LOCALE) ? {
+  viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
+  verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
+  unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
+  sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
+  refresh: '刷新当前笔记的推文卡片',
+  livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片；阅读视图始终显示。',
+  cache: '本机缓存', cacheDesc: (n) => `已在本机缓存 ${n} 条帖子，离线时也能显示文字。`, clear: '清除',
+} : {
+  viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
+  verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
+  unavailable: 'This post is unavailable. It may have been deleted or made private.',
+  failed: 'Couldn’t load this post right now.', retry: 'Retry',
+  sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
+  refresh: 'Refresh tweet cards in this note',
+  livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing. Reading view always shows them.',
+  cache: 'Cached posts', cacheDesc: (n) => `${n} posts are cached on this device, so their text shows offline.`, clear: 'Clear',
+};
+
+/* ---------- Links ---------- */
+
+// Post URLs on x.com, twitter.com and the common embed-fix mirrors; IDs are ASCII digits.
+const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
+
+// A line holding nothing but a link: optional indent, quote markers and one list marker or task box.
+const LINK_LINE = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)(<?)(https?:\/\/[^\s<>]+)(>?)\s*$/;
+
+function postIdOf(url) {
+  const match = POST_URL.exec(String(url).trim());
+  return match ? match[1] : null;
+}
+
+function matchLinkLine(text) {
+  if (!text.includes('/status')) return null;
+  const match = LINK_LINE.exec(text);
+  if (!match || (match[2] === '<') !== (match[4] === '>')) return null;
+  const id = postIdOf(match[3]);
+  if (!id) return null;
+  const start = match[1].length;
+  return { id, url: match[3], start, end: start + match[2].length + match[3].length + match[4].length };
+}
+
+function safeUrl(value, hosts) {
+  try {
+    const url = new URL(value);
+    if (hosts ? url.protocol !== 'https:' || !hosts.includes(url.hostname) : !/^https?:$/.test(url.protocol)) return null;
+    return url.href;
+  } catch (_) {
+    return null;
+  }
+}
+
+const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
+const VIDEO_HOSTS = ['video.twimg.com'];
+
+/* ---------- Fetching ---------- */
+
+async function request(url) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), TIMEOUT); });
+  try {
+    return await Promise.race([requestUrl({ url, throw: false }), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function jsonOf(response) {
+  try { return response.json; } catch (_) { return null; }
+}
+
+// The same token derivation as X's embed script; the endpoint answers `{}` without one.
+function syndicationToken(id) {
+  return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+}
+
+async function fetchPost(id) {
+  const response = await request(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`);
+  if (response.status === 404) return { state: 'gone' };
+  let raw = response.status === 200 ? jsonOf(response) : null;
+  if (raw && raw.__typename === 'TweetWithVisibilityResults' && raw.tweet) raw = raw.tweet;
+  if (raw && (raw.__typename === 'TweetTombstone' || raw.tombstone)) return { state: 'gone' };
+  if (raw && raw.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
+  // Rate limits and format changes fall back to the official oEmbed text.
+  const fallback = await fetchOEmbed(id).catch(() => null);
+  if (fallback) return fallback;
+  throw new Error(`syndication HTTP ${response.status}`);
+}
+
+async function fetchOEmbed(id) {
+  const target = encodeURIComponent(`https://x.com/i/status/${id}`);
+  const response = await request(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`);
+  if (response.status === 404) return { state: 'gone' };
+  const data = response.status === 200 ? jsonOf(response) : null;
+  if (!data || typeof data.html !== 'string') return null;
+  // An inert parse: only text is read back, nothing from the HTML is inserted.
+  const doc = new DOMParser().parseFromString(data.html, 'text/html');
+  const paragraph = doc.querySelector('blockquote p');
+  if (!paragraph) return null;
+  paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  // Media links cannot be shown without the syndication data.
+  paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//.test(a.textContent)) a.remove(); });
+  const links = doc.querySelectorAll('blockquote > a');
+  const date = links.length ? new Date(links[links.length - 1].textContent) : null;
+  const handle = (/\/([^/?#]+)\/?$/.exec(String(data.author_url || '')) || [])[1] || '';
+  const post = {
+    v: SCHEMA, id, url: safeUrl(data.url, ['x.com', 'twitter.com']) || `https://x.com/i/status/${id}`,
+    lang: paragraph.getAttribute('lang') || '',
+    // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
+    created: date && !isNaN(date) ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '',
+    user: { name: String(data.author_name || handle), handle, avatar: '', square: false, badge: '' },
+    replyTo: [], segments: [{ text: paragraph.textContent.trim() }], note: false, sensitive: false, media: [],
+  };
+  return { state: 'ok', post };
+}
+
+/* ---------- Normalising ---------- */
+
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
+const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
+
+function badgeOf(user) {
+  if (user.verified_type === 'Business') return 'gold';
+  if (user.verified_type === 'Government') return 'gray';
+  return user.is_blue_verified || user.verified ? 'blue' : '';
+}
+
+// Splits the display text into plain and linked segments. Entity indices count
+// code points of the HTML-escaped text, so slicing happens before decoding, and
+// an entity whose slice does not match is left as plain text.
+function textSegments(raw, hidden) {
+  const chars = Array.from(String(raw.text || ''));
+  const entities = raw.entities || {};
+  const range = Array.isArray(raw.display_text_range) ? raw.display_text_range : [0, chars.length];
+  const start = Math.min(Math.max(range[0] | 0, 0), chars.length);
+  let end = Math.min(Math.max(Number.isFinite(range[1]) ? range[1] : chars.length, start), chars.length);
+  for (const media of entities.media || []) {
+    if (media.indices && media.indices[0] >= start) end = Math.min(end, media.indices[0]);
+  }
+
+  const marks = [];
+  const collect = (list, accept) => {
+    for (const entity of list || []) {
+      const [from, to] = entity.indices || [];
+      if (!(from >= start && to <= end && from < to)) continue;
+      const mark = accept(entity, chars.slice(from, to).join(''));
+      if (mark) marks.push(Object.assign(mark, { from, to }));
+    }
+  };
+  collect(entities.urls, (e, slice) => slice === e.url && {
+    text: e.display_url || e.expanded_url || e.url,
+    href: safeUrl(e.expanded_url) || safeUrl(e.url),
+    hidden: hidden(e),
+  });
+  collect(entities.user_mentions, (e, slice) => slice.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
+    text: slice, href: `https://x.com/${e.screen_name}`,
+  });
+  collect(entities.hashtags, (e, slice) => slice.slice(1) === e.text && {
+    text: slice, href: `https://x.com/hashtag/${encodeURIComponent(e.text)}`,
+  });
+  collect(entities.symbols, (e, slice) => slice.slice(1) === e.text && {
+    text: slice, href: `https://x.com/search?q=%24${encodeURIComponent(e.text)}`,
+  });
+  marks.sort((a, b) => a.from - b.from);
+
+  const segments = [];
+  const plain = (from, to) => { if (to > from) segments.push({ text: decodeText(chars.slice(from, to).join('')) }); };
+  let cursor = start;
+  for (const mark of marks) {
+    if (mark.from < cursor || !mark.href) continue;
+    plain(cursor, mark.from);
+    segments.push({ text: mark.text, href: mark.href, hidden: mark.hidden });
+    cursor = mark.to;
+  }
+  plain(cursor, end);
+
+  // X drops a trailing link that is shown as a preview card or quoted post.
+  while (segments.length) {
+    const last = segments[segments.length - 1];
+    if (last.href ? !last.hidden : last.text.trim()) break;
+    segments.pop();
+  }
+  segments.forEach((segment) => delete segment.hidden);
+  if (segments.length && !segments[0].href) segments[0].text = segments[0].text.replace(/^\s+/, '');
+  const tail = segments[segments.length - 1];
+  if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
+  return segments.filter((segment) => segment.text);
+}
+
+function pruneMedia(item) {
+  const info = item.original_info || {};
+  const kind = item.type === 'photo' ? 'photo' : item.type === 'animated_gif' ? 'gif' : 'video';
+  const media = {
+    kind,
+    src: safeUrl(item.media_url_https, IMAGE_HOSTS),
+    href: safeUrl(item.expanded_url, ['x.com', 'twitter.com']),
+    alt: String(item.ext_alt_text || ''),
+    w: info.width || 0,
+    h: info.height || 0,
+    focus: (info.focus_rects || []).map((r) => [r.x, r.y, r.w, r.h]),
+  };
+  if (!media.src) return null;
+  if (kind !== 'photo') {
+    const video = item.video_info || {};
+    const mp4 = (video.variants || [])
+      .filter((v) => v.content_type === 'video/mp4' && safeUrl(v.url, VIDEO_HOSTS))
+      .sort((a, b) => (a.bitrate || 0) - (b.bitrate || 0));
+    const pick = mp4.filter((v) => (v.bitrate || 0) <= 2500000).pop() || mp4[0];
+    media.video = pick ? pick.url : '';
+    media.duration = video.duration_millis || 0;
+    if ((!media.w || !media.h) && Array.isArray(video.aspect_ratio)) [media.w, media.h] = video.aspect_ratio;
+  }
+  return media;
+}
+
+function pruneCard(card, urls) {
+  const values = card.binding_values || {};
+  const text = (key) => (values[key] && values[key].string_value) || '';
+  const name = String(card.name || '');
+  const poll = /^poll(\d)choice/.exec(name);
+  if (poll) {
+    const choices = [];
+    for (let i = 1; i <= Number(poll[1]); i += 1) {
+      choices.push({ label: text(`choice${i}_label`), votes: Number(text(`choice${i}_count`)) || 0 });
+    }
+    const final = values.counts_are_final && values.counts_are_final.boolean_value === true;
+    return { kind: 'poll', choices, final };
+  }
+  if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
+  const image = ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
+    .map((key) => values[key] && values[key].image_value && values[key].image_value.url)
+    .find(Boolean);
+  const target = urls.find((u) => u.url === card.url);
+  const href = safeUrl(target && target.expanded_url) || safeUrl(card.url);
+  if (!href) return null;
+  return {
+    kind: /summary_large_image|player/.test(name) ? 'large' : 'small',
+    href,
+    image: safeUrl(image, IMAGE_HOSTS) || '',
+    domain: text('vanity_url') || text('domain'),
+    title: text('title'),
+    description: text('description'),
+  };
+}
+
+function prunePost(raw, quoted) {
+  const user = raw.user || {};
+  const entities = raw.entities || {};
+  const handle = String(user.screen_name || '');
+  const quote = !quoted && raw.quoted_tweet && raw.quoted_tweet.user ? prunePost(raw.quoted_tweet, true) : null;
+  const card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
+  const hidden = (e) => (card && card.kind !== 'poll' && e.url === raw.card.url)
+    || (quote && String(e.expanded_url || '').includes(`/status/${quote.id}`));
+  const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
+  const replyTo = (entities.user_mentions || [])
+    .filter((m) => m.indices && m.indices[1] <= start)
+    .map((m) => m.screen_name);
+  if (!replyTo.length && raw.in_reply_to_screen_name && start > 0) replyTo.push(raw.in_reply_to_screen_name);
+  return {
+    v: SCHEMA,
+    id: raw.id_str,
+    url: `https://x.com/${handle || 'i'}/status/${raw.id_str}`,
+    lang: raw.lang || '',
+    created: raw.created_at || '',
+    user: {
+      name: String(user.name || handle),
+      handle,
+      avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
+      square: user.profile_image_shape === 'Square',
+      badge: badgeOf(user),
+    },
+    replyTo,
+    segments: textSegments(raw, hidden),
+    note: Boolean(raw.note_tweet),
+    sensitive: Boolean(raw.possibly_sensitive),
+    media: (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4),
+    card,
+    quote,
+    replies: count(raw.conversation_count),
+    likes: count(raw.favorite_count),
+  };
+}
+
+/* ---------- Cache and request queue ---------- */
+
+class PostStore {
+  constructor(saved, persist) {
+    this.posts = new Map(Object.entries(saved || {}).filter(([, entry]) => entry && entry.post && entry.post.v === SCHEMA));
+    this.failures = new Map();
+    this.loading = new Map();
+    this.queue = [];
+    this.active = 0;
+    this.persist = persist;
+  }
+
+  // Synchronous lookup so cached cards render without a loading flash.
+  peek(id) {
+    const entry = this.posts.get(id);
+    if (entry) {
+      entry.used = Date.now();
+      if (Date.now() - entry.fetched > STALE_AFTER) this.load(id);
+      return { state: 'ok', post: entry.post };
+    }
+    const failure = this.failures.get(id);
+    if (failure && Date.now() - failure.at < (failure.state === 'gone' ? GONE_AFTER : RETRY_AFTER)) return failure;
+    return null;
+  }
+
+  load(id) {
+    if (this.loading.has(id)) return this.loading.get(id);
+    const job = this.schedule(() => fetchPost(id))
+      .then((result) => {
+        if (result.state === 'ok') {
+          this.posts.set(id, { post: result.post, fetched: Date.now(), used: Date.now() });
+          this.failures.delete(id);
+          this.trim();
+          this.persist();
+          return result;
+        }
+        const failure = { state: result.state, at: Date.now() };
+        this.failures.set(id, failure);
+        return failure;
+      }, () => {
+        const failure = { state: 'error', at: Date.now() };
+        this.failures.set(id, failure);
+        return failure;
+      })
+      .finally(() => this.loading.delete(id));
+    this.loading.set(id, job);
+    return job;
+  }
+
+  schedule(task) {
+    return new Promise((resolve, reject) => {
+      this.queue.push({ task, resolve, reject });
+      this.pump();
+    });
+  }
+
+  pump() {
+    while (this.active < MAX_PARALLEL && this.queue.length) {
+      const { task, resolve, reject } = this.queue.shift();
+      this.active += 1;
+      task().then(resolve, reject).finally(() => {
+        this.active -= 1;
+        this.pump();
+      });
+    }
+  }
+
+  trim() {
+    const extra = this.posts.size - CACHE_LIMIT;
+    if (extra <= 0) return;
+    [...this.posts.entries()]
+      .sort((a, b) => a[1].used - b[1].used)
+      .slice(0, extra)
+      .forEach(([id]) => this.posts.delete(id));
+  }
+
+  forget(ids) {
+    for (const id of ids) {
+      this.posts.delete(id);
+      this.failures.delete(id);
+    }
+    this.persist();
+  }
+
+  clear() {
+    this.forget([...this.posts.keys(), ...this.failures.keys()]);
+  }
+
+  toJSON() {
+    return Object.fromEntries(this.posts);
+  }
+}
+
+/* ---------- Rendering ---------- */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICONS = {
+  x: 'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24h-6.657l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z',
+  badge: 'M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81c-.66-1.31-1.91-2.19-3.34-2.19s-2.67.88-3.33 2.19c-1.4-.46-2.91-.2-3.92.81s-1.26 2.52-.8 3.91c-1.31.67-2.2 1.91-2.2 3.34s.89 2.67 2.2 3.34c-.46 1.39-.21 2.9.8 3.91s2.52 1.26 3.91.81c.67 1.31 1.91 2.19 3.34 2.19s2.68-.88 3.34-2.19c1.39.45 2.9.2 3.91-.81s1.27-2.52.81-3.91c1.31-.67 2.19-1.91 2.19-3.34zm-11.71 4.2L6.8 12.46l1.41-1.42 2.26 2.26 4.8-5.23 1.47 1.36z',
+  reply: 'M1.751 10c0-4.42 3.584-8.005 8.005-8.005h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11L10 21.695v-3.69h-.244C5.335 18.005 1.751 14.42 1.751 10zm8.005-6.005a6.005 6.005 0 100 12.01H12v2.29l5.085-2.815a6.13 6.13 0 00-2.963-11.485H9.756z',
+  like: 'M20.884 13.19c-1.351 2.48-4.001 5.12-8.38 7.67l-.504.3-.504-.3c-4.379-2.55-7.029-5.19-8.38-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.797 2.01 1.429-1.45 3.146-2.1 4.797-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z',
+  play: 'M8 5.14v13.72a1 1 0 0 0 1.52.85l11.04-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z',
+};
+
+function icon(parent, name, cls, label) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', `tweet-card__icon${cls ? ` ${cls}` : ''}`);
+  if (label) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', label);
+  } else {
+    svg.setAttribute('aria-hidden', 'true');
+  }
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.appendChild(path);
+  parent.appendChild(svg);
+  return svg;
+}
+
+function link(parent, href, cls, text) {
+  return parent.createEl('a', { cls, text, href, attr: { target: '_blank', rel: 'noopener noreferrer' } });
+}
+
+function image(parent, src, alt, cls) {
+  return parent.createEl('img', {
+    cls, attr: { src, alt: alt || '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', draggable: 'false' },
+  });
+}
+
+function sized(src, name) {
+  try {
+    const url = new URL(src);
+    url.searchParams.set('name', name);
+    return url.href;
+  } catch (_) {
+    return src;
+  }
+}
+
+function formatCount(value) {
+  try {
+    return new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  } catch (_) {
+    return String(value);
+  }
+}
+
+function formatTime(iso) {
+  const date = new Date(iso);
+  if (!iso || isNaN(date)) return '';
+  const day = { year: 'numeric', month: 'short', day: 'numeric' };
+  // A bare date (oEmbed fallback) is shown without a time.
+  const options = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? { ...day, timeZone: 'UTC' } : { ...day, hour: 'numeric', minute: '2-digit' };
+  return new Intl.DateTimeFormat(LOCALE, options).format(date);
+}
+
+function formatDuration(ms) {
+  const total = Math.round((ms || 0) / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+function langAttr(lang) {
+  return /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(lang) && !/^(und|zxx|art|q[a-z]{2})$/i.test(lang) ? lang : null;
+}
+
+function avatar(parent, user) {
+  const cls = `tweet-card__avatar-img${user.square ? ' is-square' : ''}`;
+  if (!user.avatar) {
+    return parent.createSpan({ cls: `${cls} is-initial`, text: (Array.from(user.name || user.handle)[0] || '?').toUpperCase() });
+  }
+  const img = image(parent, user.avatar.replace('_normal.', '_x96.'), '', cls);
+  img.addEventListener('error', () => { if (img.src !== user.avatar) img.src = user.avatar; }, { once: true });
+  return img;
+}
+
+function renderSegments(parent, segments, linked) {
+  for (const segment of segments) {
+    if (!segment.href) parent.appendText(segment.text);
+    else if (linked) link(parent, segment.href, 'tweet-card__entity', segment.text);
+    else parent.createSpan({ cls: 'tweet-card__entity', text: segment.text });
+  }
+}
+
+// One media box per post: a single landscape item and every grid are 16:9, a
+// single square or portrait item is 1:1, so card heights stay predictable.
+function shapeOf(media) {
+  return media.w && media.h && media.w / media.h < 1.2 ? 'square' : 'wide';
+}
+
+const SHAPE_RATIO = { wide: 16 / 9, square: 1 };
+const GRID_RATIOS = { 2: [8 / 9, 8 / 9], 3: [8 / 9, 16 / 9, 16 / 9], 4: [16 / 9, 16 / 9, 16 / 9, 16 / 9] };
+
+// Uses X's crop hints so cropped photos keep their subject in view.
+function focusPosition(media, ratio) {
+  if (!media.w || !media.h || !media.focus.length) return null;
+  let best = media.focus[0];
+  for (const rect of media.focus) {
+    if (Math.abs(Math.log(rect[2] / rect[3] / ratio)) < Math.abs(Math.log(best[2] / best[3] / ratio))) best = rect;
+  }
+  const [x, y, w, h] = best;
+  const wide = media.w / media.h > ratio;
+  const viewW = wide ? media.h * ratio : media.w;
+  const viewH = wide ? media.h : media.w / ratio;
+  const clamp = (n) => Math.min(Math.max(n, 0), 1);
+  const px = media.w > viewW ? clamp((x + w / 2 - viewW / 2) / (media.w - viewW)) : 0.5;
+  const py = media.h > viewH ? clamp((y + h / 2 - viewH / 2) / (media.h - viewH)) : 0.5;
+  return `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
+}
+
+function playVideo(cell, media) {
+  cell.empty();
+  const video = cell.createEl('video', { attr: { src: media.video, poster: media.src, playsinline: '', preload: 'auto' } });
+  if (media.kind === 'gif') {
+    video.loop = true;
+    video.muted = true;
+  } else {
+    video.controls = true;
+  }
+  const started = video.play();
+  if (started) started.catch(() => { video.controls = true; });
+}
+
+function renderMedia(parent, post, interactive) {
+  const items = post.media;
+  const shape = items.length === 1 && interactive ? shapeOf(items[0]) : 'wide';
+  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length, 'data-shape': shape } });
+  const ratios = GRID_RATIOS[items.length] || [SHAPE_RATIO[shape]];
+  if (post.sensitive) {
+    box.addClass('is-sensitive');
+    if (interactive) {
+      const veil = box.createEl('button', { cls: 'tweet-card__veil', text: T.sensitive });
+      veil.addEventListener('click', (event) => {
+        event.preventDefault();
+        box.removeClass('is-sensitive');
+        veil.remove();
+      });
+    }
+  }
+  items.forEach((media, index) => {
+    const playable = interactive && media.kind !== 'photo' && media.video;
+    const cell = interactive && !playable
+      ? link(box, media.href || post.url, 'tweet-card__media-item')
+      : box.createDiv({ cls: 'tweet-card__media-item' });
+    cell.addClass(`tweet-card__media-item--${media.kind}`);
+    const img = image(cell, sized(media.src, items.length === 1 ? 'medium' : 'small'), media.alt);
+    const position = focusPosition(media, ratios[index] || 16 / 9);
+    if (position) img.style.objectPosition = position;
+    if (media.kind === 'photo') return;
+    cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
+    if (!playable) return;
+    const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': T.play } });
+    icon(play, 'play');
+    cell.addEventListener('click', (event) => {
+      if (cell.querySelector('video')) return;
+      event.preventDefault();
+      playVideo(cell, media);
+    });
+  });
+}
+
+function renderPreview(parent, card) {
+  if (card.kind === 'poll') {
+    const box = parent.createDiv({ cls: 'tweet-card__poll' });
+    const total = card.choices.reduce((sum, choice) => sum + choice.votes, 0);
+    const top = Math.max(...card.choices.map((choice) => choice.votes));
+    for (const choice of card.choices) {
+      const share = total ? Math.round((choice.votes / total) * 100) : 0;
+      const row = box.createDiv({ cls: 'tweet-card__poll-row' });
+      if (card.final && total && choice.votes === top) row.addClass('is-winner');
+      row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
+      row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
+      row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
+    }
+    const meta = T.votes(new Intl.NumberFormat(LOCALE).format(total)) + (card.final ? ` · ${T.final}` : '');
+    box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
+    return;
+  }
+  const box = link(parent, card.href, `tweet-card__preview tweet-card__preview--${card.kind}`);
+  if (card.image) image(box.createDiv({ cls: 'tweet-card__preview-media' }), card.image, '');
+  const body = box.createDiv({ cls: 'tweet-card__preview-body' });
+  if (card.domain) body.createDiv({ cls: 'tweet-card__preview-domain', text: card.domain });
+  if (card.title) body.createDiv({ cls: 'tweet-card__preview-title', text: card.title });
+  if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
+}
+
+function renderQuote(parent, quote) {
+  const box = link(parent, quote.url, 'tweet-card__quote');
+  const header = box.createDiv({ cls: 'tweet-card__quote-header' });
+  avatar(header, quote.user);
+  header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
+  if (quote.user.badge) icon(header, 'badge', `tweet-card__badge tweet-card__badge--${quote.user.badge}`, T.verified);
+  header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
+  if (quote.segments.length) {
+    const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
+    renderSegments(text, quote.segments, false);
+    if (quote.note) text.appendText('…');
+  }
+  if (quote.media.length) renderMedia(box, quote, false);
+}
+
+function renderPost(host, post) {
+  host.empty();
+  const { user } = post;
+  const profile = user.handle ? `https://x.com/${user.handle}` : post.url;
+  const card = host.createEl('article', {
+    cls: 'tweet-card', attr: { 'data-tweet-id': post.id, 'aria-label': `${user.name} @${user.handle}` },
+  });
+
+  const header = card.createDiv({ cls: 'tweet-card__header' });
+  avatar(link(header, profile, 'tweet-card__avatar'), user);
+  const author = header.createDiv({ cls: 'tweet-card__author' });
+  const name = link(author, profile, 'tweet-card__name');
+  name.createSpan({ cls: 'tweet-card__name-text', text: user.name });
+  if (user.badge) icon(name, 'badge', `tweet-card__badge tweet-card__badge--${user.badge}`, T.verified);
+  if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
+  icon(link(header, post.url, 'tweet-card__logo'), 'x', '', T.viewOnX);
+
+  if (post.replyTo.length) {
+    const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${T.replyingTo} ` });
+    post.replyTo.forEach((handle, index) => {
+      if (index) reply.appendText(' ');
+      link(reply, `https://x.com/${handle}`, 'tweet-card__entity', `@${handle}`);
+    });
+  }
+
+  if (post.segments.length || post.note) {
+    const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
+    renderSegments(text, post.segments, true);
+    if (post.note) {
+      text.appendText('… ');
+      link(text, post.url, 'tweet-card__more', T.showMore);
+    }
+  }
+  if (post.media.length) renderMedia(card, post, true);
+  if (post.card) renderPreview(card, post.card);
+  if (post.quote) renderQuote(card, post.quote);
+
+  const footer = card.createDiv({ cls: 'tweet-card__footer' });
+  const time = link(footer, post.url, 'tweet-card__time');
+  time.createEl('time', { text: formatTime(post.created) || T.viewOnX, attr: { datetime: post.created || null } });
+  const stats = footer.createDiv({ cls: 'tweet-card__stats' });
+  for (const [kind, value, label] of [['reply', post.replies, T.replies], ['like', post.likes, T.likes]]) {
+    if (value === null || value === undefined) continue;
+    const stat = link(stats, post.url, `tweet-card__stat tweet-card__stat--${kind}`);
+    stat.setAttr('aria-label', `${label} ${value}`);
+    icon(stat, kind);
+    stat.createSpan({ text: formatCount(value) });
+  }
+}
+
+function renderLoading(host) {
+  host.empty();
+  const card = host.createEl('article', { cls: 'tweet-card tweet-card--loading', attr: { 'aria-busy': 'true' } });
+  const header = card.createDiv({ cls: 'tweet-card__header' });
+  header.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--avatar' });
+  const author = header.createDiv({ cls: 'tweet-card__author' });
+  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--name' });
+  author.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--handle' });
+  icon(header, 'x', 'tweet-card__logo');
+  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line' });
+  card.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
+}
+
+function renderStatus(host, state, url, retry) {
+  host.empty();
+  const card = host.createEl('article', { cls: `tweet-card tweet-card--status tweet-card--${state}` });
+  icon(card, 'x', 'tweet-card__status-logo');
+  const body = card.createDiv({ cls: 'tweet-card__status-body' });
+  body.createDiv({ cls: 'tweet-card__status-text', text: state === 'gone' ? T.unavailable : T.failed });
+  const actions = body.createDiv({ cls: 'tweet-card__status-actions' });
+  link(actions, url, 'tweet-card__status-link', T.openOnX);
+  if (retry) {
+    actions.createEl('button', { cls: 'tweet-card__retry', text: T.retry }).addEventListener('click', (event) => {
+      event.preventDefault();
+      retry();
+    });
+  }
+}
+
+/* ---------- Live Preview ---------- */
+
+const refreshCards = StateEffect.define();
+const CODE_NODE = /codeblock|inline-code|math|comment|frontmatter/i;
+
+function insideCode(tree, pos) {
+  for (let node = tree.resolveInner(pos, 1); node; node = node.parent) {
+    if (CODE_NODE.test(node.type.name)) return true;
+  }
+  return false;
+}
+
+class CardWidget extends WidgetType {
+  constructor(plugin, id, url) {
+    super();
+    this.plugin = plugin;
+    this.id = id;
+    this.url = url;
+    this.epoch = plugin.epoch;
+  }
+
+  eq(other) {
+    return other.id === this.id && other.epoch === this.epoch;
+  }
+
+  toDOM(view) {
+    const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
+    // Clicking the card body (not a link or control) moves the cursor onto the
+    // line, which reveals the link text for editing.
+    host.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || event.target.closest('a, button, .tweet-card__media')) return;
+      event.preventDefault();
+      const line = view.state.doc.lineAt(view.posAtDOM(host));
+      view.dispatch({ selection: { anchor: line.to } });
+      view.focus();
+    });
+    this.plugin.mount(host, this.id, this.url, () => { if (host.isConnected) view.requestMeasure(); }, true);
+    return host;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function cardDecorations(plugin, view) {
+  const { state } = view;
+  if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return Decoration.none;
+  const builder = new RangeSetBuilder();
+  const tree = syntaxTree(state);
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = state.doc.lineAt(pos);
+      pos = line.to + 1;
+      const match = matchLinkLine(line.text);
+      if (!match || insideCode(tree, line.from + match.start)) continue;
+      const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
+      // Off the cursor line the link text is hidden; the card itself stays put either way.
+      if (!editing) builder.add(line.from + match.start, line.from + match.end, Decoration.replace({}));
+      builder.add(line.to, line.to, Decoration.widget({ widget: new CardWidget(plugin, match.id, match.url), side: 1 }));
+    }
+  }
+  return builder.finish();
+}
+
+function editorExtension(plugin) {
+  return ViewPlugin.fromClass(class {
+    constructor(view) {
+      this.decorations = cardDecorations(plugin, view);
+    }
+
+    update(update) {
+      const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
+      const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
+      if (update.docChanged || update.viewportChanged || update.selectionSet || modeChanged || refreshed
+          || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.decorations = cardDecorations(plugin, update.view);
+      }
+    }
+  }, { decorations: (value) => value.decorations });
+}
+
+/* ---------- Reading view ---------- */
+
+const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
+
+// Walks from `node` towards the edge of its line. Returns the boundary (a line
+// break, a nested list, or `node` itself at the paragraph edge) when only
+// whitespace or list chrome lies in between; otherwise null.
+function lineEdge(node, step) {
+  for (let current = node[step]; current; current = current[step]) {
+    if (current.nodeType === Node.TEXT_NODE) {
+      if (current.textContent.trim()) return null;
+    } else if (current.nodeType === Node.ELEMENT_NODE) {
+      if (['BR', 'UL', 'OL'].includes(current.tagName)) return current;
+      if (!current.matches(LINE_EXTRAS)) return null;
+    }
+  }
+  return node;
+}
+
+/* ---------- Plugin ---------- */
+
+class TweetCardSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl, plugin } = this;
+    containerEl.empty();
+    new Setting(containerEl)
+      .setName(T.livePreview)
+      .setDesc(T.livePreviewDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.livePreview).onChange((value) => {
+        plugin.settings.livePreview = value;
+        plugin.save();
+        plugin.refreshViews(false);
+      }));
+    new Setting(containerEl)
+      .setName(T.cache)
+      .setDesc(T.cacheDesc(plugin.store.posts.size))
+      .addButton((button) => button.setButtonText(T.clear).onClick(() => {
+        plugin.store.clear();
+        this.display();
+      }));
+  }
+}
+
+module.exports = class TweetCardPlugin extends Plugin {
+  async onload() {
+    const saved = (await this.loadData()) || {};
+    this.settings = Object.assign({ livePreview: true }, saved.settings);
+    this.epoch = 0;
+    this.save = debounce(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() }), 2000, true);
+    this.store = new PostStore(saved.cache, () => this.save());
+
+    this.registerEditorExtension(editorExtension(this));
+    this.registerMarkdownPostProcessor((el) => this.renderLinks(el));
+    this.addCommand({ id: 'refresh-cards', name: T.refresh, callback: () => this.refreshViews(true) });
+    this.addSettingTab(new TweetCardSettingTab(this.app, this));
+  }
+
+  onunload() {
+    if (this.save && this.save.run) this.save.run();
+  }
+
+  mount(host, id, url, onChange, settle) {
+    const show = (result) => {
+      if (!result) renderLoading(host);
+      else if (result.state === 'ok') renderPost(host, result.post);
+      else {
+        const retry = result.state === 'error' ? () => {
+          this.store.failures.delete(id);
+          this.mount(host, id, url, onChange);
+        } : null;
+        renderStatus(host, result.state, url, retry);
+      }
+      if (onChange) onChange();
+    };
+    const known = this.store.peek(id);
+    show(known);
+    if (known) return;
+    // In the editor a link may still be typed; ask X only once it has settled.
+    const load = () => { if (!settle || host.isConnected) this.store.load(id).then(show); };
+    if (settle) setTimeout(load, 500);
+    else load();
+  }
+
+  renderLinks(el) {
+    for (const anchor of el.querySelectorAll('a.external-link')) {
+      const href = anchor.getAttribute('href') || '';
+      const id = postIdOf(href);
+      // Only bare links (text equals the URL) that stand on their own line.
+      if (!id || postIdOf(anchor.textContent) !== id) continue;
+      const parent = anchor.parentElement;
+      if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
+      const before = lineEdge(anchor, 'previousSibling');
+      const after = lineEdge(anchor, 'nextSibling');
+      if (!before || !after) continue;
+      const host = createDiv({ cls: 'tweet-card-host' });
+      anchor.replaceWith(host);
+      if (after.tagName === 'BR') after.remove();
+      this.mount(host, id, href);
+    }
+  }
+
+  // Re-renders open notes; `refetch` also drops cached data for posts linked in the active note.
+  refreshViews(refetch) {
+    if (refetch) {
+      const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+      const text = view ? view.getViewData() : '';
+      const ids = [...text.matchAll(/https?:\/\/\S+?\/status(?:es)?\/(\d{1,20})/gi)].map((m) => m[1]);
+      this.store.forget(ids);
+    }
+    this.epoch += 1;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const view = leaf.view;
+      if (!view || view.getViewType() !== 'markdown') return;
+      const cm = view.editor && view.editor.cm;
+      if (cm) cm.dispatch({ effects: refreshCards.of(null) });
+      if (view.previewMode) view.previewMode.rerender(true);
+    });
+  }
+};
