@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.1 — 2026-10-09
 
 - Enforce isolated release PRs, synchronized versions and patch-only agent releases through offline policy tests and CI; exact maintainer approval is required for minor/major milestones. Publish tool-prefixed tags and bilingual GitHub Releases only from verified merge commits on main.
 - Derive iLink client version metadata from the package version; test metadata, lock consistency and the safe example configuration.

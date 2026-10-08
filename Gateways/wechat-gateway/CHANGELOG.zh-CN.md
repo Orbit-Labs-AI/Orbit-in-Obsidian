@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## Unreleased
+## 0.2.1 — 2026-10-09
 
 - 通过离线发布规则测试与 CI 检查独立发布 PR、版本一致性和 Agent 默认仅补丁升级；minor/major 必须获得针对具体版本的维护者授权。仅从 main 上通过验证的 merge commit 创建工具前缀标签及双语 GitHub Release。
 - iLink 客户端版本信息改为读取包版本，新增元数据、锁文件一致性及安全配置示例测试。
