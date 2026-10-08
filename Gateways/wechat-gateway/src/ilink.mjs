@@ -1,6 +1,7 @@
 // iLink wire protocol adapted from wechat-clawbot / Tencent openclaw-weixin (MIT).
 // See NOTICE for attribution. No DSH or OpenClaw runtime is required.
 import { randomBytes } from 'node:crypto';
+import manifest from '../package.json' with { type: 'json' };
 
 export const LOGIN_BASE = 'https://ilinkai.weixin.qq.com';
 export function trustedBase(value) {
@@ -39,7 +40,7 @@ export class ILink {
     const response = await this.fetch(new URL(endpoint, trustedBase(baseUrl) + '/'), {
       method: body === undefined ? 'GET' : 'POST', headers,
       body: body === undefined ? undefined : JSON.stringify({
-        ...body, base_info: { channel_version: '0.2.0', bot_agent: 'PiWeChatGateway/0.2.0' },
+        ...body, base_info: { channel_version: manifest.version, bot_agent: `PiWeChatGateway/${manifest.version}` },
       }),
       signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       redirect: 'error',
