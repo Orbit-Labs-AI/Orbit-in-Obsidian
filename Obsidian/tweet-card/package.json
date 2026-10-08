@@ -1,0 +1,19 @@
+{
+  "name": "@orbit-labs-ai/tweet-card",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Obsidian plugin that renders X (Twitter) post links as tweet cards in Live Preview and Reading view",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/tweet-card"
+  },
+  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Obsidian/tweet-card",
+  "bugs": { "url": "https://github.com/Orbit-Labs-AI/orbit-tools/issues" },
+  "keywords": ["obsidian", "obsidian-plugin", "x", "twitter", "tweet", "embed", "cards"],
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "test": "node --check main.js && node --test test/*.test.mjs"
+  }
+}
