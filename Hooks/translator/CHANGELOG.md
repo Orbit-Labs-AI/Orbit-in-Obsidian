@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.6.2 — 2026-10-09
 
 Updates no longer break a running Claude Code session, and prompts you send while Claude is working show their original too.
 

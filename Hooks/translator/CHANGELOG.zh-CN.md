@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.2 — 2026-10-09
 
 更新不再打断正在运行的 Claude Code 会话；Claude 工作期间发送的提示词也会显示原文。
 
