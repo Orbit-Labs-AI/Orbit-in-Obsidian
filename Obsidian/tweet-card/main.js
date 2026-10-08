@@ -5,9 +5,10 @@
  *
  * A bare post link on its own line (also inside a list item or quote) becomes a
  * card in Live Preview and Reading view; links inside sentences and links with
- * custom text stay ordinary links. Post data comes from X's public syndication
- * endpoint, the one X's own embeds use, with X's oEmbed as a text-only
- * fallback. Results are cached on this device only (data.json, not synced).
+ * custom text stay ordinary links unless the settings say otherwise. Post data
+ * comes from X's public syndication endpoint, the one X's own embeds use, with
+ * X's oEmbed as a text-only fallback. Results are cached on this device only
+ * (data.json, next to this file).
  *
  * Plain CommonJS with no build step: this file is the source. Obsidian supplies
  * `obsidian` and `@codemirror/*`; there are no other dependencies.
@@ -21,64 +22,168 @@ const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 
 const SCHEMA = 2;                  // bump when the cached post shape changes
-const CACHE_LIMIT = 300;           // posts kept per device
-const STALE_AFTER = 12 * 3600e3;   // refresh counts in the background after 12 h
 const RETRY_AFTER = 60e3;          // failed loads are retried after a minute
 const GONE_AFTER = 3600e3;         // deleted or private posts are re-checked hourly
 const MAX_PARALLEL = 4;
 const TIMEOUT = 15e3;
 
+/* ---------- Settings ---------- */
+
+const DEFAULTS = Object.freeze({
+  livePreview: true,
+  readingView: true,
+  namedLinks: false,
+  width: 550,
+  mediaHeight: 440,
+  align: 'left',
+  scheme: 'auto',
+  density: 'comfortable',
+  language: 'auto',
+  dateStyle: 'datetime',
+  showMedia: true,
+  playInline: true,
+  blurSensitive: true,
+  showQuotes: true,
+  showPreviews: true,
+  showNotes: true,
+  showReplyTo: true,
+  showMetrics: true,
+  refreshHours: 12,
+  cacheSize: 300,
+});
+
+const LIMITS = { width: [320, 800], mediaHeight: [160, 900], refreshHours: [1, 168], cacheSize: [0, 1000] };
+const CHOICES = {
+  align: ['left', 'center'],
+  scheme: ['auto', 'light', 'dark'],
+  density: ['comfortable', 'compact'],
+  language: ['auto', 'en', 'zh'],
+  dateStyle: ['datetime', 'date'],
+};
+
+// Keeps known keys only, with values of the right type and in range.
+function sanitizeSettings(saved) {
+  const settings = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS)) {
+    const value = saved && saved[key];
+    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
+    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
+    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
+  }
+  return settings;
+}
+
 /* ---------- Strings ---------- */
 
-const LOCALE = (() => {
-  const locale = (moment && moment.locale()) || 'en';
-  try { new Intl.NumberFormat(locale); return locale; } catch (_) { return 'en'; }
-})();
-
-const T = /^zh/i.test(LOCALE) ? {
-  viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
-  verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
-  unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
-  sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
-  article: '文章', communityNote: '读者补充了背景信息', edited: '已编辑',
-  newerVersion: '此帖子有更新的版本。', quoteUnavailable: '被引用的帖子不可用。',
-  refresh: '刷新当前笔记的推文卡片',
-  livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片；阅读视图始终显示。',
-  cache: '本机缓存', cacheDesc: (n) => `已在本机缓存 ${n} 条帖子，离线时也能显示文字。`, clear: '清除',
-} : {
-  viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
-  verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
-  unavailable: 'This post is unavailable. It may have been deleted or made private.',
-  failed: 'Couldn’t load this post right now.', retry: 'Retry',
-  sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
-  article: 'Article', communityNote: 'Readers added context', edited: 'Edited',
-  newerVersion: 'There’s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
-  refresh: 'Refresh tweet cards in this note',
-  livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing. Reading view always shows them.',
-  cache: 'Cached posts', cacheDesc: (n) => `${n} posts are cached on this device, so their text shows offline.`, clear: 'Clear',
+const STRINGS = {
+  en: {
+    viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
+    verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
+    unavailable: 'This post is unavailable. It may have been deleted or made private.',
+    failed: 'Couldn’t load this post right now.', retry: 'Retry',
+    sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
+    article: 'Article', communityNote: 'Readers added context', edited: 'Edited',
+    newerVersion: 'There’s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
+    refresh: 'Refresh tweet cards in this note',
+    sample: 'Sample post', sampleText: 'This is how cards look with these settings. Paste an X post link on its own line to get one.',
+    display: 'Display', content: 'Content', data: 'Data',
+    livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
+    readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
+    namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
+    width: 'Card width', widthDesc: 'Largest width in pixels; narrow panes shrink cards further. Default 550.',
+    mediaHeight: 'Media height limit', mediaHeightDesc: 'Taller images and videos are scaled down whole, never cropped. Default 440.',
+    align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
+    scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
+    density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
+    language: 'Language', languageDesc: 'Words on cards and in these settings.', languageAuto: 'Follow Obsidian',
+    dateStyle: 'Date', dateTime: 'Date and time', dateOnly: 'Date only',
+    showMedia: 'Photos and videos', playInline: 'Play videos in the card', playInlineDesc: 'When off, clicking a video opens it on X.',
+    blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
+    showPreviews: 'Link previews, polls and articles', showNotes: 'Community Notes',
+    showReplyTo: 'Reply context', showReplyToDesc: 'The “Replying to @…” line.', showMetrics: 'Reply and like counts',
+    refreshHours: 'Refresh counts after', refreshHoursDesc: 'Hours before a cached post is downloaded again in the background. Default 12.',
+    cacheSize: 'Posts kept on this device', cacheSizeDesc: 'Saved in the plugin’s data.json so text shows offline; 0 keeps nothing between sessions. Default 300.',
+    cached: (n) => `Cached posts: ${n}`, cachedDesc: 'Remove every cached post from this device.', clear: 'Clear',
+    reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
+  },
+  zh: {
+    viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
+    verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
+    unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
+    sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
+    article: '文章', communityNote: '读者补充了背景信息', edited: '已编辑',
+    newerVersion: '此帖子有更新的版本。', quoteUnavailable: '被引用的帖子不可用。',
+    refresh: '刷新当前笔记的推文卡片',
+    sample: '示例帖子', sampleText: '这是卡片在当前设置下的样子。把 X 帖子链接单独粘贴成一行即可生成卡片。',
+    display: '显示', content: '内容', data: '数据',
+    livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片。',
+    readingView: '在阅读视图中显示卡片', readingViewDesc: '也包括嵌入、标注块和悬停预览。',
+    namedLinks: '为带文字的链接生成卡片', namedLinksDesc: '单独成行的 [文字](帖子链接) 也显示为卡片。',
+    width: '卡片宽度', widthDesc: '最大宽度（像素），窄窗口中会继续缩小。默认 550。',
+    mediaHeight: '图片与视频的最大高度', mediaHeightDesc: '超出时整体等比缩小，绝不裁切。默认 440。',
+    align: '对齐', alignLeft: '左对齐', alignCenter: '居中',
+    scheme: '配色', schemeAuto: '跟随主题', schemeLight: '始终浅色', schemeDark: '始终深色',
+    density: '密度', comfortable: '舒适', compact: '紧凑',
+    language: '语言', languageDesc: '卡片和本设置页使用的语言。', languageAuto: '跟随 Obsidian',
+    dateStyle: '日期', dateTime: '日期和时间', dateOnly: '仅日期',
+    showMedia: '图片和视频', playInline: '在卡片内播放视频', playInlineDesc: '关闭后，点击视频会在 X 上打开。',
+    blurSensitive: '模糊敏感内容', showQuotes: '引用的帖子',
+    showPreviews: '链接预览、投票和文章', showNotes: '社区笔记',
+    showReplyTo: '回复对象', showReplyToDesc: '“回复 @…”这一行。', showMetrics: '回复数和喜欢数',
+    refreshHours: '数字刷新间隔', refreshHoursDesc: '缓存的帖子超过这么多小时后会在后台重新下载。默认 12。',
+    cacheSize: '本机保留的帖子数', cacheSizeDesc: '保存在插件的 data.json 中，离线时也能显示文字；设为 0 则不跨会话保留。默认 300。',
+    cached: (n) => `已缓存帖子：${n}`, cachedDesc: '从本设备删除所有缓存的帖子。', clear: '清除',
+    reset: '恢复默认设置', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
+  },
 };
+
+let LOCALE = 'en';
+let T = STRINGS.en;
+
+function setLanguage(choice) {
+  const appLocale = (moment && moment.locale()) || 'en';
+  const locale = choice === 'en' ? 'en' : choice === 'zh' ? 'zh-cn' : appLocale;
+  try {
+    new Intl.NumberFormat(locale);
+    LOCALE = locale;
+  } catch (_) {
+    LOCALE = 'en';
+  }
+  T = /^zh/i.test(LOCALE) ? STRINGS.zh : STRINGS.en;
+}
+
+setLanguage('auto');
 
 /* ---------- Links ---------- */
 
 // Post URLs on x.com, twitter.com and the common embed-fix mirrors; IDs are ASCII digits.
 const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
 
-// A line holding nothing but a link: optional indent, quote markers and one list marker or task box.
-const LINK_LINE = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)(<?)(https?:\/\/[^\s<>]+)(>?)\s*$/;
+// Optional indent, quote markers and one list marker or task box before the link.
+const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
+// A line holding nothing but a link, bare or in angle brackets.
+const LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
+// A line holding nothing but a Markdown link: [text](url).
+const NAMED_LINE = new RegExp(String.raw`^${LINE_PREFIX}(\[[^\]\n]*\]\(<?(https?:\/\/[^\s<>()]+)>?\))\s*$`);
 
 function postIdOf(url) {
   const match = POST_URL.exec(String(url).trim());
   return match ? match[1] : null;
 }
 
-function matchLinkLine(text) {
+function matchLinkLine(text, named) {
   if (!text.includes('/status')) return null;
-  const match = LINK_LINE.exec(text);
-  if (!match || (match[2] === '<') !== (match[4] === '>')) return null;
-  const id = postIdOf(match[3]);
+  const bare = LINK_LINE.exec(text);
+  if (bare && (bare[2] === '<') === (bare[4] === '>')) {
+    const id = postIdOf(bare[3]);
+    if (!id) return null;
+    const start = bare[1].length;
+    return { id, url: bare[3], start, end: start + bare[2].length + bare[3].length + bare[4].length };
+  }
+  const link = named && NAMED_LINE.exec(text);
+  const id = link && postIdOf(link[3]);
   if (!id) return null;
-  const start = match[1].length;
-  return { id, url: match[3], start, end: start + match[2].length + match[3].length + match[4].length };
+  return { id, url: link[3], start: link[1].length, end: link[1].length + link[2].length };
 }
 
 function safeUrl(value, hosts) {
@@ -227,7 +332,7 @@ function textSegments(raw, hidden) {
   }
   plain(cursor, end);
 
-  // X drops a trailing link that is shown as a preview card or quoted post.
+  // X drops a trailing link that is shown as a preview, an article or a quoted post.
   while (segments.length) {
     const last = segments[segments.length - 1];
     if (last.href ? !last.hidden : last.text.trim()) break;
@@ -409,6 +514,8 @@ class PostStore {
     this.queue = [];
     this.active = 0;
     this.persist = persist;
+    this.limit = DEFAULTS.cacheSize;
+    this.staleAfter = DEFAULTS.refreshHours * 3600e3;
   }
 
   // Synchronous lookup so cached cards render without a loading flash.
@@ -416,7 +523,7 @@ class PostStore {
     const entry = this.posts.get(id);
     if (entry) {
       entry.used = Date.now();
-      if (Date.now() - entry.fetched > STALE_AFTER) this.load(id);
+      if (Date.now() - entry.fetched > this.staleAfter) this.load(id);
       return { state: 'ok', post: entry.post };
     }
     const failure = this.failures.get(id);
@@ -466,13 +573,14 @@ class PostStore {
     }
   }
 
+  recent() {
+    return [...this.posts.entries()].sort((a, b) => b[1].used - a[1].used);
+  }
+
+  // Memory keeps at least a working set even when nothing is saved to disk.
   trim() {
-    const extra = this.posts.size - CACHE_LIMIT;
-    if (extra <= 0) return;
-    [...this.posts.entries()]
-      .sort((a, b) => a[1].used - b[1].used)
-      .slice(0, extra)
-      .forEach(([id]) => this.posts.delete(id));
+    const keep = Math.max(this.limit, 50);
+    if (this.posts.size > keep) this.recent().slice(keep).forEach(([id]) => this.posts.delete(id));
   }
 
   forget(ids) {
@@ -488,7 +596,7 @@ class PostStore {
   }
 
   toJSON() {
-    return Object.fromEntries(this.posts);
+    return Object.fromEntries(this.recent().slice(0, this.limit));
   }
 }
 
@@ -579,9 +687,11 @@ function image(parent, src, alt, cls) {
   });
 }
 
+// Asks X's image CDN for a size that suits the box; other URLs pass through.
 function sized(src, name) {
   try {
     const url = new URL(src);
+    if (url.protocol !== 'https:') return src;
     url.searchParams.set('name', name);
     return url.href;
   } catch (_) {
@@ -597,12 +707,13 @@ function formatCount(value) {
   }
 }
 
-function formatTime(iso) {
+function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
   const day = { year: 'numeric', month: 'short', day: 'numeric' };
   // A bare date (oEmbed fallback) is shown without a time.
-  const options = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? { ...day, timeZone: 'UTC' } : { ...day, hour: 'numeric', minute: '2-digit' };
+  const bare = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  const options = bare ? { ...day, timeZone: 'UTC' } : dateOnly ? day : { ...day, hour: 'numeric', minute: '2-digit' };
   return new Intl.DateTimeFormat(LOCALE, options).format(date);
 }
 
@@ -649,8 +760,8 @@ function playVideo(cell, media) {
   if (started) started.catch(() => { video.controls = true; });
 }
 
-function renderMediaItem(row, media, post, interactive, single) {
-  const playable = interactive && media.kind !== 'photo' && media.video;
+function renderMediaItem(row, media, post, interactive, opts, single) {
+  const playable = interactive && opts.playInline && media.kind !== 'photo' && media.video;
   const cell = interactive && !playable
     ? link(row, media.href || post.url, 'tweet-card__media-item')
     : row.createDiv({ cls: 'tweet-card__media-item' });
@@ -669,12 +780,12 @@ function renderMediaItem(row, media, post, interactive, single) {
   });
 }
 
-function renderMedia(parent, post, interactive) {
+function renderMedia(parent, post, interactive, opts) {
   const items = post.media;
   const layout = mediaLayout(items);
   const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length } });
   box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
-  if (post.sensitive) {
+  if (post.sensitive && opts.blurSensitive) {
     box.addClass('is-sensitive');
     if (interactive) {
       const veil = box.createEl('button', { cls: 'tweet-card__veil', text: T.sensitive });
@@ -689,7 +800,7 @@ function renderMedia(parent, post, interactive) {
   layout.rows.forEach((size, row) => {
     const rowEl = box.createDiv({ cls: 'tweet-card__media-row' });
     rowEl.style.flexGrow = growOf(layout.heights[row]);
-    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, items.length === 1);
+    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, opts, items.length === 1);
     index += size;
   });
 }
@@ -756,7 +867,7 @@ function renderCommunityNote(parent, note, linked) {
   renderSegments(text, note.segments, linked);
 }
 
-function renderQuote(parent, quote) {
+function renderQuote(parent, quote, opts) {
   if (quote.unavailable) {
     parent.createDiv({ cls: 'tweet-card__quote is-unavailable', text: T.quoteUnavailable });
     return;
@@ -772,12 +883,12 @@ function renderQuote(parent, quote) {
     renderSegments(text, quote.segments, false);
     if (quote.note) text.appendText('…');
   }
-  if (quote.article) renderArticle(box, quote.article, quote.url, false);
-  if (quote.media.length) renderMedia(box, quote, false);
-  if (quote.communityNote) renderCommunityNote(box, quote.communityNote, false);
+  if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
+  if (quote.media.length && opts.showMedia) renderMedia(box, quote, false, opts);
+  if (quote.communityNote && opts.showNotes) renderCommunityNote(box, quote.communityNote, false);
 }
 
-function renderPost(host, post) {
+function renderPost(host, post, opts) {
   host.empty();
   const { user } = post;
   const profile = user.handle ? `https://x.com/${user.handle}` : post.url;
@@ -794,7 +905,7 @@ function renderPost(host, post) {
   if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
   icon(link(header, post.url, 'tweet-card__logo'), 'x', '', T.viewOnX);
 
-  if (post.replyTo.length) {
+  if (post.replyTo.length && opts.showReplyTo) {
     const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${T.replyingTo} ` });
     post.replyTo.forEach((handle, index) => {
       if (index) reply.appendText(' ');
@@ -810,11 +921,11 @@ function renderPost(host, post) {
       link(text, post.url, 'tweet-card__more', T.showMore);
     }
   }
-  if (post.media.length) renderMedia(card, post, true);
-  if (post.card) renderPreview(card, post.card);
-  if (post.article) renderArticle(card, post.article, post.url);
-  if (post.quote) renderQuote(card, post.quote);
-  if (post.communityNote) renderCommunityNote(card, post.communityNote, true);
+  if (post.media.length && opts.showMedia) renderMedia(card, post, true, opts);
+  if (post.card && opts.showPreviews) renderPreview(card, post.card);
+  if (post.article && opts.showPreviews) renderArticle(card, post.article, post.url);
+  if (post.quote && opts.showQuotes) renderQuote(card, post.quote, opts);
+  if (post.communityNote && opts.showNotes) renderCommunityNote(card, post.communityNote, true);
   if (post.latest) {
     const notice = card.createDiv({ cls: 'tweet-card__notice' });
     link(notice, `https://x.com/${user.handle || 'i'}/status/${post.latest}`, 'tweet-card__entity', T.newerVersion);
@@ -822,8 +933,9 @@ function renderPost(host, post) {
 
   const footer = card.createDiv({ cls: 'tweet-card__footer' });
   const time = link(footer, post.url, 'tweet-card__time');
-  time.createEl('time', { text: formatTime(post.created) || T.viewOnX, attr: { datetime: post.created || null } });
+  time.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || T.viewOnX, attr: { datetime: post.created || null } });
   if (post.edited) time.appendText(` · ${T.edited}`);
+  if (!opts.showMetrics) return;
   const stats = footer.createDiv({ cls: 'tweet-card__stats' });
   for (const [kind, value, label] of [['reply', post.replies, T.replies], ['like', post.likes, T.likes]]) {
     if (value === null || value === undefined) continue;
@@ -863,6 +975,33 @@ function renderStatus(host, state, url, retry) {
   }
 }
 
+// Card size, alignment, colours and density live on the host element, so a
+// change restyles every card without downloading or rebuilding anything.
+function styleHost(host, settings) {
+  host.style.setProperty('--tweet-card-width', `${settings.width}px`);
+  host.style.setProperty('--tweet-card-media-height', `${settings.mediaHeight}px`);
+  host.toggleClass('is-centered', settings.align === 'center');
+  host.toggleClass('is-compact', settings.density === 'compact');
+  host.toggleClass('is-light', settings.scheme === 'light');
+  host.toggleClass('is-dark', settings.scheme === 'dark');
+}
+
+const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
+  + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
+  + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
+
+// A local post for the settings preview; it makes no network requests.
+function samplePost() {
+  const post = emptyPost('0', 'https://x.com');
+  post.created = new Date().toISOString();
+  post.user = { name: T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' };
+  post.segments = [{ text: T.sampleText }];
+  post.media = [{ kind: 'photo', src: SAMPLE_IMAGE, href: '', alt: '', w: 1600, h: 900 }];
+  post.replies = 12;
+  post.likes = 345;
+  return post;
+}
+
 /* ---------- Live Preview ---------- */
 
 const refreshCards = StateEffect.define();
@@ -890,8 +1029,9 @@ class CardWidget extends WidgetType {
 
   toDOM(view) {
     const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
-    // Clicking the card body (not a link or control) moves the cursor onto the
-    // line, which reveals the link text for editing.
+    styleHost(host, this.plugin.settings);
+    // Clicking the card body (not a link, control or media) moves the cursor onto
+    // the line, which reveals the link text for editing.
     host.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.target.closest('a, button, .tweet-card__media')) return;
       event.preventDefault();
@@ -917,7 +1057,7 @@ function cardDecorations(plugin, view) {
     for (let pos = from; pos <= to;) {
       const line = state.doc.lineAt(pos);
       pos = line.to + 1;
-      const match = matchLinkLine(line.text);
+      const match = matchLinkLine(line.text, plugin.settings.namedLinks);
       if (!match || insideCode(tree, line.from + match.start)) continue;
       const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
       // Off the cursor line the link text is hidden; the card itself stays put either way.
@@ -964,7 +1104,7 @@ function lineEdge(node, step) {
   return node;
 }
 
-/* ---------- Plugin ---------- */
+/* ---------- Settings tab ---------- */
 
 class TweetCardSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -974,32 +1114,94 @@ class TweetCardSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl, plugin } = this;
+    const settings = plugin.settings;
     containerEl.empty();
-    new Setting(containerEl)
-      .setName(T.livePreview)
-      .setDesc(T.livePreviewDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.livePreview).onChange((value) => {
-        plugin.settings.livePreview = value;
-        plugin.save();
-        plugin.refreshViews(false);
-      }));
-    new Setting(containerEl)
-      .setName(T.cache)
-      .setDesc(T.cacheDesc(plugin.store.posts.size))
+    containerEl.addClass('tweet-card-settings');
+    this.previewEl = containerEl.createDiv({ cls: 'tweet-card-settings__preview' });
+    this.drawPreview();
+
+    const heading = (name) => new Setting(containerEl).setName(name).setHeading();
+    const toggle = (key, name, desc, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
+    const slider = (key, name, desc, step, apply) => new Setting(containerEl).setName(name).setDesc(desc)
+      .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
+        .setDynamicTooltip().onChange((value) => this.change(key, value, apply)));
+    const dropdown = (key, name, desc, labels, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addDropdown((control) => control.addOptions(Object.fromEntries(CHOICES[key].map((value, i) => [value, labels[i]])))
+        .setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
+
+    heading(T.display);
+    toggle('livePreview', T.livePreview, T.livePreviewDesc);
+    toggle('readingView', T.readingView, T.readingViewDesc);
+    toggle('namedLinks', T.namedLinks, T.namedLinksDesc);
+    slider('width', T.width, T.widthDesc, 10, 'style');
+    slider('mediaHeight', T.mediaHeight, T.mediaHeightDesc, 20, 'style');
+    dropdown('align', T.align, '', [T.alignLeft, T.alignCenter], 'style');
+    dropdown('scheme', T.scheme, '', [T.schemeAuto, T.schemeLight, T.schemeDark], 'style');
+    dropdown('density', T.density, '', [T.comfortable, T.compact], 'style');
+    dropdown('language', T.language, T.languageDesc, [T.languageAuto, 'English', '简体中文']);
+    dropdown('dateStyle', T.dateStyle, '', [T.dateTime, T.dateOnly]);
+
+    heading(T.content);
+    toggle('showMedia', T.showMedia);
+    toggle('playInline', T.playInline, T.playInlineDesc);
+    toggle('blurSensitive', T.blurSensitive);
+    toggle('showQuotes', T.showQuotes);
+    toggle('showPreviews', T.showPreviews);
+    toggle('showNotes', T.showNotes);
+    toggle('showReplyTo', T.showReplyTo, T.showReplyToDesc);
+    toggle('showMetrics', T.showMetrics);
+
+    heading(T.data);
+    slider('refreshHours', T.refreshHours, T.refreshHoursDesc, 1, 'data');
+    slider('cacheSize', T.cacheSize, T.cacheSizeDesc, 50, 'data');
+    new Setting(containerEl).setName(T.cached(plugin.store.posts.size)).setDesc(T.cachedDesc)
       .addButton((button) => button.setButtonText(T.clear).onClick(() => {
         plugin.store.clear();
         this.display();
       }));
+    new Setting(containerEl).setName(T.reset).setDesc(T.resetDesc)
+      .addButton((button) => button.setButtonText(T.resetButton).setWarning().onClick(() => {
+        plugin.settings = { ...DEFAULTS };
+        plugin.applySettings();
+        plugin.refreshViews(false);
+        plugin.save();
+        this.display();
+      }));
+  }
+
+  drawPreview() {
+    this.previewEl.empty();
+    const host = this.previewEl.createDiv({ cls: 'tweet-card-host' });
+    styleHost(host, this.plugin.settings);
+    renderPost(host, samplePost(), this.plugin.settings);
+  }
+
+  // `style` only restyles existing cards, `data` only changes the cache; anything
+  // else changes what cards contain, so open notes render their cards again.
+  // (Not named `update`: Obsidian's SettingTab already has a method by that name.)
+  change(key, value, apply) {
+    const { plugin } = this;
+    plugin.settings[key] = value;
+    plugin.save();
+    plugin.applySettings();
+    if (apply === 'style') plugin.restyle();
+    else if (apply !== 'data') plugin.refreshViews(false);
+    if (key === 'language') this.display();
+    else this.drawPreview();
   }
 }
+
+/* ---------- Plugin ---------- */
 
 module.exports = class TweetCardPlugin extends Plugin {
   async onload() {
     const saved = (await this.loadData()) || {};
-    this.settings = Object.assign({ livePreview: true }, saved.settings);
+    this.settings = sanitizeSettings(saved.settings);
     this.epoch = 0;
     this.save = debounce(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() }), 2000, true);
     this.store = new PostStore(saved.cache, () => this.save());
+    this.applySettings();
 
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el) => this.renderLinks(el));
@@ -1011,10 +1213,17 @@ module.exports = class TweetCardPlugin extends Plugin {
     if (this.save && this.save.run) this.save.run();
   }
 
+  applySettings() {
+    setLanguage(this.settings.language);
+    this.store.limit = this.settings.cacheSize;
+    this.store.staleAfter = this.settings.refreshHours * 3600e3;
+    this.store.trim();
+  }
+
   mount(host, id, url, onChange, settle) {
     const show = (result) => {
       if (!result) renderLoading(host);
-      else if (result.state === 'ok') renderPost(host, result.post);
+      else if (result.state === 'ok') renderPost(host, result.post, this.settings);
       else {
         const retry = result.state === 'error' ? () => {
           this.store.failures.delete(id);
@@ -1034,21 +1243,30 @@ module.exports = class TweetCardPlugin extends Plugin {
   }
 
   renderLinks(el) {
+    if (!this.settings.readingView) return;
     for (const anchor of el.querySelectorAll('a.external-link')) {
       const href = anchor.getAttribute('href') || '';
       const id = postIdOf(href);
-      // Only bare links (text equals the URL) that stand on their own line.
-      if (!id || postIdOf(anchor.textContent) !== id) continue;
+      // Bare links (text equals the URL) that stand on their own line; named links if enabled.
+      if (!id || (postIdOf(anchor.textContent) !== id && !this.settings.namedLinks)) continue;
       const parent = anchor.parentElement;
       if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
       const before = lineEdge(anchor, 'previousSibling');
       const after = lineEdge(anchor, 'nextSibling');
       if (!before || !after) continue;
       const host = createDiv({ cls: 'tweet-card-host' });
+      styleHost(host, this.settings);
       anchor.replaceWith(host);
       if (after.tagName === 'BR') after.remove();
       this.mount(host, id, href);
     }
+  }
+
+  // Applies size, alignment, colour and density changes to cards already on screen.
+  restyle() {
+    const docs = new Set([document]);
+    this.app.workspace.iterateAllLeaves((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
+    for (const doc of docs) doc.querySelectorAll('.tweet-card-host').forEach((host) => styleHost(host, this.settings));
   }
 
   // Re-renders open notes; `refetch` also drops cached data for posts linked in the active note.

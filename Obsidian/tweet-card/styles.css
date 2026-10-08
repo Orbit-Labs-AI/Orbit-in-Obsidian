@@ -4,7 +4,7 @@
  * cropped: several items share rows of equal height, and anything taller than
  * the media height limit is scaled down whole. The settings write
  * --tweet-card-width and --tweet-card-media-height on each card; a snippet can
- * override them, for example `.tweet-card-host { --tweet-card-width: 600px; }` in a snippet.
+ * override them, for example `.tweet-card-host { --tweet-card-width: 600px !important; }`.
  */
 
 .tweet-card-host {
@@ -15,6 +15,10 @@
   max-width: var(--tweet-card-width);
   margin: 0.75em 0;
   container-type: inline-size;
+}
+
+.tweet-card-host.is-centered {
+  margin-inline: auto;
 }
 
 /* Inside an editor line: sit after a list bullet and drop inherited line styles. */
@@ -28,6 +32,11 @@
   cursor: default;
 }
 
+.tweet-card-host--editor.is-centered {
+  display: block;
+  margin: 0.3em auto;
+}
+
 .tweet-card-host .tweet-card {
   --tc-bg: var(--background-primary);
   --tc-fg: var(--text-normal);
@@ -37,10 +46,12 @@
   --tc-hover: var(--background-modifier-hover);
   --tc-blue: #1d9bf0;
   --tc-pink: #f91880;
+  --tc-gap: 10px;
+  --tc-avatar: 40px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tc-gap);
   width: 100%;
   margin: 0;
   padding: 14px 16px;
@@ -55,6 +66,32 @@
   text-align: start;
   overflow-wrap: anywhere;
   transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* Fixed palettes for "Always light" and "Always dark", close to X's own. */
+.tweet-card-host.is-light .tweet-card {
+  --tc-bg: #ffffff;
+  --tc-fg: #0f1419;
+  --tc-muted: #536471;
+  --tc-border: #cfd9de;
+  --tc-soft: #f7f9f9;
+  --tc-hover: rgba(15, 20, 25, 0.05);
+}
+
+.tweet-card-host.is-dark .tweet-card {
+  --tc-bg: #000000;
+  --tc-fg: #e7e9ea;
+  --tc-muted: #71767b;
+  --tc-border: #2f3336;
+  --tc-soft: #16181c;
+  --tc-hover: rgba(231, 233, 234, 0.07);
+}
+
+.tweet-card-host.is-compact .tweet-card {
+  --tc-gap: 8px;
+  --tc-avatar: 32px;
+  padding: 10px 12px;
+  font-size: 14px;
 }
 
 .tweet-card-host .tweet-card:hover {
@@ -110,8 +147,8 @@
 
 .tweet-card-host .tweet-card__avatar {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--tc-avatar);
+  height: var(--tc-avatar);
 }
 
 .tweet-card-host .tweet-card .tweet-card__avatar-img {
@@ -678,8 +715,8 @@
 
 .tweet-card__skeleton--avatar {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--tc-avatar);
+  height: var(--tc-avatar);
   border-radius: 50%;
 }
 
@@ -759,18 +796,25 @@
   }
 }
 
+/* Settings preview */
+
+.tweet-card-settings__preview {
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.tweet-card-settings__preview .tweet-card-host {
+  margin-block: 0;
+}
+
 /* Narrow panes and phones */
 
 @container (max-width: 380px) {
   .tweet-card-host .tweet-card {
-    gap: 8px;
+    --tc-gap: 8px;
+    --tc-avatar: 36px;
     padding: 12px;
     font-size: 14px;
-  }
-
-  .tweet-card-host .tweet-card__avatar {
-    width: 36px;
-    height: 36px;
   }
 
   .tweet-card__stats {
