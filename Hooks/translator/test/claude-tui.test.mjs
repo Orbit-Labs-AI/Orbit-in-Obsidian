@@ -87,6 +87,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     "--plugin-dir", join(copy, "claude-code"), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
     "--tools", "Read", "--allowedTools", "Read", "--system-prompt", "You are the offline test fixture.", "--model", "claude-sonnet-4-6"].map(quote).join(" ");
   const tm = (...args) => execFileSync("tmux", ["-L", socket, ...args], { encoding: "utf8" });
+  let socketPath;
   const screen = () => tm("capture-pane", "-p", "-t", "t", "-S", "-500");
   const waitScreen = async (pattern, ms = 30000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (pattern.test(screen())) return screen();
@@ -100,6 +101,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     .filter((record) => record.direction === "output" && record.status === "translated" && record.original === original);
   try {
     tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", sessionId]));
+    socketPath = tm("display-message", "-p", "#{socket_path}").trim();
     await waitScreen(/Translator · Input/);
     await type("请检查");
     keys("Enter");
@@ -153,6 +155,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     assert.match(resumed, /【中文】Saw both\./);
   } finally {
     try { tm("kill-server"); } catch { /* Already gone. */ }
+    if (socketPath) rmSync(socketPath, { force: true }); // tmux may leave its socket file behind.
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     if (process.env.KEEP_TRANSLATION_TEST !== "1" && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
