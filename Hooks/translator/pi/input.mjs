@@ -7,6 +7,8 @@ import { formatPreview } from "../shared/preview.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
 
+// Stored in Pi session files since the first release: keep it, so earlier
+// records still render, import and serve as cache entries.
 export const ENTRY_TYPE = "prompt-translation";
 
 // Kept separate from TUI rendering so the hook can be tested without Pi.
@@ -138,7 +140,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       try {
         assertCurrent();
         if (ctx.hasUI) ctx.ui.notify(error, "warning");
-        else process.stderr.write(`[prompt-translation] ${error}\n`);
+        else process.stderr.write(`[Translator] ${error}\n`);
       } catch { /* An invalidated UI must not cause the input hook to throw. */ }
       return { action: "handled" };
     } finally {

@@ -3,7 +3,10 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { DEFAULTS, THINKING_LEVELS } from "./features.mjs";
 import { hanLiterals, needsTranslation, splitLiterals, strayHan } from "./literals.mjs";
+
+export { DEFAULTS, THINKING_LEVELS };
 
 // npm replaces an installed package's directory on every update, so a copy under
 // node_modules keeps its runtime data (config, input cache, Claude journals) in a
@@ -15,20 +18,6 @@ export function defaultConfigPath(sourceRoot = fileURLToPath(new URL("..", impor
     : join(sourceRoot, "config.json");
 }
 export const CONFIG_URL = pathToFileURL(defaultConfigPath());
-export const DEFAULTS = Object.freeze({
-  enabled: true,
-  cacheEnabled: true,
-  appendLanguageInstruction: false,
-  outputEnabled: false,
-  provider: null,
-  model: null,
-  claudeBackend: "native",
-  claudeModel: null,
-  thinkingLevel: "medium",
-  timeoutMs: 30000,
-});
-// Levels both hosts accept: Claude's effort values, a subset of Pi's thinking levels.
-export const THINKING_LEVELS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
 
 export const SYSTEM_PROMPT = [
   "You are a Chinese-to-English prompt translator, not a task-solving assistant.",
@@ -216,6 +205,14 @@ export function canReuseTranslation(original, translated) {
   return values.every((value) => count(translated, value) === count(original, value));
 }
 
+// A cached translation of exactly `text` that passes today's checks, as a
+// result that keeps the translator which produced it; otherwise undefined.
+export function reusedTranslation(text, history) {
+  const cached = history?.get(text);
+  if (!cached || !canReuseTranslation(text, cached.translated)) return undefined;
+  return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
+}
+
 // Run the prepared call, and one repair pass if its draft fails a local check.
 async function completeChecked(prepared, complete, config, signal) {
   const call = (context) => withDeadline((requestSignal) => complete(context, { signal: requestSignal, config }), config.timeoutMs, signal);
@@ -284,9 +281,8 @@ export async function translatePrompt(text, { complete, config, signal, source, 
     if (prepared.status === "skipped") return prepared;
     onStart?.();
     signal?.throwIfAborted();
-    const cached = config.cacheEnabled !== false && history?.get(text);
-    if (cached && canReuseTranslation(text, cached.translated)) return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
-    return await completeChecked(prepared, complete, config, signal);
+    const reused = config.cacheEnabled !== false && reusedTranslation(text, history);
+    return reused || await completeChecked(prepared, complete, config, signal);
   } catch (error) {
     return {
       status: signal?.aborted ? "cancelled" : "failed",

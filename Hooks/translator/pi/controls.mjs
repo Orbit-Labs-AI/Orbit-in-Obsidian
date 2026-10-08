@@ -1,9 +1,9 @@
 import { loadConfig, validateConfig, THINKING_LEVELS } from "../shared/core.mjs";
-import { modeSummary, modeValue } from "../shared/modes.mjs";
 import { translationModel, translationReasoning } from "./model.mjs";
 import { displayText } from "../shared/preview.mjs";
-import { COMMAND, FEATURES, LOCKED, TOOL } from "../shared/features.mjs";
+import { COMMAND, FEATURES, featureSummary, LOCKED, modeValue, TOOL } from "../shared/features.mjs";
 
+// Stored in Pi session files; keep it, so earlier branch settings still apply.
 export const STATE_TYPE = "translation-mode";
 const KEYS = { input: "ctrl+alt+t", instruction: "ctrl+alt+l", output: "ctrl+alt+y" };
 export const CONTROLS = FEATURES.map(({ id, field, label, description }) => ({ command: id, key: KEYS[id], field, label, description }));
@@ -65,7 +65,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
   });
   const summary = (ctx) => {
     const { config, translator, locked } = snapshot(ctx);
-    return [modeSummary(config, locked) + (locked ? ` · ${LOCKED}` : ""),
+    return [featureSummary(config, locked) + (locked ? ` · ${LOCKED}` : ""),
       `Model: ${displayText(translator.selected)} → ${displayText(translator.actual)}`,
       `Thinking: requested ${translator.requested} · effective ${translator.effective} (${translator.reason})`,
       "/translator settings · Ctrl+Alt+C cancel translations"].join("\n");
@@ -87,7 +87,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
     }
     widget?.update(config, process.env.TRANSLATOR_DISABLE === "1");
     // The bar replaces the duplicate footer summary; RPC keeps its text status.
-    ctx.ui.setStatus(STATE_TYPE, widget ? undefined : modeSummary(config, process.env.TRANSLATOR_DISABLE === "1"));
+    ctx.ui.setStatus(STATE_TYPE, widget ? undefined : featureSummary(config, process.env.TRANSLATOR_DISABLE === "1"));
   };
   const refresh = (ctx, report = false) => {
     try { status(ctx); } catch (error) {
@@ -209,7 +209,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
   });
   for (const control of CONTROLS) {
     pi.registerShortcut(control.key, {
-      description: `Toggle translation ${control.label.toLowerCase()}`,
+      description: `Toggle ${TOOL} ${control.label}`,
       handler: async (ctx) => {
         try { change(control.field, "toggle", ctx, capture(ctx), true); } catch { /* Stale context. */ }
       },

@@ -21,8 +21,8 @@ export function createTraceWriter(sessionManager, direction = "prompt") {
       if (!path) return;
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       // One append per JSONL record. flush fsyncs before returning (Node >=22).
-      // If recording fails, the input hook blocks rather than losing the trace
-      // while still allowing the prompt to reach the main model.
+      // If this throws, the input hook blocks the prompt: it is never sent
+      // without its record.
       appendFileSync(path, JSON.stringify({
         type: `${direction}_translation`,
         schemaVersion: 1,

@@ -1,9 +1,9 @@
 import { needsTranslation } from './literals.js';
-import { compactStatus, displayLabel, FEATURES, LOCKED, featureState, noticeTitle, TOOL } from './features.js';
-import { applySettings, DEFAULTS, FIELDS, HELP, modelSetting, parseCommand, summary, THINKING } from './settings.js';
+import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
+import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
-// Tested against the locally generated Claude Code 2.1.292 declarations.
-// Only a system notice is guaranteed absent from model context.
+// Tested on Claude Code 2.1.292 and 2.1.294. Of the rows this mod appends, only
+// a system notice is guaranteed absent from model context.
 const SETTINGS_PANE = 'translation-settings';
 // Pane presses step to the next value inside the serialized queue, so quick
 // repeated presses advance from the committed value. A typed command cannot pass it.
@@ -203,9 +203,7 @@ async function control($, command, arg, expectedSessionId) {
     let update = false;
     try {
       if (field && arg !== 'status') {
-        arg ??= 'toggle';
-        if (!['toggle', 'on', 'off'].includes(arg)) throw new Error('Use on, off, toggle, or status.');
-        const value = arg === 'toggle' ? !result.config[field] : arg === 'on';
+        const value = modeValue(arg, result.config[field]);
         if (field === 'enabled' && value && result.inputLocked) throw new Error(LOCKED);
         modes[field] = value;
         update = true;
@@ -214,7 +212,7 @@ async function control($, command, arg, expectedSessionId) {
           : following(result.config.claudeBackend === 'pi' ? ['follow'] : MODEL_CYCLE, modelSetting(result.config));
         update = true;
       } else if (command === 'thinking' && arg !== undefined) {
-        modes.thinkingLevel = arg !== NEXT ? arg : following(THINKING, result.config.thinkingLevel);
+        modes.thinkingLevel = arg !== NEXT ? arg : following(THINKING_LEVELS, result.config.thinkingLevel);
         update = true;
       }
       applySettings(result.config, modes); // Validate before either store is touched.
@@ -421,8 +419,6 @@ export function register(on, options) {
     ] });
   });
 
-  // Keyboard-first settings: every row is a plain hotkey Button the focused pane
-  // arms (arrows also walk them, Enter presses), so no Tab ring is needed.
   // The English row is what the model read; the Chinese original is drawn under
   // it for comparison, display only, like a translated answer.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
@@ -440,6 +436,8 @@ export function register(on, options) {
     ] });
   });
 
+  // Keyboard-first settings: every row is a plain hotkey Button the focused pane
+  // arms (arrows also walk them, Enter presses), so no Tab ring is needed.
   on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) => {
     const { Box, Text, Input, Button } = $.ui.resolve(e);
     const sessionId = await $.session.id();
@@ -477,7 +475,7 @@ export function register(on, options) {
       row({ key: 'settings-model', hotkey: 'm', label: 'Model', onPress: () => set('model', NEXT) },
         Text({ bold: true, children: model }), modelHint, 0),
       row({ key: 'settings-thinking', hotkey: 't', label: 'Thinking', onPress: () => set('thinking', NEXT) },
-        Text({ bold: true, children: config.thinkingLevel }), `${THINKING.join(' · ')}`, 0),
+        Text({ bold: true, children: config.thinkingLevel }), THINKING_LEVELS.join(' · '), 0),
       Box({ flexDirection: 'row', children: [
         Box({ width: 17, flexShrink: 0, children: Button({ key: 'settings-model-edit', hotkey: 'i', label: 'Model ID', plain: true,
           onPress: () => { $.ui.focus({ requestId: SETTINGS_PANE, key: 'settings-model-id' }).catch(() => {}); } }) }),

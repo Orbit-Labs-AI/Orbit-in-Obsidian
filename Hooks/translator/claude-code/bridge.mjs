@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
-import { canReuseTranslation, finishTranslation, loadConfig, prepareTranslation, repairContext, submittedPrompt, TranslationCheckError, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { finishTranslation, loadConfig, prepareTranslation, repairContext, reusedTranslation, submittedPrompt, TranslationCheckError, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
 import { appendRecord, CONTRACT, createHistory, historyPath, readRecords } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 import { applySettings } from "./hooks/settings.js";
@@ -117,7 +117,8 @@ function link(input) {
   return { status: "linked", persisted: true };
 }
 function displayRows(input) {
-  const records = process.env.TRANSLATOR_NO_PERSIST === "1" ? [] : readRecords(journalPath(input.sessionId));
+  const path = journalPath(input.sessionId);
+  const records = process.env.TRANSLATOR_NO_PERSIST === "1" ? [] : readRecords(path);
   const done = new Map(records.filter((r) => r.status === "translated" && typeof r.translated === "string").map((r) => [r.requestId, r]));
   const rows = records.filter((r) => typeof r.linkedRow === "string" && done.has(r.requestId)).map((r) => {
     const { direction, original, translated } = done.get(r.requestId);
@@ -129,7 +130,7 @@ function displayRows(input) {
 export async function runBridge(input, { complete, signal } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid translation operation");
   if (input.operation === "link") return link(input);
-  if (input.operation === "rows") { journalPath(input.sessionId); return displayRows(input); }
+  if (input.operation === "rows") return displayRows(input);
   if (input.operation === "finish") return finishNative(input);
   const config = validateConfig(applySettings(loadConfig(), input.modes));
   const inputLocked = process.env.TRANSLATOR_DISABLE === "1";
@@ -166,8 +167,8 @@ export async function runBridge(input, { complete, signal } = {}) {
     if (prepared.status === "skipped") return prepared;
     store.record({ status: "started" });
     signal?.throwIfAborted();
-    const cached = !output && store.history?.get(input.text);
-    if (cached && canReuseTranslation(input.text, cached.translated)) return saveResult({ status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel }, config, trace, store);
+    const reused = !output && reusedTranslation(input.text, store.history);
+    if (reused) return saveResult(reused, config, trace, store);
     if (!model) {
       throw new Error(Object.hasOwn(input, "model")
         ? "No translation model: the session model is unavailable and claudeModel is not set"
