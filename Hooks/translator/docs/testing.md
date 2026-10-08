@@ -1,6 +1,6 @@
 # Test plan, coverage and verification record
 
-## Verification record for 0.6.1
+## Verification record for 0.6.2
 
 Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**. The full suite ran on
 Pi **1.1.0** and Claude Code **2.1.294**; the host-dependent tests also ran on
@@ -8,24 +8,28 @@ Pi **1.0.4** and Claude Code **2.1.292**, the installer's minimum versions.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.294) | **751 Node tests + 34 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
-| `npm run test:coverage` | The same 751 tests passed; raw V8 report: **90.05% lines, 89.69% branches, 92.58% functions** (see the jiti caveat below) |
+| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.294) | **763 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
+| `npm run test:coverage` | The same 763 tests passed; raw V8 report: **83.6% lines, 89.7% branches, 92.4% functions** (see the jiti caveat below) |
 | `PI_SDK_PATH=<Pi 1.0.4 dist/index.js> node --test test/pi-*.test.mjs test/hard-prompts.test.mjs test/corpus-hosts.test.mjs` | **272 passed, 0 failed, 0 skipped** |
-| Claude Code 2.1.292 on `PATH`: `claude plugin validate`, `claude plugin test`, then `node --test test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs` | Validation passed; **34 native tests and 6 real-binary tests passed** |
-| Hard corpus, `test/hard-prompts.test.mjs` (part of the full suite) | 178 tests: 43 input and 5 output cases through the whitelist, the core (perfect, flawed-then-repaired and echoed drafts), Pi's input and output handlers, the Claude worker's native protocol and the Claude mod wired to the real worker |
-| Real hosts, `test/corpus-hosts.test.mjs` (part of the full suite) | 10 of the hardest prompts plus one repaired draft through the **real Pi SDK** and the **real `claude` CLI**, against local fake providers; no masked byte appears in any real translation request |
-| `test/claude-integration.test.mjs` (part of the full suite) | Native and Pi backends: the stored English prompt row is linked to its translation, and a real `--resume` redraws earlier Chinese answers and the original under the first prompt |
+| Claude Code 2.1.292 on `PATH`: `claude plugin validate`, `claude plugin test`, then `node --test test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs` | Validation passed. **34 native tests passed**; the 5 mid-turn prompt and reply-row cases did not run, because 2.1.292's test kit has no `session.append` (the run names them in a placeholder test). **8 real-binary tests passed**, including the long-lived session and terminal tests that cover those cases |
+| Mid-turn prompts and reloads, real hosts (`claude-live-session.test.mjs`, `claude-tui.test.mjs`, part of the full suite) | A prompt sent with Ctrl+X Ctrl+S during a turn is linked to its `queued_command` row and drawn under it; a prompt sent with Enter during a turn is linked to its own later prompt row. An edit to the mod reloads it between turns and translation continues. `/translator` typed after an edit reloads the mod mid-turn, and the answer is still translated once and drawn once. `--resume` in a new process draws all of them again. The plugin is loaded from a copy with no `~/.agents` link, so it runs the worker beside it |
+| Regression evidence | The new Node and native tests fail on the 0.6.1 code: 9 of the 10 new Node regressions and all 5 new native cases (the remaining Node case checks that a dropped prompt is forgotten, which 0.6.1 never kept). Before the fix, the same terminal scenario showed no original under the Ctrl+X Ctrl+S and Enter prompts, and after a mid-turn reload the answer was translated twice and drawn under neither copy |
 | `bash -n install.sh`, `git diff --check` | Passed |
-| Packed npm installation | The real 0.6.1 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator instruction on` worked, and `claude plugin validate` passed on the installed mod |
+| Packed npm installation | The real 0.6.2 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator instruction on` worked, defaults lived in the npm data directory, and `claude plugin validate` passed on the installed mod |
 | Documentation | Local links and anchors in every Markdown file, and reciprocal language links, checked |
 
-The screenshot regression (`请阅读https://…，然后…` leaving `请阅读` untranslated)
-is a corpus case and a literal test: the URL alone is masked, and a draft or echo
-that leaves `请阅读` fails the stray-Chinese check, gets one repair pass, then fails
-closed naming the leftover. `npm run eval:live`, the corpus against a real model,
-was **not** run because it makes paid calls, so hosted translation quality on the
-corpus is not claimed. Physical keyboard routing and full static type checking are
-not claimed either; no personal configuration or installation links were changed.
+The raw coverage figures above are lower than 0.6.1's because of how V8 merges
+jiti-transformed scripts, not because tests were lost: the jiti-loaded Pi settings
+panel, toggle bar and controls report 5%, 8% and 68% of their lines in this run.
+The same command without the two new real-host test files reports 93.9% lines
+(98.7%, 100% and 78% for those three modules), and on the unchanged 0.6.1 code it
+reported 98.0% the same day. None of those modules changed in 0.6.2.
+
+`npm run eval:live`, the corpus against a real model, was **not** run because it
+makes paid calls, so hosted translation quality on the corpus is not claimed.
+Physical keyboard routing on every terminal and full static type checking are
+not claimed either; the terminal test sends keys through tmux. No personal
+configuration or installation links were changed.
 
 All model responses in automated tests are **local fixtures**, not hosted model
 calls. The real installed host binaries/SDK are used, but their model requests go
@@ -36,6 +40,7 @@ credential files.
 
 | Date | State | Hosts | Result |
 |---|---|---|---|
+| 2026-10-09 | 0.6.1 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 (Claude tests also on 2.1.292) | 751 Node + 34 native tests passed; coverage 90.05% lines, 89.69% branches, 92.58% functions; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-08 | 0.6.0 release (then `prompt-translate`) | Pi 1.0.4, Claude Code 2.1.292 | 546 Node + 30 native tests passed; coverage 92.20% lines, 88.68% branches, 93.16% functions; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-08 | 0.6.1 in development: unified settings, compact Pi panel, literal whitelist | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 | 594 + 33, then 604 + 34, then 751 + 34 tests passed |
 
@@ -227,6 +232,9 @@ instead of being silently accepted.
   the session at `max`: translation requests carry `reasoning_effort: "medium"`
   while main requests keep the session's own level (`max`, clamped to `high` for
   that model). Unit tests cover clamping and models without reasoning.
+- Steering and follow-up input sent while Pi works is translated and gets the
+  same bilingual card (`pi-input.test.mjs`); a real SDK cancellation regression
+  steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
 - The local scanner excludes literals before classifying visible prose. Chinese
@@ -345,6 +353,19 @@ for a translated prompt matches the transcript's stored prompt row, and that
 `--resume` in a new process draws both the original prompts and the Chinese
 answers again.
 
+Prompts sent mid-turn and reloads of the mod are tested at three levels. Node
+regressions load two copies of the module against one fake host, the way Claude
+Code reloads it: a step in the old copy and `turn.complete` in the new one
+translate an answer once and draw it under the reply row the new copy stored; a
+copy replaced before it translated still gets its answer drawn; a reply row of an
+earlier turn is never used; waiting originals and memory-only settings survive.
+They also cover a waiting translation matched only on whole lines, the safety net
+for a row shape not recognized, and a dropped prompt being forgotten. Native kit
+cases raise the real `queued_command` row by doors `delivery` and `attachment`,
+and a prompt row stored after its turn began. `claude-live-session.test.mjs` and
+`claude-tui.test.mjs` run the real binary, as described in the verification
+record.
+
 ### Installer and directory structure
 
 | Scenario | Expected result / test |
@@ -392,7 +413,8 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,
   every terminal emulator, or hidden UI bands. Pi's fullscreen renderer/layout
   and raw SGR mouse routing are tested programmatically through an in-memory
-  terminal; that is not a hardware or visual compatibility check on every terminal.
+  terminal, and the Claude Code terminal test sends keys to the real TUI through
+  tmux; neither is a hardware or visual compatibility check on every terminal.
 - Linux execution on a separate machine, the exact minimum Node version, Windows
   installation (explicitly unsupported), or arbitrary network filesystem behavior.
 - Power loss, forced process kill halfway through installation, every possible

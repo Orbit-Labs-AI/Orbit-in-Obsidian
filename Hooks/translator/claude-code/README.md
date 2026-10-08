@@ -9,9 +9,10 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 ## Features
 
 - **Prompt rewriting.** A `prompt.submit` hook translates Chinese prompts from the composer, the SDK, print mode and remote control, and passes the English on. Prompts from other plugins, subagents, notifications and schedules pass through. A failed translation drops the prompt with `Prompt NOT sent: …`.
-- **The original under your prompt.** Your prompt row shows the English the model received, with your Chinese original drawn under it. It is a drawing only and never enters a request.
+- **The original under your prompt.** Your prompt row shows the English the model received, with your Chinese original drawn under it, also for prompts you send while Claude is working. It is a drawing only and never enters a request.
 - **Chinese answers.** With Output on, the Chinese translation of each final answer is drawn under the answer. The stored reply stays in English.
 - **Redrawn after a resume.** Each drawing is linked to its transcript row in the session's local journal, so a restarted or resumed session draws it again.
+- **Updates while a session runs.** Claude Code reloads the mod when its files change, even mid-turn. Translation continues: an answer whose turn spans the reload is translated once and drawn.
 - **Settings pane.** `/translator` opens a pane where every row has a hotkey: `1` `2` `3` toggle Input, Instruction and Output, `m` and `t` step the model and thinking, `i` edits the model ID, and Esc closes it.
 - **Button row.** Input, Instruction and Output buttons (keys 1–3) sit above the prompt, joined by **Cancel translation** (key 4) while a translation runs.
 - **Quiet status.** A short status at the end of the hint line under the prompt, such as `Translator · Input + Output` or `Translator · Input: translating…`.
@@ -49,7 +50,7 @@ To load the mod for a single session during development:
 claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
-Use one loading method at a time: do not add `--plugin-dir` in an account that already discovers the `skills/` link. If the worker lives somewhere unusual, set the `bridgePath` plugin option to the absolute path of `claude-code/bridge.mjs`. An old, non-empty `bridgePath` that points to the former top-level `bridge.mjs` must be updated.
+Use one loading method at a time: do not add `--plugin-dir` in an account that already discovers the `skills/` link. The mod runs the worker in its own directory, `claude-code/bridge.mjs`, so a development copy never runs an installed copy's worker. If the worker lives somewhere unusual, set the `bridgePath` plugin option to its absolute path; an old, non-empty `bridgePath` that points to the former top-level `bridge.mjs` must be updated.
 
 ## Using it
 
@@ -209,7 +210,7 @@ The notice holds the full original and translated text, the submitted instructio
 
 Because the notice is hidden in the default view, the mod also draws the translation under the answer itself:
 
-1. A `session.append` hook on door `response` notes the ID of each text row the main loop stores, and relays every row unchanged.
+1. A `session.append` hook on door `response` notes the ID of each text row the main loop stores, keeping the current turn's last one in the session's `$.state` too (see [Updates while a session runs](#updates-while-a-session-runs)), and relays every row unchanged.
 2. A successful translation is written to the mod's session `$.state` family `answers`, keyed only by the last stored text row's UUID (`row:<uuid>`). Text hashes are never used: repeated endings such as `Done.` cannot identify a whole answer. Without a reliable UUID, including synthetic fallback turns, only the native notice is used. The family is declared in `types/index.d.ts`, which `plugin.json` names.
 3. A `ui.render` hook on `AssistantMessage` reads that family while drawing, so the write redraws the row: first the engine's own drawing, then a dim `Translator · Output · display only` line and the translation as Markdown.
 
@@ -221,13 +222,33 @@ Every error keeps the completed original answer. Each answer is attempted once p
 
 The model must read only English, but you should still see what you wrote:
 
-1. Before passing the English on, `prompt.submit` notes the translation for the session.
-2. A `session.append` hook on door `prompt` sees the stored prompt row, which holds that English. It writes the original to the `$.state` family `prompts`, keyed by the row's ID (`row:<uuid>`), and relays the row unchanged.
+1. Before passing the English on, `prompt.submit` keeps the translation waiting for its row, in this copy of the module and in the session's `$.state` family `waiting`.
+2. A `session.append` hook sees the stored row that holds that English. It writes the original to the `$.state` family `prompts`, keyed by the row's ID (`row:<uuid>`), and relays the row unchanged.
 3. A `ui.render` hook on `UserMessage` draws the engine's own row, then a dim `Translator · Input · original · display only` line and the Chinese original.
+
+The row can be stored well after `prompt.submit` returns, which only tells that the prompt entered or was queued. A prompt sent while a turn runs is stored in one of two ways:
+
+- **Folded into the running turn,** as a `queued_command` row whose text frames the English with lines of the engine's own. This happens with Ctrl+X Ctrl+S or Ctrl+Enter, and with Enter at a tool boundary; on 2.1.294 the row comes by door `delivery`, and the mod matches it by name whatever the door.
+- **As the next turn's own prompt row** (door `prompt`), when the turn ends first.
+
+Both match when the English fills whole lines of the row's text, never part of a longer prompt. A translation waits until its row is stored, at most 20 per session, and is forgotten if a plugin below drops the prompt. As a safety net for a row stored in a shape not recognized here, a prompt row from the person that shows exactly the English of a waiting translation gets its original drawn too.
 
 The original is never part of the stored row, the transcript's model-facing text or any request.
 
 **Saved with the session.** `$.state` lasts only while Claude Code runs, so each drawn row is also linked to its translation in the session's journal (`claude-sessions/<session-id>.jsonl`: a `linkedRow` record next to the bilingual record). When a session starts or is resumed, the mod asks the worker for these links and draws the original prompts and Chinese answers again. Memory-only mode (`TRANSLATOR_NO_PERSIST=1`) keeps no links, so nothing is redrawn after a restart.
+
+### Updates while a session runs
+
+Agents load the mod straight from your clone or install, so an update, a `git pull` or a branch switch changes the files under running sessions. Claude Code then reloads the module: when the current turn ends, or sooner when a command or tool the plugin registered is about to run, such as `/translator`. A reload is a fresh copy of the module with empty variables. The old copy finishes the hooks it is running, and the new copy takes every later event. The worker, `bridge.mjs` with `../shared/`, starts afresh for every request, so it always runs the files on disk.
+
+Translation carries on across that switch:
+
+- **What both copies need lives in the session's `$.state`,** one member per session: translations waiting for their prompt row (`waiting`), the current turn's last reply row (`reply`, cleared when a turn starts), the last answer taken for translation (`handled`) and, with `TRANSLATOR_NO_PERSIST=1`, the session settings (`memory`). An answer whose step ran in the old copy, while the new copy stored its reply rows and received `turn.complete`, is translated once and drawn under its row.
+- **Each copy runs its own worker,** the `bridge.mjs` in the plugin's directory (`$.plugin.root`), unless the `bridgePath` option names another.
+- **The worker accepts what older copies send.** If Claude Code refuses a reload (`reload failed, the previous version stays loaded`), the previous copy keeps translating through the updated worker. A session setting saved by another version is ignored rather than an error.
+- **Links to the journal are awaited,** so a copy that stops once its hook returns does not lose the record that redraws a row after a resume.
+
+Reads of `$.state` within one dispatch all see the moment of its first read. The `turn.step` hook therefore reads nothing before the step ends, by which time its reply rows are stored.
 
 ## Limits and trust
 
@@ -254,10 +275,12 @@ From the `translator` directory:
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/corpus-hosts.test.mjs
 ```
 
 None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the unified command, native five-option pane, synchronized button row, pending-only key 4, the prompt-hint status and the drawing of translated answers. The corpus test sends the hardest mixed-language prompts through the real binary. The kit's `$.session.append` limitation is covered by real-binary notice/resume tests rather than a fabricated stub. See the [test matrix](../docs/testing.md).
+
+Two more real-binary tests cover updates and prompts sent mid-turn. `claude-live-session.test.mjs` keeps one headless session open (`--input-format stream-json`, with `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`) on a copy of the mod and no `~/.agents` link. It checks that prompts sent mid-turn are linked to the rows they are stored in, and that an edit to the mod reloads it between turns while translation continues. `claude-tui.test.mjs` drives the real terminal UI through tmux: Ctrl+X Ctrl+S and Enter during a turn, a reload forced mid-turn by `/translator`, and `--resume` in a new process. It is skipped, saying so, when tmux is missing.
 
 The real fixtures also check multi-text-block message UUIDs against display
 state, both directions' pinned/follow model and thinking requests, unchanged main

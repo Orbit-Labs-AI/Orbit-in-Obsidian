@@ -10,9 +10,10 @@ const SETTINGS_PANE = 'translation-settings';
 const NEXT = Symbol('next');
 const MODEL_CYCLE = ['follow', 'haiku', 'sonnet', 'opus'];
 const following = (cycle, value) => cycle[(cycle.indexOf(value) + 1) % cycle.length];
-let bridgePath;
+let bridgePath; // The bridgePath option; otherwise the worker beside this module.
 const memoryModes = new Map();
 const modeUpdates = new Map();
+const waitingUpdates = new Map();
 const paneMessages = new Map();
 const active = new Map();
 let visible = { ...DEFAULTS };
@@ -21,23 +22,42 @@ let visibleSessionId;
 const completedOutputs = new Map();
 const ANSWERS = { plugin: 'translator', key: 'answers' };
 const PROMPTS = { plugin: 'translator', key: 'prompts' };
-// The translated prompt each session is about to store, for its display row.
-const pendingPrompts = new Map();
+// Claude Code reloads this module whenever its files change (an update, a branch
+// switch), mid-turn too: the old copy finishes the hooks it is running while the
+// new one, with fresh variables, takes every later event. What both copies must
+// agree on lives in the session's $.state, one member per session:
+const WAITING = { plugin: 'translator', key: 'waiting' }; // translated prompts not stored yet
+const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply row
+const HANDLED = { plugin: 'translator', key: 'handled' }; // the last answer taken for translation
+const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSLATOR_NO_PERSIST=1
+const member = (sessionId) => `session:${sessionId}`;
+// This copy's own list of translated prompts waiting for their stored row.
+const waitingPrompts = new Map();
+const WAITING_LIMIT = 20;
+// Prompts the person typed: the only ones translated, and the only rows drawn.
+const PEOPLE = ['composer', 'sdk', 'bridge'];
 let stepRows; // main-loop rows for the current provider step, bound to its session
 
-// Serialize the entire read/modify/write/refresh, including memory-only mode.
-// A rejected operation cannot poison the queue or block another session.
-function inSessionQueue(sessionId, run) {
-  const pending = (modeUpdates.get(sessionId) || Promise.resolve()).then(run);
+// Serialize work per key. A rejected operation cannot poison the queue or block
+// another key.
+function serialized(queues, key, run) {
+  const pending = (queues.get(key) || Promise.resolve()).then(run);
   const settled = pending.catch(() => {});
-  modeUpdates.set(sessionId, settled);
+  queues.set(key, settled);
   return pending.finally(() => {
-    if (modeUpdates.get(sessionId) === settled) modeUpdates.delete(sessionId);
+    if (queues.get(key) === settled) queues.delete(key);
   });
 }
+// The entire read/modify/write/refresh of session settings, memory-only mode included.
+const inSessionQueue = (sessionId, run) => serialized(modeUpdates, sessionId, run);
 async function modesFor($, sessionId) {
-  return await $.env.get('TRANSLATOR_NO_PERSIST') === '1'
-    ? memoryModes.get(sessionId) || {} : (await $.store.get(`modes:${sessionId}`)) || {};
+  if (await $.env.get('TRANSLATOR_NO_PERSIST') !== '1') return (await $.store.get(`modes:${sessionId}`)) || {};
+  // Memory only: $.state keeps the settings for this run of Claude Code, through reloads.
+  if (!memoryModes.has(sessionId)) {
+    const { value } = await $.state.get({ ...MEMORY, id: member(sessionId) });
+    if (!memoryModes.has(sessionId)) memoryModes.set(sessionId, value && typeof value === 'object' ? value : {});
+  }
+  return memoryModes.get(sessionId);
 }
 async function sessionModel($) {
   try { return (await $.session.model()) || null; } catch { return null; }
@@ -53,17 +73,29 @@ async function abortable(promise, signal) {
     })]);
   } finally { signal.removeEventListener('abort', abort); }
 }
-async function invoke($, payload, signal) {
+// The worker shipped beside this module, so a copy of the mod (a --plugin-dir
+// checkout, a moved install) never runs another copy's worker.
+async function workerFile($) {
+  if (!bridgePath) {
+    let root;
+    try { root = $.plugin.root; } catch { /* A host without $.plugin: the installed link below. */ }
+    bridgePath = typeof root === 'string' && root ? `${root.replace(/\/+$/, '')}/bridge.mjs`
+      : `${await $.env.get('HOME')}/.agents/hooks/translator/claude-code/bridge.mjs`;
+  }
+  return bridgePath;
+}
+async function invoke($, payload, signal, timeoutMs = 125000) {
   if (signal?.aborted) throw new Error('Translation cancelled');
+  const file = await workerFile($);
   let stdout, exitCode;
   if (!signal) {
-    const result = await $.process.run(['node', bridgePath], { stdin: JSON.stringify(payload), timeoutMs: 125000 });
+    const result = await $.process.run(['node', file], { stdin: JSON.stringify(payload), timeoutMs });
     if (result.isStdoutTruncated) throw new Error('Translation worker output was truncated');
     ({ stdout, exitCode } = result);
   } else {
     // 2.1.292 supports stream.return(), not a process.run signal. Closing it
     // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
-    const stream = $.process.spawn({ argv: ['node', bridgePath], input: JSON.stringify(payload) });
+    const stream = $.process.spawn({ argv: ['node', file], input: JSON.stringify(payload) });
     stream.result.catch(() => {});
     const stop = new AbortController();
     const close = () => { void stream.return().catch(() => {}); };
@@ -95,7 +127,6 @@ async function invoke($, payload, signal) {
   return result;
 }
 async function worker($, input, signal) {
-  if (!bridgePath) bridgePath = `${await $.env.get('HOME')}/.agents/hooks/translator/claude-code/bridge.mjs`;
   try {
     let result = await invoke($, input, signal);
     // The worker answers a draft that fails its checks with one repair request.
@@ -219,7 +250,10 @@ async function control($, command, arg, expectedSessionId) {
     } catch (error) { return { text: error.message }; }
     if (update) {
       if (result.persistent) await $.store.set(`modes:${sessionId}`, modes);
-      else memoryModes.set(sessionId, modes);
+      else {
+        await $.state.set({ ...MEMORY, id: member(sessionId) }, modes);
+        memoryModes.set(sessionId, modes);
+      }
     }
     paneMessages.delete(sessionId);
     const config = await refreshFor($, sessionId);
@@ -252,15 +286,105 @@ async function outputWarning($, message) {
 }
 async function showAnswer($, task, rows, data) {
   if (!(await isLive($, task))) return;
-  const last = rows.at(-1);
   // Text cannot identify a reply: especially a common final row like "Done.".
+  // Without rows noted by this copy (another copy noted them across a reload),
+  // use this turn's last stored reply row, and only when it ends the answer.
+  let last = rows.at(-1);
+  if (!last) {
+    const { value } = await $.state.get({ ...REPLY, id: member(task.sessionId) });
+    if (value?.uuid && value.text.trim() && data.original.trimEnd().endsWith(value.text.trim())) last = value;
+  }
   if (!last?.uuid) return;
   await $.state.set({ ...ANSWERS, id: `row:${last.uuid}` }, { translated: data.translated });
-  linkRow($, task.sessionId, data.requestId, last.uuid);
+  await linkRow($, task.sessionId, data.requestId, last.uuid);
+}
+// One translation per answer, also when a reload mid-turn leaves two copies of
+// this module: the old one finishing the step, the new one at turn.complete.
+// A step answer counts by its text: a repeated step with a new answer is new.
+async function claimAnswer($, sessionId, turnId, answer, fallback) {
+  const key = `${sessionId}:${turnId}`;
+  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return false;
+  completedOutputs.set(key, answer);
+  if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
+  try {
+    const ref = { ...HANDLED, id: member(sessionId) };
+    const { value } = await $.state.get(ref);
+    if (value?.turnId === turnId && (fallback || value.answer === answer)) return false;
+    await $.state.set(ref, { turnId, answer });
+  } catch { /* This copy's own record still applies. */ }
+  return true;
 }
 // Save which row shows a translation with the session's journal; display only.
-function linkRow($, sessionId, requestId, row) {
-  void worker($, { operation: 'link', sessionId, requestId, row }).catch(() => {});
+// Awaited: a copy of this module replaced by a reload stops once its hook
+// returns, and an unawaited write would be lost with it.
+async function linkRow($, sessionId, requestId, row) {
+  try { await invoke($, { operation: 'link', sessionId, requestId, row }, undefined, 10000); } catch { /* Display only. */ }
+}
+
+const textOf = (content) => (Array.isArray(content) ? content : [])
+  .filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n');
+// A stored row holds a translated prompt when the English fills whole lines of
+// its text: a prompt row is the prompt (context blocks follow on lines of their
+// own), and a queued_command frames it with lines of the engine's own. Part of
+// a longer prompt never matches.
+function holdsPrompt(text, prompt) {
+  const needle = prompt.trim();
+  if (!needle) return false;
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const end = at + needle.length, lineEnd = text.indexOf('\n', end);
+    if (/^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', at - 1) + 1, at)) &&
+      /^[ \t]*$/.test(text.slice(end, lineEnd < 0 ? undefined : lineEnd))) return true;
+  }
+  return false;
+}
+// Translated prompts waiting for their stored row, oldest first. A prompt typed
+// while a turn runs is stored after prompt.submit has returned: folded into that
+// turn, or as the next one. Each copy of this module changes its own list and
+// mirrors it to $.state; a miss reads $.state again for entries another copy added.
+async function waitingFor($, sessionId, reread = false) {
+  if (reread || !waitingPrompts.has(sessionId)) {
+    let saved;
+    try { ({ value: saved } = await $.state.get({ ...WAITING, id: member(sessionId) })); } catch { /* Display only. */ }
+    const own = waitingPrompts.get(sessionId) || [];
+    const known = new Set(own.map((entry) => entry.requestId));
+    const added = (Array.isArray(saved) ? saved : []).filter((entry) => typeof entry?.text === 'string' && !known.has(entry.requestId));
+    waitingPrompts.set(sessionId, [...own, ...added]);
+  }
+  return waitingPrompts.get(sessionId);
+}
+async function keepWaiting($, sessionId, entries) {
+  waitingPrompts.set(sessionId, entries.slice(-WAITING_LIMIT));
+  try { await $.state.set({ ...WAITING, id: member(sessionId) }, waitingPrompts.get(sessionId)); } catch { /* Display only. */ }
+}
+const addWaiting = ($, sessionId, entry) => serialized(waitingUpdates, sessionId, async () =>
+  keepWaiting($, sessionId, [...await waitingFor($, sessionId), entry]));
+const dropWaiting = ($, sessionId, requestId) => serialized(waitingUpdates, sessionId, async () =>
+  keepWaiting($, sessionId, (await waitingFor($, sessionId)).filter((entry) => entry.requestId !== requestId)));
+const takeWaiting = ($, sessionId, text) => serialized(waitingUpdates, sessionId, async () => {
+  let entries = await waitingFor($, sessionId);
+  let found = entries.find((entry) => holdsPrompt(text, entry.text));
+  if (!found) {
+    entries = await waitingFor($, sessionId, true);
+    found = entries.find((entry) => holdsPrompt(text, entry.text));
+  }
+  if (found) await keepWaiting($, sessionId, entries.filter((entry) => entry !== found));
+  return found;
+});
+// Draw the original under the stored row that holds its translation.
+async function placePrompt($, e, next) {
+  const stored = await next(e);
+  try { await placeOriginal($, e, stored); } catch { /* Display bookkeeping only; the prompt itself is stored as sent. */ }
+  return stored;
+}
+async function placeOriginal($, e, stored) {
+  const uuid = stored?.uuid || e.uuid;
+  const text = textOf(stored?.message?.content ?? e.message?.content);
+  if (e.agentId || !uuid || !text.trim()) return;
+  const sessionId = await $.session.id();
+  const entry = await takeWaiting($, sessionId, text);
+  if (!entry) return;
+  await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, { original: entry.original, translated: entry.translated });
+  await linkRow($, sessionId, entry.requestId, uuid);
 }
 // Draw a resumed session's display rows again from its journal.
 async function restoreRows($) {
@@ -275,12 +399,9 @@ async function restoreRows($) {
 async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
   sessionId ??= await $.session.id();
   if (await $.session.id() !== sessionId || signal?.aborted) return;
-  const key = `${sessionId}:${turnId}`;
-  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return;
-  completedOutputs.set(key, answer);
-  if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   // A bypass counts as handled: turn.complete may contain only an English last
   // row of a Chinese answer. Skip before model/mode reads or worker startup.
+  if (!(await claimAnswer($, sessionId, turnId, answer, fallback))) return;
   if (!needsTranslation(answer, { output: true })) return;
   const task = beginTranslation($, sessionId, 'output', turnId, signal);
   try {
@@ -324,10 +445,11 @@ export function register(on, options) {
   });
 
   on('prompt.submit', async ($, e, next) => {
-    if (!['composer', 'sdk', 'bridge'].includes(e.origin.kind) || !needsTranslation(e.text)) return next(e);
+    if (!PEOPLE.includes(e.origin.kind) || !needsTranslation(e.text)) return next(e);
     const sessionId = await $.session.id();
     const task = beginTranslation($, sessionId, 'input', undefined, next.signal);
     const cancelled = { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };
+    let waiting;
     try {
       const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
       const model = await sessionModel($);
@@ -345,11 +467,15 @@ export function register(on, options) {
         return { drop: `Prompt NOT sent: ${result.error || 'translation unavailable'}` };
       }
       // No editor/history mutation, re-submission, or context addition. The
-      // stored prompt row gets the original drawn under it (session.append below).
-      pendingPrompts.set(sessionId, { text: result.text, data: result.data });
-      try { return await next({ ...e, text: result.text }); }
-      finally { pendingPrompts.delete(sessionId); }
+      // stored row gets the original drawn under it (session.append below); a
+      // prompt typed while a turn runs is stored after next() has returned.
+      waiting = { text: result.text, original: result.data.original, translated: result.data.translated, requestId: result.data.requestId };
+      await addWaiting($, sessionId, waiting).catch(() => {});
+      const entered = await next({ ...e, text: result.text });
+      if (entered?.drop) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
+      return entered;
     } catch (error) {
+      if (waiting) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
       if (task.stop.signal.aborted) return cancelled;
       throw error;
     } finally { task.finish(); }
@@ -358,8 +484,18 @@ export function register(on, options) {
     return { drop: 'Prompt NOT sent: translation, local recording, or preview failed.' };
   });
 
+  // A turn's reply rows start here: a row of an earlier turn never carries this
+  // turn's answer.
+  on('turn.start', async ($, e, next) => {
+    const started = await next(e);
+    try { await $.state.set({ ...REPLY, id: member(await $.session.id()) }, { uuid: '', text: '' }); }
+    catch { /* Bookkeeping only. */ }
+    return started;
+  }).catch(($, e, next) => next(e));
   // Append notices before the native transcript's final flush, while relaying
-  // every main-provider chunk and the original result unchanged.
+  // every main-provider chunk and the original result unchanged. Nothing reads
+  // $.state before the step ends: a dispatch reads it as of its first read, and
+  // the step's reply rows are stored while it streams.
   on('turn.step', async function* ($, e, next) {
     const sessionId = await $.session.id();
     const rows = { sessionId, rows: [] };
@@ -376,27 +512,20 @@ export function register(on, options) {
   on('session.append', { door: 'response' }, async ($, e, next) => {
     const stored = await next(e);
     try {
-      const text = stored.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-      if (!e.agentId && stored.uuid && text.trim() && stepRows?.sessionId === await $.session.id()) stepRows.rows.push({ uuid: stored.uuid, text });
+      const text = textOf(stored.message.content);
+      if (!e.agentId && stored.uuid && text.trim()) {
+        const sessionId = await $.session.id();
+        if (stepRows?.sessionId === sessionId) stepRows.rows.push({ uuid: stored.uuid, text });
+        await $.state.set({ ...REPLY, id: member(sessionId) }, { uuid: stored.uuid, text });
+      }
     } catch { /* Bookkeeping only; without an id the native notice remains. */ }
     return stored;
   }).catch(($, e, next) => next(e));
-  // The person's translated prompt is stored: key its original to that row.
-  on('session.append', { door: 'prompt' }, async ($, e, next) => {
-    const stored = await next(e);
-    try {
-      const sessionId = await $.session.id();
-      const pending = pendingPrompts.get(sessionId);
-      const uuid = e.uuid || stored?.uuid;
-      const text = (stored?.message?.content || e.message?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-      if (pending && uuid && !e.agentId && text.includes(pending.text)) {
-        pendingPrompts.delete(sessionId);
-        await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, { original: pending.data.original, translated: pending.data.translated });
-        linkRow($, sessionId, pending.data.requestId, uuid);
-      }
-    } catch { /* Display bookkeeping only; the prompt itself is stored as sent. */ }
-    return stored;
-  }).catch(($, e, next) => next(e));
+  // The person's translated prompt is stored: key its original to that row. A
+  // prompt typed while a turn runs is folded into it as a queued_command row
+  // (door delivery on 2.1.294), matched by name whatever door it comes by.
+  on('session.append', { door: 'prompt' }, placePrompt).catch(($, e, next) => next(e));
+  on('session.append', { message: { name: 'queued_command' } }, placePrompt).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {
     if (e.agentId || e.reason !== 'answer' || e.isAborted || !e.answer) return next(e);
     try { await translateAnswer($, e.answer, e.turnId, { signal: next.signal, fallback: true }); }
@@ -424,7 +553,13 @@ export function register(on, options) {
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const drawn = await next(e);
     if (!e.requestId) return drawn;
-    const { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });
+    let { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });
+    if (typeof value?.original !== 'string' && PEOPLE.includes(e.props.origin?.kind) && typeof e.props.text === 'string') {
+      // A safety net for a row stored in a shape not recognized above: a prompt
+      // that shows exactly the English of a translation still waiting for its row.
+      const { value: waiting } = await $.state.get({ ...WAITING, id: member(await $.session.id()) });
+      value = Array.isArray(waiting) ? waiting.findLast((entry) => entry?.text?.trim() === e.props.text.trim()) : undefined;
+    }
     if (typeof value?.original !== 'string') return drawn;
     const { Box, Text } = $.ui.resolve(e);
     return Box({ flexDirection: 'column', children: [

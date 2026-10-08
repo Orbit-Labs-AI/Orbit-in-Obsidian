@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { readRecords } from "../shared/history.mjs";
+
+const claude = spawnSync("claude", ["--version"], { encoding: "utf8" });
+const tmux = spawnSync("tmux", ["-V"], { encoding: "utf8" });
+const source = fileURLToPath(new URL("..", import.meta.url));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The real interactive terminal UI, driven through tmux, against a local Messages
+// API fixture: what a person sees under prompts typed mid-turn, under an answer
+// whose turn outlived a reload of the mod, and after resuming the session.
+test("real Claude terminal: originals under mid-turn prompts, one drawn answer across a mid-turn reload, redrawn on resume", {
+  skip: claude.status !== 0 ? "Claude Code not installed" : tmux.status !== 0 && "tmux not installed", timeout: 180000,
+}, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "translator-tui-")));
+  const copy = join(dir, "translator");
+  for (const part of ["pi", "shared", "claude-code"]) {
+    cpSync(join(source, part), join(copy, part), { recursive: true, filter: (path) => !/\.claude-plugin\/types\/claude-code/.test(path) });
+  }
+  cpSync(join(source, "package.json"), join(copy, "package.json"));
+  const configPath = join(dir, "translator.json");
+  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, timeoutMs: 8000 }));
+  const notes = join(dir, "notes.txt");
+  writeFileSync(notes, "fixture file\n");
+  const key = "sk-ant-offline-fixture-only-0123456789abcdef";
+  mkdirSync(join(dir, "claude"));
+  writeFileSync(join(dir, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, lastOnboardingVersion: "9.9.9", theme: "dark",
+    customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] }, projects: { [dir]: { hasTrustDialogAccepted: true } } }));
+  const script = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    if (!req.url.includes("/messages") || req.url.includes("count_tokens")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ input_tokens: 20 }));
+    }
+    const input = JSON.parse(body);
+    const system = JSON.stringify(input.system);
+    let content;
+    if (system.includes("prompt translator") || system.includes("response translator")) {
+      const { content: part } = input.messages[0];
+      const text = typeof part === "string" ? part : part.filter((p) => p.type === "text").map((p) => p.text).join("\n");
+      const translated = system.includes("response translator") ? `【中文】${text}`
+        : text.replace("插入的提示", "The inserted prompt.").replace("排队的提示", "The queued prompt.").replace("请检查", "Please check.");
+      content = [{ type: "text", text: `${translated}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0]}` }];
+    } else if (system.includes("offline test fixture")) {
+      const step = script.shift() || { text: "Result ready." };
+      if (step.delay) await sleep(step.delay);
+      content = step.read ? [{ type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "").slice(0, 24)}`, name: "Read", input: { file_path: step.read } }]
+        : [{ type: "text", text: step.text }];
+    } else content = [{ type: "text", text: "Fixture side reply." }];
+    const usage = { input_tokens: 20, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const stop = content[0].type === "tool_use" ? "tool_use" : "end_turn";
+    const message = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: input.model, content, stop_reason: stop, stop_sequence: null, usage };
+    if (!input.stream) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify(message));
+    }
+    const events = [{ type: "message_start", message: { ...message, content: [], stop_reason: null } },
+      ...content.flatMap((block, index) => block.type === "text" ? [
+        { type: "content_block_start", index, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } },
+        { type: "content_block_stop", index }] : [
+        { type: "content_block_start", index, content_block: { type: "tool_use", id: block.id, name: block.name, input: {} } },
+        { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) } },
+        { type: "content_block_stop", index }]),
+      { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage }, { type: "message_stop" }];
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const sessionId = randomUUID(), socket = `translator-test-${sessionId.slice(0, 8)}`;
+  const env = { HOME: dir, PATH: process.env.PATH, TERM: "xterm-256color", CLAUDE_CONFIG_DIR: join(dir, "claude"), ANTHROPIC_API_KEY: key,
+    ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_PLUGIN_DIRS: "",
+    TRANSLATOR_CONFIG: configPath, TRANSLATOR_PI: "/no-pi-on-this-machine", TRANSLATOR_DISABLE: "0", TRANSLATOR_NO_PERSIST: "0" };
+  const quote = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
+  const command = (session) => ["env", "-i", ...Object.entries(env).map(([name, value]) => `${name}=${value}`), "claude", ...session,
+    "--plugin-dir", join(copy, "claude-code"), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    "--tools", "Read", "--allowedTools", "Read", "--system-prompt", "You are the offline test fixture.", "--model", "claude-sonnet-4-6"].map(quote).join(" ");
+  const tm = (...args) => execFileSync("tmux", ["-L", socket, ...args], { encoding: "utf8" });
+  let socketPath;
+  const screen = () => tm("capture-pane", "-p", "-t", "t", "-S", "-500");
+  const waitScreen = async (pattern, ms = 30000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (pattern.test(screen())) return screen();
+    assert.fail(`Timed out waiting for ${pattern}; artifacts: ${dir}\n${screen()}`);
+  };
+  const type = async (text) => { tm("send-keys", "-t", "t", "-l", text); await sleep(300); };
+  const keys = (...names) => tm("send-keys", "-t", "t", ...names);
+  // A prompt row, then the original drawn under it.
+  const under = (english, original) => new RegExp(`❯ ${english.replaceAll(".", "\\.")}\\s*\\n\\s+Translator · Input · original · display only\\s*\\n\\s+${original}`);
+  const outputs = (original) => readRecords(join(dir, "claude-sessions", `${sessionId}.jsonl`))
+    .filter((record) => record.direction === "output" && record.status === "translated" && record.original === original);
+  try {
+    tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", sessionId]));
+    socketPath = tm("display-message", "-p", "#{socket_path}").trim();
+    await waitScreen(/Translator · Input/);
+    await type("请检查");
+    keys("Enter");
+    await waitScreen(/【中文】Result ready\./);
+    assert.match(screen(), under("Please check.", "请检查"));
+
+    // Ctrl+X Ctrl+S sends a prompt into the running turn: it is stored with the turn.
+    script.push({ delay: 3500, read: notes }, { text: "Saw both." });
+    await type("请检查");
+    keys("Enter");
+    await sleep(1200);
+    await type("插入的提示");
+    keys("C-x");
+    await sleep(150);
+    keys("C-s");
+    await waitScreen(/【中文】Saw both\./);
+    assert.match(screen(), under("The inserted prompt.", "插入的提示"));
+
+    // Enter while a turn without tools runs: the prompt waits for its own turn.
+    script.push({ delay: 3000, text: "Second answer." });
+    await type("请检查");
+    keys("Enter");
+    await sleep(1000);
+    await type("排队的提示");
+    keys("Enter");
+    await waitScreen(under("The queued prompt.", "排队的提示"));
+
+    // The mod's files change while a turn runs, and /translator (an immediate
+    // command) makes Claude Code reload it before the turn ends.
+    script.push({ delay: 4000, text: "Answer across a reload." });
+    await type("请检查");
+    keys("Enter");
+    await sleep(1000);
+    appendFileSync(join(copy, "claude-code", "hooks", "register.js"), "\n// An update while the session runs.\n");
+    await sleep(700);
+    await type("/translator status");
+    keys("Enter");
+    await waitScreen(/【中文】Answer across a reload\./);
+    await sleep(1500);
+    assert.match(screen(), /translator: reloaded/, "The mod reloaded while the turn ran");
+    assert.equal(screen().split("【中文】Answer across a reload.").length - 1, 1, "Drawn once");
+    assert.equal(outputs("Answer across a reload.").length, 1, "Translated once, not once per copy of the mod");
+
+    // A new process on the same session draws everything again from the journal.
+    tm("kill-session", "-t", "t");
+    await sleep(500);
+    tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--resume", sessionId]));
+    await waitScreen(/【中文】Answer across a reload\./);
+    const resumed = await waitScreen(under("The queued prompt.", "排队的提示"));
+    assert.match(resumed, under("The inserted prompt.", "插入的提示"));
+    assert.match(resumed, /【中文】Saw both\./);
+  } finally {
+    try { tm("kill-server"); } catch { /* Already gone. */ }
+    if (socketPath) rmSync(socketPath, { force: true }); // tmux may leave its socket file behind.
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    if (process.env.KEEP_TRANSLATION_TEST !== "1" && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
+});

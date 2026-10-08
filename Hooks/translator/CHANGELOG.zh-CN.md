@@ -4,6 +4,32 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## 0.6.2 — 2026-10-09
+
+更新不再打断正在运行的 Claude Code 会话；Claude 工作期间发送的提示词也会显示原文。
+
+### 亮点
+
+- **轮次进行中发送的提示词也显示原文。** 在 Claude Code 中，轮次运行期间发送的提示词现在和其他提示词一样，会在下方绘制你的中文原文，恢复会话后也会重新绘制。这包括用 Ctrl+X Ctrl+S（或 Ctrl+Enter）插入正在运行的轮次，以及按 Enter 排队到下一轮。
+- **更新无需重启即可生效。** Translator 的文件变化时，Claude Code 会自动重新加载它，有时就在轮次进行中。该轮的回答仍只翻译一次并绘制在回答下方，设置和尚未显示的原文也会在重新加载后保留。无需重启、`/reload-plugins` 或重新链接。
+
+### 从 0.6.1 升级
+
+- **克隆**：在 `main` 上执行 `git pull`。正在运行的 Claude Code 会话会自行加载新版本；在 Pi 中执行 `/reload`。
+- **npm**：执行 `npm install -g @orbit-labs-ai/translator@latest`，然后在 Pi 中执行 `/reload`。如果某个 Claude Code 会话仍在运行旧版本，执行一次 `/reload-plugins`。
+
+### 修复
+
+- **Claude Code：轮次进行中发送的提示词下方没有原文。** Claude Code 要等 Translator 把这类提示词交出去之后才保存它：并入正在运行的轮次，或在它自己的轮次开始时。而 Translator 在这一行出现之前就丢掉了译文。现在它会保留每条译文，直到保存该译文的那一行出现，能识别两种行，并为恢复会话链接该行。
+- **Claude Code：轮次中途更新后中文回答缺失。** 轮次运行期间 Translator 的文件发生变化，而 Claude Code 在轮次结束前就重新加载了它（例如因为使用了 `/translator`）时，回答会被翻译两次，却哪一份都没有绘制。现在新旧两份副本通过会话共享所需信息：回答只翻译一次、完成绘制并为恢复会话建立链接。
+- **Claude Code：每份 mod 副本都运行自己的 worker。** mod 现在运行与它同目录的 `bridge.mjs`，而不是 `~/.agents/hooks/translator` 下的那一份，因此用 `--plugin-dir` 加载的开发副本或移动过的安装不会与另一个版本的 worker 配对。`bridgePath` 选项仍然优先。
+- **Claude Code：来自其他版本的设置会被忽略，不再报错。** 由更旧或更新的 mod 副本保存、本版本不认识的会话设置，不会再让该会话停止翻译。
+- **Claude Code：仅内存设置在重新加载后保留。** 设置 `TRANSLATOR_NO_PERSIST=1` 时，会话设置现在会在 mod 重新加载后保留，仍只保存在内存中。
+
+### 变更
+
+- **说明更新如何到达正在运行的 agent。** agent 加载已安装副本中的内容，因此会切换分支的 checkout（例如本仓库的各工具分支）会同时改变所有正在运行的 agent：日常使用请安装发布的 npm 包，开发用的 checkout 只用于测试。文件变化时 Claude Code 会重新加载 mod；正在运行的 Pi 会一直使用已加载的版本，直到执行 `/reload`，因为 Pi 只允许命令重新加载扩展。
+
 ## 0.6.1 — 2026-10-09
 
 统一名称，翻译更精准，原始提示词始终可见。

@@ -1,6 +1,7 @@
 // Pure validation shared by the sandbox controls and the Node bridge.
 import { DEFAULTS, FIELDS, featureSummary, LOCKED, THINKING_LEVELS } from './features.js';
 export { DEFAULTS, FIELDS };
+const KNOWN = new Set([...Object.values(FIELDS), 'thinkingLevel', 'translatorModel']);
 export const HELP = [
   '/translator — open Translator settings (this session only)',
   '/translator status | help',
@@ -41,10 +42,12 @@ export function validateModel(value, backend) {
   return value;
 }
 
+// A key this version does not know was saved by an older or newer copy of the
+// mod (sessions outlive updates): it is ignored, never a reason to stop translating.
 export function applySettings(base, modes = {}) {
   if (!modes || typeof modes !== 'object' || Array.isArray(modes)) throw new Error('Session settings must be an object.');
   const config = { ...base };
-  for (const key of Object.keys(modes)) {
+  for (const key of Object.keys(modes).filter((name) => KNOWN.has(name))) {
     if (Object.values(FIELDS).includes(key)) {
       if (typeof modes[key] !== 'boolean') throw new Error(`${key} must be boolean.`);
       config[key] = modes[key];
@@ -58,7 +61,7 @@ export function applySettings(base, modes = {}) {
         config.provider = value === 'follow' ? null : value.slice(0, slash);
         config.model = value === 'follow' ? null : value.slice(slash + 1);
       } else config.claudeModel = value === 'follow' ? null : value;
-    } else throw new Error(`Unknown session setting: ${key}`);
+    }
   }
   return config;
 }

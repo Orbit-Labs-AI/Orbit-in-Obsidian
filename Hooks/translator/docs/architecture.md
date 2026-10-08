@@ -58,7 +58,7 @@ translator/
 │   │   ├── plugin.json               # Plugin identity/version, bridgePath option, types
 │   │   └── types/                    # GENERATED, ignored; not shipped
 │   ├── types/
-│   │   └── index.d.ts                # $.state contract: drawn answers and original prompts
+│   │   └── index.d.ts                # $.state contract: drawings and per-session bookkeeping
 │   ├── hooks/
 │   │   ├── hooks.json                # Module registration
 │   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
@@ -104,6 +104,8 @@ translator/
 │   ├── pi-settings.test.mjs          # Native settings panel layout, keys, help and model search
 │   ├── pi-widget-integration.test.mjs # Real SDK + fullscreen renderer + raw SGR mouse
 │   ├── claude-integration.test.mjs   # Real Claude + native/Pi backends + resume
+│   ├── claude-live-session.test.mjs  # Real long-lived Claude session: mid-turn prompts, hot reload
+│   ├── claude-tui.test.mjs           # Real Claude terminal via tmux: Ctrl+X Ctrl+S, mid-turn reload, resume
 │   ├── preview.test.mjs              # Full bilingual display and terminal safety
 │   ├── trace.test.mjs                # Write-ahead ordering and permissions
 │   └── fixtures/fake-pi.mjs          # Offline, isolation-checking Pi replacement
@@ -436,19 +438,39 @@ Display state is keyed only by the last stored response UUID, never by a text
 hash. A synthetic fallback without a stored UUID keeps the native notice only;
 repeated last rows cannot attach a whole answer's translation to another answer.
 
-The original prompt is drawn the same way. `prompt.submit` notes the translation
-for its session before calling `next` with the English; a `session.append` hook on
-door `prompt` sees the stored row (its text contains that English), writes
+The original prompt is drawn the same way. Before calling `next` with the English,
+`prompt.submit` keeps the translation waiting for its row (per session, in the
+module and in the `$.state` family `waiting`). `next` resolves when the prompt
+entered or was queued, so the row may be stored much later: a prompt sent during
+a turn is folded into it as a `queued_command` row (door `delivery` on 2.1.294),
+or stored as the next turn's prompt row (door `prompt`). A `session.append` hook on
+door `prompt`, and one on any row named `queued_command`, matches a waiting
+translation whose English fills whole lines of the row's text, writes
 `{ original, translated }` to the `$.state` family `prompts` under `row:<uuid>`, and
 relays the row unchanged; `ui.render` on `UserMessage` draws the engine's row and
-then the original, dimly labelled, display only. Neither drawing changes a
-stored row or a request.
+then the original, dimly labelled, display only. A person's prompt row showing
+exactly the English of a still-waiting translation is drawn too, as a safety net
+for a row shape not recognized. Neither drawing changes a stored row or a request.
 
 `$.state` lasts for the running process only. Each drawn row is therefore linked
-to its translation in the session journal (worker op `link`: a `linkedRow`
+to its translation in the session journal (worker op `link`, awaited: a `linkedRow`
 record beside the bilingual record), and `session.start` / `classic.SessionStart`
 call worker op `rows`, which pairs links with translated records and returns up
 to 500 display rows to redraw. Memory-only mode writes and reads no links.
+
+Claude Code reloads the module when its files change: when the turn ends, or
+sooner when a command or tool the plugin registered is about to run. The old copy
+finishes the hooks it is running while a fresh copy, with empty variables, takes
+every later event; the worker runs from disk for every request either way. What
+both copies need is kept in the session's `$.state`, one `session:<id>` member
+each: `waiting` prompts, the turn's last `reply` row (cleared at `turn.start`), the
+answer `handled` last (so a step in the old copy and `turn.complete` in the new one
+translate it once) and, under `TRANSLATOR_NO_PERSIST=1`, the session settings
+(`memory`). Reads of `$.state` in one dispatch see the moment of its first read,
+so `turn.step` reads nothing before the step ends. The mod runs the worker beside
+it (`$.plugin.root`), unless `bridgePath` names another, and the worker accepts
+requests from older copies: a refused reload leaves the previous copy translating,
+and a session setting saved by another version is ignored.
 
 The native settings `Pane` is keyboard-first: each setting is a row with a plain
 hotkey `Button` (`1`/`2`/`3` toggle the switches, `m` and `t` step the model and

@@ -4,7 +4,7 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean } = {}) {
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean } = {}) {
   const clock = mock.clock(on)
   const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
@@ -40,6 +40,8 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
       : options.failure || req.operation === 'finish' ? { status: 'failed', error: 'offline' }
       : options.unknown ? { status: 'unexpected' }
       : options.translated && req.operation === 'output' ? { status: 'translated', text: TRANSLATED, data: { direction: 'output', sessionId: req.sessionId, turnId: req.turnId, original: req.text, translated: TRANSLATED, requestId: 'trace-1' } }
+      : options.inputTranslated && req.operation === 'input' ? { status: 'translated', text: ENGLISH, data: { direction: 'input', sessionId: req.sessionId, original: req.text, translated: ENGLISH, requestId: INPUT_TRACE } }
+      : req.operation === 'link' ? { status: 'linked', persisted: true }
       : { status: 'skipped', text: req.text }
     return { value: { exitCode: options.failure || options.nonzero ? 1 : 0, stdout: options.malformed ? '{broken' : JSON.stringify(result), stderr: '', isStdoutTruncated: !!options.truncated, isStderrTruncated: false } }
   }
@@ -57,6 +59,8 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 const TRANSLATED = '保留这个回答。'
+const ENGLISH = 'Please check.'
+const INPUT_TRACE = '7d4f8f8e-2f0c-4a3e-9d7a-0d6f7c1b2a90'
 const finish = { turnId: 'final-turn', reason: 'answer', answer: 'Keep this answer.', durationMs: 1, isAborted: false } as const
 const reply = ($, text: string, extra: { requestId?: string; isSummary?: true } = {}) => $.ui.mount({ plugin: 'translator', surface: 'terminal',
   component: 'AssistantMessage', requestId: extra.requestId, props: { text, isFirstOfReply: true, ...(extra.isSummary && { isSummary: true }) }, viewport: { columns: 100, rows: 30 } })
@@ -447,4 +451,68 @@ for (const direction of ['input', 'output']) test(`band key 4 cancels a pending 
   expect(h.calls.some(r => r.operation === 'finish')).toBe(false)
   expect(await band.find({ key: 'translation-cancel' })).toBeUndefined()
   await band.unmount()
+})
+
+// A prompt typed while a turn runs: prompt.submit returns once it is queued, and
+// the engine stores it later, folded into the running turn as a queued_command
+// row (door delivery on 2.1.294) or as the next turn's prompt row.
+// These need the kit's session.append, which 2.1.292's kit lacks (a translated
+// prompt appends its notice there). On that kit they are reported by name as not
+// run; the real-binary tests cover the same behavior on every host version.
+const appendKit = typeof mock.session === 'function'
+const kitTest: typeof test = appendKit ? test : () => {}
+if (!appendKit) test('NOT RUN on this test kit (no session.append): mid-turn prompt and reply-row cases; see claude-live-session and claude-tui', () => {})
+const userRow = ($, requestId: string, text: string, kind = 'composer') => $.ui.mount({ plugin: 'translator', surface: 'terminal',
+  component: 'UserMessage', requestId, props: { text, origin: { kind }, isExpanded: false }, viewport: { columns: 100, rows: 30 } })
+const folded = (text: string) => ({ type: 'attachment' as const, name: 'queued_command', role: 'user' as const, content: [{ type: 'text' as const,
+  text: `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>` }] })
+
+for (const door of ['delivery', 'attachment'] as const) kitTest(`a prompt typed mid-turn shows its original under its queued_command row (door ${door})`, async ($, on) => {
+  const h = setup(on, { inputTranslated: true })
+  mock.session(on)
+  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe(ENGLISH)
+  await $.session.append({ door, origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  const row = await userRow($, 'queued-row', ENGLISH)
+  expect(await row.find({ text: '请检查' })).toBeDefined()
+  expect(await row.find({ text: 'Translator · Input · original · display only' })).toBeDefined()
+  expect(h.calls.filter(r => r.operation === 'link').map(r => [r.row, r.requestId])).toEqual([['queued-row', INPUT_TRACE]])
+  // Placed once: a later row with the same English is somebody else's.
+  expect(await (await userRow($, 'later-row', ENGLISH)).find({ text: '请检查' })).toBeUndefined()
+})
+
+kitTest('a prompt queued behind a turn shows its original under the prompt row stored when it runs', async ($, on) => {
+  const h = setup(on, { inputTranslated: true })
+  mock.session(on)
+  await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
+  await $.session.append({ door: 'prompt', origin: { kind: 'composer' }, uuid: 'next-turn-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: ENGLISH }] } })
+  expect(await (await userRow($, 'next-turn-row', ENGLISH)).find({ text: '请检查' })).toBeDefined()
+  expect(h.calls.filter(r => r.operation === 'link').map(r => r.row)).toEqual(['next-turn-row'])
+})
+
+kitTest('a waiting original is drawn only under a prompt row showing exactly its English', async ($, on) => {
+  setup(on, { inputTranslated: true })
+  mock.session(on)
+  await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
+  expect(await (await userRow($, 'unrecognized-row', ENGLISH)).find({ text: '请检查' })).toBeDefined()
+  expect(await (await userRow($, 'notification-row', ENGLISH, 'task-notification')).find({ text: '请检查' })).toBeUndefined()
+  expect(await (await userRow($, 'longer-row', `${ENGLISH} Then stop.`)).find({ text: '请检查' })).toBeUndefined()
+})
+
+kitTest("an answer is drawn under this turn's last reply row when no step of this copy noted it", async ($, on) => {
+  const h = setup(on, { translated: true })
+  mock.session(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  await $.command.run({ command: 'translator', args: 'output on' })
+  await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'earlier-row',
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
+  await $.turn.start({ turnId: 'final-turn', text: '' })
+  // A synthetic answer of this turn never takes an earlier turn's row.
+  await $.turn.complete(finish)
+  expect(await (await reply($, 'Keep this answer.', { requestId: 'earlier-row' })).find({ type: 'Markdown' })).toBeUndefined()
+  await $.turn.start({ turnId: 'next-turn', text: '' })
+  await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'reply-row',
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
+  await $.turn.complete({ ...finish, turnId: 'next-turn' })
+  expect((await (await reply($, 'Keep this answer.', { requestId: 'reply-row' })).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(h.calls.filter(r => r.operation === 'output').length).toBe(2)
 })

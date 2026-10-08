@@ -310,9 +310,15 @@ test('malformed session overrides are rejected before translation or recording',
   const f = setup(t, { claudeBackend: 'pi' });
   for (const modes of [null, [], { enabled: 'on' }, { translatorModel: 'sonnet' }, { translatorModel: 'provider/' },
     { translatorModel: '/model' }, { translatorModel: 'provider//model' }, { translatorModel: 'provider/model extra' },
-    { translatorModel: 'provider/model\n' }, { translatorModel: '' }, { thinkingLevel: 'off' }, { thinkingLevel: null }, { mainModel: 'sonnet' }]) {
+    { translatorModel: 'provider/model\n' }, { translatorModel: '' }, { thinkingLevel: 'off' }, { thinkingLevel: null }]) {
     await assert.rejects(runBridge({ ...input, modes }));
   }
+  // A key saved by an older or newer mod is ignored: it never reaches the main
+  // model or any other setting, and it does not stop translation.
+  const ignored = await runBridge({ operation: 'config', modes: { mainModel: 'sonnet', futureSwitch: true, outputEnabled: true } });
+  assert.equal(ignored.status, 'config');
+  assert.equal(ignored.config.outputEnabled, true);
+  assert.equal(Object.hasOwn(ignored.config, 'mainModel') || Object.hasOwn(ignored.config, 'futureSwitch'), false);
   assert.deepEqual(readdirSync(f.dir), ['config.json']);
   process.env.TRANSLATOR_DISABLE = '1';
   const config = await runBridge({ operation: 'config', modes: { enabled: true, thinkingLevel: 'max', translatorModel: 'provider/model' } });
