@@ -67,21 +67,26 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // Extend the default-only fake locally: no changes to the shared fixture.
+  // It still asserts the exact effort expected at each stage of this test.
+  const configurableFake = join(dir, 'fake-pi.mjs');
+  writeFileSync(configurableFake, readFileSync(fake, 'utf8').replace('"medium", "Default translation thinking level"',
+    'process.env.TRANSLATION_FIXTURE_THINKING || "medium", "Expected translation thinking level"'), { mode: 0o755 });
   const configPath = join(dir, "translate.json");
   writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, timeoutMs: 5000, claudeBackend: backend }));
   // Test this checkout, not whichever translator the developer installed in HOME.
   // The same compatibility symlink used by Orbit Tools is exercised end to end.
   const hooksDir = join(dir, ".agents", "hooks");
   mkdirSync(hooksDir, { recursive: true });
-  symlinkSync(fileURLToPath(new URL("..", import.meta.url)), join(hooksDir, "prompt-translate"), "dir");
+  symlinkSync(fileURLToPath(new URL("..", import.meta.url)), join(hooksDir, "translator"), "dir");
   const env = {
     ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "claude"),
     ANTHROPIC_API_KEY: "offline-fixture-only", ANTHROPIC_AUTH_TOKEN: "",
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
     CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0", CLAUDE_CODE_USE_FOUNDRY: "0",
-    AGENT_TRANSLATE_CONFIG: configPath, AGENT_TRANSLATE_PI: backend === "pi" ? fake : "/no-pi-on-this-machine", AGENT_TRANSLATE_DISABLE: "0",
-    AGENT_TRANSLATE_NO_PERSIST: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
+    TRANSLATOR_CONFIG: configPath, TRANSLATOR_PI: backend === "pi" ? configurableFake : "/no-pi-on-this-machine", TRANSLATOR_DISABLE: "0",
+    TRANSLATOR_NO_PERSIST: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
   };
   const observer = join(dir, "state-observer"), stateFile = join(dir, "answer-state.jsonl");
   if (backend === "native") {
@@ -93,7 +98,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     writeFileSync(join(observer, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "translation-state-observer", version: "1.0.0" }));
     writeFileSync(join(observer, "hooks", "hooks.json"), JSON.stringify({ modules: ["./register.js"] }));
     writeFileSync(join(observer, "hooks", "register.js"), `export function register(on) {
-      on('state.set', { plugin: 'local-translation', key: 'answers' }, async ($, e, next) => {
+      on('state.set', { plugin: 'translator' }, async ($, e, next) => {
         const result = await next(e);
         await $.process.run(['node', '-e', 'require("node:fs").appendFileSync(process.argv[1], require("node:fs").readFileSync(0))', ${JSON.stringify(stateFile)}], { stdin: JSON.stringify(e) + '\\n' });
         return result;
@@ -135,6 +140,15 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.ok(JSON.stringify(notices).includes("测试结果已准备好（仅供显示）。"), `Output translation is persisted locally; artifacts: ${dir}`);
     const journal = join(dir, "claude-sessions", `${id}.jsonl`);
     assert.equal(readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").length, 1);
+    // The stored English prompt row is linked to its translation, so the Chinese
+    // original is drawn under it again after a resume. Display only: it is the
+    // journal's, never the transcript's model-facing text.
+    const promptRow = readRecords(transcript).find((e) => e.type === "user" && JSON.stringify(e.message).includes("Please check"));
+    const inputDone = readRecords(journal).find((r) => r.direction === "input" && r.status === "translated");
+    assert.ok(promptRow?.uuid, "Claude stores the translated prompt as a user row");
+    assert.ok(readRecords(journal).some((r) => r.linkedRow === promptRow.uuid && r.requestId === inputDone.requestId),
+      `The prompt row is linked to its translation; artifacts: ${dir}`);
+    assert.ok(!JSON.stringify(promptRow.message).includes("请检查"), "The stored prompt row holds only the English");
 
     await run("请检查", ["--resume", id]);
     assert.equal(requests.length, 2);
@@ -150,7 +164,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     // Failure may be reported as a nonzero CLI result by the native host.
     try { await run("这个输入不能传给主模型", ["--resume", id]); } catch (error) { assert.match(error.message, /Prompt NOT sent|No assistant|blocked|dropped/i); }
     assert.equal(requests.length, 3, "A translator failure makes no main request");
-    await run("/translate off", ["--resume", id]);
+    await run("/translator input off", ["--resume", id]);
     assert.equal(requests.length, 3, "Native mod commands do not call a model");
     await run("直接发送中文原文。", ["--resume", id]);
     assert.equal(requests.length, 4);
@@ -158,16 +172,18 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.ok(!JSON.stringify(requests.at(-1).messages.at(-1)).includes("intermediate reasoning"), "Input OFF bypasses the language suffix too");
     const outputCount = readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").length;
     assert.equal(outputCount, 4, "Output remains enabled independently of input");
-    await run("/translate-output off", ["--resume", id]);
+    await run("/translator output off", ["--resume", id]);
     await run("Continue without output translation.", ["--resume", id]);
     assert.equal(requests.length, 5);
     assert.equal(readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").length, outputCount);
     if (backend === "native") {
-      assert.equal(translations.length, 6, "Two input attempts, four display-only output translations");
+      assert.equal(translations.length, 7, "Two input attempts (one failing, with its repair pass), four display-only output translations");
+      assert.ok(JSON.stringify(translations.find((r) => JSON.stringify(r.system).includes("fixing a draft"))?.messages).includes("这个输入不能"),
+        "The failing input got exactly one repair pass");
       assert.ok(translations.every((r) => !JSON.stringify(r.messages).includes("Continue in English")), "No main history in isolated translations");
     }
 
-    await run("/translate-output on", ["--resume", id]);
+    await run("/translator output on", ["--resume", id]);
     const beforeTranslations = translations.length;
     const beforeJournal = readFileSync(journal, "utf8");
     for (const text of ["已经完成。", "已完成 API checks。\nFinal English row."]) {
@@ -180,7 +196,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
       assert.equal(readFileSync(journal, "utf8"), beforeJournal, "Bypasses create no translation traces");
     }
 
-    await run("/translate on", ["--resume", id]);
+    await run("/translator input on", ["--resume", id]);
     mainAnswer = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
     const beforeLiteral = requests.length, beforeLiteralTranslations = translations.length;
     await run(mainAnswer, ["--resume", id]);
@@ -193,7 +209,12 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.equal(output.original, mainAnswer);
     assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
     assert.equal(translations.length, beforeLiteralTranslations + (backend === "native" ? 1 : 0), "Only output is translated");
-    if (backend === "native") assert.doesNotMatch(messageText(translations.at(-1).messages[0]), /\p{Script=Han}/u, "The translator never receives Chinese literal bytes");
+    if (backend === "native") {
+      // Whitelisted bytes never reach the translator; a Chinese file name in running text is its to keep.
+      const masked = messageText(translations.at(-1).messages[0]);
+      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文"), false, "The translator never receives whitelisted bytes");
+      assert.ok(masked.includes("报告.md"));
+    }
 
     mainAnswer = "已经完成。";
     await run("请检查 报告.md", ["--resume", id]);
@@ -203,21 +224,33 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.equal(inputRecord.translated, "Please check 报告.md", "Chinese filename survives input translation");
 
     if (backend === "native") {
-      await run("/translate-output off", ["--resume", id]);
-      const beforeStates = readRecords(stateFile).length;
+      await run("/translator output off", ["--resume", id]);
+      // Every resume rebuilds earlier display rows from the journal; only a row id
+      // never published before is a new translation identity.
+      const answerStates = () => readRecords(stateFile).filter((r) => r.key === "answers");
+      const freshAnswers = (index) => {
+        const known = new Set(answerStates().slice(0, index).map((r) => r.id));
+        return answerStates().slice(index).filter((r) => !known.has(r.id));
+      };
+      const promptStates = () => readRecords(stateFile).filter((r) => r.key === "prompts");
+      const beforePrompts = promptStates().length;
+      const beforeStates = answerStates().length;
       mainAnswer = ["Do not deploy this version.", "Done."];
       await run("Evaluate the first version.", ["--resume", id]);
       const rowsA = readRecords(transcript).filter((row) => row.type === "assistant").slice(-2);
       assert.deepEqual(rowsA.map((row) => messageText(row.message)), mainAnswer, "Real provider text blocks become separate reply rows");
-      assert.equal(readRecords(stateFile).length, beforeStates, "Output OFF publishes no translation identity");
+      assert.deepEqual(freshAnswers(beforeStates), [], "Output OFF publishes no new translation identity");
+      assert.ok(answerStates().length > beforeStates, "A resume restores the earlier Chinese answers from the journal");
+      assert.ok(promptStates().slice(beforePrompts).some((r) => r.id === `row:${promptRow.uuid}` && r.value.original === "请检查"),
+        "A resume restores the original Chinese under the first English prompt row");
 
-      await run("/translate-output on", ["--resume", id]);
+      await run("/translator output on", ["--resume", id]);
       const beforeTranslations = translations.length;
       mainAnswer = ["This version is safe to deploy.", "Done."];
       await run("Evaluate the second version.", ["--resume", id]);
       const rowsB = readRecords(transcript).filter((row) => row.type === "assistant").slice(-2);
       assert.deepEqual(rowsB.map((row) => messageText(row.message)), mainAnswer);
-      const states = readRecords(stateFile).slice(beforeStates);
+      const states = freshAnswers(beforeStates);
       const translated = "这个版本可以安全部署。\n完成。";
       assert.equal(states.length, 1, "One identity write: never a whole-answer or last-row text key");
       assert.equal(states[0].id, `row:${rowsB.at(-1).uuid}`, "Publish under the final stored UUID, for immediate subscribed rendering");
@@ -234,6 +267,39 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
       assert.ok(JSON.stringify(requests.at(-1)).includes("Do not deploy this version."));
       assert.ok(JSON.stringify(requests.at(-1)).includes("This version is safe to deploy."));
     }
+
+    // The real host applies session-only overrides to BOTH isolated directions,
+    // not to the main request. Every completion still goes to our local fixture.
+    const configured = readFileSync(configPath, 'utf8');
+    const pin = backend === 'native' ? 'claude-opus-4-6' : 'fixture/translation-only';
+    const beforeSettings = requests.length;
+    for (const command of [`model ${pin}`, 'thinking high', 'output on', 'input on', 'model bad value', 'thinking invalid']) {
+      await run(`/translator ${command}`, ['--resume', id]);
+    }
+    const status = await run('/translator status', ['--resume', id]);
+    assert.ok(status.includes(pin));
+    assert.ok(status.includes('Thinking high'), 'Malformed commands leave the previous settings unchanged');
+    assert.equal(requests.length, beforeSettings, 'Settings never start a main model turn');
+    env.TRANSLATION_FIXTURE_THINKING = 'high';
+    mainAnswer = 'Result ready.';
+    await run('请检查 `override.ts`', ['--resume', id]);
+    assert.equal(requests.at(-1).model, model, 'The main conversation model is never changed');
+    const pinnedTraces = readRecords(journal).filter((row) => row.status === 'translated').slice(-2);
+    assert.deepEqual(pinnedTraces.map((row) => row.direction), ['input', 'output']);
+    assert.ok(pinnedTraces.every((row) => row.model === (backend === 'native' ? `claude-code/${pin}` : pin) && row.thinkingLevel === 'high'));
+    if (backend === 'native') assert.ok(translations.slice(-2).every((request) => request.model === pin && request.output_config?.effort === 'high'));
+    assert.equal(readFileSync(configPath, 'utf8'), configured);
+
+    const otherStatus = await run('/translator status', ['--session-id', randomUUID()]);
+    assert.ok(otherStatus.includes('follow'));
+    assert.ok(otherStatus.includes('Thinking medium'), 'A new session does not inherit the override');
+    await run('/translator model follow', ['--resume', id]);
+    await run('请检查 `follow.ts`', ['--resume', id]);
+    const following = readRecords(journal).filter((row) => row.status === 'translated').slice(-2);
+    assert.ok(following.every((row) => row.model === (backend === 'native' ? `claude-code/${model}` : 'Pi configured default')));
+    if (backend === 'native') assert.ok(translations.slice(-2).every((request) => request.model === model && request.output_config?.effort === 'high'));
+    assert.equal(requests.at(-1).model, model);
+    assert.equal(readFileSync(configPath, 'utf8'), configured);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

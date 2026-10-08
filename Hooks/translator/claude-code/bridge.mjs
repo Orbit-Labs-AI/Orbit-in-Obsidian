@@ -5,9 +5,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
-import { canReuseTranslation, finishTranslation, loadConfig, prepareTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
-import { appendRecord, CONTRACT, createHistory, historyPath } from "../shared/history.mjs";
+import { canReuseTranslation, finishTranslation, loadConfig, prepareTranslation, repairContext, submittedPrompt, TranslationCheckError, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { appendRecord, CONTRACT, createHistory, historyPath, readRecords } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
+import { applySettings } from "./hooks/settings.js";
 
 // Thinking at the configured level shares this cap with the translation itself.
 const MAX_TOKENS = 32000;
@@ -16,10 +17,13 @@ function checkSession(id) {
   if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error("Invalid session ID");
 }
 const sessionModel = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+// The session's journal; never a path received from the mod or a continuation.
+function journalPath(sessionId) {
+  checkSession(sessionId);
+  return join(dirname(dirname(historyPath())), "claude-sessions", `${sessionId}.jsonl`);
+}
 function storage(config, persistent, trace) {
-  checkSession(trace.sessionId);
-  // Never trust a path received from the mod/continuation.
-  trace.traceFile = persistent ? join(dirname(dirname(historyPath())), "claude-sessions", `${trace.sessionId}.jsonl`) : undefined;
+  trace.traceFile = persistent ? journalPath(trace.sessionId) : undefined;
   const history = config.cacheEnabled ? createHistory(persistent ? historyPath() : undefined) : undefined;
   const record = (data) => { if (trace.traceFile) appendRecord(trace.traceFile, { ...trace, ...data }); };
   return { history, record };
@@ -31,7 +35,7 @@ function saveResult(result, config, trace, { history, record }) {
     ...trace, status: result.status, completedAt: new Date().toISOString(),
     ...(result.status === "translated" ? {
       translated: result.text, ...(!output && { submitted: submittedPrompt(result.text, config) }),
-      reused: result.reused === true, cachedFrom: result.cachedFrom, usage: result.usage,
+      reused: result.reused === true, repaired: result.repaired === true, cachedFrom: result.cachedFrom, usage: result.usage,
       // A reused translation keeps the translator that produced it.
       ...(result.reused && { model: result.model, thinkingLevel: result.thinkingLevel }),
       languageInstruction: !output && config.appendLanguageInstruction,
@@ -42,9 +46,21 @@ function saveResult(result, config, trace, { history, record }) {
   return { ...result, ...(!output && result.status === "translated" && { text: data.submitted }), data };
 }
 
+// The request the mod sends through $.model.complete. A random end sentinel
+// stands in for the stop reason the native API does not expose.
+function nativeRequest(model, systemPrompt, prompt, config) {
+  const endMarker = `__TRANSLATION_END_${randomUUID().replaceAll("-", "")}__`;
+  return { endMarker, request: {
+    model, prompt,
+    system: `${systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
+    effort: config.thinkingLevel, maxTokens: MAX_TOKENS, timeoutMs: config.timeoutMs,
+  } };
+}
+
 function finishNative(input) {
   const ticket = input.continuation;
   if (ticket?.version !== 1 || ticket.contract !== CONTRACT || ticket.prepared?.status !== "prepared" ||
+    ![undefined, 2].includes(ticket.attempt) || (ticket.attempt === 2 && typeof ticket.model !== "string") ||
     ticket.prepared.original !== ticket.trace?.original ||
     ticket.prepared.output !== (ticket.trace?.direction === "output") ||
     !/^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarker) ||
@@ -52,7 +68,7 @@ function finishNative(input) {
   checkSession(input.sessionId);
   if (input.sessionId !== ticket.trace.sessionId) throw new Error("Session changed while translating");
   const config = validateConfig(ticket.config);
-  const persistent = ticket.persistent === true && process.env.AGENT_TRANSLATE_NO_PERSIST !== "1";
+  const persistent = ticket.persistent === true && process.env.TRANSLATOR_NO_PERSIST !== "1";
   const trace = { ...ticket.trace, contract: CONTRACT };
   const store = storage(config, persistent, trace);
   let result;
@@ -72,27 +88,59 @@ function finishNative(input) {
       result = finishTranslation(ticket.prepared, {
         stopReason: "stop", content: [{ type: "text", text: translated }], usage: response.usage,
       });
+      if (ticket.attempt === 2) result.repaired = true;
     }
   } catch (error) {
+    // One repair pass for a draft that failed a local check, with the same model.
+    if (error instanceof TranslationCheckError && ticket.attempt === undefined && typeof ticket.model === "string") {
+      store.record({ status: "repairing", problem: error.message });
+      const repair = repairContext(ticket.prepared, error.candidate, error.message);
+      const { endMarker, request } = nativeRequest(ticket.model, repair.systemPrompt, repair.messages[0].content[0].text, config);
+      return { status: "prepared", request,
+        continuation: { ...ticket, attempt: 2, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 } };
+    }
     result = { status: "failed", error: error.message };
   }
   return saveResult(result, config, trace, store);
 }
 
+// Display records: which transcript row shows a finished translation, so a
+// resumed session draws the original prompt or the Chinese answer again. They
+// are saved with the session's journal and never sent to a model.
+function link(input) {
+  journalPath(input.sessionId);
+  if (typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/u.test(input.requestId) ||
+    typeof input.row !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(input.row)) throw new Error("Invalid display link");
+  if (process.env.TRANSLATOR_NO_PERSIST === "1") return { status: "linked", persisted: false };
+  appendRecord(journalPath(input.sessionId), { schemaVersion: 2, host: "claude-code", sessionId: input.sessionId,
+    requestId: input.requestId, linkedRow: input.row, linkedAt: new Date().toISOString() });
+  return { status: "linked", persisted: true };
+}
+function displayRows(input) {
+  const records = process.env.TRANSLATOR_NO_PERSIST === "1" ? [] : readRecords(journalPath(input.sessionId));
+  const done = new Map(records.filter((r) => r.status === "translated" && typeof r.translated === "string").map((r) => [r.requestId, r]));
+  const rows = records.filter((r) => typeof r.linkedRow === "string" && done.has(r.requestId)).map((r) => {
+    const { direction, original, translated } = done.get(r.requestId);
+    return { row: r.linkedRow, direction, original, translated };
+  });
+  return { status: "rows", rows: rows.slice(-500) };
+}
+
 export async function runBridge(input, { complete, signal } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid translation operation");
+  if (input.operation === "link") return link(input);
+  if (input.operation === "rows") { journalPath(input.sessionId); return displayRows(input); }
   if (input.operation === "finish") return finishNative(input);
-  const config = loadConfig();
-  for (const key of ["enabled", "appendLanguageInstruction", "outputEnabled"]) {
-    if (typeof input.modes?.[key] === "boolean") config[key] = input.modes[key];
-  }
-  if (process.env.AGENT_TRANSLATE_DISABLE === "1") config.enabled = false;
-  const persistent = process.env.AGENT_TRANSLATE_NO_PERSIST !== "1";
-  if (input.operation === "config") return { status: "config", config, persistent };
+  const config = validateConfig(applySettings(loadConfig(), input.modes));
+  const inputLocked = process.env.TRANSLATOR_DISABLE === "1";
+  if (inputLocked) config.enabled = false;
+  const persistent = process.env.TRANSLATOR_NO_PERSIST !== "1";
+  if (input.operation === "config") return { status: "config", config, persistent, inputLocked };
   if (!["input", "output"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
   checkSession(input.sessionId);
   const output = input.operation === "output";
-  // Native translation follows the session's current model unless claudeModel pins one.
+  // Session settings override translation defaults, never the main model.
+  // Explicit follow clears a configured pin; absent overrides retain defaults.
   const model = config.claudeModel ?? sessionModel(input.model);
   const trace = {
     schemaVersion: 2, host: "claude-code", direction: output ? "output" : "input", contract: CONTRACT,
@@ -125,15 +173,10 @@ export async function runBridge(input, { complete, signal } = {}) {
         ? "No translation model: the session model is unavailable and claudeModel is not set"
         : "The loaded translation mod is out of date: restart Claude Code to load the new version");
     }
-    const endMarker = `__TRANSLATION_END_${randomUUID().replaceAll("-", "")}__`;
+    const { endMarker, request } = nativeRequest(model, prepared.context.systemPrompt, prepared.context.messages[0].content[0].text, config);
     return {
-      status: "prepared",
-      request: {
-        model, prompt: prepared.context.messages[0].content[0].text,
-        system: `${prepared.context.systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
-        effort: config.thinkingLevel, maxTokens: MAX_TOKENS, timeoutMs: config.timeoutMs,
-      },
-      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 },
+      status: "prepared", request,
+      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, model, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 },
     };
   } catch (error) {
     return saveResult({ status: signal?.aborted ? "cancelled" : "failed", error: error.message }, config, trace, store);

@@ -3,16 +3,17 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
 import { DEFAULTS, LANGUAGE_INSTRUCTION, THINKING_LEVELS, validateConfig } from "../shared/core.mjs";
 
 function setup(t, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), "translation-native-worker-"));
-  const values = { AGENT_TRANSLATE_CONFIG: join(dir, "config.json"), AGENT_TRANSLATE_DISABLE: "0", AGENT_TRANSLATE_NO_PERSIST: "0", AGENT_TRANSLATE_PI: "/no-pi-installed" };
+  const values = { TRANSLATOR_CONFIG: join(dir, "config.json"), TRANSLATOR_DISABLE: "0", TRANSLATOR_NO_PERSIST: "0", TRANSLATOR_PI: "/no-pi-installed" };
   const old = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
   Object.assign(process.env, values);
-  writeFileSync(values.AGENT_TRANSLATE_CONFIG, JSON.stringify(config));
+  writeFileSync(values.TRANSLATOR_CONFIG, JSON.stringify(config));
   t.after(() => { for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(dir, { recursive: true, force: true }); });
   return { dir, journal: join(dir, "claude-sessions/session-a.jsonl"), cache: join(dir, "history/input.jsonl") };
 }
@@ -74,6 +75,12 @@ for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} output with
   assert.deepEqual(readdirSync(f.dir), ["config.json"], "Bypasses write no sidecars or shared history");
 });
 
+// The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+const assertMasked = (prompt) => {
+  assert.equal(prompt.includes("./资料/说明.md"), false);
+  assert.equal(prompt.includes("echo 中文"), false);
+  assert.ok(prompt.includes("报告.md"));
+};
 for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} English output preserves Chinese filenames, destinations and code`, async (t) => {
   const f = setup(t, { outputEnabled: true, claudeBackend });
   const text = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
@@ -83,12 +90,12 @@ for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} English out
   if (claudeBackend === "native") {
     const prepared = await runBridge(request);
     assert.equal(prepared.status, "prepared");
-    assert.doesNotMatch(prepared.request.prompt, /\p{Script=Han}/u);
+    assertMasked(prepared.request.prompt);
     result = await finish(prepared, translate(prepared.request.prompt));
   } else {
     result = await runBridge(request, { complete: (context) => {
       const masked = context.messages[0].content[0].text;
-      assert.doesNotMatch(masked, /\p{Script=Han}/u);
+      assertMasked(masked);
       return { stopReason: "stop", content: [{ type: "text", text: translate(masked) }] };
     } });
   }
@@ -150,14 +157,61 @@ for (const change of [
   (p) => translated(p) + p.continuation.endMarker + p.continuation.endMarker,
   (p) => p.continuation.endMarker,
 ]) {
-  test("native invalid text/literals/completion markers fail closed", async (t) => {
-    setup(t);
+  test("native invalid text/literals/completion markers fail closed, after at most one repair round", async (t) => {
+    const f = setup(t);
     const p = await runBridge(input);
-    const result = await finish(p, "", { text: change(p) });
+    let result = await finish(p, "", { text: change(p) });
+    if (result.status === "prepared") {
+      // A failed check earns one repair request with the same model; it fails the same way.
+      assert.match(result.request.system, /fixing a draft/);
+      assert.equal(result.request.model, p.request.model);
+      assert.match(result.request.prompt, /^Note: /);
+      assert.equal(result.continuation.attempt, 2);
+      assert.notEqual(result.continuation.endMarker, p.continuation.endMarker);
+      result = await finish(result, "", { text: change(result) });
+    }
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
+    assert.equal(existsSync(f.cache), false);
   });
 }
+
+test("native repair round fixes a draft that left Chinese, records it, and caches only the result", async (t) => {
+  const f = setup(t);
+  const p = await runBridge(input);
+  const draft = await finish(p, translated(p).replace("Please check", "请检查"));
+  assert.equal(draft.status, "prepared");
+  assert.match(draft.request.prompt, /^Note: Chinese left untranslated: 请检查\n\nSource:\n请检查 __PT_/u);
+  const fixed = draft.request.prompt.split("Source:\n")[1].split("\n\nDraft:")[0].replace("请检查", "Please check").replace("，不要修改。", "; do not modify.");
+  const result = await finish(draft, fixed);
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, `Please check \`tyop/中文.ts\`; do not modify.\n\n${LANGUAGE_INSTRUCTION}`);
+  assert.equal(result.data.repaired, true);
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "repairing", "translated"]);
+  assert.equal(readRecords(f.cache).at(-1).translated, "Please check `tyop/中文.ts`; do not modify.");
+  // A repair continuation cannot ask for a third model call.
+  const again = await finish(draft, "仍然没有翻译");
+  assert.equal(again.status, "failed");
+});
+
+test("display links persist with the session journal and rebuild rows; memory mode keeps none", async (t) => {
+  setup(t);
+  const done = await finish(await runBridge(input));
+  assert.equal(done.status, "translated");
+  const link = (fields) => runBridge({ operation: "link", sessionId: "session-a", ...fields });
+  assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-1" }), { status: "linked", persisted: true });
+  const rows = await runBridge({ operation: "rows", sessionId: "session-a" });
+  assert.deepEqual(rows, { status: "rows", rows: [{ row: "row-1", direction: "input", original: input.text, translated: done.data.translated }] });
+  for (const bad of [{ requestId: "not-a-request", row: "row-1" }, { requestId: done.data.requestId, row: "../escape" }, { requestId: done.data.requestId, row: "" }]) {
+    await assert.rejects(link(bad), /Invalid display link/);
+  }
+  await assert.rejects(runBridge({ operation: "rows", sessionId: "../x" }), /Invalid session ID/);
+  await link({ requestId: randomUUID(), row: "row-2" });
+  assert.equal((await runBridge({ operation: "rows", sessionId: "session-a" })).rows.length, 1, "A link to an unfinished request draws nothing");
+  process.env.TRANSLATOR_NO_PERSIST = "1";
+  assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-3" }), { status: "linked", persisted: false });
+  assert.deepEqual((await runBridge({ operation: "rows", sessionId: "session-a" })).rows, []);
+});
 
 test("obsolete, expired, cross-session, and malformed continuations are rejected", async (t) => {
   setup(t);
@@ -173,7 +227,7 @@ test("obsolete, expired, cross-session, and malformed continuations are rejected
 
 test("native no-persistence mode leaves no history or sidecar, including after finish", async (t) => {
   const f = setup(t);
-  process.env.AGENT_TRANSLATE_NO_PERSIST = "1";
+  process.env.TRANSLATOR_NO_PERSIST = "1";
   const p = await runBridge(input);
   assert.equal(p.continuation.trace.traceFile, undefined);
   assert.equal((await finish(p)).status, "translated");
@@ -196,7 +250,7 @@ test("global disable takes precedence over native session overrides; cache-off f
   const f = setup(t, { cacheEnabled: false });
   createHistory(f.cache).put({ status: "translated", original: input.text, translated: "Cached", contract: CONTRACT });
   assert.equal((await runBridge(input)).status, "prepared");
-  process.env.AGENT_TRANSLATE_DISABLE = "1";
+  process.env.TRANSLATOR_DISABLE = "1";
   assert.equal((await runBridge({ ...input, modes: { enabled: true } })).status, "skipped");
   assert.equal((await runBridge({ operation: "config", modes: { enabled: true } })).config.enabled, false);
 });
@@ -208,4 +262,75 @@ test("bridge validates operations/session IDs and config validates all new and e
   assert.equal(validateConfig({}).claudeModel, null, "Default: the session's own model");
   assert.equal(validateConfig({}).thinkingLevel, "medium");
   for (const thinkingLevel of THINKING_LEVELS) assert.equal(validateConfig({ thinkingLevel, claudeModel: null }).thinkingLevel, thinkingLevel);
+});
+
+for (const direction of ['input', 'output']) test(`native session model and thinking overrides drive actual ${direction} requests`, async (t) => {
+  setup(t, { claudeModel: 'sonnet', thinkingLevel: 'low', cacheEnabled: false, outputEnabled: true });
+  const request = { ...input, operation: direction, text: direction === 'input' ? input.text : 'Read `src.ts`.' };
+  const defaults = await runBridge(request);
+  assert.equal(defaults.request.model, 'sonnet');
+  assert.equal(defaults.request.effort, 'low');
+  for (const thinkingLevel of THINKING_LEVELS) {
+    const prepared = await runBridge({ ...request, modes: { translatorModel: 'claude-opus-5-5[1m]', thinkingLevel } });
+    assert.equal(prepared.request.model, 'claude-opus-5-5[1m]');
+    assert.equal(prepared.request.effort, thinkingLevel);
+    assert.equal(prepared.continuation.trace.model, 'claude-code/claude-opus-5-5[1m]');
+    assert.equal(prepared.continuation.trace.thinkingLevel, thinkingLevel);
+  }
+  const following = await runBridge({ ...request, model: 'haiku', modes: { translatorModel: 'follow' } });
+  assert.equal(following.request.model, 'haiku', 'Explicit follow overrides a configured translation pin');
+  assert.equal(following.request.effort, 'low', 'No thinking override retains the configured default');
+  assert.equal((await runBridge(request)).request.model, 'sonnet', 'An override never changes config.json');
+});
+
+for (const direction of ['input', 'output']) test(`Pi session overrides reach the actual ${direction} completion config; follow resets both provider and model`, async (t) => {
+  setup(t, { claudeBackend: 'pi', provider: 'configured', model: 'base', outputEnabled: true, cacheEnabled: false });
+  const configs = [];
+  const complete = (context, { config }) => {
+    configs.push(config);
+    const source = context.messages[0].content[0].text;
+    return { stopReason: 'stop', content: [{ type: 'text', text: direction === 'input'
+      ? source.replace('请检查', 'Please check').replace('，不要修改。', '; do not modify.') : source.replace('Read', '读取') }] };
+  };
+  const request = { ...input, operation: direction, text: direction === 'input' ? input.text : 'Read `src.ts`.' };
+  const pinned = await runBridge({ ...request, modes: { translatorModel: 'openrouter/anthropic/claude-sonnet-4.6', thinkingLevel: 'xhigh' } }, { complete });
+  assert.equal(pinned.status, 'translated');
+  assert.equal(configs[0].provider, 'openrouter');
+  assert.equal(configs[0].model, 'anthropic/claude-sonnet-4.6');
+  assert.equal(configs[0].thinkingLevel, 'xhigh');
+  assert.equal(pinned.data.model, 'openrouter/anthropic/claude-sonnet-4.6');
+  const following = await runBridge({ ...request, modes: { translatorModel: 'follow' } }, { complete });
+  assert.equal(configs[1].provider, null);
+  assert.equal(configs[1].model, null);
+  assert.equal(configs[1].thinkingLevel, 'medium');
+  assert.equal(following.data.model, 'Pi configured default', 'Follow is not the Claude session model');
+});
+
+test('malformed session overrides are rejected before translation or recording', async (t) => {
+  const f = setup(t, { claudeBackend: 'pi' });
+  for (const modes of [null, [], { enabled: 'on' }, { translatorModel: 'sonnet' }, { translatorModel: 'provider/' },
+    { translatorModel: '/model' }, { translatorModel: 'provider//model' }, { translatorModel: 'provider/model extra' },
+    { translatorModel: 'provider/model\n' }, { translatorModel: '' }, { thinkingLevel: 'off' }, { thinkingLevel: null }, { mainModel: 'sonnet' }]) {
+    await assert.rejects(runBridge({ ...input, modes }));
+  }
+  assert.deepEqual(readdirSync(f.dir), ['config.json']);
+  process.env.TRANSLATOR_DISABLE = '1';
+  const config = await runBridge({ operation: 'config', modes: { enabled: true, thinkingLevel: 'max', translatorModel: 'provider/model' } });
+  assert.equal(config.inputLocked, true);
+  assert.equal(config.config.enabled, false);
+  assert.equal(config.config.thinkingLevel, 'max');
+});
+
+for (const operation of ['input', 'output']) test(`cancelling the Pi ${operation} backend ignores a late successful completion`, async (t) => {
+  const f = setup(t, { claudeBackend: 'pi', outputEnabled: true });
+  const controller = new AbortController();
+  let release;
+  const late = new Promise((resolve) => { release = resolve; });
+  const run = runBridge({ ...input, operation, text: operation === 'input' ? input.text : 'Read `src.ts`.' }, {
+    signal: controller.signal, complete: () => { controller.abort(); return late; },
+  });
+  assert.equal((await run).status, 'cancelled');
+  release({ stopReason: 'stop', content: [{ type: 'text', text: 'Late reply' }] });
+  assert.equal(existsSync(f.cache), false);
+  assert.equal(readRecords(f.journal).at(-1).status, 'cancelled');
 });

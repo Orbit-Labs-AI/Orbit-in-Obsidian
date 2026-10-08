@@ -1,10 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { applySettings, DEFAULTS } from '../hooks/settings.js'
 
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
 function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean } = {}) {
-  const calls = [], entered = [], reads = [], store = new Map()
+  const clock = mock.clock(on)
+  const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
   let configFailed = false, storeFailed = false
   on('session.id', () => ({ value: id }))
@@ -16,13 +18,15 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
     store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('ui.toast', () => options.toastThrows ? { deny: 'UI unavailable' } : { value: undefined })
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { registered.push(e.name); return { value: { command: e.name } } })
+  on('ui.open', (_, e) => { opened.push(e); return { value: { isPlaced: true } } })
+  on('ui.close', () => ({ value: undefined }))
   on('session.start', () => ({ cwd: '/work' }))
   on('classic.SessionStart', () => ({}))
-  on('ui.render', () => ({ type: 'Text', props: {}, children: ['Existing band'] }))
-  on('process.run', async (_, e) => {
+  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [e.component === 'PromptHint' ? `${e.props.hint}${e.props.tail ?? ''}` : 'Existing band'] }))
+  const processRequest = async (_, e) => {
     const req = JSON.parse(e.init.stdin)
     calls.push(req)
     if (req.operation === 'config') {
@@ -30,23 +34,31 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
       if (options.configFailureOnce && !configFailed) { configFailed = true; return { deny: 'fixture config failure' } }
     }
     if (options.workerThrows && req.operation === 'input') return { deny: 'worker broke' }
-    const config = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, ...req.modes }
+    const config = applySettings(DEFAULTS, req.modes)
     const result = req.operation === 'config' ? { status: 'config', config, persistent: !options.noPersist }
-      : options.native && req.operation === 'input' ? { status: 'prepared', request: { model: req.model, prompt: 'masked source', system: 'isolated rules', effort: 'medium', timeoutMs: 5000, maxTokens: 32000 }, continuation: { fixture: true } }
+      : options.native && ['input', 'output'].includes(req.operation) ? { status: 'prepared', request: { model: config.claudeModel || req.model, prompt: 'masked source', system: 'isolated rules', effort: config.thinkingLevel, timeoutMs: 5000, maxTokens: 32000 }, continuation: { fixture: true } }
       : options.failure || req.operation === 'finish' ? { status: 'failed', error: 'offline' }
       : options.unknown ? { status: 'unexpected' }
       : options.translated && req.operation === 'output' ? { status: 'translated', text: TRANSLATED, data: { direction: 'output', sessionId: req.sessionId, turnId: req.turnId, original: req.text, translated: TRANSLATED, requestId: 'trace-1' } }
       : { status: 'skipped', text: req.text }
     return { value: { exitCode: options.failure || options.nonzero ? 1 : 0, stdout: options.malformed ? '{broken' : JSON.stringify(result), stderr: '', isStdoutTruncated: !!options.truncated, isStderrTruncated: false } }
+  }
+  on('process.run', processRequest)
+  on('process.spawn', async function* ($, e) {
+    const result = await processRequest($, { init: { stdin: e.input } })
+    if (result.deny) throw new Error(result.deny)
+    if (result.value.isStdoutTruncated) throw new Error('fixture truncated worker')
+    yield { stream: 'stdout' as const, text: result.value.stdout }
+    return { value: { code: result.value.exitCode, signal: null } }
   })
   on('prompt.submit', (_, e) => { entered.push(e); return { text: e.text } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { calls, entered, reads, store, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
+  return { clock, calls, entered, reads, registered, opened, statuses, store, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 const TRANSLATED = '保留这个回答。'
 const finish = { turnId: 'final-turn', reason: 'answer', answer: 'Keep this answer.', durationMs: 1, isAborted: false } as const
-const reply = ($, text: string, extra: { requestId?: string; isSummary?: true } = {}) => $.ui.mount({ plugin: 'local-translation', surface: 'terminal',
+const reply = ($, text: string, extra: { requestId?: string; isSummary?: true } = {}) => $.ui.mount({ plugin: 'translator', surface: 'terminal',
   component: 'AssistantMessage', requestId: extra.requestId, props: { text, isFirstOfReply: true, ...(extra.isSummary && { isSummary: true }) }, viewport: { columns: 100, rows: 30 } })
 
 for (const options of [{ workerThrows: true }, { failure: true }, { truncated: true }, { malformed: true }, { nonzero: true }, { unknown: true }]) {
@@ -63,21 +75,21 @@ test('English and other plugin prompts bypass; input off sends exactly the origi
   await $.prompt.submit({ ...prompt, text: 'English only' })
   await $.prompt.submit({ ...prompt, origin: { kind: 'plugin', name: 'other' } })
   expect(h.calls.length).toBe(0)
-  await $.command.run({ command: 'translate', args: 'off' })
+  await $.command.run({ command: 'translator', args: 'input off' })
   const r = await $.prompt.submit(prompt)
   expect(r.text).toBe('请检查')
 })
 
 test('independent modes are keyed by the active session, including after clear/resume', async ($, on) => {
   const h = setup(on)
-  await $.command.run({ command: 'translate-language', args: 'on' })
-  await $.command.run({ command: 'translate-output', args: 'on' })
-  await $.command.run({ command: 'translate', args: 'off' })
+  await $.command.run({ command: 'translator', args: 'instruction on' })
+  await $.command.run({ command: 'translator', args: 'output on' })
+  await $.command.run({ command: 'translator', args: 'input off' })
   expect(h.store.get('modes:session-a')).toEqual({ appendLanguageInstruction: true, outputEnabled: true, enabled: false })
   h.switchSession()
-  const next = await $.command.run({ command: 'translation-status', args: '' })
-  expect(next.text).toContain('input ON')
-  expect(next.text).toContain('output OFF')
+  const next = await $.command.run({ command: 'translator', args: 'status' })
+  expect(next.text).toContain('Input ON')
+  expect(next.text).toContain('Output OFF')
 })
 
 test('subagent answers and interrupted turns never reach the output translator', async ($, on) => {
@@ -90,7 +102,7 @@ test('subagent answers and interrupted turns never reach the output translator',
 
 test('Chinese and mixed prose bypasses the worker and metadata reads even with output enabled', async ($, on) => {
   const h = setup(on, { translated: true })
-  await $.command.run({ command: 'translate-output', args: 'on' })
+  await $.command.run({ command: 'translator', args: 'output on' })
   h.calls.length = 0
   h.reads.length = 0
   const texts = ['已经是中文。', '  已完成 API checks。\r\n', '已读取 `src/组件.ts`.', 'Han extension: \u{20000}']
@@ -138,25 +150,25 @@ test('a Chinese step skips once even when turn.complete only carries its English
 test('band keyboard buttons toggle without a model call or editing the prompt', async ($, on) => {
   const h = setup(on)
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ plugin: 'local-translation', component: 'AbovePrompt', surface: 'terminal',
+  const ui = await $.ui.mount({ plugin: 'translator', component: 'AbovePrompt', surface: 'terminal',
     props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 115, scroll: { offset: 0, bodyRows: 10 }, view: {} }, viewport: { columns: 120, rows: 40 } })
   await ui.press({ key: 'translation-input' })
   expect(h.store.get('modes:session-a').enabled).toBe(false)
   await ui.press({ key: 'translation-output' })
   expect(h.store.get('modes:session-a').outputEnabled).toBe(true)
-  await ui.press({ key: 'translation-language' })
+  await ui.press({ key: 'translation-instruction' })
   expect(h.store.get('modes:session-a').appendLanguageInstruction).toBe(true)
   expect(h.entered.length).toBe(0)
   expect((await ui.find({ key: 'translation-input' })).props.hotkey).toBe('1')
-  expect((await ui.find({ key: 'translation-language' })).props.hotkey).toBe('2')
+  expect((await ui.find({ key: 'translation-instruction' })).props.hotkey).toBe('2')
   expect((await ui.find({ key: 'translation-output' })).props.hotkey).toBe('3')
   await ui.unmount()
 })
 
 test('status and invalid command arguments never mutate modes or start a model turn', async ($, on) => {
   const h = setup(on)
-  await $.command.run({ command: 'translate', args: 'status' })
-  const invalid = await $.command.run({ command: 'translate-output', args: 'invalid' })
+  await $.command.run({ command: 'translator', args: 'input status' })
+  const invalid = await $.command.run({ command: 'translator', args: 'output invalid' })
   expect(invalid.text).toContain('Use on, off')
   expect(h.store.size).toBe(0)
   expect(h.entered.length).toBe(0)
@@ -164,11 +176,11 @@ test('status and invalid command arguments never mutate modes or start a model t
 
 test('no-persistence modes remain in memory and do not leak to a new session', async ($, on) => {
   const h = setup(on, { noPersist: true })
-  await $.command.run({ command: 'translate', args: 'off' })
-  expect((await $.command.run({ command: 'translation-status', args: '' })).text).toContain('input OFF')
+  await $.command.run({ command: 'translator', args: 'input off' })
+  expect((await $.command.run({ command: 'translator', args: 'status' })).text).toContain('Input OFF')
   expect(h.store.size).toBe(0)
   h.switchSession()
-  expect((await $.command.run({ command: 'translation-status', args: '' })).text).toContain('input ON')
+  expect((await $.command.run({ command: 'translator', args: 'status' })).text).toContain('Input ON')
 })
 
 const deferred = () => {
@@ -178,7 +190,6 @@ const deferred = () => {
 }
 
 for (const noPersist of [false, true]) test(`overlapping independent controls commit in order (memory=${noPersist})`, async ($, on) => {
-  const clock = mock.clock(on)
   const started = deferred(), releaseFirst = deferred(), releaseSecond = deferred()
   let emptyReads = 0
   const h = setup(on, { noPersist, beforeConfig: async (request) => {
@@ -186,52 +197,50 @@ for (const noPersist of [false, true]) test(`overlapping independent controls co
     if (++emptyReads === 1) { started.resolve(); await releaseFirst.promise }
     else await releaseSecond.promise
   } })
-  const first = $.command.run({ command: 'translate', args: 'off' })
+  const first = $.command.run({ command: 'translator', args: 'input off' })
   await started.promise
-  const second = $.command.run({ command: 'translate-output', args: 'on' })
-  await clock.settle()
+  const second = $.command.run({ command: 'translator', args: 'output on' })
+  await h.clock.settle()
   releaseFirst.resolve()
   await first
   releaseSecond.resolve()
   await second
-  const status = await $.command.run({ command: 'translation-status', args: '' })
-  expect(status.text).toContain('input OFF')
-  expect(status.text).toContain('output ON')
+  const status = await $.command.run({ command: 'translator', args: 'status' })
+  expect(status.text).toContain('Input OFF')
+  expect(status.text).toContain('Output ON')
   expect(emptyReads).toBe(1)
   expect(h.store.get('modes:session-a')).toEqual(noPersist ? undefined : { enabled: false, outputEnabled: true })
   expect(h.entered).toEqual([])
 })
 
 for (const noPersist of [false, true]) test(`switching sessions cancels old controls without blocking the new session (memory=${noPersist})`, async ($, on) => {
-  const clock = mock.clock(on)
   const started = deferred(), release = deferred()
   let held = false
   const h = setup(on, { noPersist, beforeConfig: async (request) => {
     if (request.sessionId === 'session-a' && !held) { held = true; started.resolve(); await release.promise }
   } })
-  const first = $.command.run({ command: 'translate', args: 'off' })
+  const first = $.command.run({ command: 'translator', args: 'input off' })
   await started.promise
-  const queued = $.command.run({ command: 'translate-output', args: 'on' })
-  await clock.settle()
+  const queued = $.command.run({ command: 'translator', args: 'output on' })
+  await h.clock.settle()
   h.switchSession()
-  const next = await $.command.run({ command: 'translate-language', args: 'on' })
-  expect(next.text).toContain('input ON')
-  expect(next.text).toContain('language instruction ON')
-  expect(next.text).toContain('output OFF')
+  const next = await $.command.run({ command: 'translator', args: 'instruction on' })
+  expect(next.text).toContain('Input ON')
+  expect(next.text).toContain('Instruction ON')
+  expect(next.text).toContain('Output OFF')
   release.resolve()
   for (const result of await Promise.all([first, queued])) expect(result.text).toContain('session changed')
   h.switchSession('session-a')
-  const original = await $.command.run({ command: 'translation-status', args: '' })
-  expect(original.text).toContain('input ON')
-  expect(original.text).toContain('language instruction OFF')
-  expect(original.text).toContain('output OFF')
+  const original = await $.command.run({ command: 'translator', args: 'status' })
+  expect(original.text).toContain('Input ON')
+  expect(original.text).toContain('Instruction OFF')
+  expect(original.text).toContain('Output OFF')
   expect(h.store.has('modes:session-a')).toBe(false)
   if (noPersist) expect(h.reads.includes('store')).toBe(false)
 })
 
 for (const failure of [{ configFailureOnce: true }, { configFailureOnce: true, noPersist: true }, { storeFailureOnce: true }]) {
   test('a rejected control does not poison queued updates: ' + JSON.stringify(failure), async ($, on) => {
-    const clock = mock.clock(on)
     const started = deferred(), release = deferred()
     let held = false
     const h = setup(on, { ...failure, beforeConfig: async () => {
@@ -239,15 +248,15 @@ for (const failure of [{ configFailureOnce: true }, { configFailureOnce: true, n
     } })
     // A command hook failure is skipped by the host; stub the remaining chain.
     on('command.run', () => ({ text: 'Fixture: control failed.' }))
-    const first = $.command.run({ command: 'translate', args: 'off' })
+    const first = $.command.run({ command: 'translator', args: 'input off' })
     await started.promise
-    const second = $.command.run({ command: 'translate-output', args: 'on' })
-    await clock.settle()
+    const second = $.command.run({ command: 'translator', args: 'output on' })
+    await h.clock.settle()
     release.resolve()
     expect((await first).text).toBe('Fixture: control failed.')
     const result = await second
-    expect(result.text).toContain('input ON')
-    expect(result.text).toContain('output ON')
+    expect(result.text).toContain('Input ON')
+    expect(result.text).toContain('Output ON')
     expect(h.entered).toEqual([])
     expect(h.store.get('modes:session-a')).toEqual(failure.noPersist ? undefined : { outputEnabled: true })
   })
@@ -313,7 +322,7 @@ test('reply rendering ignores legacy text keys, including another answer sharing
   await other.redraw()
   expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
   expect(await answer.find({ text: 'Existing band' })).toBeDefined()
-  expect(await answer.find({ text: 'Chinese translation · display only' })).toBeDefined()
+  expect(await answer.find({ text: 'Translator · Output · display only' })).toBeDefined()
   expect(await other.find({ type: 'Markdown' })).toBeUndefined()
   expect(reads.every((id) => id.startsWith('row:'))).toBe(true)
   await answer.unmount()
@@ -353,4 +362,89 @@ test('a reply of several text rows is translated once, by its step, not again by
   // turn.complete carries only the last text row of the reply.
   await $.turn.complete({ ...finish, turnId: 'rows-turn', answer: 'Step answer.' })
   expect(h.calls.filter(r => r.operation === 'output').map(r => r.text)).toEqual(['First part.\nStep answer.'])
+})
+
+test('only /translator is registered; its native Pane and band immediately reflect each other', async ($, on) => {
+  const h = setup(on)
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  expect(h.registered).toEqual(['translator'])
+  await $.command.run({ command: 'translator', args: '' })
+  expect(h.opened[0]).toMatchObject({ id: 'translation-settings', title: 'Translator settings', focus: true, closeOnEscape: true })
+  const pane = await $.ui.mount({ plugin: 'translator', component: 'Pane', requestId: 'translation-settings', surface: 'terminal',
+    props: { title: 'Translator settings', isFocused: true, bodyColumns: 76, placement: 'inline', scroll: { offset: 0, bodyRows: 18 }, view: {} }, viewport: { columns: 120, rows: 50 } })
+  const band = await $.ui.mount({ plugin: 'translator', component: 'AbovePrompt', surface: 'terminal',
+    props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 115, scroll: { offset: 0, bodyRows: 10 }, view: {} }, viewport: { columns: 120, rows: 50 } })
+  const shown = async (key: string) => (await pane.find({ key: `${key}-value` }))?.text
+  // Every control is a hotkey row: no Tab ring, no dropdowns.
+  expect((await pane.findAll({ type: 'Button' })).map(b => [b.props.label, b.props.hotkey]))
+    .toEqual([['Input', '1'], ['Instruction', '2'], ['Output', '3'], ['Model', 'm'], ['Thinking', 't'], ['Model ID', 'i'], ['Done', undefined]])
+  expect(await pane.findAll({ type: 'Select' })).toEqual([])
+  expect(await shown('settings-input')).toBe('ON')
+  await pane.press({ key: 'settings-input' })
+  expect(await shown('settings-input')).toBe('OFF')
+  expect((await band.find({ key: 'translation-input' })).props.label).toBe('Input: OFF')
+  await band.press({ key: 'translation-instruction' })
+  expect(await shown('settings-instruction')).toBe('ON')
+  await pane.input({ key: 'settings-model-id', text: 'claude-opus-5-5[1m]' })
+  for (const level of ['high', 'xhigh', 'max']) {
+    await pane.press({ key: 'settings-thinking' })
+    expect(await shown('settings-thinking')).toBe(level)
+  }
+  await $.command.run({ command: 'translator', args: 'output on' })
+  expect(await shown('settings-output')).toBe('ON')
+  expect((await band.find({ key: 'translation-output' })).props.label).toBe('Output: ON')
+  expect(h.store.get('modes:session-a')).toEqual({ enabled: false, appendLanguageInstruction: true, translatorModel: 'claude-opus-5-5[1m]', thinkingLevel: 'max', outputEnabled: true })
+  await pane.press({ key: 'settings-model' })
+  expect(await shown('settings-model')).toBe('follow')
+  await pane.press({ key: 'settings-model' })
+  expect(await shown('settings-model')).toBe('haiku')
+  await pane.input({ key: 'settings-model-id', text: 'bad model extra' })
+  expect(h.store.get('modes:session-a').translatorModel).toBe('haiku')
+  expect((await pane.find({ key: 'settings-message' }))?.text).toMatch(/single alias or full model ID/)
+  expect(h.entered).toEqual([])
+  expect(h.calls.every(r => ['config', 'rows'].includes(r.operation))).toBe(true)
+  await pane.press({ key: 'settings-close' })
+  await pane.unmount()
+  await band.unmount()
+})
+
+test('the short status rides on the prompt hint, never a pinned warning line', async ($, on) => {
+  const h = setup(on)
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const hint = await $.ui.mount({ plugin: 'translator', component: 'PromptHint', surface: 'terminal',
+    props: { isDraft: false, isWorking: false, hint: '? for shortcuts' }, viewport: { columns: 120, rows: 50 } })
+  expect(JSON.stringify(await hint.drawn())).toContain('? for shortcuts  Translator · Input"')
+  await $.command.run({ command: 'translator', args: 'output on' })
+  expect(JSON.stringify(await hint.drawn())).toContain('Translator · Input + Output')
+  await $.command.run({ command: 'translator', args: 'input off' })
+  await $.command.run({ command: 'translator', args: 'output off' })
+  expect(JSON.stringify(await hint.drawn())).toContain('? for shortcuts  Translator · off"')
+  expect(h.statuses.length).toBeGreaterThan(0)
+  expect(h.statuses.every(text => text === undefined)).toBe(true)
+  await hint.unmount()
+})
+
+for (const direction of ['input', 'output']) test(`band key 4 cancels a pending native ${direction} completion without publishing its late reply`, async ($, on) => {
+  const h = setup(on, { native: true })
+  const started = deferred(), release = deferred()
+  on('model.complete', async () => {
+    started.resolve()
+    await release.promise
+    return { value: { isAnswered: true, text: 'Late translation', usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+  })
+  const pending = direction === 'input' ? $.prompt.submit(prompt) : $.turn.complete(finish)
+  await started.promise
+  const band = await $.ui.mount({ plugin: 'translator', component: 'AbovePrompt', surface: 'terminal',
+    props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 115, scroll: { offset: 0, bodyRows: 10 }, view: {} }, viewport: { columns: 120, rows: 40 } })
+  expect((await band.find({ key: 'translation-cancel' })).props.hotkey).toBe('4')
+  await band.press({ key: 'translation-cancel' })
+  const result = await pending
+  if (direction === 'input') expect(result.drop).toContain('Prompt NOT sent')
+  else expect(result.text).toBe('Keep this answer.')
+  release.resolve()
+  await h.clock.settle()
+  expect(h.entered).toEqual([])
+  expect(h.calls.some(r => r.operation === 'finish')).toBe(false)
+  expect(await band.find({ key: 'translation-cancel' })).toBeUndefined()
+  await band.unmount()
 })
