@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { checkVersion, parseVersion, releaseNotes, validateRelease, TOOLS } from './release-policy.mjs';
+
+for (const [before, after] of [['0.0.1', '0.0.2'], ['0.2.0', '0.2.1'], ['0.6.9', '0.6.10'], ['1.0.0', '1.0.1']]) {
+  test(`allows the next patch ${before} -> ${after}`, () => assert.equal(checkVersion('tool', before, after), 'patch'));
+}
+for (const after of ['0.3.0', '1.0.0', '0.0.1', '0.2.0', '0.2.3', '0.2.1-beta.1', '0.02.1', 'v0.2.1']) {
+  test(`blocks unapproved/invalid version ${after}`, () => assert.throws(() => checkVersion('tool', '0.2.0', after)));
+}
+test('milestones require the exact tool and version', () => {
+  assert.equal(checkVersion('tool', '0.2.0', '0.3.0', ['tool-v0.3.0']), 'minor');
+  assert.equal(checkVersion('tool', '0.2.0', '1.0.0', ['tool-v1.0.0']), 'major');
+  assert.throws(() => checkVersion('tool', '0.2.0', '0.3.0', ['other-v0.3.0']));
+  assert.throws(() => checkVersion('tool', '0.2.0', '0.3.0', ['tool-v0.4.0']));
+  assert.throws(() => checkVersion('tool', '0.2.0', '0.0.1', ['tool-v0.0.1']));
+  assert.throws(() => parseVersion('999999999999999999999.0.0'));
+});
+test('release notes need a dated, nonempty exact heading', () => {
+  assert.equal(releaseNotes('## Unreleased\n\n## 0.2.1 — 2026-10-09\n\n- Change.\n\n## 0.2.0 — 2026-10-01\nOld', '0.2.1'), '- Change.');
+  assert.throws(() => releaseNotes('## 0.2.1\nChange', '0.2.1'));
+  assert.throws(() => releaseNotes('## 0.2.1 — 2026-10-09\n\n## Older', '0.2.1'));
+});
+
+function fixture(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-release-test-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (file, data) => { fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true }); fs.writeFileSync(path.join(cwd, file), data); };
+  const commit = () => { git('add', '.'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
+  const tool = (name, version) => {
+    const config = TOOLS[name];
+    for (const manifest of config.manifests) write(`${config.directory}/${manifest}`, JSON.stringify({ version, ...(manifest === 'package-lock.json' ? { packages: { '': { version } } } : {}) }));
+    for (const lang of ['', '.zh-CN']) write(`${config.directory}/CHANGELOG${lang}.md`, `## ${version} — 2026-10-09\n\n- Fixture release.\n`);
+  };
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+  write('README.md', 'Fixture'); tool('translator', '0.6.1');
+  const base = commit();
+  return { cwd, git, write, commit, tool, base, check: (options = {}) => validateRelease({ base, head: 'HEAD', branch: 'wechat-gateway', ...options }, cwd) };
+}
+
+test('initial gateway release uses the preserved local baseline and matching tag', t => {
+  const f = fixture(t); f.tool('wechat-gateway', '0.2.1'); f.commit();
+  assert.equal(f.check({ tag: 'wechat-gateway-v0.2.1' }).before, '0.2.0');
+  assert.throws(() => f.check({ tag: 'translator-v0.2.1' }));
+  assert.throws(() => f.check({ branch: 'main' }));
+});
+test('initial Tweet Card release remains independent', t => {
+  const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
+  assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
+});
+test('rejects unrelated tools and governance-only main PRs', t => {
+  const f = fixture(t); f.write('AGENTS.md', 'Policy'); f.commit();
+  assert.throws(() => f.check(), /exactly one tool/);
+  f.tool('wechat-gateway', '0.2.1'); f.tool('translator', '0.6.2'); f.commit();
+  assert.throws(() => f.check(), /exactly one tool/);
+});
+test('rejects unsynchronized lock root and other manifests', t => {
+  const f = fixture(t); f.tool('wechat-gateway', '0.2.1');
+  const lock = 'Gateways/wechat-gateway/package-lock.json';
+  f.write(lock, JSON.stringify({ version: '0.2.1', packages: { '': { version: '0.2.0' } } })); f.commit();
+  assert.throws(() => f.check(), /packages/);
+  f.write(lock, JSON.stringify({ version: '0.2.0' })); f.commit();
+  assert.throws(() => f.check(), /must match/);
+});
+test('requires both changelogs and rejects unregistered tool paths', t => {
+  const f = fixture(t); f.tool('wechat-gateway', '0.2.1');
+  fs.unlinkSync(path.join(f.cwd, 'Gateways/wechat-gateway/CHANGELOG.zh-CN.md')); f.commit();
+  assert.throws(() => f.check(), /CHANGELOG.zh-CN/);
+  f.tool('wechat-gateway', '0.2.1'); f.write('Other/tool.mjs', 'export {};'); f.commit();
+  assert.throws(() => f.check(), /Unregistered/);
+});
+test('diff uses merge-base so other tools released on main do not contaminate a tool branch', t => {
+  const f = fixture(t); f.git('switch', '-qc', 'wechat-gateway'); f.tool('wechat-gateway', '0.2.1'); f.commit();
+  f.git('switch', '-q', 'main'); f.tool('translator', '0.6.2'); const updatedMain = f.commit();
+  f.git('switch', '-q', 'wechat-gateway');
+  assert.equal(f.check({ base: updatedMain }).tool, 'wechat-gateway');
+});
+test('compares against current main version to reject stale releases', t => {
+  const f = fixture(t); f.git('switch', '-qc', 'wechat-gateway'); f.tool('wechat-gateway', '0.2.1'); f.commit();
+  f.git('switch', '-q', 'main'); f.tool('wechat-gateway', '0.2.1'); f.write('README.md', 'Released independently'); const updatedMain = f.commit();
+  f.git('switch', '-q', 'wechat-gateway');
+  assert.throws(() => f.check({ base: updatedMain }), /not the next patch/);
+});
+test('repeat patch releases retain changelog and version checks', t => {
+  const f = fixture(t); f.tool('wechat-gateway', '0.2.1'); const released = f.commit();
+  f.tool('wechat-gateway', '0.2.2'); f.commit();
+  assert.equal(f.check({ base: released }).level, 'patch');
+});

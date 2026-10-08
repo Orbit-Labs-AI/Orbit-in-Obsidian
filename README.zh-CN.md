@@ -17,6 +17,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | 工具 | 功能 | 适用于 | 文档 |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
+| [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，支持持久并行任务、图片、引用续聊及定时计划 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 
 ### Translator
 
@@ -42,6 +43,10 @@ cd orbit-tools/Hooks/translator
 
 > 隔离不等于离线：待翻译的文本会发送给你配置的模型服务商，原文和译文以明文保存在本机。详见[数据与隐私](Hooks/translator/README.zh-CN.md#数据与隐私)。
 
+### WeChat Gateway
+
+独立的本机腾讯 iLink 网关：默认只读任务、显式执行任务、持久队列、图文输入、引用续聊和用户创建的 cron 计划。需要 Node.js 24+ 及已配置的 Pi 1.1.0+；输出仍为文字，无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
+
 ## 仓库结构
 
 ```text
@@ -50,8 +55,12 @@ orbit-tools/
 ├── CONTRIBUTING.md              # 贡献方式与文档规范
 ├── AGENTS.md                    # 给在本仓库工作的 AI coding agent 的说明
 ├── LICENSE                      # MIT 许可证
-└── Hooks/
-    └── translator/        # Translator：源码、安装器、文档与测试
+├── Hooks/
+│   └── translator/              # Translator：源码、安装器、文档与测试
+├── Gateways/
+│   └── wechat-gateway/          # 独立微信网关、测试与指南
+├── scripts/                     # 发布规则检查与离线测试
+└── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
 ```
 
 每个工具都自成一体，内部结构见各自的文档，例如 [Translator 架构](Hooks/translator/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
@@ -66,6 +75,20 @@ npm run test:all
 ```
 
 测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵及当前版本记录的测试结果见[测试文档](Hooks/translator/docs/testing.md)（英文）。
+
+WeChat Gateway 的离线测试：
+
+```sh
+cd Gateways/wechat-gateway
+npm ci --ignore-scripts
+npm test
+```
+
+仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
+
+## 分支与发布
+
+使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`。Tweet Card 在自己的开发／发布 PR 合入前保持独立，不偷偷搭载其他工具的发布。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

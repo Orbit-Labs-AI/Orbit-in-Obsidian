@@ -38,7 +38,7 @@ The repository root, **every current and future tool**, and any adapter with its
 - Update both versions in the **same change** whenever behavior, commands, defaults, requirements, configuration, privacy, limitations or installation steps change. Technical identifiers, file paths and command syntax must match in both.
 - Keep the tool tables in both root READMEs in sync as tools are added or renamed.
 
-Chinese text that serves as translation input or output, literal-protection data, Unicode matching syntax or a regression fixture is intentional. Preserve its exact bytes and explain such examples in English where needed: replacing them with English would remove real translation coverage. This policy does not authorize rewriting private user data or old commits.
+Chinese text that serves as translation input or output, literal-protection data, Unicode matching syntax or a regression fixture is intentional. Preserve its exact bytes and explain such examples in English where needed: replacing them with English would remove real translation coverage. This policy does not authorize rewriting private user data or old commits. WeChat Gateway's imported Chinese commands, messages and channel instructions are intentional existing product behavior; preserve them rather than changing the live UI during integration. New engineering documents, comments and identifiers use English.
 
 ## Adding a tool
 
@@ -68,11 +68,11 @@ Chinese text that serves as translation input or output, literal-protection data
 
 ### Iteration and releases
 
-- **Small pull requests, many commits.** Keep each pull request to one topic, built from focused commits that each do one thing and say why. Merge with a merge commit rather than a squash, so the commits stay in the history.
+- **Independent branches, many commits.** Use long-lived `translator`, `tweet-card` and `wechat-gateway` branches. Commit complete improvements frequently without requiring a version bump for each commit. Never mix unpublished tool changes. Only coherent version-release PRs enter `main`, with one tool per PR plus necessary shared rules. Merge with a merge commit rather than squash/rebase so all commits remain. Keep development branches and merge released main back after publication. See [release workflow and checks](docs/releases.md).
 - **A changelog entry with every change.** Every pull request that changes behavior, commands, configuration or documentation adds an entry to the tool's `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, under `## Unreleased` at the top. Write for users: what changed, and what they need to do.
-- **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in the tool's `package.json` and its Claude Code `plugin.json` together, and turn `## Unreleased` into the version heading with the release date.
-- **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the maintainer, `yhyfhgs`, and never on your own initiative.
-- **Tag merged releases.** After the release pull request is merged, tag the merge commit on `main` as `<tool>-v<version>`, for example `translator-v0.6.1`, and push the tag. Publishing to npm is a separate step that also needs explicit approval.
+- **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in all of that tool's manifests together: package plus Claude plugin, Obsidian manifest or lockfile as applicable. Turn `## Unreleased` into `## x.y.z — YYYY-MM-DD` in both changelogs. Never reset an existing `0.2.x` or `0.6.x` series to `0.0.x`.
+- **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the user/maintainer, `yhyfhgs`, for the specific tool and target version, never on your own initiative or merely because a feature was added. The release workflow checks an exact maintainer approval comment; agents must not manufacture it.
+- **Tag merged releases.** After the release pull request is merged, tag the merge commit on `main` as `<tool>-v<version>`, for example `translator-v0.6.1`, and publish the corresponding GitHub Release. CI validates and publishes after the merge, never from a development branch. Run `node --test scripts/release-policy.test.mjs` and the policy validator before requesting a release. Current private-repository plan restrictions prevent required rulesets; these checks do not prohibit an administrator bypass. Publishing to npm is a separate step that also needs explicit approval.
 
 ## Before submitting
 

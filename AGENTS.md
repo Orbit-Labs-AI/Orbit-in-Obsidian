@@ -19,6 +19,9 @@ working-tree changes.
 - Preserve non-English translation examples, regression fixtures, Unicode
   matching syntax, and user data where exact text is functionally required.
   Do not change translation behavior to make files appear English-only.
+- WeChat Gateway's imported Chinese commands, messages and channel instructions
+  are intentional product behavior. Preserve them; new engineering documents,
+  identifiers and comments use English. Do not redesign a live UI during import.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a tool or changing its
   documentation. Supporting technical documents remain English by default.
 
@@ -26,14 +29,26 @@ working-tree changes.
 
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
+- Use independent long-lived branches: `translator`, `tweet-card`, and
+  `wechat-gateway`. Commit focused improvements frequently; never mix unpublished
+  changes from different tools. Only tested version-release PRs enter `main`.
+  Keep merge commits and the long-lived branches; merge released main back after
+  publication. Read [the release workflow](docs/releases.md).
 - Record every user-visible change in the tool's `CHANGELOG.md` and
   `CHANGELOG.zh-CN.md`, under `## Unreleased`.
 - Release by raising only the last version number (`0.6.1` → `0.6.2`), in
-  `package.json` and the Claude Code `plugin.json` together. Never raise the
-  middle or first number (`0.7.0`, `1.0.0`) without the maintainer's explicit
-  approval: those are periodic milestone releases.
-- Tag a merged release on `main` as `<tool>-v<version>`, for example
-  `translator-v0.6.1`.
+  all of that tool's manifests together (package, plugin/Obsidian manifest or
+  lockfile, as applicable). Never reset existing versions to `0.0.x`. Never raise
+  the middle or first number (`0.7.0`, `1.0.0`) without the user's explicit
+  approval for the exact tool/version: those are periodic milestone releases,
+  not the default for feature work. Do not manufacture approval comments.
+- Run `node --test scripts/release-policy.test.mjs` and validate the release
+  against `origin/main` with `scripts/release-policy.mjs`. GitHub Actions repeats
+  checks and publishes only after a release PR's merge commit reaches main.
+- Tag that merged release as `<tool>-v<version>` and publish its GitHub Release,
+  for example `translator-v0.6.2`. npm publication remains separately authorized.
+  Do not tag development commits or move existing tags. CI is not a substitute
+  for server-side branch protection; report unavailable protections honestly.
 
 ## Verification and safety
 
@@ -46,6 +61,9 @@ working-tree changes.
   merely to validate documentation.
 - Do not commit credentials, personal configuration, prompt/answer history,
   session logs, generated host declarations, or test artifacts.
+- Run Gateway offline tests with `cd Gateways/wechat-gateway && npm ci --ignore-scripts && npm test`.
+- Deploy running services from stable release snapshots outside Git, never from
+  a checkout used to switch tool branches. Wait for idle queues before restart.
 - Preserve local installation links and ignored runtime data. Do not run the
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata
