@@ -79,8 +79,8 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 | Photos and videos | Show media | On |
 | Play videos in the card | When off, clicking a video opens it on X | On |
 | Blur sensitive media | Blur media that X marks as sensitive until clicked | On |
-| Quoted posts | Show the quoted post | On |
-| Link previews, polls and articles | Show link previews, polls and X Article cards | On |
+| Quoted posts | Show the quoted post; when off, its link stays in the text | On |
+| Link previews, polls and articles | Show link previews, polls and X Article cards; when off, their links stay in the text | On |
 | Community Notes | Show "Readers added context" notes | On |
 | Reply context | Show "Replying to @…" | On |
 | Reply and like counts | Show the counts in the footer | On |
@@ -92,7 +92,7 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 
 Command: **Refresh tweet cards in this note** downloads the posts linked in the active note again, for example to update the counts.
 
-To go beyond the slider limits, a CSS snippet can set the variables directly, for example `.tweet-card-host { --tweet-card-width: 600px !important; }` or `--tweet-card-media-height`.
+The size, alignment, colour and density settings apply to every card at once, including cards in hover previews and canvases. To go beyond the slider limits, a CSS snippet can set the variables on the cards, for example `.tweet-card-host { --tweet-card-width: 600px; }` or `--tweet-card-media-height`; a snippet takes precedence over the settings.
 
 ## Data and privacy
 
@@ -110,7 +110,7 @@ cd Obsidian/tweet-card
 npm test
 ```
 
-The tests cover link recognition (including named links), text entities, replies, polls, link and video previews, X Articles, Community Notes, quoted and unavailable quoted posts, edits, video selection, the media layout, settings validation, the fallback chain, the cache and request queue, and the release metadata. Rendering, the settings page, Live Preview editing and real network access were checked by hand in Obsidian 1.14 on macOS, in light and dark themes and narrow panes, including that every photo and video cell matches its image's proportions; they are not automated.
+The tests cover link recognition (including named links), text entities, replies, polls, link and video previews, X Articles, Community Notes, quoted and unavailable quoted posts, edits, video selection, the media layout, settings validation, the fallback chain, the cache and request queue, and the release metadata. Rendering, the settings page, Live Preview editing and real network access were checked by hand in Obsidian 1.14 on macOS, in light and dark themes and narrow panes, including that every photo and video cell matches its image's proportions; they are not automated. The [test record](docs/testing.md) lists what was checked for the current release, and the [development record](docs/development.md) explains how each version came about.
 
 ## Limitations
 

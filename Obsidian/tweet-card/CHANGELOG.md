@@ -23,8 +23,9 @@ Images are never cropped, more kinds of posts display properly, and a settings p
 - Video link previews show a play badge, and poll choices show their images when they have them.
 - **A settings page with a live preview card:**
   - *Display:* cards in Live Preview, cards in Reading view, cards for named links `[text](post link)`, card width, media height limit, alignment, colours (follow the theme, always light or always dark), density, language and date format.
-  - *Content:* photos and videos, playing videos in the card, blurring sensitive media, quoted posts, link previews with polls and articles, Community Notes, reply context, and reply and like counts.
+  - *Content:* photos and videos, playing videos in the card, blurring sensitive media, quoted posts, link previews with polls and articles, Community Notes, reply context, and reply and like counts. When a preview, article or quoted post is turned off, its link stays in the text.
   - *Data:* how often counts refresh, how many posts the device keeps, clearing the cache, and resetting every setting.
+  - Size, alignment, colour and density apply to every card at once, including hover previews and canvases; a CSS snippet that sets `--tweet-card-width` or `--tweet-card-media-height` on `.tweet-card-host` takes precedence.
 
 ## 0.0.1 — 2026-10-09
 
