@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export const stateDir = path.resolve(process.env.PI_WECHAT_STATE_DIR || path.join(os.homedir(), '.local/state/pi-wechat-gateway'));
+export const configFile = path.resolve(process.env.PI_WECHAT_CONFIG || path.join(os.homedir(), '.config/pi-wechat-gateway/config.json'));
+export function privateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
+export function readJson(file, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
+export function writeJson(file, value) {
+  privateDir(path.dirname(file));
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(value, null, 2) + '\n'); fs.fsyncSync(fd); }
+  finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+}
+export function chunkText(text, maxBytes = 3000) {
+  if (maxBytes < 4) throw new Error('maxBytes must be >= 4');
+  const chunks = [];
+  let chunk = '', size = 0;
+  for (const char of text) {
+    const bytes = Buffer.byteLength(char);
+    if (size + bytes > maxBytes) {
+      // Keep paragraphs/lines together where possible, without losing a byte.
+      let split = chunk.lastIndexOf('\n\n') + 2;
+      if (split < chunk.length / 2) split = chunk.lastIndexOf('\n') + 1;
+      if (split < chunk.length / 2) {
+        const boundaries = [...chunk.matchAll(/[。！？；.!?;]\s*|\s+/g)];
+        const last = boundaries.at(-1);
+        split = last ? last.index + last[0].length : 0;
+      }
+      if (split < chunk.length / 2) split = chunk.length;
+      chunks.push(chunk.slice(0, split)); chunk = chunk.slice(split); size = Buffer.byteLength(chunk);
+    }
+    chunk += char; size += bytes;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks;
+}
+export async function sleep(ms, signal) {
+  try { await delay(ms, undefined, { signal }); }
+  catch (error) { if (error.name !== 'AbortError') throw error; }
+}
+// Do not log messages, URLs, credentials, provider error bodies or tool arguments.
+export function log(event, fields = {}) {
+  console.log(JSON.stringify({ time: new Date().toISOString(), event, ...fields }));
+}
+export function errorCode(error) {
+  return String(error?.code || error?.cause?.code || error?.name || 'Error').slice(0, 80);
+}
+export function isAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code === 'EPERM'; }
+}

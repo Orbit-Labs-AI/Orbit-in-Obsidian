@@ -18,6 +18,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
+| [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，支持持久并行任务、图片、引用续聊及定时计划 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 
 ### Translator
 
@@ -61,6 +62,10 @@ cd orbit-tools/Obsidian/tweet-card
 
 然后在 **设置 → 第三方插件** 中打开 **Tweet Card**。[Tweet Card 使用指南](Obsidian/tweet-card/README.zh-CN.md)介绍用法和设置，[更新日志](Obsidian/tweet-card/CHANGELOG.zh-CN.md)列出了各版本的变化。
 
+### WeChat Gateway
+
+独立的本机腾讯 iLink 网关：默认只读任务、显式执行任务、持久队列、图文输入、引用续聊和用户创建的 cron 计划。需要 Node.js 24+ 及已配置的 Pi 1.1.0+；输出仍为文字，无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
+
 ## 仓库结构
 
 ```text
@@ -70,9 +75,13 @@ orbit-tools/
 ├── AGENTS.md                    # 给在本仓库工作的 AI coding agent 的说明
 ├── LICENSE                      # MIT 许可证
 ├── Hooks/
-│   └── translator/        # Translator：源码、安装器、文档与测试
-└── Obsidian/
-    └── tweet-card/        # Tweet Card：Obsidian 插件、安装器、文档与测试
+│   └── translator/              # Translator：源码、安装器、文档与测试
+├── Obsidian/
+│   └── tweet-card/              # Tweet Card：Obsidian 插件、安装器、文档与测试
+├── Gateways/
+│   └── wechat-gateway/          # 独立微信网关、测试与指南
+├── scripts/                     # 发布规则检查与离线测试
+└── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
 ```
 
 每个工具都自成一体，内部结构见各自的文档，例如 [Translator 架构](Hooks/translator/docs/architecture.md)（英文）。运行时数据，包括个人配置、翻译历史、会话日志和自动生成的类型声明，都保留在本机，并被 Git 忽略。
@@ -94,6 +103,20 @@ Tweet Card 的测试同样需要 Node.js 22.19 或更高版本；它们使用合
 cd Obsidian/tweet-card
 npm test
 ```
+
+WeChat Gateway 的离线测试：
+
+```sh
+cd Gateways/wechat-gateway
+npm ci --ignore-scripts
+npm test
+```
+
+仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
+
+## 分支与发布
+
+使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

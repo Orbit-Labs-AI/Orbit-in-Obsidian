@@ -1,0 +1,22 @@
+{
+  "name": "pi-wechat-gateway",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "Owner-only Tencent iLink WeChat ClawBot gateway for Pi",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Gateways/wechat-gateway"
+  },
+  "keywords": ["pi", "wechat", "gateway", "ai-agents"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/cli.mjs run",
+    "login": "node src/cli.mjs login --open",
+    "status": "node src/cli.mjs status",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "cron-parser": "5.10.1", "qrcode": "1.5.4", "sharp": "0.35.5" }
+}

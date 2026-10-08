@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+export const TOOLS = {
+  translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
+  'tweet-card': { directory: 'Obsidian/tweet-card', branch: 'tweet-card', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
+  'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
+};
+
+export function parseVersion(version) {
+  if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+    throw new Error(`Expected a stable x.y.z version, received ${version}`);
+  }
+  const parts = version.split('.').map(Number);
+  if (parts.some(part => !Number.isSafeInteger(part))) throw new Error('Version component is too large');
+  return parts;
+}
+
+export function checkVersion(tool, before, after, approvals = []) {
+  const previous = parseVersion(before), next = parseVersion(after);
+  const patch = next[0] === previous[0] && next[1] === previous[1] && next[2] === previous[2] + 1;
+  if (patch) return 'patch';
+  const minor = next[0] === previous[0] && next[1] > previous[1] && next[2] === 0;
+  const major = next[0] > previous[0] && next[1] === 0 && next[2] === 0;
+  if ((minor || major) && approvals.includes(`${tool}-v${after}`)) return minor ? 'minor' : 'major';
+  throw new Error(`${tool}: ${before} -> ${after} is not the next patch. Minor/major requires an exact maintainer approval; resets, skipped patches and prereleases are not allowed.`);
+}
+
+export function releaseNotes(text, version) {
+  const lines = text.split('\n');
+  const heading = new RegExp(`^## ${version.replaceAll('.', '\\.')} (?:—|-) \\d{4}-\\d{2}-\\d{2}$`);
+  const start = lines.findIndex(line => heading.test(line));
+  if (start < 0) throw new Error(`Missing dated changelog heading for ${version}`);
+  const end = lines.findIndex((line, index) => index > start && /^## /.test(line));
+  const notes = lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim();
+  if (!notes) throw new Error(`Empty release notes for ${version}`);
+  return notes;
+}
+
+export function validateRelease({ base, head = 'HEAD', branch, approvals = [], tag }, cwd = process.cwd()) {
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
+  const resolve = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
+  const baseSha = resolve(base), headSha = resolve(head);
+  const common = git('merge-base', baseSha, headSha);
+  const files = git('diff', '--name-only', '--no-renames', '-z', common, headSha).split('\0').filter(Boolean);
+  const changed = Object.entries(TOOLS).filter(([, tool]) => files.some(file => file.startsWith(`${tool.directory}/`)));
+  if (changed.length !== 1) throw new Error(`A release must change exactly one tool; found ${changed.length}`);
+  const [name, tool] = changed[0];
+  if (branch !== tool.branch) throw new Error(`${name} releases must come from ${tool.branch}, not ${branch}`);
+  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*)$/;
+  for (const file of files) {
+    if (!file.startsWith(`${tool.directory}/`) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
+  }
+  const read = (ref, file, optional = false) => {
+    try { return git('show', `${ref}:${file}`); }
+    catch (error) { if (optional) return null; throw new Error(`Missing ${file} at ${ref}`, { cause: error }); }
+  };
+  const packageFile = `${tool.directory}/package.json`;
+  const oldPackage = read(baseSha, packageFile, true);
+  const before = oldPackage ? JSON.parse(oldPackage).version : tool.baseline;
+  const version = JSON.parse(read(headSha, packageFile)).version;
+  const level = checkVersion(name, before, version, approvals);
+  for (const manifest of tool.manifests) {
+    const data = JSON.parse(read(headSha, `${tool.directory}/${manifest}`));
+    if (data.version !== version) throw new Error(`${manifest} must match ${version}`);
+    if (manifest === 'package-lock.json' && data.packages?.['']?.version !== version) {
+      throw new Error(`package-lock.json packages[""] must match ${version}`);
+    }
+  }
+  for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+    const changelog = `${tool.directory}/${file}`;
+    if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
+    releaseNotes(read(headSha, changelog), version);
+  }
+  const expectedTag = `${name}-v${version}`;
+  if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);
+  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const args = process.argv.slice(2), options = {};
+    for (let index = 0; index < args.length; index += 2) {
+      const key = args[index]?.replace(/^--/, '');
+      if (!['base', 'head', 'branch', 'tag'].includes(key) || !args[index + 1]) throw new Error('Usage: --base REF --head REF --branch TOOL_BRANCH [--tag TAG]');
+      options[key] = args[index + 1];
+    }
+    if (!options.base || !options.branch) throw new Error('--base and --branch are required');
+    options.approvals = JSON.parse(process.env.MILESTONE_APPROVALS || '[]');
+    if (!Array.isArray(options.approvals) || options.approvals.some(item => typeof item !== 'string')) throw new Error('Invalid milestone approvals');
+    console.log(JSON.stringify(validateRelease(options), null, 2));
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+}
