@@ -56,11 +56,30 @@ Chinese text that serves as translation input or output, literal-protection data
 6. Use accurate badges only. Static license, runtime or integration badges are fine; do not advertise a release, CI result or coverage figure without real evidence. Badges for a private repository must not require publishing access tokens.
 7. Check every local documentation link and heading anchor. New adapter READMEs need a complete Chinese counterpart too.
 
+## Design and iteration guidelines
+
+### Design
+
+- **One core, thin adapters.** Shared behavior lives in one host-neutral module. Each host adapter only registers events, draws its interface and stores its records. Translator keeps this split in `shared/`, `pi/` and `claude-code/`.
+- **One source of truth.** Names, wording, defaults and limits are defined once. A host that cannot import the shared file gets a generated copy that the tests check, never a second hand-written version.
+- **Fail closed, and keep display apart from context.** When a tool cannot do its job safely, it stops and says why instead of quietly falling back. Text shown only to the person never enters a model's context.
+- **Certain over clever.** Act locally only on what is certainly right, leave anything uncertain to the model, then check the result.
+- **No hidden costs.** Add no runtime dependency without a clear need. Tests use local fixtures and never make paid model calls.
+
+### Iteration and releases
+
+- **Small pull requests, many commits.** Keep each pull request to one topic, built from focused commits that each do one thing and say why. Merge with a merge commit rather than a squash, so the commits stay in the history.
+- **A changelog entry with every change.** Every pull request that changes behavior, commands, configuration or documentation adds an entry to the tool's `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, under `## Unreleased` at the top. Write for users: what changed, and what they need to do.
+- **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in the tool's `package.json` and its Claude Code `plugin.json` together, and turn `## Unreleased` into the version heading with the release date.
+- **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the maintainer, `yhyfhgs`, and never on your own initiative.
+- **Tag merged releases.** After the release pull request is merged, tag the merge commit on `main` as `<tool>-v<version>`, for example `translator-v0.6.1`, and push the tag. Publishing to npm is a separate step that also needs explicit approval.
+
 ## Before submitting
 
 - Keep the change focused. Do not rewrite existing commits or discard unrelated local edits.
 - Write descriptive English commit messages, such as `docs: add bilingual guides`, and refer to contributors by GitHub account rather than by personal name.
 - Update both language versions, both root tool tables and any affected architecture or testing documents together.
+- Add the change to the tool's changelog in both languages. A release raises only the last version number unless a milestone release was approved.
 - Review the diff for secrets, personal preferences, plain-text prompt or answer records, generated declarations and temporary files; these must stay local.
 - Run the checks that apply and report the actual outcome, including skipped tests and untested external behavior.
 - Leave existing installation links and local data alone: a documentation-only change should not reinstall a tool or alter anyone's configuration.
