@@ -18,7 +18,7 @@ const deferred = () => {
 // 2.1.292's native test kit. This is not a replacement for the real-host tests.
 async function harness({ noPersist = false, native = false, backend = 'native', locked = false } = {}) {
   const { register } = await import(`../claude-code/hooks/register.js?safety=${++instance}`);
-  const hooks = [];
+  let hooks = [];
   const h = { sessionId: "session-a", calls: [], completions: [], entered: [], registered: [], opened: [], invalidations: 0, spawnClosed: 0,
     store: new Map(), storeReads: [], storeWrites: [], states: new Map(), notices: [], statuses: [] };
   const on = (event, match, run) => {
@@ -94,6 +94,16 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
   };
   register(on, { bridgePath: "/fixture-bridge.mjs" });
   h.drawn = () => [...h.states.keys()].filter((key) => DISPLAY.includes(JSON.parse(key)[2])).length;
+  // Claude Code reloads the module when its files change: a fresh copy with empty
+  // variables takes every later event, sharing the host and its $.state, while
+  // the old copy finishes what it was running.
+  h.reload = async () => {
+    hooks = [];
+    const { register: fresh } = await import(`../claude-code/hooks/register.js?safety=${++instance}`);
+    fresh(on, { bridgePath: "/fixture-bridge.mjs" });
+    await h.start();
+  };
+  h.turnStart = (turnId) => handler('turn.start', {})($, { turnId, text: '' }, async () => ({ turnId }));
   // Typed while a turn runs: next() returns once the prompt is queued, before any row is stored.
   h.queue = async (text = '请检查') => {
     const submit = hooks.find((hook) => hook.event === 'prompt.submit');
@@ -139,10 +149,11 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
   h.render = (uuid, text, props = {}) => handler("ui.render", { component: "AssistantMessage" })($, {
     component: "AssistantMessage", requestId: uuid, props: { text, isFirstOfReply: true, ...props },
   }, async () => ({ type: "original", props: { text } }));
-  h.step = async (turnId, rows, signal) => {
+  h.step = async (turnId, rows, signal, { beforeRows } = {}) => {
     const answer = rows.map((row) => row.text).join("\n");
     const e = { turnId, index: 0 };
     const stream = handler("turn.step", e)($, e, Object.assign(async function* () {
+      await beforeRows?.();
       for (const { uuid, text } of rows) {
         const event = { uuid, door: "response", message: { type: "assistant", content: [{ type: "text", text }] } };
         const stored = await handler("session.append", event)($, event, async () => ({ uuid, message: event.message }));
@@ -584,4 +595,59 @@ test('Claude forgets a translated prompt that was never stored', async () => {
   await h.storedPrompt('english-row', 'Please check.');
   assert.equal(h.drawn(), 0);
   assert.equal((await h.renderPrompt('english-row', 'Please check.')).type, 'original');
+});
+
+test("Claude keeps a mid-turn prompt's original through a reload of the module", async () => {
+  const h = await harness();
+  const requestId = randomUUID();
+  h.workerResult = inputResult(requestId);
+  await h.queue();
+  await h.reload(); // The translator was updated while the prompt waited in the queue.
+  await h.folded('row-after-reload', 'Please check.');
+  assert.ok((await shows(h, 'row-after-reload', 'Please check.')).includes('请检查'));
+  await settle();
+  assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'row-after-reload' && c.requestId === requestId));
+});
+
+test('Claude translates and draws an answer once when the module reloads mid-turn', async () => {
+  const h = await harness();
+  await h.command('output', 'on');
+  await h.turnStart('reload-turn');
+  // The old copy runs the provider step; the files change while it streams, so
+  // the new copy stores the reply rows and receives turn.complete.
+  await h.step('reload-turn', [{ uuid: 'reply-row', text: 'Original answer.' }], undefined, { beforeRows: () => h.reload() });
+  await h.complete('reload-turn', 'Original answer.');
+  assert.equal(outputCalls(h), 1, 'One translation, not one per copy');
+  assert.deepEqual(markdown(await h.render('reply-row', 'Original answer.')), [TRANSLATED]);
+  await settle();
+  assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'reply-row'), 'Linked for resume');
+});
+
+test('Claude draws an answer whose provider step ran in a copy replaced before it translated', async () => {
+  const h = await harness();
+  await h.command('output', 'on');
+  await h.turnStart('replaced-turn');
+  await h.reload();
+  await h.append({ door: 'response', uuid: 'replaced-row', message: { type: 'assistant', content: [{ type: 'text', text: 'Original answer.' }] } });
+  await h.complete('replaced-turn', 'Original answer.');
+  assert.equal(outputCalls(h), 1);
+  assert.deepEqual(markdown(await h.render('replaced-row', 'Original answer.')), [TRANSLATED]);
+});
+
+test("Claude never places an answer under a reply row of an earlier turn", async () => {
+  const h = await harness();
+  await h.command('output', 'on');
+  await h.append({ door: 'response', uuid: 'earlier-row', message: { type: 'assistant', content: [{ type: 'text', text: 'Original answer.' }] } });
+  await h.turnStart('synthetic-turn');
+  await h.complete('synthetic-turn', 'Original answer.');
+  assert.equal(outputCalls(h), 1, 'The answer is translated for its notice');
+  assert.equal(h.drawn(), 0, "but drawn under no row: the earlier turn's row is not this answer's");
+});
+
+test('Claude keeps memory-only session settings through a reload of the module', async () => {
+  const h = await harness({ noPersist: true });
+  await h.command('output', 'on');
+  await h.reload();
+  assert.match((await h.command('status')).text, /Output ON/);
+  assert.deepEqual([h.storeReads, h.storeWrites], [[], []], 'Memory-only settings never touch the persistent store');
 });

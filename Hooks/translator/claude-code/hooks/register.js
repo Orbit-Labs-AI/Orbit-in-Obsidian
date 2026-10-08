@@ -22,10 +22,14 @@ let visibleSessionId;
 const completedOutputs = new Map();
 const ANSWERS = { plugin: 'translator', key: 'answers' };
 const PROMPTS = { plugin: 'translator', key: 'prompts' };
-// Translated prompts not stored yet, one $.state member per session: a prompt
-// typed while a turn runs is stored after prompt.submit returns, and $.state
-// outlives a reload of this module when its files change.
-const WAITING = { plugin: 'translator', key: 'waiting' };
+// Claude Code reloads this module whenever its files change (an update, a branch
+// switch), mid-turn too: the old copy finishes the hooks it is running while the
+// new one, with fresh variables, takes every later event. What both copies must
+// agree on lives in the session's $.state, one member per session:
+const WAITING = { plugin: 'translator', key: 'waiting' }; // translated prompts not stored yet
+const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply row
+const HANDLED = { plugin: 'translator', key: 'handled' }; // the last answer taken for translation
+const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSLATOR_NO_PERSIST=1
 const member = (sessionId) => `session:${sessionId}`;
 // This copy's own list of translated prompts waiting for their stored row.
 const waitingPrompts = new Map();
@@ -47,8 +51,13 @@ function serialized(queues, key, run) {
 // The entire read/modify/write/refresh of session settings, memory-only mode included.
 const inSessionQueue = (sessionId, run) => serialized(modeUpdates, sessionId, run);
 async function modesFor($, sessionId) {
-  return await $.env.get('TRANSLATOR_NO_PERSIST') === '1'
-    ? memoryModes.get(sessionId) || {} : (await $.store.get(`modes:${sessionId}`)) || {};
+  if (await $.env.get('TRANSLATOR_NO_PERSIST') !== '1') return (await $.store.get(`modes:${sessionId}`)) || {};
+  // Memory only: $.state keeps the settings for this run of Claude Code, through reloads.
+  if (!memoryModes.has(sessionId)) {
+    const { value } = await $.state.get({ ...MEMORY, id: member(sessionId) });
+    if (!memoryModes.has(sessionId)) memoryModes.set(sessionId, value && typeof value === 'object' ? value : {});
+  }
+  return memoryModes.get(sessionId);
 }
 async function sessionModel($) {
   try { return (await $.session.model()) || null; } catch { return null; }
@@ -75,12 +84,12 @@ async function workerFile($) {
   }
   return bridgePath;
 }
-async function invoke($, payload, signal) {
+async function invoke($, payload, signal, timeoutMs = 125000) {
   if (signal?.aborted) throw new Error('Translation cancelled');
   const file = await workerFile($);
   let stdout, exitCode;
   if (!signal) {
-    const result = await $.process.run(['node', file], { stdin: JSON.stringify(payload), timeoutMs: 125000 });
+    const result = await $.process.run(['node', file], { stdin: JSON.stringify(payload), timeoutMs });
     if (result.isStdoutTruncated) throw new Error('Translation worker output was truncated');
     ({ stdout, exitCode } = result);
   } else {
@@ -241,7 +250,10 @@ async function control($, command, arg, expectedSessionId) {
     } catch (error) { return { text: error.message }; }
     if (update) {
       if (result.persistent) await $.store.set(`modes:${sessionId}`, modes);
-      else memoryModes.set(sessionId, modes);
+      else {
+        await $.state.set({ ...MEMORY, id: member(sessionId) }, modes);
+        memoryModes.set(sessionId, modes);
+      }
     }
     paneMessages.delete(sessionId);
     const config = await refreshFor($, sessionId);
@@ -274,15 +286,39 @@ async function outputWarning($, message) {
 }
 async function showAnswer($, task, rows, data) {
   if (!(await isLive($, task))) return;
-  const last = rows.at(-1);
   // Text cannot identify a reply: especially a common final row like "Done.".
+  // Without rows noted by this copy (another copy noted them across a reload),
+  // use this turn's last stored reply row, and only when it ends the answer.
+  let last = rows.at(-1);
+  if (!last) {
+    const { value } = await $.state.get({ ...REPLY, id: member(task.sessionId) });
+    if (value?.uuid && value.text.trim() && data.original.trimEnd().endsWith(value.text.trim())) last = value;
+  }
   if (!last?.uuid) return;
   await $.state.set({ ...ANSWERS, id: `row:${last.uuid}` }, { translated: data.translated });
-  linkRow($, task.sessionId, data.requestId, last.uuid);
+  await linkRow($, task.sessionId, data.requestId, last.uuid);
+}
+// One translation per answer, also when a reload mid-turn leaves two copies of
+// this module: the old one finishing the step, the new one at turn.complete.
+// A step answer counts by its text: a repeated step with a new answer is new.
+async function claimAnswer($, sessionId, turnId, answer, fallback) {
+  const key = `${sessionId}:${turnId}`;
+  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return false;
+  completedOutputs.set(key, answer);
+  if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
+  try {
+    const ref = { ...HANDLED, id: member(sessionId) };
+    const { value } = await $.state.get(ref);
+    if (value?.turnId === turnId && (fallback || value.answer === answer)) return false;
+    await $.state.set(ref, { turnId, answer });
+  } catch { /* This copy's own record still applies. */ }
+  return true;
 }
 // Save which row shows a translation with the session's journal; display only.
-function linkRow($, sessionId, requestId, row) {
-  void worker($, { operation: 'link', sessionId, requestId, row }).catch(() => {});
+// Awaited: a copy of this module replaced by a reload stops once its hook
+// returns, and an unawaited write would be lost with it.
+async function linkRow($, sessionId, requestId, row) {
+  try { await invoke($, { operation: 'link', sessionId, requestId, row }, undefined, 10000); } catch { /* Display only. */ }
 }
 
 const textOf = (content) => (Array.isArray(content) ? content : [])
@@ -348,7 +384,7 @@ async function placeOriginal($, e, stored) {
   const entry = await takeWaiting($, sessionId, text);
   if (!entry) return;
   await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, { original: entry.original, translated: entry.translated });
-  linkRow($, sessionId, entry.requestId, uuid);
+  await linkRow($, sessionId, entry.requestId, uuid);
 }
 // Draw a resumed session's display rows again from its journal.
 async function restoreRows($) {
@@ -363,12 +399,9 @@ async function restoreRows($) {
 async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
   sessionId ??= await $.session.id();
   if (await $.session.id() !== sessionId || signal?.aborted) return;
-  const key = `${sessionId}:${turnId}`;
-  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return;
-  completedOutputs.set(key, answer);
-  if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   // A bypass counts as handled: turn.complete may contain only an English last
   // row of a Chinese answer. Skip before model/mode reads or worker startup.
+  if (!(await claimAnswer($, sessionId, turnId, answer, fallback))) return;
   if (!needsTranslation(answer, { output: true })) return;
   const task = beginTranslation($, sessionId, 'output', turnId, signal);
   try {
@@ -451,8 +484,18 @@ export function register(on, options) {
     return { drop: 'Prompt NOT sent: translation, local recording, or preview failed.' };
   });
 
+  // A turn's reply rows start here: a row of an earlier turn never carries this
+  // turn's answer.
+  on('turn.start', async ($, e, next) => {
+    const started = await next(e);
+    try { await $.state.set({ ...REPLY, id: member(await $.session.id()) }, { uuid: '', text: '' }); }
+    catch { /* Bookkeeping only. */ }
+    return started;
+  }).catch(($, e, next) => next(e));
   // Append notices before the native transcript's final flush, while relaying
-  // every main-provider chunk and the original result unchanged.
+  // every main-provider chunk and the original result unchanged. Nothing reads
+  // $.state before the step ends: a dispatch reads it as of its first read, and
+  // the step's reply rows are stored while it streams.
   on('turn.step', async function* ($, e, next) {
     const sessionId = await $.session.id();
     const rows = { sessionId, rows: [] };
@@ -469,8 +512,12 @@ export function register(on, options) {
   on('session.append', { door: 'response' }, async ($, e, next) => {
     const stored = await next(e);
     try {
-      const text = stored.message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-      if (!e.agentId && stored.uuid && text.trim() && stepRows?.sessionId === await $.session.id()) stepRows.rows.push({ uuid: stored.uuid, text });
+      const text = textOf(stored.message.content);
+      if (!e.agentId && stored.uuid && text.trim()) {
+        const sessionId = await $.session.id();
+        if (stepRows?.sessionId === sessionId) stepRows.rows.push({ uuid: stored.uuid, text });
+        await $.state.set({ ...REPLY, id: member(sessionId) }, { uuid: stored.uuid, text });
+      }
     } catch { /* Bookkeeping only; without an id the native notice remains. */ }
     return stored;
   }).catch(($, e, next) => next(e));

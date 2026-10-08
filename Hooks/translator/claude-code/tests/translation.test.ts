@@ -461,7 +461,7 @@ for (const direction of ['input', 'output']) test(`band key 4 cancels a pending 
 // run; the real-binary tests cover the same behavior on every host version.
 const appendKit = typeof mock.session === 'function'
 const kitTest: typeof test = appendKit ? test : () => {}
-if (!appendKit) test('NOT RUN on this test kit (no session.append): mid-turn prompt cases; see claude-live-session and claude-tui', () => {})
+if (!appendKit) test('NOT RUN on this test kit (no session.append): mid-turn prompt and reply-row cases; see claude-live-session and claude-tui', () => {})
 const userRow = ($, requestId: string, text: string, kind = 'composer') => $.ui.mount({ plugin: 'translator', surface: 'terminal',
   component: 'UserMessage', requestId, props: { text, origin: { kind }, isExpanded: false }, viewport: { columns: 100, rows: 30 } })
 const folded = (text: string) => ({ type: 'attachment' as const, name: 'queued_command', role: 'user' as const, content: [{ type: 'text' as const,
@@ -496,4 +496,23 @@ kitTest('a waiting original is drawn only under a prompt row showing exactly its
   expect(await (await userRow($, 'unrecognized-row', ENGLISH)).find({ text: '请检查' })).toBeDefined()
   expect(await (await userRow($, 'notification-row', ENGLISH, 'task-notification')).find({ text: '请检查' })).toBeUndefined()
   expect(await (await userRow($, 'longer-row', `${ENGLISH} Then stop.`)).find({ text: '请检查' })).toBeUndefined()
+})
+
+kitTest("an answer is drawn under this turn's last reply row when no step of this copy noted it", async ($, on) => {
+  const h = setup(on, { translated: true })
+  mock.session(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  await $.command.run({ command: 'translator', args: 'output on' })
+  await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'earlier-row',
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
+  await $.turn.start({ turnId: 'final-turn', text: '' })
+  // A synthetic answer of this turn never takes an earlier turn's row.
+  await $.turn.complete(finish)
+  expect(await (await reply($, 'Keep this answer.', { requestId: 'earlier-row' })).find({ type: 'Markdown' })).toBeUndefined()
+  await $.turn.start({ turnId: 'next-turn', text: '' })
+  await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'reply-row',
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
+  await $.turn.complete({ ...finish, turnId: 'next-turn' })
+  expect((await (await reply($, 'Keep this answer.', { requestId: 'reply-row' })).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(h.calls.filter(r => r.operation === 'output').length).toBe(2)
 })
