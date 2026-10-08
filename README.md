@@ -24,7 +24,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 
 - **Translates before sending.** Chinese prose is translated in a separate, isolated request; English passes through untouched.
 - **Keeps contexts apart.** Your original text and any Chinese answers are display-only records that the model never reads.
-- **Protects technical literals.** Recognized code, filenames, paths, URLs and structured values are masked and restored byte for byte. Language checks inspect the remaining prose: a Chinese filename alone does not trigger input translation or suppress English-answer translation.
+- **Protects code and data.** Code, math, URLs, emails and explicit paths are masked and restored byte for byte. Anything uncertain goes to the translator, and any Chinese it leaves behind is caught before the prompt is sent.
+- **Shows both texts.** Your original Chinese stays visible beside the English the model received; in Claude Code it is drawn under the prompt and comes back when you resume a session.
 - **Unified settings.** `/translator` opens a native five-option panel: input, instruction, output, translator model and thinking. Existing toggle rows and shortcuts stay synchronized; model and thinking changes affect only the translator.
 - **Fails safe.** If a prompt cannot be translated, it is not sent; if an answer cannot be translated, the original stays as it is.
 - **Reuses work.** An identical prompt reuses its earlier translation instead of calling a model again, even after changing the translator model.
@@ -37,7 +38,7 @@ cd orbit-tools/Hooks/translator
 ./install.sh
 ```
 
-Then restart your agent and see the [Translator guide](Hooks/translator/README.md#quick-start) for commands and settings.
+Then restart your agent and see the [Translator guide](Hooks/translator/README.md#quick-start) for commands and settings. The [changelog](Hooks/translator/CHANGELOG.md) lists what changed in each version.
 
 > Isolated does not mean offline: the text being translated is sent to your configured model provider, and originals and translations are stored on your machine in plain text. See [Data and privacy](Hooks/translator/README.md#data-and-privacy).
 
@@ -64,11 +65,11 @@ cd Hooks/translator
 npm run test:all
 ```
 
-The tests use local model fixtures and never make paid model calls. Integration tests run the real Pi and Claude Code installed on your machine; when one is missing, its tests are skipped and reported as skipped, not passed. The [testing guide](Hooks/translator/docs/testing.md) covers the full matrix, the historical full-suite baseline and the focused verification of the new settings feature.
+The tests use local model fixtures and never make paid model calls. Integration tests run the real Pi and Claude Code installed on your machine; when one is missing, its tests are skipped and reported as skipped, not passed. The [testing guide](Hooks/translator/docs/testing.md) covers the full matrix and the results recorded for the current release.
 
 ## Contributing
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or a pull request. In short: keep each tool self-contained, include runnable tests, keep personal data out of commits, and update the English and Simplified Chinese documentation together.
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or a pull request. In short: keep each tool self-contained, include runnable tests, keep personal data out of commits, and update the English and Simplified Chinese documentation together. Work in small pull requests made of focused commits, add each change to the tool's changelog, and release by raising only the last version number; see [Design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## License
 

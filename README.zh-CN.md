@@ -24,7 +24,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 - **提交前翻译。** 中文正文由单独的隔离请求翻译；英文原样放行。
 - **上下文互不混淆。** 你的原文和中文回答都是仅供显示的记录，模型从不读取。
-- **保护技术字面量。** 已识别的代码、文件名、路径、URL 和结构化值在翻译期间被遮蔽并逐字节恢复。语言判断只看剩余正文：仅中文文件名不会触发输入翻译，也不会阻止英文回答回译。
+- **保护代码与数据。** 代码、公式、URL、邮箱和显式路径在翻译期间被遮蔽，并逐字节恢复。不确定的内容交给翻译器处理，它遗留的中文会在发送前被拦下。
+- **原文与译文同屏。** 你的中文原文始终显示在模型收到的英文旁边；在 Claude Code 中，它绘制在提示词下方，恢复会话后也会重新出现。
 - **统一设置。** `/translator` 打开原生五项设置面板：输入、语言要求、输出、翻译模型和思考档位。原有开关栏与快捷键保持同步；模型和思考档位的修改只影响翻译器。
 - **失败时保守处理。** 提示词无法翻译时不会被发送；回答无法翻译时，原回答保持不变。
 - **复用已有成果。** 完全相同的提示词直接复用之前的译文，不再调用模型；更换翻译模型后仍可复用。
@@ -37,7 +38,7 @@ cd orbit-tools/Hooks/translator
 ./install.sh
 ```
 
-然后重启 agent，并参阅 [Translator 使用指南](Hooks/translator/README.zh-CN.md#快速开始)了解命令和设置。
+然后重启 agent，并参阅 [Translator 使用指南](Hooks/translator/README.zh-CN.md#快速开始)了解命令和设置。[更新日志](Hooks/translator/CHANGELOG.zh-CN.md)列出了各版本的变化。
 
 > 隔离不等于离线：待翻译的文本会发送给你配置的模型服务商，原文和译文以明文保存在本机。详见[数据与隐私](Hooks/translator/README.zh-CN.md#数据与隐私)。
 
@@ -64,11 +65,11 @@ cd Hooks/translator
 npm run test:all
 ```
 
-测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵、历史全套测试基线及新设置功能的定向验证见[测试文档](Hooks/translator/docs/testing.md)（英文）。
+测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵及当前版本记录的测试结果见[测试文档](Hooks/translator/docs/testing.md)（英文）。
 
 ## 参与贡献
 
-提交 issue 或 pull request 之前，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。简而言之：保持每个工具自成一体，附带可运行的测试，不把个人数据提交进仓库，并同步更新中英文文档。
+提交 issue 或 pull request 之前，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。简而言之：保持每个工具自成一体，附带可运行的测试，不把个人数据提交进仓库，并同步更新中英文文档。以由多个小提交组成的小型 pull request 推进工作，把每项变化写入工具的更新日志，发布时只提升版本号的最后一位；详见[设计与迭代准则](CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## 许可证
 

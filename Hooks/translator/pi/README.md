@@ -8,6 +8,17 @@ This directory is the Pi adapter of [Translator](../README.md): a Pi extension w
 
 All Pi-specific code lives here; the shared translation rules live in `../shared/`. This directory handles only Pi registration, event handling, branch history, session journals and the optional Pi subprocess backend.
 
+## Features
+
+- **Input hook.** The `input` handler translates Chinese prompts and returns the English together with your images. Any failure, including a storage or UI error, blocks the prompt instead of sending the original.
+- **Answer translation.** With Output on, the `turn_end` handler translates each complete final answer and adds the Chinese as a separate entry after it. The answer itself is never replaced or resubmitted.
+- **Bilingual cards.** Each translation is a session entry that shows the original and the translation, collapsed or expanded. The model never reads these entries.
+- **Settings panel.** `/translator` opens a compact native panel with Input, Instruction, Output, Model (with search) and Thinking; `?` explains the selected row.
+- **Toggle bar and shortcuts.** A bar under the editor shows Input, Instruction and Output; click them in fullscreen mode, or press Ctrl+Alt+T, L or Y. Ctrl+Alt+C cancels pending translations in both directions.
+- **Branch settings.** Settings are saved per conversation branch and follow tree navigation, reload and resume.
+- **Isolated requests.** Each translation is a separate `streamSimple` request with no history, tools or retries, on the session model or a pinned one, at the translator's own thinking level.
+- **Journals.** Each translation is journaled beside the session file before any model call, so even a failed first prompt leaves a record.
+
 ## Installing and loading
 
 From the `translator` directory:
@@ -57,7 +68,7 @@ The three switch subcommands toggle when no value is given; `model` and `thinkin
 - **Scope.** All five settings are branch-relative overrides over file defaults, restored on tree navigation, reload and resume; a new session starts with file defaults. `--no-session` keeps them in memory. Neither the shared config nor main-model settings are edited. Branch/session changes close the panel and invalidate its old callbacks. Changes apply to subsequent translations, not an in-flight request's snapshot.
 - **Cancel input and output translation.** **Ctrl+Alt+C** cancels both directions, including simultaneous requests and while the panel has focus. Cancelled input submits neither original nor translation; cancelled output keeps the completed original answer. The shortcut does not change settings or disable later translations. There is no cancellation slash command or subcommand.
 - **Your prompts.** Each translated prompt is recorded as a conversation entry that shows the full original and English text, whether collapsed or expanded. The model does not read these entries.
-- **Answers.** With answer translation on, the status line shows "Translating final output to Chinese…" while it works, and the Chinese then appears as a separate entry after the answer.
+- **Answers.** With answer translation on, the status line shows `Translator · Output: translating to Chinese…` while it works, and the Chinese then appears as a separate entry after the answer.
 - **Failures and other modes.** Failures appear as warnings. In RPC mode, records arrive as notifications; without a UI, previews go to standard error, never to the protocol's standard output.
 
 The handlers combine their own cancellation signals with `ctx.signal` when the
@@ -66,7 +77,7 @@ not a reliable substitute for the shortcut; the regression suite retains this
 limitation separately from the successful cancellation checks. Tree navigation,
 reload and shutdown invalidate both input and output work and block late writes.
 Bare SDK disposal blocks late results but may leave a request running until
-completion or timeout. Focused checks used Pi 1.1.0 and invoked the registered
+completion or timeout. Checks on Pi 1.0.4 and 1.1.0 invoke the registered
 shortcut against real SDK requests; physical Escape/key delivery is not claimed.
 
 ## How it works
@@ -119,8 +130,8 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests; see the verification record for the full-suite results
-and the focused UI runs on Pi 1.1.0 and 1.0.4.
+physical-terminal tests. They pass on Pi 1.0.4 and 1.1.0; see the verification
+record for the results.
 
 See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 
