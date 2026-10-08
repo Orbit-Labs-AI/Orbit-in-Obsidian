@@ -1,3 +1,5 @@
+import { noticeTitle } from "./features.mjs";
+
 // Display-only sanitization. Persisted prompt strings are never altered.
 export function displayText(text) {
   return String(text ?? "").replace(/\r\n?/g, "\n")
@@ -7,7 +9,7 @@ export function displayText(text) {
 export function formatPreview({ original, translated, error, direction, reused, submitted }) {
   const output = direction === "output";
   return [
-    output ? "[Output translation — display only]" : error ? "[Prompt not sent — translation unavailable]" : `[Prompt translation — ${reused ? "reused from history" : "automatic"}]`,
+    `[${noticeTitle(direction, { reused, error: Boolean(error) })}]`,
     "",
     output ? "Original answer:" : "Original prompt:",
     displayText(original),

@@ -19,7 +19,7 @@ export function finalResponse(jsonLines) {
 // claudeBackend=pi mode. Never read/copy credentials or launch Claude recursively.
 export async function completeWithPi(context, { signal, config }) {
   const managed = join(homedir(), ".pi/agent/bin/pi");
-  const binary = process.env.AGENT_TRANSLATE_PI || (existsSync(managed) ? managed : "pi");
+  const binary = process.env.TRANSLATOR_PI || (existsSync(managed) ? managed : "pi");
   const args = [
     "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
     "--no-tools", "--no-skills", "--no-prompt-templates", "--no-themes",
@@ -34,7 +34,7 @@ export async function completeWithPi(context, { signal, config }) {
     const child = spawn(binary, args, {
       cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], shell: false,
       signal, killSignal: "SIGKILL",
-      env: { ...process.env, AGENT_TRANSLATE_DISABLE: "1" },
+      env: { ...process.env, TRANSLATOR_DISABLE: "1" },
     });
     let stdout = "", outputBytes = 0, stderr = "";
     child.stdout.setEncoding("utf8");

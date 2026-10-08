@@ -8,7 +8,7 @@ import { LITERAL_RULES_VERSION } from "./literals.mjs";
 // A translation is context-free: intentionally independent of the current main
 // model and the optional language suffix. Changing this contract invalidates it.
 export const CONTRACT = createHash("sha256").update(LITERAL_RULES_VERSION + "\n" + SYSTEM_PROMPT).digest("hex");
-export const historyPath = () => join(dirname(process.env.AGENT_TRANSLATE_CONFIG || fileURLToPath(CONFIG_URL)), "history", "input.jsonl");
+export const historyPath = () => join(dirname(process.env.TRANSLATOR_CONFIG || fileURLToPath(CONFIG_URL)), "history", "input.jsonl");
 export const promptKey = (text) => createHash("sha256").update(CONTRACT + "\n" + text).digest("hex");
 
 export function readRecords(path) {

@@ -13,7 +13,7 @@ import { createControls } from "../pi/controls.mjs";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { importHistory } from "../import-history.mjs";
 const defaultsDir = mkdtempSync(join(tmpdir(), "translation-feature-defaults-"));
-const testEnv = { AGENT_TRANSLATE_CONFIG: join(defaultsDir, "missing.json"), AGENT_TRANSLATE_DISABLE: "0", AGENT_TRANSLATE_NO_PERSIST: "0" };
+const testEnv = { TRANSLATOR_CONFIG: join(defaultsDir, "missing.json"), TRANSLATOR_DISABLE: "0", TRANSLATOR_NO_PERSIST: "0" };
 const previousEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
 Object.assign(process.env, testEnv);
 after(() => {
@@ -58,13 +58,13 @@ test("installed command follows its symlink, preserves config fields, and change
   try {
     const path = join(dir, "config.json");
     writeFileSync(path, JSON.stringify({ provider: "existing", model: "existing", outputEnabled: true }));
-    const command = join(dir, "agent-translate");
+    const command = join(dir, "translator");
     symlinkSync(fileURLToPath(new URL("../control.mjs", import.meta.url)), command);
-    const result = spawnSync(process.execPath, [command, "language", "on"], {
-      encoding: "utf8", env: { ...process.env, AGENT_TRANSLATE_CONFIG: path },
+    const result = spawnSync(process.execPath, [command, "instruction", "on"], {
+      encoding: "utf8", env: { ...process.env, TRANSLATOR_CONFIG: path },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /language instruction ON/);
+    assert.match(result.stdout, /Instruction ON/);
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { provider: "existing", model: "existing", outputEnabled: true, appendLanguageInstruction: true });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -142,8 +142,9 @@ test("commands and keyboard shortcuts persist independent, branch-relative modes
   const modes = createControls(pi);
   await shortcuts.get("ctrl+alt+t").handler(ctx);
   assert.equal(modes.getConfig(ctx).enabled, false);
-  await commands.get("translate-output").handler("on", ctx);
-  await commands.get("translate-language").handler("on", ctx);
+  assert.deepEqual([...commands.keys()], ["translator"]);
+  await commands.get("translator").handler("output on", ctx);
+  await commands.get("translator").handler("instruction on", ctx);
   assert.equal(modes.getConfig(ctx).enabled, false);
   assert.equal(modes.getConfig(ctx).outputEnabled, true);
   assert.equal(modes.getConfig(ctx).appendLanguageInstruction, true);
@@ -153,9 +154,9 @@ test("commands and keyboard shortcuts persist independent, branch-relative modes
 
 test("Claude worker records before calling, shares cache, records exact submitted suffix, and fails closed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "translation-bridge-"));
-  const previous = process.env.AGENT_TRANSLATE_CONFIG;
-  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify(config));
+  const previous = process.env.TRANSLATOR_CONFIG;
+  process.env.TRANSLATOR_CONFIG = join(dir, "config.json");
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify(config));
   try {
     const input = { operation: "input", text: "请检查", sessionId: "claude-test", modes: { appendLanguageInstruction: true } };
     let calls = 0;
@@ -179,7 +180,7 @@ test("Claude worker records before calling, shares cache, records exact submitte
     assert.ok(readFileSync(join(dir, "claude-sessions", "claude-test.jsonl"), "utf8").includes("新的输入"));
     await assert.rejects(() => runBridge({ ...input, sessionId: "../escape" }), /Invalid session/);
   } finally {
-    if (previous === undefined) delete process.env.AGENT_TRANSLATE_CONFIG; else process.env.AGENT_TRANSLATE_CONFIG = previous;
+    if (previous === undefined) delete process.env.TRANSLATOR_CONFIG; else process.env.TRANSLATOR_CONFIG = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });

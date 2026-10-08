@@ -8,7 +8,7 @@ import { createTraceWriter } from "../pi/trace.mjs";
 const records = (path) => readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);
 
 test("write-ahead journal retains exact original before a Pi session file exists", () => {
-  const dir = mkdtempSync(join(tmpdir(), "prompt-translate-journal-"));
+  const dir = mkdtempSync(join(tmpdir(), "translator-journal-"));
   try {
     const sessionFile = join(dir, "session.jsonl");
     const writer = createTraceWriter({

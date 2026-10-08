@@ -16,10 +16,10 @@ writeFileSync(join(dir, "config.json"), JSON.stringify({ claudeBackend: "pi" }))
 after(() => rmSync(dir, { recursive: true, force: true }));
 const env = {
   ...process.env,
-  AGENT_TRANSLATE_CONFIG: join(dir, "config.json"),
-  AGENT_TRANSLATE_PI: fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url)),
-  AGENT_TRANSLATE_DISABLE: "0",
-  AGENT_TRANSLATE_NO_PERSIST: "1",
+  TRANSLATOR_CONFIG: join(dir, "config.json"),
+  TRANSLATOR_PI: fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url)),
+  TRANSLATOR_DISABLE: "0",
+  TRANSLATOR_NO_PERSIST: "1",
 };
 const run = (file, args = [], input = "") => {
   const result = spawnSync(process.execPath, [join(alias, file), ...args], {
@@ -48,7 +48,7 @@ test("Claude worker translates through a directory alias without losing its JSON
 });
 
 test("global control command still executes through the compatibility alias", () => {
-  assert.match(run("control.mjs", ["status"]), /Translation: input ON/);
+  assert.match(run("control.mjs", ["status"]), /Translator: Input ON/);
 });
 
 test("history importer still executes through the compatibility alias", () => {

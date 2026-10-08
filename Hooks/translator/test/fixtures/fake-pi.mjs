@@ -8,7 +8,7 @@ for (const flag of ["--no-session", "--no-extensions", "--no-tools", "--no-conte
 }
 assert.ok(flags.includes("--append-system-prompt"), "Explicitly override APPEND_SYSTEM.md discovery");
 assert.equal(flags[flags.indexOf("--append-system-prompt") + 1], "");
-assert.equal(process.env.AGENT_TRANSLATE_DISABLE, "1");
+assert.equal(process.env.TRANSLATOR_DISABLE, "1");
 assert.equal(flags[flags.indexOf("--thinking") + 1], "medium", "Default translation thinking level");
 const input = readFileSync(0, "utf8");
 assert.ok(!flags.includes(input), "Prompt must be sent on stdin, not argv");

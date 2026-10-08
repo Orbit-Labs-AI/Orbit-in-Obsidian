@@ -9,13 +9,13 @@ import { appendRecord, CONTRACT, createHistory, readRecords } from "../shared/hi
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "translation-controls-"));
-  const old = process.env.AGENT_TRANSLATE_CONFIG, disabled = process.env.AGENT_TRANSLATE_DISABLE;
+  const old = process.env.TRANSLATOR_CONFIG, disabled = process.env.TRANSLATOR_DISABLE;
   const path = join(dir, "config.json");
-  process.env.AGENT_TRANSLATE_CONFIG = path;
-  delete process.env.AGENT_TRANSLATE_DISABLE;
+  process.env.TRANSLATOR_CONFIG = path;
+  delete process.env.TRANSLATOR_DISABLE;
   t.after(() => {
-    if (old === undefined) delete process.env.AGENT_TRANSLATE_CONFIG; else process.env.AGENT_TRANSLATE_CONFIG = old;
-    if (disabled === undefined) delete process.env.AGENT_TRANSLATE_DISABLE; else process.env.AGENT_TRANSLATE_DISABLE = disabled;
+    if (old === undefined) delete process.env.TRANSLATOR_CONFIG; else process.env.TRANSLATOR_CONFIG = old;
+    if (disabled === undefined) delete process.env.TRANSLATOR_DISABLE; else process.env.TRANSLATOR_DISABLE = disabled;
     rmSync(dir, { recursive: true, force: true });
   });
   return { dir, path };
@@ -24,7 +24,7 @@ function fixture(t) {
 test("global command changes every feature independently, preserves permissions/unknown fields, and makes status read-only", (t) => {
   const { path } = fixture(t);
   writeFileSync(path, '{"custom":"preserve","provider":"test","model":"fast"}\n', { mode: 0o640 });
-  for (const [feature, field] of Object.entries({ input: "enabled", language: "appendLanguageInstruction", output: "outputEnabled", cache: "cacheEnabled" })) {
+  for (const [feature, field] of Object.entries({ input: "enabled", instruction: "appendLanguageInstruction", output: "outputEnabled", cache: "cacheEnabled" })) {
     configure([feature, "on"]);
     assert.equal(JSON.parse(readFileSync(path))[field], true);
     configure([feature, "off"]);
@@ -52,7 +52,7 @@ test("global command refuses invalid config without changing bytes or leaking a 
   const { dir, path } = fixture(t);
   for (const bytes of ["{broken", "[]", "null", '{"enabled":"yes"}', '{"provider":"unpaired"}']) {
     writeFileSync(path, bytes, { mode: 0o640 });
-    assert.throws(() => configure(["language", "on"]));
+    assert.throws(() => configure(["instruction", "on"]));
     assert.equal(readFileSync(path, "utf8"), bytes);
     assert.equal(statSync(path).mode & 0o777, 0o640);
     assert.deepEqual(readdirSync(dir), ["config.json"]);
@@ -66,8 +66,8 @@ test("global command preserves relative config symlinks and shared directory ali
   writeFileSync(target, '{"custom":"keep"}\n', { mode: 0o640 });
   symlinkSync("dotfiles/translation.json", path);
   symlinkSync("dotfiles", join(dir, "shared"));
-  configure(["language", "on"]);
-  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "shared/translation.json");
+  configure(["instruction", "on"]);
+  process.env.TRANSLATOR_CONFIG = join(dir, "shared/translation.json");
   configure(["output", "on"]);
   assert.equal(lstatSync(path).isSymbolicLink(), true);
   assert.equal(readlinkSync(path), "dotfiles/translation.json");
@@ -75,7 +75,7 @@ test("global command preserves relative config symlinks and shared directory ali
   assert.equal(statSync(target).mode & 0o777, 0o640);
 });
 
-for (const aliases of [false, true]) for (const actions of [[["language", "on"], ["output", "on"]], [["language", "toggle"], ["language", "toggle"]]]) {
+for (const aliases of [false, true]) for (const actions of [[["instruction", "on"], ["output", "on"]], [["instruction", "toggle"], ["instruction", "toggle"]]]) {
   test(`overlapping processes serialize ${JSON.stringify(actions)} via ${aliases ? "config aliases" : "the same path"}`, { timeout: 15000 }, async (t) => {
     const { dir, path } = fixture(t);
     const alias = join(dir, "alias.json"), ready = join(dir, "ready"), gate = join(dir, "gate"), contender = join(dir, "contender");
@@ -117,7 +117,7 @@ for (const aliases of [false, true]) for (const actions of [[["language", "on"],
     `;
     const launch = (role, config, action) => {
       const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-        env: { ...process.env, AGENT_TRANSLATE_CONFIG: config, ROLE: role, ACTION: JSON.stringify(action), READY: ready, GATE: gate, CONTENDER: contender },
+        env: { ...process.env, TRANSLATOR_CONFIG: config, ROLE: role, ACTION: JSON.stringify(action), READY: ready, GATE: gate, CONTENDER: contender },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stderr = "";
@@ -142,7 +142,7 @@ for (const aliases of [false, true]) for (const actions of [[["language", "on"],
     for (const result of await Promise.all([first, second])) assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(readFileSync(path));
     assert.equal(config.custom, "keep");
-    assert.equal(config.appendLanguageInstruction, actions[1][0] === "language" ? false : true);
+    assert.equal(config.appendLanguageInstruction, actions[1][0] === "instruction" ? false : true);
     if (actions[1][0] === "output") assert.equal(config.outputEnabled, true);
     assert.equal(lstatSync(alias).isSymbolicLink(), true);
     assert.equal(statSync(path).mode & 0o777, 0o640);

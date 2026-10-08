@@ -13,7 +13,7 @@ export const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MINIMUM = { pi: "1.0.4", claude: "2.1.292" };
 const HELP = `Usage: ./install.sh [--agent auto|pi|claude|both] [--yes] [--dry-run]
                     [--pi-dir PATH] [--claude-dir PATH]
-Installed from npm, the same installer is the prompt-translate command.
+Installed from npm, run it as: translator install [options].
 
 No agent: fail without writing anything. One agent: select it automatically.
 Both agents: choose interactively; --yes selects both, or use --agent explicitly.
@@ -112,12 +112,12 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
   sourceRoot = realpathSync(sourceRoot);
   // npx runs packages from a cache that npm may clear; links into it would break.
   if (sourceRoot.split(sep).includes("_npx")) {
-    throw new Error("Run the installer from a permanent copy: npm install -g @orbit-labs-ai/prompt-translate, then prompt-translate. The npx cache is temporary. Nothing was installed.");
+    throw new Error("Run the installer from a permanent copy: npm install -g @orbit-labs-ai/translator, then translator install. The npx cache is temporary. Nothing was installed.");
   }
   home = resolve(home);
   piDir = expand(piDir || env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), home);
   claudeDir = expand(claudeDir || env.CLAUDE_CONFIG_DIR || join(home, ".claude"), home);
-  const alias = join(home, ".agents/hooks/prompt-translate");
+  const alias = join(home, ".agents/hooks/translator");
   const operations = [], notes = [];
   const link = (path, target, actualTarget = target) => {
     const old = info(path);
@@ -137,7 +137,7 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
     if (existing && !statSync(path).isFile()) throw new Error(`Not a regular file: ${path}`);
     writableParent(path);
     operations.push({ type: "write", path, requestedPath, targetPath: canonical(path), content, before, mode: existing ? statSync(path).mode & 0o777 : 0o600,
-      backup: before === null ? undefined : `${path}.prompt-translate.bak.${Date.now()}.${randomUUID().slice(0, 8)}` });
+      backup: before === null ? undefined : `${path}.translator.bak.${Date.now()}.${randomUUID().slice(0, 8)}` });
   };
 
   for (const file of ["shared/core.mjs", "shared/literals.mjs", "shared/file-update.mjs", "control.mjs", "config.example.json",
@@ -146,8 +146,8 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
     if (!statSync(join(sourceRoot, file)).isFile()) throw new Error(`Incomplete source checkout: ${file}`);
   }
   link(alias, sourceRoot);
-  link(join(home, ".local/bin/agent-translate"), join(alias, "control.mjs"), join(sourceRoot, "control.mjs"));
-  const configPath = expand(env.AGENT_TRANSLATE_CONFIG || defaultConfigPath(sourceRoot, home), home);
+  link(join(home, ".local/bin/translator"), join(alias, "control.mjs"), join(sourceRoot, "control.mjs"));
+  const configPath = expand(env.TRANSLATOR_CONFIG || defaultConfigPath(sourceRoot, home), home);
   if (info(configPath)) {
     const { value } = readObject(configPath);
     validateConfig(value);
@@ -171,7 +171,7 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
     } else notes.push(`Pi already registered: ${settingsPath}`);
   }
   if (selected.includes("claude")) {
-    link(join(claudeDir, "skills/local-translation"), join(alias, "claude-code"), join(sourceRoot, "claude-code"));
+    link(join(claudeDir, "skills/translator"), join(alias, "claude-code"), join(sourceRoot, "claude-code"));
   }
   return { selected, sourceRoot, operations, notes };
 }
@@ -276,9 +276,9 @@ export async function main(args = process.argv.slice(2)) {
     if (options.dryRun) { console.log("No changes made."); return; }
     applyPlan(plan);
     console.log("Installation complete. Keep this copy in place; the installed entries are symlinks to it.");
-    if (selected.includes("pi")) console.log("Pi: run /reload or restart. Check /translate status.");
-    if (selected.includes("claude")) console.log("Claude: restart, then /translation-status. Native translation uses Claude's own login; Pi is not required.");
-    console.log("Ensure ~/.local/bin is on PATH for agent-translate. Existing config and history were not overwritten.");
+    if (selected.includes("pi")) console.log("Pi: run /reload or restart, then /translator status.");
+    if (selected.includes("claude")) console.log("Claude: restart, then /translator status. Native translation uses Claude's own login; Pi is not required.");
+    console.log("Ensure ~/.local/bin is on PATH for translator. Existing config and history were not overwritten.");
   } finally { rl?.close(); }
 }
 

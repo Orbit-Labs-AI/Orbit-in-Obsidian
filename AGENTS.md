@@ -24,7 +24,7 @@ working-tree changes.
 
 ## Verification and safety
 
-- Run the affected tool's documented tests. For Prompt Translate:
+- Run the affected tool's documented tests. For Translator:
   `cd Hooks/translator && npm run test:all`.
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.

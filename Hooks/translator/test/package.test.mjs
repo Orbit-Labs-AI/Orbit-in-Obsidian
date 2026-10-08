@@ -28,8 +28,8 @@ function installedCopy(t, ...parts) {
 test("a clone keeps runtime data beside the source; an npm copy keeps it outside the package", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "translate package-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const home = join(dir, "home"), stable = join(home, ".agents", "prompt-translate", "config.json");
-  const npmCopy = join(dir, "lib", "node_modules", "@orbit-labs-ai", "prompt-translate");
+  const home = join(dir, "home"), stable = join(home, ".agents", "translator", "config.json");
+  const npmCopy = join(dir, "lib", "node_modules", "@orbit-labs-ai", "translator");
   mkdirSync(npmCopy, { recursive: true });
   symlinkSync(npmCopy, join(dir, "linked"), "dir");
   assert.equal(defaultConfigPath(root, home), join(root, "config.json"));
@@ -38,22 +38,22 @@ test("a clone keeps runtime data beside the source; an npm copy keeps it outside
 });
 
 test("installing from an npm copy writes the config to the stable data directory", (t) => {
-  const f = installedCopy(t, "lib", "node_modules", "@orbit-labs-ai", "prompt-translate");
+  const f = installedCopy(t, "lib", "node_modules", "@orbit-labs-ai", "translator");
   const result = f.cli(["--agent", "claude"]);
   assert.equal(result.status, 0, result.stderr);
-  const config = join(f.home, ".agents", "prompt-translate", "config.json");
+  const config = join(f.home, ".agents", "translator", "config.json");
   assert.equal(readFileSync(config, "utf8"), readFileSync(join(root, "config.example.json"), "utf8"));
   assert.equal(statSync(config).mode & 0o777, 0o600);
   assert.equal(existsSync(join(f.sourceRoot, "config.json")), false, "Nothing personal is written into the package");
-  assert.equal(readlinkSync(join(f.home, ".agents", "hooks", "prompt-translate")), realpathSync(f.sourceRoot));
-  assert.match(f.cli(["--help"]).stdout, /prompt-translate command/);
+  assert.equal(readlinkSync(join(f.home, ".agents", "hooks", "translator")), realpathSync(f.sourceRoot));
+  assert.match(f.cli(["--help"]).stdout, /translator install/);
 });
 
 test("the installer refuses to link into the temporary npx cache", (t) => {
-  const f = installedCopy(t, ".npm", "_npx", "0123abcd", "node_modules", "@orbit-labs-ai", "prompt-translate");
+  const f = installedCopy(t, ".npm", "_npx", "0123abcd", "node_modules", "@orbit-labs-ai", "translator");
   const result = f.cli(["--agent", "claude"]);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /npm install -g @orbit-labs-ai\/prompt-translate/);
+  assert.match(result.stderr, /npm install -g @orbit-labs-ai\/translator/);
   assert.equal(existsSync(join(f.home, ".agents")), false, "Nothing was installed");
 });
 
@@ -61,13 +61,13 @@ test("the npm package ships the runtime and documentation, never tests or person
   const [packed] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" }));
   const paths = packed.files.map((file) => file.path);
   for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
-    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/widget.mjs", "scripts/sync-literals.mjs",
+    "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/widget.mjs", "scripts/sync-shared.mjs",
     "claude-code/bridge.mjs", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/literals.js",
     "claude-code/.claude-plugin/plugin.json", "claude-code/types/index.d.ts", "docs/architecture.md"]) {
     assert.ok(paths.includes(required), `The package must include ${required}`);
   }
   assert.deepEqual(paths.filter((path) => /^(config\.json|history\/|claude-sessions\/|test\/|claude-code\/tests\/|claude-code\/\.claude-plugin\/types\/)/.test(path)), []);
-  assert.equal(pkg.bin["prompt-translate"], "scripts/install.mjs");
-  assert.match(readFileSync(join(root, pkg.bin["prompt-translate"]), "utf8"), /^#!\/usr\/bin\/env node\n/);
+  assert.equal(pkg.bin["translator"], "control.mjs");
+  assert.match(readFileSync(join(root, pkg.bin["translator"]), "utf8"), /^#!\/usr\/bin\/env node\n/);
   assert.equal(JSON.parse(readFileSync(join(root, "claude-code/.claude-plugin/plugin.json"), "utf8")).version, pkg.version, "The mod and the package share one version");
 });

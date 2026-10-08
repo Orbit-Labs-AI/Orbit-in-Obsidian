@@ -16,7 +16,7 @@ export async function main(args = process.argv.slice(2)) {
       "Failure: exit 1, NO prompt on stdout (JSON mode emits status without text).",
       "Use before submitting to an agent, NOT as a Claude/Codex context-only hook.",
       "Backend: installed Pi (Claude's native backend is available only inside its plugin).",
-      "Configuration: ~/.agents/hooks/prompt-translate/config.json",
+      "Configuration: ~/.agents/hooks/translator/config.json",
       "",
     ].join("\n"));
     return;

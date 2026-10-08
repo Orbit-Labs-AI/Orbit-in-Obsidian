@@ -8,7 +8,7 @@ Open a GitHub issue that describes what you expected, what happened and how to r
 
 ## Development setup
 
-Prompt Translate needs Node.js 22.19 or newer and has no npm dependencies to install. From the repository root:
+Translator needs Node.js 22.19 or newer and has no npm dependencies to install. From the repository root:
 
 ```sh
 cd Hooks/translator

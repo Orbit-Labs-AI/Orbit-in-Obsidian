@@ -18,8 +18,8 @@ test("agent hook implementations have symmetric directories and the Pi manifest 
 test("Claude's in-plugin scanner is an exact generated copy of the shared rules", () => {
   const source = readFileSync(join(root, "shared/literals.mjs"), "utf8");
   const generated = readFileSync(join(root, "claude-code/hooks/literals.js"), "utf8");
-  assert.equal(generated, "// Generated from shared/literals.mjs; run npm run sync:literals. Do not edit.\n" + source,
-    "Run npm run sync:literals after changing the shared scanner");
+  assert.equal(generated, "// Generated from shared/literals.mjs; run npm run sync:shared. Do not edit.\n" + source,
+    "Run npm run sync:shared after changing the shared scanner");
 });
 
 test("local source imports resolve after relocation and shared code has no adapter imports", () => {

@@ -13,9 +13,9 @@ function fixture(t, code) {
   const dir = mkdtempSync(join(tmpdir(), "translation-backend-"));
   const binary = join(dir, "pi fixture.mjs");
   writeFileSync(binary, `#!${process.execPath}\n${code}\n`, { mode: 0o755 });
-  const old = process.env.AGENT_TRANSLATE_PI;
-  process.env.AGENT_TRANSLATE_PI = binary;
-  t.after(() => { if (old === undefined) delete process.env.AGENT_TRANSLATE_PI; else process.env.AGENT_TRANSLATE_PI = old; rmSync(dir, { recursive: true, force: true }); });
+  const old = process.env.TRANSLATOR_PI;
+  process.env.TRANSLATOR_PI = binary;
+  t.after(() => { if (old === undefined) delete process.env.TRANSLATOR_PI; else process.env.TRANSLATOR_PI = old; rmSync(dir, { recursive: true, force: true }); });
 }
 
 test("Pi subprocess receives all isolation flags, model override, and source only on stdin", async (t) => {
@@ -31,7 +31,7 @@ test("Pi subprocess receives all isolation flags, model override, and source onl
     assert.equal(args[args.indexOf('--thinking') + 1], 'high');
     assert.equal(args[args.indexOf('--provider') + 1], 'fixture-provider');
     assert.equal(args[args.indexOf('--model') + 1], 'fixture-model');
-    assert.equal(process.env.AGENT_TRANSLATE_DISABLE, '1');
+    assert.equal(process.env.TRANSLATOR_DISABLE, '1');
     assert.equal(realpathSync(process.cwd()), realpathSync(tmpdir()));
     const input = readFileSync(0, 'utf8');
     assert.ok(input.includes('private source'));

@@ -77,7 +77,7 @@ for (const agents of [[], ["pi"], ["claude"], ["pi", "claude"]]) {
       const result = f.cli();
       assert.equal(result.status, 0, result.stderr);
       assert.equal(existsSync(join(f.home, ".pi/agent/settings.json")), agents.includes("pi"));
-      assert.equal(existsSync(join(f.home, ".claude/skills/local-translation")), agents.includes("claude"));
+      assert.equal(existsSync(join(f.home, ".claude/skills/translator")), agents.includes("claude"));
     } else {
       await assert.rejects(chooseAgents(detected), /non-interactive/);
       assert.deepEqual(await chooseAgents(detected, { yes: true }), agents);
@@ -153,15 +153,15 @@ test("installation is idempotent and preserves unknown settings, config, history
   const plan = buildPlan(["pi", "claude"], f.options);
   applyPlan(plan);
   const settings = JSON.parse(readFileSync(settingsPath));
-  assert.deepEqual(settings, { defaultModel: "keep", extensions: ["other.ts", join(f.home, ".agents/hooks/prompt-translate/pi/index.ts")], custom: { a: 1 } });
+  assert.deepEqual(settings, { defaultModel: "keep", extensions: ["other.ts", join(f.home, ".agents/hooks/translator/pi/index.ts")], custom: { a: 1 } });
   const backup = plan.operations.find((op) => op.path === settingsPath).backup;
   assert.equal(readFileSync(backup, "utf8"), old);
   assert.equal(statSync(backup).mode & 0o777, 0o600);
   assert.equal(statSync(settingsPath).mode & 0o777, 0o640);
   assert.equal(readFileSync(join(f.sourceRoot, "config.json"), "utf8"), config);
   assert.equal(readFileSync(join(f.sourceRoot, "history/input.jsonl"), "utf8"), "private history bytes");
-  assert.equal(realpathSync(join(f.home, ".claude/skills/local-translation")), realpathSync(join(f.sourceRoot, "claude-code")));
-  assert.equal(realpathSync(join(f.home, ".local/bin/agent-translate")), realpathSync(join(f.sourceRoot, "control.mjs")));
+  assert.equal(realpathSync(join(f.home, ".claude/skills/translator")), realpathSync(join(f.sourceRoot, "claude-code")));
+  assert.equal(realpathSync(join(f.home, ".local/bin/translator")), realpathSync(join(f.sourceRoot, "control.mjs")));
   assert.deepEqual(buildPlan(["pi", "claude"], f.options).operations, []);
 });
 
@@ -169,9 +169,9 @@ test("legacy Pi paths migrate and deduplicate without a root-level hook shim", (
   const f = fixture(t);
   const settingsPath = join(f.home, ".pi/agent/settings.json");
   mkdirSync(dirname(settingsPath), { recursive: true });
-  writeFileSync(settingsPath, JSON.stringify({ extensions: ["~/.agents/hooks/prompt-translate/pi.ts", join(f.sourceRoot, "pi.ts"), join(f.sourceRoot, "pi/index.ts"), "+~/.agents/hooks/prompt-translate/pi", "unrelated.ts"] }));
+  writeFileSync(settingsPath, JSON.stringify({ extensions: ["~/.agents/hooks/translator/pi.ts", join(f.sourceRoot, "pi.ts"), join(f.sourceRoot, "pi/index.ts"), "+~/.agents/hooks/translator/pi", "unrelated.ts"] }));
   applyPlan(buildPlan(["pi"], f.options));
-  assert.deepEqual(JSON.parse(readFileSync(settingsPath)).extensions, ["unrelated.ts", join(f.home, ".agents/hooks/prompt-translate/pi/index.ts")]);
+  assert.deepEqual(JSON.parse(readFileSync(settingsPath)).extensions, ["unrelated.ts", join(f.home, ".agents/hooks/translator/pi/index.ts")]);
   assert.equal(existsSync(join(f.sourceRoot, "pi.ts")), false);
 });
 
@@ -183,17 +183,17 @@ test("custom config directories, shared skills symlinks, and symlinked settings 
   writeFileSync(actualSettings, '{"theme":"keep"}\n');
   symlinkSync(actualSettings, join(piDir, "settings.json"));
   symlinkSync(actualSkills, join(claudeDir, "skills"));
-  const options = { ...f.options, env: { ...f.env, PI_CODING_AGENT_DIR: piDir, CLAUDE_CONFIG_DIR: claudeDir, AGENT_TRANSLATE_CONFIG: join(f.home, "custom/config.json") } };
+  const options = { ...f.options, env: { ...f.env, PI_CODING_AGENT_DIR: piDir, CLAUDE_CONFIG_DIR: claudeDir, TRANSLATOR_CONFIG: join(f.home, "custom/config.json") } };
   applyPlan(buildPlan(["pi", "claude"], options));
   assert.equal(lstatSync(join(piDir, "settings.json")).isSymbolicLink(), true);
   assert.equal(JSON.parse(readFileSync(actualSettings)).theme, "keep");
-  assert.equal(existsSync(join(actualSkills, "local-translation")), true);
+  assert.equal(existsSync(join(actualSkills, "translator")), true);
   assert.equal(existsSync(join(f.home, "custom/config.json")), true);
   assert.equal(existsSync(join(f.home, ".pi")), false);
   assert.equal(existsSync(join(f.home, ".claude")), false);
 });
 
-for (const conflict of [".agents/hooks/prompt-translate", ".local/bin/agent-translate", ".claude/skills/local-translation", ".claude/skills"]) {
+for (const conflict of [".agents/hooks/translator", ".local/bin/translator", ".claude/skills/translator", ".claude/skills"]) {
   test(`preflight refuses conflicting path without partial installation: ${conflict}`, (t) => {
     const f = fixture(t), path = join(f.home, conflict);
     mkdirSync(dirname(path), { recursive: true });
@@ -206,7 +206,7 @@ for (const conflict of [".agents/hooks/prompt-translate", ".local/bin/agent-tran
 }
 
 test("dangling symlink conflicts are not overwritten", (t) => {
-  const f = fixture(t), link = join(f.home, ".agents/hooks/prompt-translate");
+  const f = fixture(t), link = join(f.home, ".agents/hooks/translator");
   mkdirSync(dirname(link), { recursive: true });
   symlinkSync("/missing/unrelated", link);
   assert.throws(() => buildPlan(["pi"], f.options), /Conflicting/);
@@ -234,7 +234,7 @@ test("a late filesystem failure rolls back links, created files, directories and
   const f = fixture(t), path = join(f.home, ".pi/agent/settings.json");
   mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, '{"theme":"preserve"}\n');
   const plan = buildPlan(["pi", "claude"], f.options);
-  assert.throws(() => applyPlan(plan, { beforeOperation: (op) => { if (op.path.endsWith("skills/local-translation")) throw new Error("simulated disk failure"); } }), /rolled back/);
+  assert.throws(() => applyPlan(plan, { beforeOperation: (op) => { if (op.path.endsWith("skills/translator")) throw new Error("simulated disk failure"); } }), /rolled back/);
   assert.equal(readFileSync(path, "utf8"), '{"theme":"preserve"}\n');
   assert.deepEqual(readdirSync(dirname(path)), ["settings.json"]);
   assert.deepEqual(readdirSync(f.home), [".pi"]);
@@ -295,7 +295,7 @@ test("failed rollback retains the original backup and reports its exact recovery
   const plan = buildPlan(["pi", "claude"], f.options);
   const { backup } = plan.operations.find((op) => op.path === path);
   assert.throws(() => applyPlan(plan, { beforeOperation: (op) => {
-    if (op.path.endsWith("skills/local-translation")) {
+    if (op.path.endsWith("skills/translator")) {
       writeFileSync(path, newer);
       throw new Error("injected late failure");
     }
@@ -334,7 +334,7 @@ test("mutation while preparing a rollback also retains the backup and external f
     syncBuiltinESMExports();
     const { applyPlan } = await import(${JSON.stringify(new URL("../scripts/install.mjs", import.meta.url).href)});
     try { applyPlan(JSON.parse(process.env.PLAN), { beforeOperation: (op) => {
-      if (op.path.endsWith("skills/local-translation")) throw new Error("injected late failure");
+      if (op.path.endsWith("skills/translator")) throw new Error("injected late failure");
     } }); }
     catch (error) { console.error(error.message); process.exitCode = 1; }
     if (replacements !== 2) throw new Error("Restore fault injection did not run");

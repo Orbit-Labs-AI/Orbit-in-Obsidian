@@ -20,7 +20,7 @@ export function createToggleWidget(tui, theme, { controls, onToggle }, { visible
       if (renderedWidth !== width) pressed = undefined;
       renderedWidth = width;
       if (disposed || width < 1) return [];
-      if (!state) return [theme.fg("warning", truncateToWidth("Translation controls unavailable; check config", width))];
+      if (!state) return [theme.fg("warning", truncateToWidth("Translator controls unavailable; check config", width))];
 
       const padding = width > 1 ? 1 : 0;
       const lines = [];
@@ -28,7 +28,7 @@ export function createToggleWidget(tui, theme, { controls, onToggle }, { visible
       for (const control of controls) {
         const locked = control.field === "enabled" && inputLocked;
         const value = locked ? "LOCKED" : state[control.field] ? "ON " : "OFF";
-        const text = truncateToWidth(`[${control.button}: ${value}]`, width - padding);
+        const text = truncateToWidth(`[${control.label}: ${value}]`, width - padding);
         const size = visibleWidth(text);
         if (x > padding && x + 2 + size > width) {
           lines.push(line);
