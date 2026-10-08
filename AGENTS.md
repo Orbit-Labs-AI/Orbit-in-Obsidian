@@ -53,7 +53,8 @@ working-tree changes.
 ## Verification and safety
 
 - Run the affected tool's documented tests. For Translator:
-  `cd Hooks/translator && npm run test:all`.
+  `cd Hooks/translator && npm run test:all`. For Tweet Card:
+  `cd Obsidian/tweet-card && npm test`.
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.
 - Host-dependent tests may explicitly skip when the host is unavailable; report

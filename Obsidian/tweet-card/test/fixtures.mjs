@@ -1,0 +1,193 @@
+// Synthetic syndication responses modelled on real X data shapes. Names, handles,
+// IDs and URLs are placeholders; no third-party posts are stored here.
+
+const codePoints = (text) => Array.from(text).length;
+
+// Entity indices count code points of the HTML-escaped text, as X sends them.
+export function span(text, needle) {
+  const offset = text.indexOf(needle);
+  if (offset < 0) throw new Error(`"${needle}" not in fixture text`);
+  const start = codePoints(text.slice(0, offset));
+  return [start, start + codePoints(needle)];
+}
+
+export const user = {
+  name: "Sample Author",
+  screen_name: "sample",
+  is_blue_verified: true,
+  profile_image_shape: "Circle",
+  profile_image_url_https: "https://pbs.twimg.com/profile_images/1/sample_normal.jpg",
+};
+
+const entityText =
+  "Ship it 🚀 &amp; read the notes @Sample_Dev #Release #Выпуск $TSLA https://t.co/notes00001 https://t.co/media00001";
+
+export const entities = {
+  __typename: "Tweet",
+  id_str: "1001",
+  lang: "en",
+  created_at: "2026-10-04T15:43:23.000Z",
+  favorite_count: 3105,
+  conversation_count: 461,
+  // X sometimes reports a range one past the end of the text.
+  display_text_range: [0, codePoints(entityText) + 1],
+  text: entityText,
+  user,
+  entities: {
+    urls: [{
+      url: "https://t.co/notes00001",
+      expanded_url: "https://example.com/notes?x=1",
+      display_url: "example.com/notes?x=1",
+      indices: span(entityText, "https://t.co/notes00001"),
+    }],
+    user_mentions: [{ screen_name: "sample_dev", indices: span(entityText, "@Sample_Dev") }],
+    hashtags: [
+      { text: "Release", indices: span(entityText, "#Release") },
+      { text: "Выпуск", indices: span(entityText, "#Выпуск") },
+    ],
+    symbols: [{ text: "TSLA", indices: span(entityText, "$TSLA") }],
+    media: [{ url: "https://t.co/media00001", indices: span(entityText, "https://t.co/media00001") }],
+  },
+  mediaDetails: [{
+    type: "photo",
+    media_url_https: "https://pbs.twimg.com/media/SAMPLE1.jpg",
+    expanded_url: "https://x.com/sample/status/1001/photo/1",
+    ext_alt_text: "A sample chart",
+    original_info: { width: 1932, height: 1302, focus_rects: [] },
+  }],
+};
+
+const replyText = "@alice @bob Thanks, both!";
+export const reply = {
+  __typename: "Tweet",
+  id_str: "1002",
+  text: replyText,
+  display_text_range: [11, codePoints(replyText)],
+  in_reply_to_screen_name: "alice",
+  user,
+  entities: {
+    user_mentions: [
+      { screen_name: "alice", indices: span(replyText, "@alice") },
+      { screen_name: "bob", indices: span(replyText, "@bob") },
+    ],
+  },
+};
+
+const cardText = "Release notes are out https://t.co/card000001";
+export const linkCard = {
+  __typename: "Tweet",
+  id_str: "1003",
+  text: cardText,
+  display_text_range: [0, codePoints(cardText)],
+  user,
+  entities: {
+    urls: [{
+      url: "https://t.co/card000001",
+      expanded_url: "https://example.com/blog/release",
+      display_url: "example.com/blog/release",
+      indices: span(cardText, "https://t.co/card000001"),
+    }],
+  },
+  card: {
+    name: "summary_large_image",
+    url: "https://t.co/card000001",
+    binding_values: {
+      title: { string_value: "Release notes" },
+      description: { string_value: "Everything that changed." },
+      vanity_url: { string_value: "example.com" },
+      photo_image_full_size_large: {
+        image_value: { url: "https://pbs.twimg.com/card_img/1/abc?format=jpg&name=800x419", width: 800, height: 419 },
+      },
+    },
+  },
+};
+
+export const poll = {
+  __typename: "Tweet",
+  id_str: "1004",
+  text: "Which one?",
+  display_text_range: [0, 10],
+  user,
+  entities: {},
+  card: {
+    name: "poll3choice_text_only",
+    url: "card://1004",
+    binding_values: {
+      choice1_label: { string_value: "Red" },
+      choice1_count: { string_value: "41476" },
+      choice2_label: { string_value: "Blue" },
+      choice2_count: { string_value: "57063" },
+      choice3_label: { string_value: "Green" },
+      choice3_count: { string_value: "0" },
+      counts_are_final: { boolean_value: true },
+    },
+  },
+};
+
+const quotedText = "Charts &amp; notes inside";
+export const quote = {
+  __typename: "Tweet",
+  id_str: "1005",
+  text: "Worth a read",
+  display_text_range: [0, 12],
+  user,
+  entities: {},
+  quoted_tweet: {
+    id_str: "1006",
+    text: quotedText,
+    display_text_range: [0, codePoints(quotedText)],
+    user: { ...user, name: "Quoted Author", screen_name: "quoted", verified_type: "Business", profile_image_shape: "Square" },
+    entities: {},
+    mediaDetails: [
+      { type: "photo", media_url_https: "https://pbs.twimg.com/media/Q1.jpg", original_info: { width: 3840, height: 2160 } },
+      { type: "photo", media_url_https: "https://pbs.twimg.com/media/Q2.jpg", original_info: { width: 1805, height: 1015 } },
+    ],
+  },
+};
+
+export const media = {
+  __typename: "Tweet",
+  id_str: "1007",
+  text: "Clips",
+  display_text_range: [0, 5],
+  user,
+  entities: {},
+  mediaDetails: [
+    {
+      type: "video",
+      media_url_https: "https://pbs.twimg.com/amplify_video_thumb/1/img/poster.jpg",
+      original_info: { width: 0, height: 0 },
+      video_info: {
+        aspect_ratio: [9, 16],
+        duration_millis: 44033,
+        variants: [
+          { content_type: "application/x-mpegURL", url: "https://video.twimg.com/pl/v.m3u8" },
+          { bitrate: 10368000, content_type: "video/mp4", url: "https://video.twimg.com/vid/1080x1920/v.mp4" },
+          { bitrate: 632000, content_type: "video/mp4", url: "https://video.twimg.com/vid/320x568/v.mp4" },
+          { bitrate: 2176000, content_type: "video/mp4", url: "https://video.twimg.com/vid/720x1280/v.mp4" },
+        ],
+      },
+    },
+    {
+      type: "animated_gif",
+      media_url_https: "https://pbs.twimg.com/tweet_video_thumb/G.jpg",
+      original_info: { width: 480, height: 480 },
+      video_info: { aspect_ratio: [1, 1], variants: [{ bitrate: 0, content_type: "video/mp4", url: "https://video.twimg.com/tweet_video/G.mp4" }] },
+    },
+    { type: "photo", media_url_https: "https://evil.example.com/x.jpg", original_info: { width: 10, height: 10 } },
+  ],
+};
+
+export const note = {
+  __typename: "Tweet",
+  id_str: "1008",
+  text: "A long post that X truncates in the syndication data and",
+  display_text_range: [0, 57],
+  note_tweet: { id: "Tm90ZVR3ZWV0" },
+  user,
+  entities: {},
+};
+
+export const tombstone = { __typename: "TweetTombstone", tombstone: { text: { text: "This Post is unavailable." } } };
+
+export const wrapped = { __typename: "TweetWithVisibilityResults", tweet: { ...reply, id_str: "1009" } };

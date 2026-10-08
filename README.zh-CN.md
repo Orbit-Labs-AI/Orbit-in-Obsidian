@@ -5,18 +5,19 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](Hooks/translator/README.zh-CN.md)
+[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code%20%7C%20Obsidian-8A2BE2)](#工具)
 [![Documentation](https://img.shields.io/badge/docs-English%20%7C%20Simplified%20Chinese-blue)](CONTRIBUTING.md#language-and-documentation-policy)
 
 **为日常 AI agent 工作打造的小而实用的工具。**
 
-Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组相互独立的小工具。每个工具解决 agent 工作流中的一个具体问题，例如让与 AI 的交互更顺畅、扩展 agent 的能力，或省去重复步骤。每个工具都有独立的目录、安装器、配置、测试，以及中英文文档，可以只使用其中一个，而不必引入其余部分。
+Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组相互独立的小工具。每个工具解决日常 AI 辅助工作中的一个具体问题，例如让与 AI 的交互更顺畅、扩展 agent 的能力、让笔记更丰富，或省去重复步骤。每个工具都有独立的目录、安装器、配置、测试，以及中英文文档，可以只使用其中一个，而不必引入其余部分。
 
 ## 工具
 
 | 工具 | 功能 | 适用于 | 文档 |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
+| [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、媒体、引用帖、链接预览或投票的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，支持持久并行任务、图片、引用续聊及定时计划 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 
 ### Translator
@@ -43,6 +44,23 @@ cd orbit-tools/Hooks/translator
 
 > 隔离不等于离线：待翻译的文本会发送给你配置的模型服务商，原文和译文以明文保存在本机。详见[数据与隐私](Hooks/translator/README.zh-CN.md#数据与隐私)。
 
+### Tweet Card
+
+面向引用 X 帖子的笔记的 Obsidian 插件。把帖子链接单独粘贴成一行，它就变成一张卡片，实时预览和阅读视图都支持。
+
+- **只在需要的地方显示卡片。** 单独成行的链接才变成卡片；句中的链接、带自定义文字的链接和代码里的链接保持普通链接。
+- **完整的帖子。** 作者、带链接的正文、图片、视频和 GIF、引用帖、链接预览和投票。
+- **轻量、本地。** 没有依赖，也没有构建步骤。数据来自 X 的公开嵌入接口，只缓存在你的设备上。
+
+快速开始：
+
+```sh
+cd orbit-tools/Obsidian/tweet-card
+./install.sh /path/to/vault
+```
+
+然后在 **设置 → 第三方插件** 中打开 **Tweet Card**。[Tweet Card 使用指南](Obsidian/tweet-card/README.zh-CN.md)介绍用法和设置，[更新日志](Obsidian/tweet-card/CHANGELOG.zh-CN.md)列出了各版本的变化。
+
 ### WeChat Gateway
 
 独立的本机腾讯 iLink 网关：默认只读任务、显式执行任务、持久队列、图文输入、引用续聊和用户创建的 cron 计划。需要 Node.js 24+ 及已配置的 Pi 1.1.0+；输出仍为文字，无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
@@ -57,6 +75,8 @@ orbit-tools/
 ├── LICENSE                      # MIT 许可证
 ├── Hooks/
 │   └── translator/              # Translator：源码、安装器、文档与测试
+├── Obsidian/
+│   └── tweet-card/              # Tweet Card：Obsidian 插件、安装器、文档与测试
 ├── Gateways/
 │   └── wechat-gateway/          # 独立微信网关、测试与指南
 ├── scripts/                     # 发布规则检查与离线测试
@@ -76,6 +96,13 @@ npm run test:all
 
 测试使用本地模型 fixture，从不产生付费模型调用。集成测试会运行本机安装的真实 Pi 和 Claude Code；缺少其中一个时，相应测试会跳过并如实报告为跳过，而不是通过。完整测试矩阵及当前版本记录的测试结果见[测试文档](Hooks/translator/docs/testing.md)（英文）。
 
+Tweet Card 的测试同样需要 Node.js 22.19 或更高版本；它们使用合成的 fixture，从不访问 X：
+
+```sh
+cd Obsidian/tweet-card
+npm test
+```
+
 WeChat Gateway 的离线测试：
 
 ```sh
@@ -88,7 +115,7 @@ npm test
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`。Tweet Card 在自己的开发／发布 PR 合入前保持独立，不偷偷搭载其他工具的发布。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

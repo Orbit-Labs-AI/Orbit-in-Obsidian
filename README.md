@@ -5,18 +5,19 @@ English | [简体中文](README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code-8A2BE2)](Hooks/translator/README.md)
+[![Integrations](https://img.shields.io/badge/integrations-Pi%20%7C%20Claude%20Code%20%7C%20Obsidian-8A2BE2)](#tools)
 [![Documentation](https://img.shields.io/badge/docs-English%20%7C%20Simplified%20Chinese-blue)](CONTRIBUTING.md#language-and-documentation-policy)
 
 **Small, practical tools for everyday work with AI agents.**
 
-Orbit Tools is a collection of independent utilities from [Orbit Labs](https://github.com/Orbit-Labs-AI). Each one solves a concrete problem in agent workflows, such as smoother interaction with AI, extending an agent, or removing repetitive steps. Every tool lives in its own directory with its own installer, configuration, tests, and documentation in English and Simplified Chinese, so you can use one without adopting the rest.
+Orbit Tools is a collection of independent utilities from [Orbit Labs](https://github.com/Orbit-Labs-AI). Each one solves a concrete problem in everyday AI-assisted work, such as smoother interaction with AI, extending an agent, richer notes, or removing repetitive steps. Every tool lives in its own directory with its own installer, configuration, tests, and documentation in English and Simplified Chinese, so you can use one without adopting the rest.
 
 ## Tools
 
 | Tool | What it does | Works with | Documentation |
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
+| [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, media, quoted post, link preview or poll | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with durable parallel tasks, images, quoted follow-ups and schedules | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 
 ### Translator
@@ -43,6 +44,23 @@ Then restart your agent and see the [Translator guide](Hooks/translator/README.m
 
 > Isolated does not mean offline: the text being translated is sent to your configured model provider, and originals and translations are stored on your machine in plain text. See [Data and privacy](Hooks/translator/README.md#data-and-privacy).
 
+### Tweet Card
+
+An Obsidian plugin for notes that cite posts on X. Paste a post link on its own line and it becomes a card, in Live Preview and in Reading view.
+
+- **Cards only where you want them.** A link that stands alone becomes a card; links inside sentences, links with their own text and links in code stay ordinary links.
+- **The whole post.** Author, text with links, photos, videos and GIFs, quoted posts, link previews and polls.
+- **Light and local.** No dependencies or build step. Data comes from X's public embed endpoint and is cached only on your device.
+
+Quick start:
+
+```sh
+cd orbit-tools/Obsidian/tweet-card
+./install.sh /path/to/vault
+```
+
+Then turn on **Tweet Card** in **Settings → Community plugins**. The [Tweet Card guide](Obsidian/tweet-card/README.md) covers usage and settings, and the [changelog](Obsidian/tweet-card/CHANGELOG.md) lists what changed in each version.
+
 ### WeChat Gateway
 
 An independent local Tencent iLink gateway with read-only tasks by default, explicit execution tasks, persistent queues, image/text input, quoted conversation continuation and user-created cron jobs. Requires Node.js 24+ and configured Pi 1.1.0+. Replies remain text-only; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
@@ -57,6 +75,8 @@ orbit-tools/
 ├── LICENSE                      # MIT license
 ├── Hooks/
 │   └── translator/              # Translator: source, installer, documentation and tests
+├── Obsidian/
+│   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
 ├── Gateways/
 │   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
 ├── scripts/                     # Release-policy validation and offline tests
@@ -76,6 +96,13 @@ npm run test:all
 
 The tests use local model fixtures and never make paid model calls. Integration tests run the real Pi and Claude Code installed on your machine; when one is missing, its tests are skipped and reported as skipped, not passed. The [testing guide](Hooks/translator/docs/testing.md) covers the full matrix and the results recorded for the current release.
 
+Tweet Card's tests also need Node.js 22.19 or newer; they use synthetic fixtures and never contact X:
+
+```sh
+cd Obsidian/tweet-card
+npm test
+```
+
 WeChat Gateway's offline suite:
 
 ```sh
@@ -88,7 +115,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `tweet-card`, and `wechat-gateway`. Tweet Card is still in its own development/release PR until merged; it is not silently bundled with another tool. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `tweet-card`, and `wechat-gateway`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

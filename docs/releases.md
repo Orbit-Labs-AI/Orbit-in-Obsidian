@@ -5,7 +5,7 @@
 | Tool | Long-lived development branch | Directory | Existing baseline |
 |---|---|---|---|
 | Translator | `translator` | `Hooks/translator` | 0.6.1 |
-| Tweet Card | `tweet-card` | `Obsidian/tweet-card` | First release 0.0.1 (not on main until its own PR merges) |
+| Tweet Card | `tweet-card` | `Obsidian/tweet-card` | 0.0.1 |
 | WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
 
 Use one checkout of `Orbit-Labs-AI/orbit-tools`; no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.

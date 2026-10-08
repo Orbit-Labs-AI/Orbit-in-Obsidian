@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as fixtures from "./fixtures.mjs";
+import { loadPlugin, network, response } from "./load-plugin.mjs";
+
+const { prunePost, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
+  "prunePost", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
+]);
+
+const plain = (segments) => segments.map((s) => (s.href ? `[${s.text}](${s.href})` : s.text)).join("");
+
+test("text keeps emoji, decodes entities and links mentions, hashtags, cashtags and URLs", () => {
+  const post = prunePost(fixtures.entities);
+  assert.equal(
+    plain(post.segments),
+    "Ship it 🚀 & read the notes [@Sample_Dev](https://x.com/sample_dev) [#Release](https://x.com/hashtag/Release) "
+      + "[#Выпуск](https://x.com/hashtag/%D0%92%D1%8B%D0%BF%D1%83%D1%81%D0%BA) [$TSLA](https://x.com/search?q=%24TSLA) "
+      + "[example.com/notes?x=1](https://example.com/notes?x=1)",
+  );
+  assert.equal(post.url, "https://x.com/sample/status/1001");
+  assert.deepEqual({ ...post.user }, {
+    name: "Sample Author", handle: "sample", square: false, badge: "blue",
+    avatar: "https://pbs.twimg.com/profile_images/1/sample_normal.jpg",
+  });
+  assert.equal(post.likes, 3105);
+  assert.equal(post.replies, 461);
+  assert.equal(post.media.length, 1);
+  assert.equal(post.media[0].alt, "A sample chart");
+});
+
+test("replies list who they answer and drop the leading mentions", () => {
+  const post = prunePost(fixtures.reply);
+  assert.deepEqual([...post.replyTo], ["alice", "bob"]);
+  assert.equal(plain(post.segments), "Thanks, both!");
+});
+
+test("a link shown as a preview card is dropped from the text", () => {
+  const post = prunePost(fixtures.linkCard);
+  assert.equal(plain(post.segments), "Release notes are out");
+  assert.equal(post.card.kind, "large");
+  assert.equal(post.card.href, "https://example.com/blog/release");
+  assert.equal(post.card.domain, "example.com");
+});
+
+test("polls keep every choice and whether the counts are final", () => {
+  const { card } = prunePost(fixtures.poll);
+  assert.equal(card.kind, "poll");
+  assert.deepEqual(card.choices.map((c) => [c.label, c.votes]), [["Red", 41476], ["Blue", 57063], ["Green", 0]]);
+  assert.equal(card.final, true);
+});
+
+test("quoted posts carry their own author, decoded text and media", () => {
+  const { quote } = prunePost(fixtures.quote);
+  assert.equal(quote.user.badge, "gold");
+  assert.equal(quote.user.square, true);
+  assert.equal(plain(quote.segments), "Charts & notes inside");
+  assert.equal(quote.media.length, 2);
+  assert.equal(quote.quote, null, "quotes do not nest");
+});
+
+test("videos pick an MP4 at or below 2.5 Mbps; foreign media hosts are dropped", () => {
+  const { media } = prunePost(fixtures.media);
+  assert.equal(media.length, 2);
+  assert.equal(media[0].video, "https://video.twimg.com/vid/720x1280/v.mp4");
+  assert.deepEqual([media[0].w, media[0].h], [9, 16], "aspect ratio fills missing dimensions");
+  assert.equal(media[1].kind, "gif");
+  assert.equal(media[1].video, "https://video.twimg.com/tweet_video/G.mp4");
+});
+
+test("long posts are flagged for Show more", () => {
+  assert.equal(prunePost(fixtures.note).note, true);
+});
+
+test("fetchPost maps X's answers to ok, gone or error", async () => {
+  const route = (map) => async ({ url }) => {
+    for (const [needle, value] of map) if (url.includes(needle)) return value;
+    return response(500, "down");
+  };
+  network.handler = route([["id=1001", response(200, fixtures.entities)], ["publish.x.com", response(404, "")]]);
+  assert.equal((await fetchPost("1001")).state, "ok");
+  network.handler = route([["syndication", response(404, "<html>")]]);
+  assert.equal((await fetchPost("1")).state, "gone");
+  network.handler = route([["syndication", response(200, fixtures.tombstone)]]);
+  assert.equal((await fetchPost("2")).state, "gone");
+  network.handler = route([["syndication", response(200, fixtures.wrapped)]]);
+  assert.equal((await fetchPost("1009")).post.id, "1009");
+  network.handler = route([["syndication", response(429, "slow down")], ["publish.x.com", response(404, "")]]);
+  assert.equal((await fetchPost("3")).state, "gone", "rate limits fall back to oEmbed");
+  network.handler = route([["syndication", response(200, {})]]);
+  await assert.rejects(fetchPost("4"), /HTTP 200/, "an empty answer with no oEmbed is an error");
+});
+
+test("formatting helpers", () => {
+  assert.equal(formatDuration(25710), "0:26");
+  assert.equal(formatDuration(3725000), "1:02:05");
+  assert.equal(formatCount(29873), "29.9K");
+  assert.match(formatTime("2026-10-04T15:43:23.000Z"), /2026/);
+  assert.equal(langAttr("zh"), "zh");
+  assert.equal(langAttr("und"), null);
+  assert.equal(langAttr("qme"), null);
+});
