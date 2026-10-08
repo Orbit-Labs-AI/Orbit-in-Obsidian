@@ -16,6 +16,7 @@ Pi **1.0.4** and Claude Code **2.1.292**, the installer's minimum versions.
 | Real hosts, `test/corpus-hosts.test.mjs` (part of the full suite) | 10 of the hardest prompts plus one repaired draft through the **real Pi SDK** and the **real `claude` CLI**, against local fake providers; no masked byte appears in any real translation request |
 | `test/claude-integration.test.mjs` (part of the full suite) | Native and Pi backends: the stored English prompt row is linked to its translation, and a real `--resume` redraws earlier Chinese answers and the original under the first prompt |
 | `bash -n install.sh`, `git diff --check` | Passed |
+| Packed npm installation | The real 0.6.1 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator instruction on` worked, and `claude plugin validate` passed on the installed mod |
 | Documentation | Local links and anchors in every Markdown file, and reciprocal language links, checked |
 
 The screenshot regression (`请阅读https://…，然后…` leaving `请阅读` untranslated)
