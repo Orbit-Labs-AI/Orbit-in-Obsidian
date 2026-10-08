@@ -27,6 +27,8 @@
   "bin": { "translator": "control.mjs" },
   "files": [
     "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md",
     "install.sh",
     "scripts/install.mjs",
     "scripts/sync-shared.mjs",
