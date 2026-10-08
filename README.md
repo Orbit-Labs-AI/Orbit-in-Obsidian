@@ -18,6 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, media, quoted post, link preview or poll | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with durable parallel tasks, images, quoted follow-ups and schedules | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 
 ### Translator
 
@@ -60,6 +61,10 @@ cd orbit-tools/Obsidian/tweet-card
 
 Then turn on **Tweet Card** in **Settings → Community plugins**. The [Tweet Card guide](Obsidian/tweet-card/README.md) covers usage and settings, and the [changelog](Obsidian/tweet-card/CHANGELOG.md) lists what changed in each version.
 
+### WeChat Gateway
+
+An independent local Tencent iLink gateway with read-only tasks by default, explicit execution tasks, persistent queues, image/text input, quoted conversation continuation and user-created cron jobs. Requires Node.js 24+ and configured Pi 1.1.0+. Replies remain text-only; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
+
 ## Repository layout
 
 ```text
@@ -69,9 +74,13 @@ orbit-tools/
 ├── AGENTS.md                    # Instructions for AI coding agents working in this repository
 ├── LICENSE                      # MIT license
 ├── Hooks/
-│   └── translator/        # Translator: source, installer, documentation and tests
-└── Obsidian/
-    └── tweet-card/        # Tweet Card: Obsidian plugin, installer, documentation and tests
+│   └── translator/              # Translator: source, installer, documentation and tests
+├── Obsidian/
+│   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
+├── Gateways/
+│   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
+├── scripts/                     # Release-policy validation and offline tests
+└── docs/releases.md             # Isolated branches, patch releases and milestone approval
 ```
 
 Each tool is self-contained; see a tool's own documentation for its internal layout, such as the [Translator architecture](Hooks/translator/docs/architecture.md). Runtime data, including personal configuration, translation history, session logs and generated type declarations, stays on your machine and is ignored by Git.
@@ -93,6 +102,20 @@ Tweet Card's tests also need Node.js 22.19 or newer; they use synthetic fixtures
 cd Obsidian/tweet-card
 npm test
 ```
+
+WeChat Gateway's offline suite:
+
+```sh
+cd Gateways/wechat-gateway
+npm ci --ignore-scripts
+npm test
+```
+
+Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
+
+## Branches and releases
+
+Use separate long-lived branches: `translator`, `tweet-card`, and `wechat-gateway`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

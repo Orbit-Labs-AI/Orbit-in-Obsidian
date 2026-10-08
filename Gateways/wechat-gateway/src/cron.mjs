@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto';
+import { CronExpressionParser } from 'cron-parser';
+import { cronCode, cronLabel, statusName } from './presentation.mjs';
+
+export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
+export const MAX_SCHEDULES = 50;
+export const MAX_CRON_PROMPT = 4000;
+export const CRON_HELP = `微信定时任务（仅绑定者可管理）
+/cron add 0 9 * * * | 任务文字
+/cron add --tz Asia/Shanghai 0 9 * * 1-5 | 任务文字
+/cron list：列出计划
+/cron show <ID>：详情及最近结果
+/cron pause <ID>：暂停并取消尚未开始的执行
+/cron pause all：暂停全部计划
+/cron resume <ID>：恢复，从下一个时间点开始
+/cron run <ID>：立即执行一次，不改变原计划
+/cron delete <ID>：删除计划，保留执行历史
+
+计划使用 P1、P2 等编号；命令中的 ID 可填此编号，旧 ID 仍兼容。
+五字段：分 时 日 月 周；默认北京时间 Asia/Shanghai。支持数字、*、逗号、范围和步长，最短每分钟。每个绑定最多 50 个计划，任务文字最多 4000 字符。
+/stop 只停止当前及排队任务，不暂停未来计划；要全部停下，请先 /cron pause all，再 /stop。
+每次执行使用独立微信会话。错过一分钟以上、队列已满或同一计划仍未结束时跳过本次，不补跑。任务会调用模型，可能产生费用。电脑和网关需在线；微信会话令牌过期时无法保证准时推送，可发一条消息刷新。`;
+
+export class CronInputError extends Error {}
+const inputError = message => new CronInputError(message);
+
+export function nextCronTime(expression, timezone, now) {
+  if (typeof expression !== 'string' || expression.length > 200) throw inputError('cron 表达式过长或无效。');
+  const fields = expression.trim().split(/\s+/);
+  if (fields.length !== 5 || fields.some(field => !/^[\d*,/\-]+$/.test(field))) {
+    throw inputError('请使用五字段 cron：分 时 日 月 周；仅支持数字、*、逗号、范围和步长，不支持秒字段或 @ 别名。');
+  }
+  if (typeof timezone !== 'string' || timezone.length > 80 || !/^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)*$/.test(timezone)) {
+    throw inputError('时区无效，请使用 Asia/Shanghai、UTC 等 IANA 时区名称。');
+  }
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }).format(0); }
+  catch { throw inputError('时区无效，请使用 Asia/Shanghai、UTC 等 IANA 时区名称。'); }
+  if (!Number.isSafeInteger(now) || now < 0) throw inputError('调度时间无效。');
+  try {
+    // Bound the search, including impossible dates. No random/hashed cron fields.
+    return CronExpressionParser.parse(fields.join(' '), {
+      currentDate: now, endDate: now + 8 * 366 * 86400000, tz: timezone,
+    }).next().getTime();
+  } catch { throw inputError('cron 表达式无效，或未来八年内没有可执行时间，请检查日期、范围和步长。'); }
+}
+
+export function formatCronTime(time, timezone = DEFAULT_TIMEZONE) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).format(time) + ` (${timezone})`;
+}
+
+const SKIP_REASONS = { missed: '错过触发时间', busy: '上一次执行尚未结束', full: '等待队列已满', duplicate: '该触发时间已处理' };
+
+// Uses the same SQLite transaction as inbox commands and the durable job queue.
+// This class never creates OS cron entries, child processes, or a second daemon.
+export class CronJobs {
+  constructor(store) {
+    this.store = store;
+    this.db = store.db;
+    this.db.exec(`CREATE TABLE IF NOT EXISTS cron_schedules (
+      id TEXT PRIMARY KEY, binding TEXT NOT NULL, sender TEXT NOT NULL,
+      expression TEXT NOT NULL, timezone TEXT NOT NULL, prompt TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1, next_run INTEGER NOT NULL,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      skipped INTEGER NOT NULL DEFAULT 0, last_skip_at INTEGER, last_skip_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS cron_due ON cron_schedules(binding, enabled, next_run);`);
+    const planColumns = new Set(this.db.prepare('PRAGMA table_info(cron_schedules)').all().map(row => row.name));
+    if (!planColumns.has('display_no')) this.db.exec('ALTER TABLE cron_schedules ADD COLUMN display_no INTEGER');
+    this.db.exec('UPDATE cron_schedules SET display_no=rowid WHERE display_no IS NULL; CREATE UNIQUE INDEX IF NOT EXISTS cron_number ON cron_schedules(display_no)');
+    store.set('cron_number', Math.max(Number(store.get('cron_number')) || 0, this.db.prepare('SELECT COALESCE(MAX(display_no),0) n FROM cron_schedules').get().n));
+    // Additive migration; preserve existing jobs, history, and inbox identities.
+    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
+    if (!columns.has('cron_id')) this.db.exec('ALTER TABLE jobs ADD COLUMN cron_id TEXT');
+    if (!columns.has('cron_due')) this.db.exec('ALTER TABLE jobs ADD COLUMN cron_due INTEGER');
+    this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS jobs_cron_due ON jobs(cron_id, cron_due)
+      WHERE cron_id IS NOT NULL AND cron_due IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS jobs_cron_state ON jobs(cron_id, status);`);
+  }
+  list() {
+    return this.db.prepare('SELECT * FROM cron_schedules WHERE binding=? ORDER BY created, rowid').all(this.store.get('binding'));
+  }
+  counts() {
+    const rows = this.list();
+    return { total: rows.length, enabled: rows.filter(row => row.enabled).length };
+  }
+  resolve(id) {
+    if (/^P?[1-9]\d{0,9}$/i.test(id || '')) {
+      const row = this.db.prepare('SELECT * FROM cron_schedules WHERE binding=? AND display_no=?').get(this.store.get('binding'), Number(id.replace(/^P/i, '')));
+      if (row) return row;
+      if (!/^[0-9a-f]{8,36}$/i.test(id)) throw inputError('没有找到这个计划，请用 /cron list 查看编号。');
+    }
+    if (!/^[0-9a-f-]{8,36}$/i.test(id || '')) throw inputError('请提供计划编号（例如 P1），可用 /cron list 查看。');
+    const rows = this.db.prepare('SELECT * FROM cron_schedules WHERE binding=? AND id LIKE ?')
+      .all(this.store.get('binding'), `${id.toLowerCase()}%`);
+    if (!rows.length) throw inputError('没有找到这个定时任务，请用 /cron list 核对 ID。');
+    if (rows.length > 1) throw inputError('这个短 ID 对应多个任务，请使用 /cron list 中的完整 ID。');
+    return rows[0];
+  }
+  isBusy(id) {
+    return Boolean(this.db.prepare("SELECT 1 FROM jobs WHERE cron_id=? AND status IN ('queued','running','cancel_requested') LIMIT 1").get(id));
+  }
+  enqueue(schedule, due, now) {
+    const id = randomUUID();
+    this.db.prepare(`INSERT INTO jobs(id,sender,text,status,session_id,created,cron_id,cron_due)
+      VALUES (?,?,?,'queued',?,?,?,?)`).run(id, schedule.sender, schedule.prompt, randomUUID(), now, schedule.id, due);
+    return id;
+  }
+  cancelQueued(id, now) {
+    this.db.prepare("UPDATE jobs SET status='cancelled',finished=? WHERE cron_id=? AND status='queued'").run(now, id);
+  }
+  pauseOnRebind(now = Date.now()) {
+    this.db.prepare('UPDATE cron_schedules SET enabled=0,updated=? WHERE enabled=1').run(now);
+  }
+  // Called ONLY inside Store.handleReceived's transaction. All errors intended
+  // for the user are our own messages, never raw DB/parser/provider errors.
+  command(text, sender, { maxQueue, now = Date.now() }) {
+    try { return this.handleCommand(text, sender, { maxQueue, now }); }
+    catch (error) { if (error instanceof CronInputError) return error.message; throw error; }
+  }
+  handleCommand(text, sender, { maxQueue, now }) {
+    const binding = this.store.get('binding');
+    if (!binding || JSON.parse(binding)[1] !== sender) throw inputError('只有当前绑定者可以管理定时任务。');
+    const match = /^\/cron(?:\s+(\S+))?(?:\s+([\s\S]*))?$/i.exec(text.trim());
+    if (!match) return CRON_HELP;
+    const action = (match[1] || 'list').toLowerCase(), rest = (match[2] || '').trim();
+    if (action === 'help' && !rest) return CRON_HELP;
+    if (action === 'list' && !rest) {
+      const rows = this.list();
+      if (!rows.length) return '还没有定时任务。发送 /cron help 查看创建示例。';
+      return rows.map(row => `${cronLabel(row)}\n${row.enabled ? '启用' : '暂停'} | ${row.expression} | ${row.timezone}\n${row.enabled ? `下次：${formatCronTime(row.next_run, row.timezone)}\n` : ''}任务：${row.prompt.slice(0, 100)}${row.prompt.length > 100 ? '…' : ''}`).join('\n\n');
+    }
+    if (action === 'add') {
+      const separator = rest.indexOf('|');
+      if (separator < 0) throw inputError('格式：/cron add 0 9 * * * | 任务文字（表达式和任务之间用 | 分隔）。');
+      let expression = rest.slice(0, separator).trim(), timezone = DEFAULT_TIMEZONE;
+      const zone = /^--tz\s+(\S+)\s+([\s\S]+)$/.exec(expression);
+      if (zone) { timezone = zone[1]; expression = zone[2]; }
+      expression = expression.trim().replace(/\s+/g, ' ');
+      const prompt = rest.slice(separator + 1).trim();
+      if (!prompt || prompt.length > MAX_CRON_PROMPT) throw inputError(`任务文字不能为空，且不能超过 ${MAX_CRON_PROMPT} 字符。`);
+      if (this.list().length >= MAX_SCHEDULES) throw inputError(`最多保存 ${MAX_SCHEDULES} 个计划，请先删除不再需要的任务。`);
+      const next = nextCronTime(expression, timezone, now), id = randomUUID();
+      const display_no = Number(this.store.get('cron_number')) + 1;
+      this.store.set('cron_number', display_no);
+      this.db.prepare(`INSERT INTO cron_schedules(id,binding,sender,expression,timezone,prompt,next_run,created,updated,display_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, binding, sender, expression, timezone, prompt, next, now, now, display_no);
+      return `已创建定时任务\n${cronLabel({ display_no, prompt })}\n时间规则：${expression} | ${timezone}\n首次：${formatCronTime(next, timezone)}\n任务：${prompt}\n到点后进入队列执行，可能产生模型费用。可用 /cron pause P${display_no} 暂停。`;
+    }
+    if (action === 'pause' && rest.toLowerCase() === 'all') {
+      const rows = this.list();
+      for (const row of rows) {
+        this.db.prepare('UPDATE cron_schedules SET enabled=0,updated=? WHERE id=?').run(now, row.id);
+        this.cancelQueued(row.id, now);
+      }
+      return `已暂停全部 ${rows.length} 个定时计划，并取消其尚未开始的执行。正在运行的任务不会被中断；如需停止，请发送 /stop。`;
+    }
+    if (!['show', 'pause', 'resume', 'delete', 'run'].includes(action)) return CRON_HELP;
+    const row = this.resolve(rest);
+    if (action === 'show') {
+      const last = this.db.prepare('SELECT status,result,created FROM jobs WHERE cron_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(row.id);
+      return `${cronLabel(row)}\n状态：${row.enabled ? '启用' : '暂停'}\n时间规则：${row.expression} | ${row.timezone}\n${row.enabled ? `下次：${formatCronTime(row.next_run, row.timezone)}\n` : ''}任务：${row.prompt}\n跳过次数：${row.skipped}${row.last_skip_at ? `（最近：${SKIP_REASONS[row.last_skip_reason] || '调度跳过'}，${formatCronTime(row.last_skip_at, row.timezone)}）` : ''}\n最近执行：${last ? `${formatCronTime(last.created, row.timezone)}，${statusName(last.status)}${last.result ? `\n${last.result.slice(0, 1000)}${last.result.length > 1000 ? '\n[结果节选]' : ''}` : ''}` : '暂无'}`;
+    }
+    if (action === 'pause' || action === 'delete') {
+      this.cancelQueued(row.id, now);
+      if (action === 'delete') this.db.prepare('DELETE FROM cron_schedules WHERE id=?').run(row.id);
+      else this.db.prepare('UPDATE cron_schedules SET enabled=0,updated=? WHERE id=?').run(now, row.id);
+      return `已${action === 'delete' ? '删除' : '暂停'}${cronLabel(row)}，并取消尚未开始的执行。执行历史保留；正在运行的任务不会被中断，如需停止请发送 /stop。`;
+    }
+    if (action === 'resume') {
+      if (row.enabled) return `${cronLabel(row)} 已经启用，下次：${formatCronTime(row.next_run, row.timezone)}。`;
+      const next = nextCronTime(row.expression, row.timezone, now);
+      this.db.prepare('UPDATE cron_schedules SET enabled=1,next_run=?,updated=? WHERE id=?').run(next, now, row.id);
+      return `已恢复 ${cronLabel(row)}，下次：${formatCronTime(next, row.timezone)}。暂停期间错过的任务不会补跑。`;
+    }
+    if (this.isBusy(row.id)) throw inputError('这个计划已经有任务在运行或排队，本次不重复添加。');
+    if ((this.store.counts().queued || 0) >= maxQueue) throw inputError('等待队列已满，请稍后再试。');
+    this.enqueue(row, null, now);
+    return `已将 ${cronLabel(row)} 加入队列，立即执行一次；原计划和暂停状态保持不变。`;
+  }
+  tick({ maxQueue, now = Date.now() }) {
+    if (!this.store.get('binding') || !this.store.get('context')) return 0;
+    return this.store.tx(() => {
+      const rows = this.db.prepare('SELECT * FROM cron_schedules WHERE binding=? AND enabled=1 AND next_run<=? ORDER BY next_run,created,rowid')
+        .all(this.store.get('binding'), now);
+      let queued = this.store.counts().queued || 0, added = 0;
+      for (const row of rows) {
+        let next;
+        try { next = nextCronTime(row.expression, row.timezone, now); }
+        catch (error) {
+          if (!(error instanceof CronInputError)) throw error;
+          this.db.prepare('UPDATE cron_schedules SET enabled=0,updated=? WHERE id=?').run(now, row.id);
+          this.store.enqueueReply(row.sender, `${cronLabel(row)} 的时间设置无效，已暂停。请用 /cron show ${cronCode(row)} 查看，删除后重新创建。`);
+          continue;
+        }
+        // Advancing the cursor and enqueuing are committed together. Never
+        // replay missed occurrences or start overlapping copies of a schedule.
+        this.db.prepare('UPDATE cron_schedules SET next_run=?,updated=? WHERE id=?').run(next, now, row.id);
+        // A clock rollback followed by pause/resume may point at an already
+        // committed timestamp. Skip it rather than crashing on the unique key.
+        const duplicate = this.db.prepare('SELECT 1 FROM jobs WHERE cron_id=? AND cron_due=?').get(row.id, row.next_run);
+        const reason = now - row.next_run >= 60000 ? 'missed' : duplicate ? 'duplicate' : this.isBusy(row.id) ? 'busy' : queued >= maxQueue ? 'full' : null;
+        if (reason) {
+          this.db.prepare('UPDATE cron_schedules SET skipped=skipped+1,last_skip_at=?,last_skip_reason=? WHERE id=?').run(now, reason, row.id);
+          continue;
+        }
+        this.enqueue(row, row.next_run, now);
+        queued++; added++;
+      }
+      return added;
+    });
+  }
+}
