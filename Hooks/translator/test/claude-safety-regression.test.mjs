@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { applySettings, DEFAULTS } from "../claude-code/hooks/settings.js";
 
 const TRANSLATED = "这个版本可以安全部署。\n完成。";
+// What the transcript draws. The mod also keeps per-session bookkeeping in $.state.
+const DISPLAY = ["answers", "prompts"];
 let instance = 0;
 const deferred = () => {
   let resolve;
@@ -25,8 +27,9 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     hooks.push(hook);
     return { catch: (handle) => { hook.handle = handle; } };
   };
-  const handler = (event, input) => hooks.find((hook) => hook.event === event && Object.entries(hook.match).every(([key, value]) =>
-    Array.isArray(value) ? value.includes(input[key]) : input[key] === value)).run;
+  const matches = (match, input) => Object.entries(match).every(([key, value]) => Array.isArray(value) ? value.includes(input?.[key])
+    : value && typeof value === "object" ? matches(value, input?.[key]) : input?.[key] === value);
+  const handler = (event, input) => hooks.find((hook) => hook.event === event && matches(hook.match, input)).run;
   const stateKey = (ref) => JSON.stringify([h.sessionId, ref.plugin, ref.key, ref.id]);
   const $ = {
     env: { get: async (name) => name === "TRANSLATOR_NO_PERSIST" ? (noPersist ? "1" : "0") : "/fixture-home" },
@@ -41,7 +44,11 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     },
     state: {
       get: async (ref) => ({ value: h.states.get(stateKey(ref)), version: 0 }),
-      set: async (ref, value) => { await h.beforeState?.(); h.states.set(stateKey(ref), value); return { isSet: true, version: 1 }; },
+      set: async (ref, value) => {
+        if (DISPLAY.includes(ref.key)) await h.beforeState?.();
+        h.states.set(stateKey(ref), value);
+        return { isSet: true, version: 1 };
+      },
     },
     command: { register: async (spec) => { h.registered.push(spec); } },
     clock: { after: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return { cancel: () => clearTimeout(timer) }; } },
@@ -86,6 +93,20 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     };
   };
   register(on, { bridgePath: "/fixture-bridge.mjs" });
+  h.drawn = () => [...h.states.keys()].filter((key) => DISPLAY.includes(JSON.parse(key)[2])).length;
+  // Typed while a turn runs: next() returns once the prompt is queued, before any row is stored.
+  h.queue = async (text = '请检查') => {
+    const submit = hooks.find((hook) => hook.event === 'prompt.submit');
+    const next = Object.assign(async (e) => { next.called = true; h.entered.push(e); return h.dropNext ? { drop: 'Dropped below' } : { text: e.text }; }, { called: false });
+    return submit.run($, { text, origin: { kind: 'composer' }, turnId: 'running-turn' }, next);
+  };
+  // The engine stores a row: the prompt as its own turn, or folded into a running turn.
+  h.append = (event) => handler('session.append', event)($, event, async () => ({ uuid: event.uuid, message: event.message }));
+  h.storedPrompt = (uuid, text) => h.append({ door: 'prompt', uuid, origin: { kind: 'composer' },
+    message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } });
+  h.folded = (uuid, text) => h.append({ door: 'delivery', uuid, origin: { kind: 'composer' },
+    message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text',
+      text: `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>` }] } });
   h.command = (subcommand = '', arg = '') => handler('command.run', { command: 'translator' })($, { command: 'translator', args: `${subcommand} ${arg}`.trim() });
   h.start = () => handler('session.start', {})($, {}, async () => ({}));
   h.resume = () => handler('classic.SessionStart', { source: 'resume' })($, { source: 'resume' }, async () => ({}));
@@ -98,8 +119,8 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
   };
   h.band = () => handler("ui.render", { component: "AbovePrompt" })($, { component: "AbovePrompt", props: {} }, async () => ({}));
   h.pane = () => handler('ui.render', { component: 'Pane', requestId: 'translation-settings' })($, { component: 'Pane', requestId: 'translation-settings', props: {} });
-  h.renderPrompt = (uuid, text) => handler('ui.render', { component: 'UserMessage' })($, {
-    component: 'UserMessage', requestId: uuid, props: { text, origin: { kind: 'composer' }, isExpanded: false },
+  h.renderPrompt = (uuid, text, origin = { kind: 'composer' }) => handler('ui.render', { component: 'UserMessage' })($, {
+    component: 'UserMessage', requestId: uuid, props: { text, origin, isExpanded: false },
   }, async () => ({ type: 'original', props: { text } }));
   // The engine stores the submitted prompt as a row while the dispatch runs.
   h.submitStored = async (uuid, text = '请检查') => {
@@ -158,9 +179,9 @@ test("Claude never draws one answer's whole translation under another answer wit
   const before = h.calls.length;
   await h.complete("safe-answer", "Done.");
   assert.equal(h.calls.length, before, "turn.complete does not translate the last row a second time");
-  const beforeStates = h.states.size;
+  const beforeStates = h.drawn();
   await h.complete("synthetic-without-a-provider-row", answer);
-  assert.equal(h.states.size, beforeStates, "A fallback without message identity publishes no inline translation");
+  assert.equal(h.drawn(), beforeStates, "A fallback without message identity publishes no inline translation");
   assert.equal(h.notices.length, 2, "The identity-less fallback still gets its display-only notice");
   assert.deepEqual(markdown(await h.render("synthetic-row", answer)), []);
 });
@@ -390,7 +411,7 @@ for (const direction of ['input', 'output']) for (const phase of ['worker', 'mod
     await setImmediate();
     assert.deepEqual(h.entered, []);
     assert.deepEqual(h.notices, []);
-    assert.equal(h.states.size, 0);
+    assert.equal(h.drawn(), 0);
     assert.equal(element(await h.band(), 'translation-cancel'), undefined);
     if (direction === 'output') {
       const calls = h.calls.length;
@@ -422,7 +443,7 @@ for (const phase of ['state', 'notice']) test(`Claude stops advertising cancella
     await staleCancel.onPress();
     releasePublication.resolve();
     assert.equal(await running, 'Original answer.');
-    assert.equal(h.states.size, 1);
+    assert.equal(h.drawn(), 1);
     assert.equal(h.notices.length, 1);
     assert.deepEqual(markdown(await h.render('committed-row', 'Original answer.')), [TRANSLATED]);
   } finally {
@@ -455,7 +476,7 @@ for (const source of ['signal', 'turn.abort', 'session']) test(`Claude ${source}
   await setImmediate();
   assert.deepEqual(h.entered, []);
   assert.deepEqual(h.notices, []);
-  assert.equal(h.states.size, 0);
+  assert.equal(h.drawn(), 0);
   assert.equal(element(await h.band(), 'translation-cancel'), undefined);
 });
 
@@ -468,7 +489,7 @@ for (const direction of ['input', 'output']) test(`Claude rejects cross-session 
   else assert.equal(await h.step('turn', [{ uuid: 'row', text: 'Original answer.' }]), 'Original answer.');
   assert.deepEqual(h.entered, []);
   assert.deepEqual(h.notices, []);
-  assert.equal(h.states.size, 0);
+  assert.equal(h.drawn(), 0);
 });
 
 test('Claude draws the original Chinese under the English prompt row, display only, and links it for resume', async () => {
@@ -495,4 +516,72 @@ test('Claude rebuilds prompt and answer displays from the session journal on res
   for (let i = 0; i < 5; i++) await setImmediate();
   assert.ok(JSON.stringify(await h.renderPrompt('u-1', 'Please check.')).includes('请检查'));
   assert.ok(JSON.stringify(await h.render('a-1', 'Done.')).includes('完成。'));
+});
+
+// A prompt typed while a turn runs is translated at once, but next() returns when
+// it is queued: the engine stores it later, folded into the running turn as a
+// queued_command row (Ctrl+X Ctrl+S, or Enter at a tool boundary), or as the
+// next turn's own prompt row.
+const inputResult = (requestId, original = '请检查', translated = 'Please check.') => (req) => req.operation === 'input'
+  ? { status: 'translated', text: translated, data: { direction: 'input', sessionId: req.sessionId, original, translated, requestId } } : undefined;
+const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+const shows = async (h, uuid, text, origin) => JSON.stringify(await h.renderPrompt(uuid, text, origin));
+const outputCalls = (h) => h.calls.filter((c) => c.operation === 'output').length;
+
+test('Claude draws the original under a prompt folded into the running turn, and links that row', async () => {
+  const h = await harness();
+  const requestId = randomUUID();
+  h.workerResult = inputResult(requestId);
+  assert.deepEqual(await h.queue(), { text: 'Please check.' });
+  assert.equal(h.drawn(), 0, 'Nothing is stored while the prompt waits in the queue');
+  await h.folded('folded-row', 'Please check.');
+  const drawn = await shows(h, 'folded-row', 'Please check.');
+  assert.ok(drawn.includes('请检查') && drawn.includes('Translator · Input · original · display only'), drawn);
+  await settle();
+  assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'folded-row' && c.requestId === requestId), 'Linked for resume');
+  assert.equal((await h.renderPrompt('later-row', 'Please check.')).type, 'original', 'A translation is placed under one row only');
+});
+
+test('Claude draws the original under a prompt queued behind a turn and stored as the next prompt', async () => {
+  const h = await harness();
+  const requestId = randomUUID();
+  h.workerResult = inputResult(requestId, '排队的提示', 'The queued prompt.');
+  await h.queue('排队的提示');
+  await h.storedPrompt('next-turn-row', 'The queued prompt.');
+  assert.ok((await shows(h, 'next-turn-row', 'The queued prompt.')).includes('排队的提示'));
+  await settle();
+  assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'next-turn-row' && c.requestId === requestId));
+});
+
+test('Claude matches a waiting translation only on whole lines of a stored row', async () => {
+  const h = await harness();
+  h.workerResult = inputResult(randomUUID());
+  await h.queue();
+  await h.storedPrompt('longer-row', 'Please check. Then summarize the logs.');
+  await h.folded('quoted-row', 'Never "Please check." again');
+  assert.equal(h.drawn(), 0, 'Part of another prompt is not this prompt');
+  await h.storedPrompt('exact-row', '  Please check.  \n\nA context block the engine added.');
+  assert.ok((await shows(h, 'exact-row', 'Please check.')).includes('请检查'));
+});
+
+test("Claude still draws a waiting original under the person's row that shows exactly its English", async () => {
+  const h = await harness();
+  h.workerResult = inputResult(randomUUID());
+  await h.queue();
+  // A stored row in a shape this version does not recognize: the drawing falls
+  // back to the row that shows exactly the translation, a prompt the person sent.
+  assert.ok((await shows(h, 'unrecognized-row', 'Please check.')).includes('请检查'));
+  assert.equal((await h.renderPrompt('notification-row', 'Please check.', { kind: 'task-notification' })).type, 'original');
+  assert.equal((await h.renderPrompt('other-row', 'Please check again.')).type, 'original');
+});
+
+test('Claude forgets a translated prompt that was never stored', async () => {
+  const h = await harness();
+  h.workerResult = inputResult(randomUUID());
+  h.dropNext = true;
+  assert.ok((await h.queue()).drop, 'A plugin below dropped the prompt');
+  await settle();
+  await h.storedPrompt('english-row', 'Please check.');
+  assert.equal(h.drawn(), 0);
+  assert.equal((await h.renderPrompt('english-row', 'Please check.')).type, 'original');
 });
