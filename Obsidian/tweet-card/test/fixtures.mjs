@@ -294,3 +294,18 @@ export const quoteLink = {
     }],
   },
 };
+
+// A Community Note whose single link covers [from, to) of `text`.
+export const noteWith = (text, from, to) => ({
+  __typename: "Tweet",
+  id_str: "1018",
+  text: "Claim",
+  display_text_range: [0, 5],
+  user,
+  entities: {},
+  birdwatch_pivot: {
+    shorttitle: "Readers added context",
+    destinationUrl: "https://x.com/i/birdwatch/n/1",
+    subtitle: { text, entities: [{ fromIndex: from, toIndex: to, ref: { url: { url: "https://t.co/notelink02" } } }] },
+  },
+});

@@ -435,21 +435,26 @@ function pruneArticle(article) {
   };
 }
 
-// Community Notes mark links by range. The ranges are checked against the text
-// in UTF-16 and code-point counting; a range that fits neither stays plain text.
+// Community Notes mark links by range. A range is read in UTF-16 units first,
+// then in code points, and accepted only where it looks like a link: it starts
+// with a letter or digit, has a dot or slash and no spaces, and is bounded by the
+// text's edges, spaces or punctuation. A range that fits neither stays plain text.
 function pruneCommunityNote(pivot) {
   const subtitle = pivot && pivot.subtitle;
   if (!subtitle || !subtitle.text) return null;
   const text = String(subtitle.text);
   const points = Array.from(text);
-  const looksLikeLink = (slice) => /^\S+$/.test(slice) && /[./]/.test(slice);
+  const edge = (char) => !char || /[\s\p{P}\p{S}]/u.test(char);
+  const looksLikeLink = (before, slice, after) => /^[\p{L}\p{N}]\S*$/u.test(slice) && /[./]/.test(slice) && edge(before) && edge(after);
   const marks = [];
   for (const entity of subtitle.entities || []) {
     const href = safeUrl(entity.ref && entity.ref.url && entity.ref.url.url);
     const { fromIndex: from, toIndex: to } = entity;
     if (!href || !(from >= 0 && to > from)) continue;
-    if (to <= text.length && looksLikeLink(text.slice(from, to))) marks.push({ from, to, href });
-    else if (to <= points.length && looksLikeLink(points.slice(from, to).join(''))) {
+    const before = Array.from(text.slice(0, from)).pop();
+    const after = Array.from(text.slice(to, to + 2))[0];
+    if (to <= text.length && looksLikeLink(before, text.slice(from, to), after)) marks.push({ from, to, href });
+    else if (to <= points.length && looksLikeLink(points[from - 1], points.slice(from, to).join(''), points[to])) {
       marks.push({ from: points.slice(0, from).join('').length, to: points.slice(0, to).join('').length, href });
     }
   }
@@ -475,7 +480,8 @@ function prunePost(raw, quoted) {
   const entities = raw.entities || {};
   const handle = String(user.screen_name || '');
   const post = emptyPost(raw.id_str, `https://x.com/${handle || 'i'}/status/${raw.id_str}`);
-  const quotedRaw = !quoted && raw.quoted_tweet;
+  let quotedRaw = !quoted && raw.quoted_tweet;
+  if (quotedRaw && quotedRaw.__typename === 'TweetWithVisibilityResults' && quotedRaw.tweet) quotedRaw = quotedRaw.tweet;
   post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
   post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
   post.article = pruneArticle(raw.article);

@@ -145,3 +145,27 @@ test("a quoted post's trailing permalink returns when quotes are hidden", () => 
   assert.equal(plain(visibleSegments(post.segments, { quote: false })),
     "Worth a read [x.com/quoted/status/1006](https://x.com/quoted/status/1006)");
 });
+
+test("Community Note links keep exact boundaries next to emoji and punctuation", () => {
+  for (const [text, link] of [
+    ["这张图是合成的🤖。来源：https://example.com/report", "https://example.com/report"],
+    ["Fake 🤖 (source:https://example.com/a/b)", "https://example.com/a/b"],
+  ]) {
+    const units = text.indexOf(link);
+    const points = Array.from(text.slice(0, units)).length;
+    for (const from of [units, points]) {
+      const raw = fixtures.noteWith(text, from, from + link.length);
+      const note = prunePost(raw).communityNote;
+      const linked = note.segments.filter((segment) => segment.href).map((segment) => segment.text);
+      assert.deepEqual(linked, [link], `${text} (${from === units ? "UTF-16" : "code points"})`);
+      assert.equal(note.segments.map((segment) => segment.text).join(""), text);
+    }
+  }
+});
+
+test("quoted posts wrapped like top-level posts are unwrapped", () => {
+  const wrapped = { ...fixtures.quote, quoted_tweet: { __typename: "TweetWithVisibilityResults", tweet: fixtures.quote.quoted_tweet } };
+  const { quote } = prunePost(wrapped);
+  assert.equal(quote.unavailable, undefined);
+  assert.equal(quote.user.handle, "quoted");
+});
