@@ -17,31 +17,33 @@ if (!sdkPath) {
 const available = sdkPath && existsSync(sdkPath);
 const extensionPath = fileURLToPath(new URL("../pi/index.ts", import.meta.url));
 const isTranslation = (request) => JSON.stringify(request.messages[0] ?? "").includes("prompt translator");
+const isOutputTranslation = (request) => JSON.stringify(request.messages[0] ?? "").includes("response translator");
 const previews = (manager) => manager.getEntries().filter((entry) => entry.customType === "prompt-translation");
 const deferred = () => Promise.withResolvers();
 
 // All model traffic stays on loopback. Do not read the user's settings or auth.
-async function fixture(t) {
+async function fixture(t, { outputEnabled = false } = {}) {
   const sdk = await import(pathToFileURL(sdkPath).href);
   const dir = mkdtempSync(join(tmpdir(), "pi-translation-lifecycle-"));
-  const saved = Object.fromEntries(["AGENT_TRANSLATE_CONFIG", "AGENT_TRANSLATE_DISABLE"].map((key) => [key, process.env[key]]));
-  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "translation.json");
-  delete process.env.AGENT_TRANSLATE_DISABLE;
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ cacheEnabled: false, timeoutMs: 10000 }));
+  const saved = Object.fromEntries(["TRANSLATOR_CONFIG", "TRANSLATOR_DISABLE"].map((key) => [key, process.env[key]]));
+  process.env.TRANSLATOR_CONFIG = join(dir, "translation.json");
+  delete process.env.TRANSLATOR_DISABLE;
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ cacheEnabled: false, timeoutMs: 10000, outputEnabled }));
   const requests = [], errors = [], inputSignals = [], sessions = [], runtimes = [];
-  const started = deferred(), release = deferred(), disconnected = deferred();
+  const started = deferred(), inputStarted = deferred(), release = deferred(), disconnected = deferred();
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const request = JSON.parse(body);
     requests.push(request);
-    if (isTranslation(request)) {
+    if (isTranslation(request) || isOutputTranslation(request)) {
       res.on("close", () => disconnected.resolve());
       started.resolve();
+      if (isTranslation(request)) inputStarted.resolve();
       await release.promise;
     }
     if (res.destroyed) return;
-    const text = isTranslation(request) ? "Please check the pending request." : "OK";
+    const text = isTranslation(request) ? "Please check the pending request." : isOutputTranslation(request) ? "完成的回答。" : "OK";
     const chunk = (delta, finish_reason) => JSON.stringify({
       id: "lifecycle", object: "chat.completion.chunk", created: 1, model: "local",
       choices: [{ index: 0, delta, finish_reason }],
@@ -88,9 +90,14 @@ async function fixture(t) {
     });
     sessions.push(result.session);
     await result.session.bindExtensions({ mode: "print", onError: (error) => errors.push(error) });
-    return { ...result, manager, services, diagnostics: services.diagnostics };
+    const cancel = async () => {
+      const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.shortcuts.has("ctrl+alt+c"));
+      assert.deepEqual([...extension.commands.keys()], ["translator"]);
+      await extension.shortcuts.get("ctrl+alt+c").handler(result.session.extensionRunner.createContext());
+    };
+    return { ...result, manager, services, cancel, diagnostics: services.diagnostics };
   };
-  return { ...sdk, dir, create, requests, errors, inputSignals, started, release, disconnected, runtimes };
+  return { ...sdk, dir, create, requests, errors, inputSignals, started, inputStarted, release, disconnected, runtimes };
 }
 
 const options = { skip: !available && "Pi SDK not installed; set PI_SDK_PATH", timeout: 20000 };
@@ -169,13 +176,45 @@ test("Pi 1.0.4 limitation: SDK abort during input returns idle without cancellin
   assert.deepEqual(f.errors, []);
 });
 
-test("real SDK explicit translate-cancel aborts the translator and blocks the pending main request", options, async (t) => {
+test("real SDK tree navigation cancels input before a delayed post-navigation handler", options, async (t) => {
   const f = await fixture(t);
-  const { session, manager } = await f.create();
+  const { session, manager, services } = await f.create();
+  const target = manager.appendCustomEntry("test-target", {});
+  manager.appendCustomEntry("test-old-branch", {});
+  const changed = deferred(), releaseTree = deferred();
+  const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.shortcuts.has("ctrl+alt+c"));
+  // A preceding handler is allowed to wait after the host changes the leaf.
+  extension.handlers.get("session_tree").unshift(async () => {
+    changed.resolve();
+    await releaseTree.promise;
+  });
+  t.after(() => releaseTree.resolve());
   let disposition;
   const pending = session.prompt("请检查等待中的请求。", { preflightResult: (value) => { disposition = value; } });
   await f.started.promise;
-  await session.prompt("/translate-cancel");
+  const navigation = session.navigateTree(target);
+  try {
+    await changed.promise;
+    assert.equal(manager.getLeafId(), target);
+    f.release.resolve();
+    await pending;
+    assert.equal(disposition, "handled", "Branch replacement must block submission before post-event handlers finish");
+    assert.equal(f.requests.length, 1);
+    assert.equal(previews(manager).length, 0, "No old translation may be appended to the new branch");
+    assert.deepEqual(f.errors, []);
+  } finally {
+    releaseTree.resolve();
+    await navigation;
+  }
+});
+
+test("real SDK registered Ctrl+Alt+C aborts input translation and blocks the pending main request", options, async (t) => {
+  const f = await fixture(t);
+  const { session, manager, cancel } = await f.create();
+  let disposition;
+  const pending = session.prompt("请检查等待中的请求。", { preflightResult: (value) => { disposition = value; } });
+  await f.started.promise;
+  await cancel();
   await pending;
   await f.disconnected.promise;
   assert.equal(disposition, "handled");
@@ -187,3 +226,59 @@ test("real SDK explicit translate-cancel aborts the translator and blocks the pe
   assert.equal(f.requests.length, 2, "Cancellation must not poison the next prompt");
   assert.deepEqual(f.errors, []);
 });
+
+test("real SDK registered Ctrl+Alt+C cancels output translation while retaining the completed answer", options, async (t) => {
+  const f = await fixture(t, { outputEnabled: true });
+  const { session, manager, cancel } = await f.create();
+  const pending = session.prompt("An English prompt with a completed answer.");
+  await f.started.promise;
+  assert.equal(session.getLastAssistantText(), "OK");
+  await cancel();
+  await pending;
+  await f.disconnected.promise;
+  assert.equal(f.requests.length, 2, "Only the main request and isolated output translator run");
+  const entry = manager.getEntries().find((item) => item.customType === "output-translation");
+  assert.equal(entry.data.status, "cancelled");
+  assert.match(entry.data.error, /Original answer retained/);
+  assert.equal(session.getLastAssistantText(), "OK");
+  f.release.resolve();
+  await session.prompt("An independent English prompt after output cancellation.");
+  assert.equal(f.requests.length, 4, "The next output translation remains usable");
+  assert.deepEqual(f.errors, []);
+});
+
+test("real SDK registered cancellation handles simultaneous input and output controllers independently", options, async (t) => {
+  const f = await fixture(t, { outputEnabled: true });
+  const { session, manager, cancel } = await f.create();
+  const pendingOutput = session.prompt("An English prompt with a completed answer.");
+  await f.started.promise;
+  const pendingInput = session.steer("请检查等待中的请求。");
+  await f.inputStarted.promise;
+  await cancel();
+  assert.equal(await pendingInput, "handled");
+  await pendingOutput;
+  assert.equal(f.requests.length, 3, "Cancelled input never reaches the main model");
+  assert.equal(previews(manager).at(-1).data.status, "cancelled");
+  assert.equal(manager.getEntries().find((item) => item.customType === "output-translation").data.status, "cancelled");
+  assert.equal(session.getLastAssistantText(), "OK");
+  assert.ok(!JSON.stringify(session.messages).includes("请检查"));
+  assert.deepEqual(f.errors, []);
+});
+
+for (const boundary of ["reload", "dispose"]) {
+  test(`real SDK ${boundary} cleans up pending output and blocks late translation writes`, options, async (t) => {
+    const f = await fixture(t, { outputEnabled: true });
+    const { session, manager } = await f.create();
+    const pending = session.prompt("An English prompt with a completed answer.");
+    await f.started.promise;
+    if (boundary === "reload") await session.reload();
+    else session.dispose();
+    const snapshot = manager.getEntries().filter((item) => item.customType === "output-translation");
+    f.release.resolve();
+    await pending;
+    assert.deepEqual(manager.getEntries().filter((item) => item.customType === "output-translation"), snapshot);
+    assert.ok(!snapshot.some((entry) => entry.data.status === "translated"));
+    assert.equal(session.getLastAssistantText(), "OK");
+    assert.deepEqual(f.errors, []);
+  });
+}

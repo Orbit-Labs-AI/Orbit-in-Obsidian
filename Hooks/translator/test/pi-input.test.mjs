@@ -6,9 +6,9 @@ import test, { after } from "node:test";
 import { createInputHandler, ENTRY_TYPE } from "../pi/input.mjs";
 import { translationReasoning } from "../pi/model.mjs";
 
-const dir = mkdtempSync(join(tmpdir(), "prompt-translate-pi-test-"));
-process.env.AGENT_TRANSLATE_CONFIG = join(dir, "config.json");
-delete process.env.AGENT_TRANSLATE_DISABLE;
+const dir = mkdtempSync(join(tmpdir(), "translator-pi-test-"));
+process.env.TRANSLATOR_CONFIG = join(dir, "config.json");
+delete process.env.TRANSLATOR_DISABLE;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function harness({ failure = false, mode = "tui" } = {}) {
@@ -65,6 +65,8 @@ test("Pi replaces the prompt, preserves images, and appends a display-only card"
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0].context.tools, undefined);
   assert.equal(h.calls[0].options.reasoning, "medium", "Translation thinks at medium, not the session level");
+  assert.match(h.statuses[0][1], /Ctrl\+Alt\+C/);
+  assert.doesNotMatch(h.statuses[0][1], /translate-cancel/);
   assert.equal(h.entries[0][1].model, "test/translator");
   assert.equal(h.entries[0][1].thinkingLevel, "medium");
   assert.deepEqual(h.statuses.at(-1), [ENTRY_TYPE, undefined]);
@@ -107,19 +109,19 @@ test("steering and follow-up input are translated, not bypassed", async () => {
 });
 
 test("model override comes from the shared config without changing the main model", async () => {
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ provider: "other", model: "fast" }));
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ provider: "other", model: "fast" }));
   try {
     const h = harness();
     await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
     assert.deepEqual(h.calls[0].model, { provider: "other", id: "fast" });
     assert.equal(h.ctx.model.id, "translator");
   } finally {
-    rmSync(process.env.AGENT_TRANSLATE_CONFIG);
+    rmSync(process.env.TRANSLATOR_CONFIG);
   }
 });
 
 test("translation follows the current session model, including after a model switch", async () => {
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ cacheEnabled: false, thinkingLevel: "high" }));
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ cacheEnabled: false, thinkingLevel: "high" }));
   try {
     const h = harness();
     await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
@@ -131,7 +133,7 @@ test("translation follows the current session model, including after a model swi
       [["test/translator", "high"], ["openai/gpt-6-astra", "high"], ["local/plain", undefined]]);
     assert.deepEqual(h.entries.map(([, data]) => data.thinkingLevel), ["high", "high", "off"]);
   } finally {
-    rmSync(process.env.AGENT_TRANSLATE_CONFIG);
+    rmSync(process.env.TRANSLATOR_CONFIG);
   }
 });
 
@@ -235,4 +237,25 @@ test("trace storage failure blocks before making a translation or main request",
   assert.equal(result.action, "handled");
   assert.equal(h.calls.length, 0);
   assert.match(h.notifications[0][0], /trace or preview failed/);
+});
+
+test("tree navigation invalidates pending input without late entries and leaves the handler reusable", async () => {
+  const h = harness();
+  const started = Promise.withResolvers(), response = Promise.withResolvers();
+  let signal;
+  h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    signal = options.signal;
+    started.resolve();
+    return { result: () => response.promise };
+  };
+  const pending = h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  await started.promise;
+  h.handler.invalidate();
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(await pending, { action: "handled" });
+  response.resolve({ stopReason: "stop", content: [{ type: "text", text: "Please check." }] });
+  assert.deepEqual(h.entries, []);
+  assert.deepEqual(await h.handler({ text: "请检查", source: "interactive" }, h.ctx),
+    { action: "transform", text: "Please check.", images: undefined });
+  assert.equal(h.entries.length, 1);
 });

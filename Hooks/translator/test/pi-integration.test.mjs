@@ -24,10 +24,10 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   timeout: 30000,
 }, async (t) => {
   const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(pathToFileURL(sdkPath).href);
-  const dir = mkdtempSync(join(tmpdir(), "prompt-translate-integration-"));
-  process.env.AGENT_TRANSLATE_CONFIG = join(dir, "translate.json");
-  delete process.env.AGENT_TRANSLATE_DISABLE;
-  writeFileSync(process.env.AGENT_TRANSLATE_CONFIG, JSON.stringify({ timeoutMs: 5000 }));
+  const dir = mkdtempSync(join(tmpdir(), "translator-integration-"));
+  process.env.TRANSLATOR_CONFIG = join(dir, "translate.json");
+  delete process.env.TRANSLATOR_DISABLE;
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ timeoutMs: 5000 }));
   const requests = [], recordsAtRequest = [], extensionErrors = [];
   let failTranslation = false;
   let mainAnswer = "OK";
@@ -61,7 +61,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   try {
     const agentDir = join(dir, "pi agent");
     applyPlan(buildPlan(["pi"], { home: dir, piDir: agentDir,
-      env: { AGENT_TRANSLATE_CONFIG: process.env.AGENT_TRANSLATE_CONFIG },
+      env: { TRANSLATOR_CONFIG: process.env.TRANSLATOR_CONFIG },
       sourceRoot: fileURLToPath(new URL("..", import.meta.url)),
     }));
     const installedSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
@@ -78,11 +78,14 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     runtime.registerProvider("translate-test", {
       baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
       api: "openai-completions", apiKey: "local-test-only",
-      models: [{
-        id: "test", name: "Local fixture", reasoning: true, input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 128000, maxTokens: 4096,
-      }],
+      models: [
+        { id: "test", name: "Local fixture", reasoning: true, input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
+        { id: "translator", name: "Pinned translator", reasoning: true, thinkingLevelMap: { xhigh: "xhigh" }, input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
+        { id: "plain", name: "Non-reasoning translator", reasoning: false, input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
+      ],
     });
     const openSession = async (manager) => {
       session?.dispose();
@@ -165,7 +168,9 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     let disposition;
     await session.prompt("这个输入绝不能进入主对话。", { preflightResult: (value) => { disposition = value; } });
     assert.equal(disposition, "handled");
-    assert.equal(requests.length, 5, "Failed translation makes no main-agent request");
+    assert.equal(requests.length, 6, "A failed check earns one repair request, and still no main-agent request");
+    assert.ok(requests.slice(4).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
+    assert.ok(JSON.stringify(requests[5].messages[0]).includes("fixing a draft"), "The second call is the repair pass");
     assert.equal(session.messages.length, beforeFailure, "Failure leaves the main trajectory unchanged");
     assert.ok(!JSON.stringify(session.messages).includes("这个输入"));
     assert.equal(readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data.original, "这个输入绝不能进入主对话。");
@@ -189,8 +194,8 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
 
     await t.test("independent controls, suffix, and display-only output survive disk reopen", async () => {
       const before = requests.length;
-      await session.prompt("/translate-language on");
-      await session.prompt("/translate-output on");
+      await session.prompt("/translator instruction on");
+      await session.prompt("/translator output on");
       assert.equal(requests.length, before, "Commands never call a model");
       await session.prompt(original);
       assert.equal(requests.length, before + 2, "Cached prompt + main answer + isolated output translation");
@@ -213,17 +218,17 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       await session.prompt("Continue with another answer.");
       assert.equal(requests.length, resumedBefore + 2, "Output mode restores on resume");
       assert.ok(!JSON.stringify(requests[resumedBefore]).includes("显示专用译文"));
-      await session.prompt("/translate off");
+      await session.prompt("/translator input off");
       await session.prompt("直接使用这次中文原文。");
       assert.equal(requests.length, resumedBefore + 4, "Input off leaves output translation on");
       assert.equal(messageText(requests[resumedBefore + 2].messages.at(-1)), "直接使用这次中文原文。");
-      await session.prompt("/translate-output off");
+      await session.prompt("/translator output off");
       await session.prompt("No output translation now.");
       assert.equal(requests.length, resumedBefore + 5);
     });
 
     await t.test("Chinese and mixed final answers bypass output translation with no trace", async () => {
-      await session.prompt("/translate-output on");
+      await session.prompt("/translator output on");
       const outputJournal = join(dirname(manager.getSessionFile()), "output-translations", basename(manager.getSessionFile()));
       const beforeJournal = readFileSync(outputJournal, "utf8");
       const beforeEntries = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
@@ -240,13 +245,16 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     });
 
     await t.test("Chinese resources bypass input but are protected during English-output and Chinese-input translation", async () => {
-      await session.prompt("/translate on");
+      await session.prompt("/translator input on");
       mainAnswer = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';
       const before = requests.length;
       await session.prompt(mainAnswer);
       assert.equal(requests.length, before + 2, "Only the main model and output translator run");
       assert.equal(messageText(requests[before].messages.at(-1)), mainAnswer, "No input translation or suffix");
-      assert.doesNotMatch(messageText(requests[before + 1].messages.at(-1)), /\p{Script=Han}/u);
+      // The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+      const masked = messageText(requests[before + 1].messages.at(-1));
+      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文"), false);
+      assert.ok(masked.includes("报告.md"));
       const output = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation").at(-1).data;
       assert.equal(output.original, mainAnswer);
       assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
@@ -261,13 +269,56 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       mainAnswer = "OK";
     });
 
+    await t.test("registered settings configure actual isolated requests without changing main model/thinking", async () => {
+      const fresh = SessionManager.create(dir, join(dir, "sessions"));
+      await openSession(fresh);
+      const mainModel = session.model, mainThinking = session.thinkingLevel;
+      const before = requests.length;
+      const ext = loader.getExtensions().extensions[0];
+      assert.deepEqual([...ext.commands.keys()], ["translator"]);
+      await session.prompt("/translator model translate-test/translator");
+      await session.prompt("/translator thinking max");
+      await session.prompt("/translator output on");
+      await session.prompt("/translator status");
+      assert.equal(requests.length, before, "Settings never make a model call");
+      failTranslation = false;
+      await session.prompt("请只回复设置检查的结果。");
+      assert.equal(requests.length, before + 3);
+      assert.equal(requests[before].model, "translator");
+      assert.equal(requests[before].reasoning_effort, "xhigh", "Requested max clamps to the pinned model's xhigh");
+      assert.equal(requests[before + 1].model, "test");
+      assert.equal(requests[before + 1].reasoning_effort, "high");
+      assert.equal(requests[before + 2].model, "translator");
+      assert.equal(requests[before + 2].reasoning_effort, "xhigh");
+      assert.equal(session.model, mainModel);
+      assert.equal(session.thinkingLevel, mainThinking);
+      const restored = SessionManager.open(fresh.getSessionFile());
+      await openSession(restored);
+      await session.prompt("A fresh English answer after resume.");
+      assert.equal(requests.at(-1).model, "translator", "Translator pin survives disk resume");
+      assert.equal(requests.at(-1).reasoning_effort, "xhigh");
+      await session.prompt("/translator model translate-test/plain");
+      await session.prompt("Another English answer for non-reasoning output.");
+      assert.equal(requests.at(-1).model, "plain");
+      assert.equal(requests.at(-1).reasoning_effort, undefined);
+      await session.prompt("/translator model follow");
+      await session.prompt("/translator thinking low");
+      await session.prompt("Follow the session model again.");
+      assert.equal(requests.at(-1).model, "test");
+      assert.equal(requests.at(-1).reasoning_effort, "low");
+      assert.equal(session.model.id, "test");
+      assert.equal(session.thinkingLevel, mainThinking);
+      failTranslation = true;
+    });
+
     await t.test("a failed FIRST input survives disposal even when Pi creates no session file", async () => {
       const fresh = SessionManager.create(dir, join(dir, "sessions"));
       await openSession(fresh);
       const before = requests.length;
       await session.prompt("第一次输入也必须保留。", { preflightResult: (value) => { disposition = value; } });
       assert.equal(disposition, "handled");
-      assert.equal(requests.length, before + 1, "Only the isolated translator was called");
+      assert.equal(requests.length, before + 2, "Only the isolated translator was called, plus its one repair pass");
+      assert.ok(requests.slice(before).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
       assert.equal(existsSync(fresh.getSessionFile()), false, "Pi has not persisted a conversation yet");
       session.dispose();
       session = undefined;

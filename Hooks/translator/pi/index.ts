@@ -1,13 +1,15 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Box, Input, SelectList, SettingsList, Text, decodeKittyPrintable, fuzzyFilter, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 // Pi loads this entry through jiti with moduleCache disabled. Use its synchronous
 // require for the entire local graph: static ESM imports of .mjs dependencies
 // enter Node's native module cache and otherwise survive /reload after upgrades.
 const { createInputHandler, ENTRY_TYPE } = require("./input.mjs");
 const { displayText } = require("../shared/preview.mjs");
+const { noticeTitle } = require("../shared/features.mjs");
 const { createOutputHandler, OUTPUT_ENTRY_TYPE } = require("./output.mjs");
 const { createControls } = require("./controls.mjs");
 const { createToggleWidget } = require("./widget.mjs");
+const { createSettingsPanel } = require("./settings.mjs");
 
 interface TranslationEntry {
   original: string;
@@ -29,8 +31,7 @@ export default function (pi: ExtensionAPI) {
     const output = type === OUTPUT_ENTRY_TYPE;
     const box = new Box(1, 1, (line) => theme.bg("customMessageBg", line));
     box.addChild(new Text(theme.fg(data.error ? "warning" : "accent",
-      output ? "Chinese output translation · display only" : data.error ? "Prompt not sent · translation unavailable" :
-        `Prompt translation · ${data.reused ? "reused from history · no model call" : "automatic"}`), 0, 0));
+      noticeTitle(output ? "output" : "input", { reused: data.reused, error: Boolean(data.error) })), 0, 0));
     // Both full prompts are always visible, including when the card is collapsed.
     box.addChild(new Text(theme.fg("accent", output ? "Original answer" : "Original prompt"), 0, 1));
     box.addChild(new Text(displayText(data.original), 0, 0));
@@ -50,22 +51,50 @@ export default function (pi: ExtensionAPI) {
   });
   const controls = createControls(pi, {
     createWidget: (tui, theme, options) => createToggleWidget(tui, theme, options, { visibleWidth, truncateToWidth }),
+    createPanel: (tui, theme, keybindings, options) => createSettingsPanel(tui, theme, keybindings, options,
+      { SettingsList, SelectList, Input, decodeKittyPrintable, fuzzyFilter, matchesKey, truncateToWidth }),
+    cancelTranslations,
   });
   const input = createInputHandler(pi, controls);
+  const output = createOutputHandler(pi, controls);
   pi.on("input", input);
-  pi.on("session_shutdown", () => input.dispose());
-  const cancelInput = async (ctx: ExtensionContext) => {
-    const count = input.cancel();
+  pi.on("turn_end", output);
+  const clearStatuses = (ctx: ExtensionContext) => {
     try {
-      if (ctx.hasUI) ctx.ui.notify(count ? "Prompt translation cancelled. Prompt NOT sent." : "No pending prompt translation.", "info");
-    } catch { /* Cancellation must succeed even if the UI has been removed. */ }
+      if (ctx.hasUI) {
+        ctx.ui.setStatus(ENTRY_TYPE, undefined);
+        ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined);
+      }
+    } catch { /* A stale UI must not keep a translation alive. */ }
   };
-  // A separate extension command works while Pi considers input preprocessing
-  // idle. It does not pretend to fix the SDK's missing preflight abort signal.
-  pi.registerCommand("translate-cancel", {
-    description: "Cancel pending prompt translations without sending them (ctrl+alt+c)",
-    handler: async (_args, ctx) => cancelInput(ctx),
+  const invalidateTranslations = (ctx: ExtensionContext) => {
+    input.invalidate();
+    output.invalidate();
+    clearStatuses(ctx);
+  };
+  // Invalidate before the leaf changes: a preceding post-navigation handler
+  // may await work and otherwise leave late results targeting the new branch.
+  pi.on("session_before_tree", (_event, ctx) => invalidateTranslations(ctx));
+  pi.on("session_tree", (_event, ctx) => invalidateTranslations(ctx));
+  pi.on("session_shutdown", (_event, ctx) => {
+    input.dispose();
+    output.dispose();
+    clearStatuses(ctx);
   });
-  pi.registerShortcut("ctrl+alt+c", { description: "Cancel pending prompt translations", handler: cancelInput });
-  pi.on("turn_end", createOutputHandler(pi, controls));
+  // Own both directions independently of Pi's operation signal: idle input
+  // preprocessing is not part of the main agent's abort lifetime.
+  function cancelTranslations(ctx: ExtensionContext) {
+    const inputs = input.cancel(), outputs = output.cancel();
+    try {
+      const messages = [
+        ...(inputs ? [`Cancelled ${inputs} input translation(s). Prompt NOT sent.`] : []),
+        ...(outputs ? [`Cancelled ${outputs} output translation(s). Original answer retained.`] : []),
+      ];
+      if (ctx.hasUI) ctx.ui.notify(messages.join(" ") || "No pending translations.", "info");
+    } catch { /* Cancellation must succeed even if the UI has been removed. */ }
+  }
+  pi.registerShortcut("ctrl+alt+c", {
+    description: "Cancel pending input and output translations",
+    handler: async (ctx) => cancelTranslations(ctx),
+  });
 }

@@ -67,7 +67,10 @@ test("Pi English output with Chinese resources translates only prose without mut
   h.ctx.modelRegistry.streamSimple = (_model, context) => {
     h.calls.push(context);
     const masked = context.messages[0].content[0].text;
-    assert.doesNotMatch(masked, /\p{Script=Han}/u);
+    // The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+    assert.equal(masked.includes("./资料/说明.md"), false);
+    assert.equal(masked.includes("echo 中文"), false);
+    assert.ok(masked.includes("报告.md"));
     return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: translated(masked) }] }) };
   };
   await h.handle(h.event, h.ctx);
@@ -137,3 +140,61 @@ test("output timeout and active cancellation are bounded even for a provider ign
   controller.abort();
   assert.equal((await pending).status, "cancelled");
 });
+
+test("Pi owned output cancellation discards a provider's late result and leaves later translations usable", async () => {
+  const h = harness();
+  const started = Promise.withResolvers(), response = Promise.withResolvers();
+  let signal;
+  h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    signal = options.signal;
+    started.resolve();
+    return { result: () => response.promise };
+  };
+  const pending = h.handle(h.event, h.ctx);
+  await started.promise;
+  assert.match(h.statuses.at(-1)[1], /Ctrl\+Alt\+C/);
+  assert.equal(h.handle.cancel(), 1);
+  assert.equal(signal.aborted, true);
+  await pending;
+  assert.equal(h.entries.length, 1);
+  assert.equal(h.entries[0].data.status, "cancelled");
+  assert.deepEqual(h.event.message, answer);
+  response.resolve({ stopReason: "stop", content: [{ type: "text", text: "迟到的译文。" }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.entries.length, 1, "A signal-ignoring provider cannot save a late success");
+  await h.handle({ ...h.event, messageEntryId: "next-answer" }, h.ctx);
+  assert.equal(h.entries.at(-1).data.status, "translated");
+  assert.equal(h.handle.cancel(), 0);
+  assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
+});
+
+for (const boundary of ["getters", "identity", "id", "tree", "dispose"]) {
+  test(`Pi output ${boundary} invalidation blocks every late write, notification and status clear`, async () => {
+    const h = harness();
+    const started = Promise.withResolvers(), response = Promise.withResolvers();
+    let signal;
+    h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+      signal = options.signal;
+      started.resolve();
+      return { result: () => response.promise };
+    };
+    const pending = h.handle(h.event, h.ctx);
+    await started.promise;
+    const statuses = h.statuses.length;
+    if (boundary === "getters") {
+      for (const key of ["sessionManager", "hasUI", "ui", "mode"]) {
+        Object.defineProperty(h.ctx, key, { get() { throw new Error("Invalidated"); } });
+      }
+    } else if (boundary === "identity") h.ctx.sessionManager = { ...h.ctx.sessionManager };
+    else if (boundary === "id") h.ctx.sessionManager.getSessionId = () => "replacement";
+    else if (boundary === "tree") h.handle.invalidate();
+    else { h.handle.dispose(); h.handle.dispose(); }
+    if (["tree", "dispose"].includes(boundary)) assert.equal(signal.aborted, true);
+    response.resolve({ stopReason: "stop", content: [{ type: "text", text: "迟到的译文。" }] });
+    await assert.doesNotReject(pending);
+    assert.deepEqual(h.entries, []);
+    assert.deepEqual(h.notices, []);
+    assert.equal(h.statuses.length, statuses);
+    assert.deepEqual(h.event.message, answer);
+  });
+}

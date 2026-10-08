@@ -12,11 +12,12 @@ export const ENTRY_TYPE = "prompt-translation";
 // Kept separate from TUI rendering so the hook can be tested without Pi.
 export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) {
   let pending = 0;
-  let disposed = false;
+  let disposed = false, generation = 0;
   const active = new Set();
   const stores = new Map();
   const handler = async (event, ctx) => {
     const receivedAt = new Date().toISOString();
+    const owner = generation;
     let started = false;
     let modelName;
     let thinkingLevel;
@@ -28,7 +29,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     const assertCurrent = () => {
       // Read the live getter: Pi invalidates it on reload/disposal. Check the
       // identity as well, before writing anything into a replacement session.
-      if (disposed || !sessionManager || ctx.sessionManager !== sessionManager || sessionManager.getSessionId() !== sessionId) {
+      if (disposed || owner !== generation || !sessionManager || ctx.sessionManager !== sessionManager || sessionManager.getSessionId() !== sessionId) {
         throw new Error("Session changed while translating");
       }
     };
@@ -103,7 +104,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
           thinkingLevel = options.reasoning ?? "off";
           started = true;
           pending++;
-          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translating prompt to English… (/translate-cancel to cancel)");
+          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translator · Input: translating to English… (Ctrl+Alt+C to cancel)");
           return await ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });
@@ -144,7 +145,10 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       active.delete(controller);
       if (started && --pending === 0) {
         // Even hasUI is a throwing getter on an invalidated Pi context.
-        try { if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, undefined); } catch { /* Never fail open during cleanup. */ }
+        try {
+          assertCurrent();
+          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, undefined);
+        } catch { /* Never fail open or clear a replacement session's status. */ }
       }
     }
   };
@@ -153,9 +157,14 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     for (const controller of active) controller.abort(new Error("Prompt translation cancelled"));
     return count;
   };
+  handler.invalidate = () => {
+    generation++;
+    handler.cancel();
+  };
   handler.dispose = () => {
     disposed = true;
-    handler.cancel();
+    handler.invalidate();
+    stores.clear();
   };
   return handler;
 }

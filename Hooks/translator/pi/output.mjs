@@ -7,24 +7,30 @@ import { translationModel, translationOptions } from "./model.mjs";
 
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 
-// turn_end is actionable and already has the authoritative saved message ID.
-// Only completed, text-only final responses qualify, never tool chatter,
-// thinking blocks, partial responses, errors, or extension-generated messages.
+// turn_end has the authoritative saved message ID. Display-only metadata must
+// never replace a completed answer or enter the main model's context.
 export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {}) {
-  return async (event, ctx) => {
+  let disposed = false, generation = 0, pending = 0;
+  const active = new Set();
+  const handler = async (event, ctx) => {
     const message = event.message;
     if (event.outcome !== "completed" || message?.role !== "assistant" || message.stopReason !== "stop" ||
       message.content.some((p) => p.type === "toolCall")) return;
     const original = message.content.filter((p) => p.type === "text").map((p) => p.text).join("\n");
     // Classify only prose, before config, branch scans or traces.
     if (!needsTranslation(original, { output: true })) return;
-    // Avoid duplicate delivery on a boundary retry; follow the active branch.
-    if ((ctx.sessionManager.getBranch?.() || []).some((e) => e.type === "custom" &&
-      e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;
+    const owner = generation;
+    let manager, sessionId, controller, started = false;
     let writer, trace, modelName, thinkingLevel;
+    const assertCurrent = () => {
+      if (disposed || owner !== generation || !manager || ctx.sessionManager !== manager || manager.getSessionId() !== sessionId) {
+        throw new Error("Session changed while translating output");
+      }
+    };
     const save = (outcome) => {
+      assertCurrent();
       if (!trace) {
-        writer = createTraceWriter(ctx.sessionManager, "output");
+        writer = createTraceWriter(manager, "output");
         trace = { schemaVersion: 1, direction: "output", requestId: randomUUID(),
           receivedAt: new Date().toISOString(), original, messageEntryId: event.messageEntryId, traceFile: writer.path };
         writer.append({ ...trace, status: "started" });
@@ -32,25 +38,40 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       if (!outcome) return;
       const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
       writer.append(data);
-      if (ctx.sessionManager.getSessionId() !== writer.sessionId) throw new Error("Session changed while translating output");
       pi.appendEntry(OUTPUT_ENTRY_TYPE, data); // NEVER sendMessage or replace the assistant's message
       if (ctx.mode === "rpc" && ctx.hasUI) ctx.ui.notify(formatPreview(data), data.error ? "warning" : "info");
       else if (!ctx.hasUI) process.stderr.write(formatPreview(data) + "\n\n");
       else if (data.error) ctx.ui.notify(data.error, "warning");
     };
     try {
+      manager = ctx.sessionManager;
+      sessionId = manager.getSessionId();
+      assertCurrent();
+      // Avoid duplicate delivery on a boundary retry; follow the active branch.
+      if ((manager.getBranch?.() || []).some((e) => e.type === "custom" &&
+        e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;
       const config = getConfig(ctx);
-      const result = await translateOutput(original, {
-        config, signal: ctx.signal, onStart: () => save(),
+      controller = new AbortController();
+      active.add(controller);
+      const hostSignal = ctx.signal;
+      const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
+      let result = await translateOutput(original, {
+        config, signal, onStart: () => save(),
         complete: async (context, { config, signal }) => {
+          assertCurrent();
+          signal.throwIfAborted();
           const model = translationModel(ctx, config);
           const options = translationOptions(model, config, signal);
           modelName = `${model.provider}/${model.id}`;
           thinkingLevel = options.reasoning ?? "off";
-          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, "Translating final output to Chinese…");
+          started = true;
+          pending++;
+          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, "Translator · Output: translating to Chinese… (Ctrl+Alt+C to cancel)");
           return ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });
+      assertCurrent();
+      if (signal.aborted) result = { status: "cancelled", error: "translation cancelled" };
       if (result.status === "skipped") return;
       save(result.status === "translated"
         ? { status: "translated", translated: result.text, usage: result.usage }
@@ -59,11 +80,26 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       const error = "Output translation trace or preview failed. Original answer retained.";
       try { save({ status: "failed", error }); } catch { /* Never affect the completed main answer. */ }
       try {
+        assertCurrent();
         if (ctx.hasUI) ctx.ui.notify(error, "warning");
         else process.stderr.write(error + "\n");
-      } catch { /* UI may have gone away. */ }
+      } catch { /* Invalidated context getters must not escape. */ }
     } finally {
-      if (trace && ctx.hasUI) try { ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined); } catch { /* session ended */ }
+      active.delete(controller);
+      if (started && --pending === 0) {
+        try {
+          assertCurrent();
+          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined);
+        } catch { /* Never clear a replacement session's status. */ }
+      }
     }
   };
+  handler.cancel = () => {
+    const count = active.size;
+    for (const controller of active) controller.abort(new Error("Output translation cancelled"));
+    return count;
+  };
+  handler.invalidate = () => { generation++; handler.cancel(); };
+  handler.dispose = () => { disposed = true; handler.invalidate(); };
+  return handler;
 }
