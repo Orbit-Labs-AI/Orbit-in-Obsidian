@@ -68,13 +68,14 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 **Display and records**
 
-- **Both texts on screen.** Pi shows your original and the English in one card. Claude Code draws your original Chinese under the English prompt and the Chinese translation under the answer, and draws them again when you resume the session.
+- **Both texts on screen.** Pi shows your original and the English in one card. Claude Code draws your original Chinese under the English prompt, including prompts you send while it is working, and the Chinese translation under the answer, and draws them again when you resume the session.
 - **Quiet status.** Claude Code shows a short status at the end of the hint line under the prompt; Pi shows a toggle bar under the editor.
 - **Local records.** Originals, translations and the text actually sent are kept on your machine in plain text, including diagnostics for failed input. Memory-only modes keep nothing on disk.
 
 **Hosts**
 
 - **Pi and Claude Code.** Both share one translation core, literal scanner, input cache and set of names, and each uses its own model. Claude Code does not need Pi.
+- **Updates while agents run.** Claude Code reloads Translator by itself when its files change and keeps translating, even when the reload lands in the middle of a turn. A running Pi keeps the version it loaded until `/reload`.
 - **Other hosts.** A standalone command-line tool translates text before you hand it to any agent.
 
 See the [changelog](CHANGELOG.md) for what changed in each version.
@@ -152,6 +153,7 @@ Cancellation uses a shortcut/button, **not a slash command or a `cancel` subcomm
 ### What you see
 
 - **Your prompt.** Pi shows a card with your original text and the English that was submitted. Claude Code shows the English in your prompt row and draws your original Chinese under it, labelled `Translator · Input · original · display only`; a full record is also kept as a transcript notice (Ctrl+O).
+- **Prompts sent while the agent works.** They are translated and shown the same way. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter), which sends the prompt into the running turn, and Enter, which queues it for the next turn; in Pi, steering and follow-up messages.
 - **Answer translations.** In Claude Code, the Chinese is drawn directly under the English answer, labelled `Translator · Output · display only`. In Pi, it appears as a separate entry after the answer. In both, the model never reads it.
 - **After a restart.** Claude Code draws the originals and Chinese answers again when you resume a session, from links kept in its local journal. Pi keeps both in its own session file.
 - **Failures.** A failed input translation blocks the prompt and says why. A failed answer translation shows a short warning and leaves the answer as it is.
@@ -286,7 +288,7 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
 | `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`, `"medium"` | Thinking level for translations, independent of the session's own: effort in Claude Code, reasoning level in Pi |
 | `timeoutMs` | integer from `1` to `120000`, `30000` | Deadline for each translation request, including start-up time for the Pi subprocess backend |
 
-Settings are applied in this order, later ones winning: built-in defaults, the configuration file, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart; **code or registration changes need a reload or restart**.
+Settings are applied in this order, later ones winning: built-in defaults, the configuration file, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart. Code updates reach Claude Code by themselves and Pi at `/reload` (see [Moving or updating your clone](#moving-or-updating-your-clone)); **registration changes need a restart**.
 
 The Pi `provider` and `model` override changes only the model used for Pi translations. The standalone command-line tool and Claude Code's Pi backend have no Pi session model, so they use **Pi's global default model** or the file override; Claude's Pi backend can also use a session `provider/model` pin. They pass `thinkingLevel` as `--thinking`. Claude Code's native backend ignores Pi model defaults, uses its effective `claudeModel` (including a session pin or explicit `follow`), and never reads Pi's configuration or credentials. With the Pi backend, Pi manages its own login. The installer does not check model logins, so confirm that your agent itself works after installing.
 
@@ -313,7 +315,7 @@ It is added only to translated or reused input, never to English prompts, prompt
 | `PI_CODING_AGENT_DIR` | Pi's configuration directory; the installer honors it |
 | `CLAUDE_CONFIG_DIR` | Claude Code's configuration directory; the installer honors it |
 | `HOME` | Base for the installed links, the `translator` command, the default agent directories and an npm install's data directory |
-| Claude Code plugin option `bridgePath` | Empty by default, which means `$HOME/.agents/hooks/translator/claude-code/bridge.mjs`. Set an absolute path to the worker for a custom installation |
+| Claude Code plugin option `bridgePath` | Empty by default, which means the worker in the plugin's own directory, `claude-code/bridge.mjs`, so each copy of the mod runs its own worker. Set an absolute path to the worker for a custom installation |
 
 To set `bridgePath` (the plugin ID depends on how the plugin was installed):
 
@@ -414,7 +416,13 @@ Locks coordinate cooperating writers, not arbitrary editors; the final compariso
 
 Agents load the tool through these links, so **do not delete the clone after installing**. To move it, point `~/.agents/hooks/translator` at the new location, update any registration or environment variable that names the old absolute path, then reload Pi or restart Claude Code. Move your `config.json`, history and logs along with the clone; data stored at custom external paths can stay where it is. The installer refuses to replace an existing real directory at the link's location, or a link to another clone: back up your configuration and data and resolve that by hand first.
 
-After pulling updates, reload Pi or restart Claude Code. If Claude Code reports `The loaded translation mod is out of date`, restart it.
+**Updates reach running agents.** Agents load the tool straight from the clone, so whatever the clone holds is live:
+
+- **Claude Code** reloads the mod by itself when its files change: when the current turn ends, or sooner if you run `/translator`. Translation continues across the reload. A turn in progress still gets its answer translated once and drawn, and settings and pending originals are kept. If Claude Code prints `reload failed, the previous version stays loaded`, the new files have an error: the previous version keeps translating, and the next change to the files is tried again.
+- **Pi** keeps the version it loaded until you run `/reload` or restart it. Pi lets only commands reload extensions, so it cannot pick up an update by itself; it never mixes two versions.
+- **Switching the clone to another branch switches every running agent too.** Keep the linked clone on `main`, and develop in a separate Git worktree (`git worktree add`), loading it with `claude --plugin-dir` or `pi -e` as in [Development and testing](#development-and-testing).
+
+If Claude Code reports `The loaded translation mod is out of date`, a mod from before 0.4.0 is still loaded: restart Claude Code.
 
 ### Installing from npm
 
@@ -422,7 +430,7 @@ After pulling updates, reload Pi or restart Claude Code. If Claude Code reports 
 
 npm replaces the package directory on every update, so an npm install keeps `config.json`, the translation cache and Claude Code's session records in `~/.agents/translator/` instead of beside the source.
 
-- **Updating:** run `npm install -g @orbit-labs-ai/translator@latest`, then reload Pi or restart Claude Code. The links stay valid, so there is no need to run the installer again.
+- **Updating:** run `npm install -g @orbit-labs-ai/translator@latest`, then run `/reload` in Pi. Claude Code reloads the mod by itself; if a session still runs the old version, run `/reload-plugins` there. The links stay valid, so there is no need to run the installer again.
 - **Switching Node.js installations,** for example with a version manager, moves npm's global directory. Remove the `~/.agents/hooks/translator` link, install the package for the new Node.js, and run `translator` again.
 - **Do not use `npx`:** it runs packages from a temporary cache, so the installer refuses to run there.
 
@@ -469,7 +477,10 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Old `/translate…` commands, a `local-translation` plugin or a Pi error about `prompt-translate` after upgrading | Remove the 0.6.0 entries as described in [Upgrading from earlier versions](#upgrading-from-earlier-versions), then restart Claude Code and reload Pi |
 | A translation fails and the prompt is blocked | Check the backend's login, model, timeout and network. Use `/translator input off` only if you mean to send the original |
 | The native Claude Code model is unavailable | Pin an allowed `claudeModel`, or set `claudeBackend: "pi"` and configure Pi |
-| `Prompt NOT sent: The loaded translation mod is out of date` | The clone was updated while Claude Code was running. Restart Claude Code, including any other account that uses the same link |
+| `Prompt NOT sent: The loaded translation mod is out of date` | A mod from before 0.4.0 is still loaded. Restart Claude Code, including any other account that uses the same link |
+| Claude Code prints `reload failed, the previous version stays loaded` | The updated files have an error, or the update was caught halfway. The previous version keeps translating; once the files are complete, Claude Code reloads the mod on their next change, or run `/reload-plugins` |
+| Translation stopped working after the clone was switched to another branch | Agents load Translator straight from the clone, so the branch's version, or its absence, is live. Switch the clone back to `main` and develop in a separate worktree; see [Moving or updating your clone](#moving-or-updating-your-clone) |
+| No original under a prompt sent while Claude was working | Update to 0.6.2 or later; earlier versions drew the original only under prompts sent while Claude was idle |
 | Translations are slow or time out | Check `/translator status`, raise the file's `timeoutMs`, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL` |
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |
@@ -488,6 +499,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 - A classic `UserPromptSubmit` hook cannot safely replace the original prompt (its `additionalContext` only adds text), so this tool offers no such fallback and no Codex hook.
 - Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. A new installation should check `/translator status` before relying on it.
 - In Claude Code, the originals and Chinese answers drawn in the transcript come back after a restart only from the session journal, so memory-only mode (`TRANSLATOR_NO_PERSIST=1`) shows them only until Claude Code exits. Their notices remain in the transcript view.
+- A running Pi picks up a code update only at `/reload` or a restart: Pi lets only commands reload extensions.
 - A few rare Claude Code turns finish without a regular model step. Their answers are translated through a de-duplicated fallback, and whether its transcript notice is saved depends on the host; see the [Claude Code adapter guide](claude-code/README.md).
 
 ## Uninstalling
@@ -518,7 +530,9 @@ Every model response in the tests comes from a local fixture, so the tests never
 When the Pi SDK or Claude Code is missing, the matching integration tests are skipped and say so; **a skipped test is not a passed test**. Two variables help with debugging:
 
 - `PI_SDK_PATH`: path to the Pi SDK's `dist/index.js`, if Pi is not installed in its usual managed layout.
-- `KEEP_TRANSLATION_TEST=1`: keep the temporary directories of the Claude Code integration test.
+- `KEEP_TRANSLATION_TEST=1`: keep the temporary directories of the Claude Code integration tests.
+
+`test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
 The [testing guide](docs/testing.md) lists the full test matrix, the results recorded for this release and what remains unverified.
 

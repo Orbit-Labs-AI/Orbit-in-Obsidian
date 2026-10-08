@@ -18,6 +18,8 @@ bash -n install.sh
 git diff --check
 ```
 
+Agents on your machine may load Translator straight from your clone: the installer links it, and whatever the clone holds is live in every running Pi and Claude Code session. Keep that clone on `main`, and develop in a separate Git worktree (`git worktree add ../orbit-tools-dev -b <branch>`), loading it with `claude --plugin-dir` or `pi -e` for manual checks.
+
 `npm run test:all` combines the Node tests, plugin validation and the Claude Code mod tests. Full verification needs both Pi and Claude Code installed in supported versions; tests for a missing agent are skipped and must be reported as skipped, not passed. The tests use local model fixtures and temporary configuration directories, never real paid completions or personal prompt history.
 
 The tool's [testing guide](Hooks/translator/docs/testing.md) describes the coverage scope, the test matrix and what is not verified. Other tools must document their own checks in both READMEs.

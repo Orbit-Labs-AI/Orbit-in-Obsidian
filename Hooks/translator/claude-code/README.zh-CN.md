@@ -9,9 +9,10 @@
 ## 功能
 
 - **改写提示词。** `prompt.submit` hook 翻译来自输入框、SDK、print 模式和远程控制的中文提示词，并把英文传下去。来自其他插件、子 agent、通知和定时任务的提示词直接放行。翻译失败时，提示词会被丢弃并显示 `Prompt NOT sent: …`。
-- **提示词下方显示原文。** 你的提示词行显示模型收到的英文，中文原文绘制在其下方。这只是绘制内容，从不进入任何请求。
+- **提示词下方显示原文。** 你的提示词行显示模型收到的英文，中文原文绘制在其下方；Claude 工作期间你发送的提示词也是如此。这只是绘制内容，从不进入任何请求。
 - **中文回答。** 开启 Output 后，每个最终回答的中文译文绘制在回答下方。保存的回复仍是英文。
 - **恢复后重新绘制。** 每处绘制都在会话的本地 journal 中关联到对应的 transcript 行，因此重启或恢复的会话会重新绘制。
+- **会话运行期间的更新。** mod 的文件变化时，Claude Code 会重新加载它，即使在轮次进行中。翻译不会中断：轮次跨越重新加载的回答也只翻译一次并完成绘制。
 - **设置面板。** `/translator` 打开一个每行都有热键的面板：`1` `2` `3` 切换 Input、Instruction 和 Output，`m` 和 `t` 切换模型和思考档位，`i` 编辑模型 ID，Esc 关闭。
 - **按钮行。** 输入框上方有 Input、Instruction 和 Output 按钮（按键 1–3）；翻译进行中还会出现 **Cancel translation**（按键 4）。
 - **安静的状态显示。** 输入框下方提示行的末尾显示简短状态，例如 `Translator · Input + Output` 或 `Translator · Input: translating…`。
@@ -49,7 +50,7 @@
 claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
-每次只使用一种加载方式：账号已经通过 `skills/` 链接发现本插件时，不要再加 `--plugin-dir`。如果 worker 放在非常规位置，请把插件选项 `bridgePath` 设为 `claude-code/bridge.mjs` 的绝对路径。旧的、指向原顶层 `bridge.mjs` 的非空 `bridgePath` 必须更新。
+每次只使用一种加载方式：账号已经通过 `skills/` 链接发现本插件时，不要再加 `--plugin-dir`。mod 运行它自身目录中的 worker `claude-code/bridge.mjs`，因此开发副本从不运行已安装副本的 worker。如果 worker 放在非常规位置，请把插件选项 `bridgePath` 设为它的绝对路径；旧的、指向原顶层 `bridge.mjs` 的非空 `bridgePath` 必须更新。
 
 ## 使用
 
@@ -171,7 +172,7 @@ await $.session.append({
 
 由于通知在默认视图中不显示，本 mod 还会把译文直接绘制在回答下方：
 
-1. `session.append` 上针对 door `response` 的 hook 记录主循环存储的每个文本行的 ID，并原样转发每一行。
+1. `session.append` 上针对 door `response` 的 hook 记录主循环存储的每个文本行的 ID，并把当前轮次的最后一行也保存在会话的 `$.state` 中（见[会话运行期间的更新](#会话运行期间的更新)），然后原样转发每一行。
 2. 翻译成功后写入 mod 的会话 `$.state` family `answers`，仅以最后一个已存储文本行的 UUID 为键（`row:<uuid>`）。不使用文本哈希：`Done.` 等重复结尾不能识别整段回答。没有可靠 UUID 时（包括合成 fallback 回合），只使用原生通知。该 family 声明在 `types/index.d.ts` 中，并由 `plugin.json` 引用。
 3. `AssistantMessage` 上的 `ui.render` hook 在绘制时读取该 family，因此写入会重绘这一行：先是引擎自身的绘制，再是一行淡色的 `Translator · Output · display only` 和以 Markdown 绘制的译文。
 
@@ -183,13 +184,33 @@ await $.session.append({
 
 模型只能读到英文，但你仍应看到自己写的内容：
 
-1. `prompt.submit` 在传出英文之前，为当前会话记下这次翻译。
-2. `session.append` 上针对 door `prompt` 的 hook 看到存储的提示词行（其中是英文），把原文写入 `$.state` family `prompts`，以该行 ID 为键（`row:<uuid>`），并原样转发这一行。
+1. `prompt.submit` 在传出英文之前，让这次翻译等待它的行：保存在本模块副本中，也保存在会话的 `$.state` family `waiting` 中。
+2. `session.append` hook 看到保存了该英文的行后，把原文写入 `$.state` family `prompts`，以该行 ID 为键（`row:<uuid>`），并原样转发这一行。
 3. `UserMessage` 上的 `ui.render` hook 先绘制引擎自身的行，再绘制一行淡色的 `Translator · Input · original · display only` 和中文原文。
+
+这一行可能在 `prompt.submit` 返回很久之后才被保存；`prompt.submit` 返回只说明提示词已进入会话或已排队。轮次运行期间发送的提示词有两种保存方式：
+
+- **并入正在运行的轮次**，成为一行 `queued_command`，其文本用引擎自己的若干行包住英文。用 Ctrl+X Ctrl+S 或 Ctrl+Enter 发送、或在工具调用边界按 Enter 时就是这样；在 2.1.294 上这一行经由 door `delivery` 到达，mod 按名称匹配它，不论经由哪个 door。
+- **作为下一轮自己的提示词行**（door `prompt`），当本轮先结束时。
+
+两种行都要求英文占满该行文本中的完整行才算匹配，从不匹配更长提示词中的一部分。译文会一直等待到它的行被保存，每个会话最多保留 20 条；如果下层插件丢弃了该提示词，译文也会被丢弃。作为安全网，对于以这里无法识别的形式保存的行，只要它是用户发出的提示词行、且显示的正好是某条等待中译文的英文，也会在下方绘制原文。
 
 原文从不进入存储的行、transcript 中面向模型的文本或任何请求。
 
 **随会话保存。** `$.state` 只在 Claude Code 运行期间存在，因此每个已绘制的行还会在会话日志（`claude-sessions/<session-id>.jsonl`，在双语记录旁的 `linkedRow` 记录）中与译文关联。会话启动或恢复时，mod 向 worker 读取这些关联，重新绘制原始提示词和中文回答。仅内存模式（`TRANSLATOR_NO_PERSIST=1`）不保存关联，重启后不会重新绘制。
+
+### 会话运行期间的更新
+
+agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull` 或切换分支都会改变正在运行的会话下的文件。随后 Claude Code 会重新加载模块：在当前轮次结束时，或在本插件注册的命令或工具（例如 `/translator`）即将运行时提前进行。重新加载会得到一份变量全新的模块副本。旧副本把正在运行的 hook 执行完，之后的所有事件都交给新副本。worker（`bridge.mjs` 及 `../shared/`）每次请求都重新启动，因此始终运行磁盘上的文件。
+
+翻译会跨越这次切换继续进行：
+
+- **两份副本都需要的信息保存在会话的 `$.state` 中**，每个会话一个成员：等待提示词行的译文（`waiting`）、当前轮次最后一个回复行（`reply`，每轮开始时清空）、最近一次被接手翻译的回答（`handled`），以及设置 `TRANSLATOR_NO_PERSIST=1` 时的会话设置（`memory`）。如果某个回答的 step 在旧副本中运行，而新副本保存了它的回复行并收到 `turn.complete`，这个回答仍只翻译一次，并绘制在它的行下方。
+- **每份副本运行自己的 worker**，即插件目录（`$.plugin.root`）中的 `bridge.mjs`，除非 `bridgePath` 选项指定了其他路径。
+- **worker 接受旧副本发送的内容。** 如果 Claude Code 拒绝重新加载（`reload failed, the previous version stays loaded`），之前的副本会通过更新后的 worker 继续翻译。由其他版本保存的会话设置会被忽略，而不是报错。
+- **写入 journal 的关联会被等待完成**，因此 hook 返回后即停止的副本不会丢失恢复会话时用于重新绘制的记录。
+
+同一次 dispatch 中对 `$.state` 的所有读取都看到第一次读取时的状态。因此 `turn.step` hook 在 step 结束前不读取任何内容，到那时它的回复行已经保存。
 
 ## 限制与信任
 
@@ -216,10 +237,12 @@ await $.session.append({
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/corpus-hosts.test.mjs
 ```
 
 这些命令都不调用托管模型。最后一条命令让真实的 Claude Code 二进制在两种后端下访问 HTTP fixture：Pi 后端连接一个假 Pi 进程，原生后端使用 Claude Code 真实的 completion API，并刻意让 Pi 不可用。它检查通知、模型收到的英文、缓存复用、失败阻止以及恢复会话后的隔离。原生模式通过安装器在临时 home 中创建的 skills 链接发现插件，因此测试的始终是本克隆，而不是另一份已安装的副本。mod test kit 覆盖统一命令、原生五项设置面板、同步按钮行、仅待处理时显示的按键 4、提示行状态，以及译文回答的绘制。语料测试会把最难的中英混合提示词送入真实二进制。test kit 对 `$.session.append` 的限制由真实二进制的通知 / 恢复测试覆盖，而不是伪造 stub。详见[测试矩阵](../docs/testing.md)（英文）。
+
+另有两项真实二进制测试覆盖更新和轮次进行中发送的提示词。`claude-live-session.test.mjs` 在一份 mod 副本上保持一个无界面会话（`--input-format stream-json`，并设置 `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`），且不创建任何 `~/.agents` 链接。它检查轮次进行中发送的提示词关联到保存它们的行，以及修改 mod 会在两轮之间重新加载它，同时翻译继续进行。`claude-tui.test.mjs` 通过 tmux 驱动真实的终端界面：轮次进行中的 Ctrl+X Ctrl+S 和 Enter、由 `/translator` 在轮次中途触发的重新加载，以及在新进程中 `--resume`。未安装 tmux 时会跳过并说明原因。
 
 真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。不调用付费模型。本版本记录的测试结果见测试矩阵。
 
