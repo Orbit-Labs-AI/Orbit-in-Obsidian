@@ -5,9 +5,10 @@
  *
  * A bare post link on its own line (also inside a list item or quote) becomes a
  * card in Live Preview and Reading view; links inside sentences and links with
- * custom text stay ordinary links. Post data comes from X's public syndication
- * endpoint, the one X's own embeds use, with X's oEmbed as a text-only
- * fallback. Results are cached on this device only (data.json, not synced).
+ * custom text stay ordinary links unless the settings say otherwise. Post data
+ * comes from X's public syndication endpoint, the one X's own embeds use, with
+ * X's oEmbed as a text-only fallback. Results are cached on this device only
+ * (data.json, next to this file).
  *
  * Plain CommonJS with no build step: this file is the source. Obsidian supplies
  * `obsidian` and `@codemirror/*`; there are no other dependencies.
@@ -20,61 +21,169 @@ const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
 const { syntaxTree } = require('@codemirror/language');
 
-const SCHEMA = 1;                  // bump when the cached post shape changes
-const CACHE_LIMIT = 300;           // posts kept per device
-const STALE_AFTER = 12 * 3600e3;   // refresh counts in the background after 12 h
+const SCHEMA = 2;                  // bump when the cached post shape changes
 const RETRY_AFTER = 60e3;          // failed loads are retried after a minute
 const GONE_AFTER = 3600e3;         // deleted or private posts are re-checked hourly
 const MAX_PARALLEL = 4;
 const TIMEOUT = 15e3;
 
+/* ---------- Settings ---------- */
+
+const DEFAULTS = Object.freeze({
+  livePreview: true,
+  readingView: true,
+  namedLinks: false,
+  width: 550,
+  mediaHeight: 440,
+  align: 'left',
+  scheme: 'auto',
+  density: 'comfortable',
+  language: 'auto',
+  dateStyle: 'datetime',
+  showMedia: true,
+  playInline: true,
+  blurSensitive: true,
+  showQuotes: true,
+  showPreviews: true,
+  showNotes: true,
+  showReplyTo: true,
+  showMetrics: true,
+  refreshHours: 12,
+  cacheSize: 300,
+});
+
+const LIMITS = { width: [320, 800], mediaHeight: [160, 900], refreshHours: [1, 168], cacheSize: [0, 1000] };
+const CHOICES = {
+  align: ['left', 'center'],
+  scheme: ['auto', 'light', 'dark'],
+  density: ['comfortable', 'compact'],
+  language: ['auto', 'en', 'zh'],
+  dateStyle: ['datetime', 'date'],
+};
+
+// Keeps known keys only, with values of the right type and in range.
+function sanitizeSettings(saved) {
+  const settings = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS)) {
+    const value = saved && saved[key];
+    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
+    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
+    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
+  }
+  return settings;
+}
+
 /* ---------- Strings ---------- */
 
-const LOCALE = (() => {
-  const locale = (moment && moment.locale()) || 'en';
-  try { new Intl.NumberFormat(locale); return locale; } catch (_) { return 'en'; }
-})();
-
-const T = /^zh/i.test(LOCALE) ? {
-  viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
-  verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
-  unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
-  sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
-  refresh: '刷新当前笔记的推文卡片',
-  livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片；阅读视图始终显示。',
-  cache: '本机缓存', cacheDesc: (n) => `已在本机缓存 ${n} 条帖子，离线时也能显示文字。`, clear: '清除',
-} : {
-  viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
-  verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
-  unavailable: 'This post is unavailable. It may have been deleted or made private.',
-  failed: 'Couldn’t load this post right now.', retry: 'Retry',
-  sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
-  refresh: 'Refresh tweet cards in this note',
-  livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing. Reading view always shows them.',
-  cache: 'Cached posts', cacheDesc: (n) => `${n} posts are cached on this device, so their text shows offline.`, clear: 'Clear',
+const STRINGS = {
+  en: {
+    viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
+    verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
+    unavailable: 'This post is unavailable. It may have been deleted or made private.',
+    failed: 'Couldn’t load this post right now.', retry: 'Retry',
+    sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
+    article: 'Article', communityNote: 'Readers added context', edited: 'Edited',
+    newerVersion: 'There’s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
+    refresh: 'Refresh tweet cards in this note',
+    sample: 'Sample post', sampleText: 'This is how cards look with these settings. Paste an X post link on its own line to get one.',
+    display: 'Display', content: 'Content', data: 'Data',
+    livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
+    readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
+    namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
+    width: 'Card width', widthDesc: 'Largest width in pixels; narrow panes shrink cards further. Default 550.',
+    mediaHeight: 'Media height limit', mediaHeightDesc: 'Taller images and videos are scaled down whole, never cropped. Default 440.',
+    align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
+    scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
+    density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
+    language: 'Language', languageDesc: 'Words on cards and in these settings.', languageAuto: 'Follow Obsidian',
+    dateStyle: 'Date', dateTime: 'Date and time', dateOnly: 'Date only',
+    showMedia: 'Photos and videos', playInline: 'Play videos in the card', playInlineDesc: 'When off, clicking a video opens it on X.',
+    blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
+    showPreviews: 'Link previews, polls and articles', showNotes: 'Community Notes',
+    showReplyTo: 'Reply context', showReplyToDesc: 'The “Replying to @…” line.', showMetrics: 'Reply and like counts',
+    refreshHours: 'Refresh counts after', refreshHoursDesc: 'Hours before a cached post is downloaded again in the background. Default 12.',
+    cacheSize: 'Posts kept on this device', cacheSizeDesc: 'Saved in the plugin’s data.json so text shows offline; 0 keeps nothing between sessions. Default 300.',
+    cached: (n) => `Cached posts: ${n}`, cachedDesc: 'Remove every cached post from this device.', clear: 'Clear',
+    reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
+  },
+  zh: {
+    viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
+    verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
+    unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
+    sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
+    article: '文章', communityNote: '读者补充了背景信息', edited: '已编辑',
+    newerVersion: '此帖子有更新的版本。', quoteUnavailable: '被引用的帖子不可用。',
+    refresh: '刷新当前笔记的推文卡片',
+    sample: '示例帖子', sampleText: '这是卡片在当前设置下的样子。把 X 帖子链接单独粘贴成一行即可生成卡片。',
+    display: '显示', content: '内容', data: '数据',
+    livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片。',
+    readingView: '在阅读视图中显示卡片', readingViewDesc: '也包括嵌入、标注块和悬停预览。',
+    namedLinks: '为带文字的链接生成卡片', namedLinksDesc: '单独成行的 [文字](帖子链接) 也显示为卡片。',
+    width: '卡片宽度', widthDesc: '最大宽度（像素），窄窗口中会继续缩小。默认 550。',
+    mediaHeight: '图片与视频的最大高度', mediaHeightDesc: '超出时整体等比缩小，绝不裁切。默认 440。',
+    align: '对齐', alignLeft: '左对齐', alignCenter: '居中',
+    scheme: '配色', schemeAuto: '跟随主题', schemeLight: '始终浅色', schemeDark: '始终深色',
+    density: '密度', comfortable: '舒适', compact: '紧凑',
+    language: '语言', languageDesc: '卡片和本设置页使用的语言。', languageAuto: '跟随 Obsidian',
+    dateStyle: '日期', dateTime: '日期和时间', dateOnly: '仅日期',
+    showMedia: '图片和视频', playInline: '在卡片内播放视频', playInlineDesc: '关闭后，点击视频会在 X 上打开。',
+    blurSensitive: '模糊敏感内容', showQuotes: '引用的帖子',
+    showPreviews: '链接预览、投票和文章', showNotes: '社区笔记',
+    showReplyTo: '回复对象', showReplyToDesc: '“回复 @…”这一行。', showMetrics: '回复数和喜欢数',
+    refreshHours: '数字刷新间隔', refreshHoursDesc: '缓存的帖子超过这么多小时后会在后台重新下载。默认 12。',
+    cacheSize: '本机保留的帖子数', cacheSizeDesc: '保存在插件的 data.json 中，离线时也能显示文字；设为 0 则不跨会话保留。默认 300。',
+    cached: (n) => `已缓存帖子：${n}`, cachedDesc: '从本设备删除所有缓存的帖子。', clear: '清除',
+    reset: '恢复默认设置', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
+  },
 };
+
+let LOCALE = 'en';
+let T = STRINGS.en;
+
+function setLanguage(choice) {
+  const appLocale = (moment && moment.locale()) || 'en';
+  const locale = choice === 'en' ? 'en' : choice === 'zh' ? 'zh-cn' : appLocale;
+  try {
+    new Intl.NumberFormat(locale);
+    LOCALE = locale;
+  } catch (_) {
+    LOCALE = 'en';
+  }
+  T = /^zh/i.test(LOCALE) ? STRINGS.zh : STRINGS.en;
+}
+
+setLanguage('auto');
 
 /* ---------- Links ---------- */
 
 // Post URLs on x.com, twitter.com and the common embed-fix mirrors; IDs are ASCII digits.
 const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
 
-// A line holding nothing but a link: optional indent, quote markers and one list marker or task box.
-const LINK_LINE = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)(<?)(https?:\/\/[^\s<>]+)(>?)\s*$/;
+// Optional indent, quote markers and one list marker or task box before the link.
+const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
+// A line holding nothing but a link, bare or in angle brackets.
+const LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
+// A line holding nothing but a Markdown link: [text](url).
+const NAMED_LINE = new RegExp(String.raw`^${LINE_PREFIX}(\[[^\]\n]*\]\(<?(https?:\/\/[^\s<>()]+)>?\))\s*$`);
 
 function postIdOf(url) {
   const match = POST_URL.exec(String(url).trim());
   return match ? match[1] : null;
 }
 
-function matchLinkLine(text) {
+function matchLinkLine(text, named) {
   if (!text.includes('/status')) return null;
-  const match = LINK_LINE.exec(text);
-  if (!match || (match[2] === '<') !== (match[4] === '>')) return null;
-  const id = postIdOf(match[3]);
+  const bare = LINK_LINE.exec(text);
+  if (bare && (bare[2] === '<') === (bare[4] === '>')) {
+    const id = postIdOf(bare[3]);
+    if (!id) return null;
+    const start = bare[1].length;
+    return { id, url: bare[3], start, end: start + bare[2].length + bare[3].length + bare[4].length };
+  }
+  const link = named && NAMED_LINE.exec(text);
+  const id = link && postIdOf(link[3]);
   if (!id) return null;
-  const start = match[1].length;
-  return { id, url: match[3], start, end: start + match[2].length + match[3].length + match[4].length };
+  return { id, url: link[3], start: link[1].length, end: link[1].length + link[2].length };
 }
 
 function safeUrl(value, hosts) {
@@ -89,6 +198,7 @@ function safeUrl(value, hosts) {
 
 const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
+const X_HOSTS = ['x.com', 'twitter.com'];
 
 /* ---------- Fetching ---------- */
 
@@ -140,14 +250,14 @@ async function fetchOEmbed(id) {
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
   const handle = (/\/([^/?#]+)\/?$/.exec(String(data.author_url || '')) || [])[1] || '';
-  const post = {
-    v: SCHEMA, id, url: safeUrl(data.url, ['x.com', 'twitter.com']) || `https://x.com/i/status/${id}`,
-    lang: paragraph.getAttribute('lang') || '',
-    // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
-    created: date && !isNaN(date) ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : '',
-    user: { name: String(data.author_name || handle), handle, avatar: '', square: false, badge: '' },
-    replyTo: [], segments: [{ text: paragraph.textContent.trim() }], note: false, sensitive: false, media: [],
-  };
+  const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || `https://x.com/i/status/${id}`);
+  post.lang = paragraph.getAttribute('lang') || '';
+  // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
+  post.created = date && !isNaN(date)
+    ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    : '';
+  post.user = { name: String(data.author_name || handle), handle, avatar: '', square: false, badge: '' };
+  post.segments = [{ text: paragraph.textContent.trim() }];
   return { state: 'ok', post };
 }
 
@@ -156,6 +266,16 @@ async function fetchOEmbed(id) {
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
 const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
+
+function emptyPost(id, url) {
+  return {
+    v: SCHEMA, id, url, lang: '', created: '',
+    user: { name: '', handle: '', avatar: '', square: false, badge: '' },
+    replyTo: [], segments: [], note: false, sensitive: false, media: [],
+    card: null, article: null, quote: null, communityNote: null,
+    edited: false, latest: null, replies: null, likes: null,
+  };
+}
 
 function badgeOf(user) {
   if (user.verified_type === 'Business') return 'gold';
@@ -212,17 +332,27 @@ function textSegments(raw, hidden) {
   }
   plain(cursor, end);
 
-  // X drops a trailing link that is shown as a preview card or quoted post.
-  while (segments.length) {
-    const last = segments[segments.length - 1];
-    if (last.href ? !last.hidden : last.text.trim()) break;
-    segments.pop();
+  // A trailing link that X shows as a preview, an article or a quoted post is
+  // kept, tagged with that block, so it can stay in the text when the block is
+  // turned off in the settings (see visibleSegments).
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const segment = segments[i];
+    if (segment.href ? !segment.hidden : segment.text.trim()) break;
+    if (segment.href) segment.shownAs = segment.hidden;
   }
   segments.forEach((segment) => delete segment.hidden);
   if (segments.length && !segments[0].href) segments[0].text = segments[0].text.replace(/^\s+/, '');
-  const tail = segments[segments.length - 1];
+  return visibleSegments(segments.filter((segment) => segment.text), {});
+}
+
+// Drops the links whose block (`card`, `article` or `quote`) the card shows, then
+// trailing whitespace.
+function visibleSegments(segments, shown) {
+  const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
+  while (visible.length && !visible[visible.length - 1].href && !visible[visible.length - 1].text.trim()) visible.pop();
+  const tail = visible[visible.length - 1];
   if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
-  return segments.filter((segment) => segment.text);
+  return visible;
 }
 
 function pruneMedia(item) {
@@ -231,11 +361,10 @@ function pruneMedia(item) {
   const media = {
     kind,
     src: safeUrl(item.media_url_https, IMAGE_HOSTS),
-    href: safeUrl(item.expanded_url, ['x.com', 'twitter.com']),
+    href: safeUrl(item.expanded_url, X_HOSTS),
     alt: String(item.ext_alt_text || ''),
     w: info.width || 0,
     h: info.height || 0,
-    focus: (info.focus_rects || []).map((r) => [r.x, r.y, r.w, r.h]),
   };
   if (!media.src) return null;
   if (kind !== 'photo') {
@@ -254,30 +383,95 @@ function pruneMedia(item) {
 function pruneCard(card, urls) {
   const values = card.binding_values || {};
   const text = (key) => (values[key] && values[key].string_value) || '';
+  const imageOf = (key) => (values[key] && values[key].image_value) || null;
   const name = String(card.name || '');
   const poll = /^poll(\d)choice/.exec(name);
   if (poll) {
     const choices = [];
     for (let i = 1; i <= Number(poll[1]); i += 1) {
-      choices.push({ label: text(`choice${i}_label`), votes: Number(text(`choice${i}_count`)) || 0 });
+      const image = imageOf(`choice${i}_image`);
+      choices.push({
+        label: text(`choice${i}_label`),
+        votes: Number(text(`choice${i}_count`)) || 0,
+        image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
+      });
     }
     const final = values.counts_are_final && values.counts_are_final.boolean_value === true;
     return { kind: 'poll', choices, final };
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
-  const image = ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
-    .map((key) => values[key] && values[key].image_value && values[key].image_value.url)
-    .find(Boolean);
+  const large = /summary_large_image|player/.test(name);
+  // X's own crops: wide images for large cards, square thumbnails for small ones.
+  const keys = large
+    ? ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
+    : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
+  const image = keys.map(imageOf).find((value) => value && value.url) || {};
   const target = urls.find((u) => u.url === card.url);
   const href = safeUrl(target && target.expanded_url) || safeUrl(card.url);
   if (!href) return null;
   return {
-    kind: /summary_large_image|player/.test(name) ? 'large' : 'small',
+    kind: large ? 'large' : 'small',
+    player: /(^|:)player$/.test(name),
     href,
-    image: safeUrl(image, IMAGE_HOSTS) || '',
+    image: safeUrl(image.url, IMAGE_HOSTS) || '',
+    w: image.width || 0,
+    h: image.height || 0,
     domain: text('vanity_url') || text('domain'),
     title: text('title'),
     description: text('description'),
+  };
+}
+
+function pruneArticle(article) {
+  if (!article || !article.title) return null;
+  const info = (article.cover_media && article.cover_media.media_info) || {};
+  return {
+    id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
+    title: String(article.title).trim(),
+    text: String(article.preview_text || '').trim(),
+    image: safeUrl(info.original_img_url, IMAGE_HOSTS) || '',
+    w: info.original_img_width || 0,
+    h: info.original_img_height || 0,
+  };
+}
+
+// Community Notes mark links by range. A range is read in UTF-16 units first,
+// then in code points, and accepted only where it looks like a link: it starts
+// with a letter or digit, has a dot or slash and no spaces, and is bounded by the
+// text's edges, spaces or punctuation. A range that fits neither stays plain text.
+function pruneCommunityNote(pivot) {
+  const subtitle = pivot && pivot.subtitle;
+  if (!subtitle || !subtitle.text) return null;
+  const text = String(subtitle.text);
+  const points = Array.from(text);
+  const edge = (char) => !char || /[\s\p{P}\p{S}]/u.test(char);
+  const looksLikeLink = (before, slice, after) => /^[\p{L}\p{N}]\S*$/u.test(slice) && /[./]/.test(slice) && edge(before) && edge(after);
+  const marks = [];
+  for (const entity of subtitle.entities || []) {
+    const href = safeUrl(entity.ref && entity.ref.url && entity.ref.url.url);
+    const { fromIndex: from, toIndex: to } = entity;
+    if (!href || !(from >= 0 && to > from)) continue;
+    const before = Array.from(text.slice(0, from)).pop();
+    const after = Array.from(text.slice(to, to + 2))[0];
+    if (to <= text.length && looksLikeLink(before, text.slice(from, to), after)) marks.push({ from, to, href });
+    else if (to <= points.length && looksLikeLink(points[from - 1], points.slice(from, to).join(''), points[to])) {
+      marks.push({ from: points.slice(0, from).join('').length, to: points.slice(0, to).join('').length, href });
+    }
+  }
+  marks.sort((a, b) => a.from - b.from);
+  const segments = [];
+  let cursor = 0;
+  for (const mark of marks) {
+    if (mark.from < cursor) continue;
+    if (mark.from > cursor) segments.push({ text: text.slice(cursor, mark.from) });
+    segments.push({ text: text.slice(mark.from, mark.to), href: mark.href });
+    cursor = mark.to;
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor) });
+  return {
+    title: String(pivot.shorttitle || pivot.title || ''),
+    href: safeUrl(pivot.destinationUrl, X_HOSTS),
+    segments,
   };
 }
 
@@ -285,38 +479,46 @@ function prunePost(raw, quoted) {
   const user = raw.user || {};
   const entities = raw.entities || {};
   const handle = String(user.screen_name || '');
-  const quote = !quoted && raw.quoted_tweet && raw.quoted_tweet.user ? prunePost(raw.quoted_tweet, true) : null;
-  const card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
-  const hidden = (e) => (card && card.kind !== 'poll' && e.url === raw.card.url)
-    || (quote && String(e.expanded_url || '').includes(`/status/${quote.id}`));
+  const post = emptyPost(raw.id_str, `https://x.com/${handle || 'i'}/status/${raw.id_str}`);
+  let quotedRaw = !quoted && raw.quoted_tweet;
+  if (quotedRaw && quotedRaw.__typename === 'TweetWithVisibilityResults' && quotedRaw.tweet) quotedRaw = quotedRaw.tweet;
+  post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
+  post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
+  post.article = pruneArticle(raw.article);
+  post.communityNote = pruneCommunityNote(raw.birdwatch_pivot);
+  const { card, quote, article } = post;
+  const hidden = (e) => {
+    const target = String(e.expanded_url || '');
+    if (card && card.kind !== 'poll' && e.url === raw.card.url) return 'card';
+    if (quote && quote.id && target.includes(`/status/${quote.id}`)) return 'quote';
+    if (article && article.id && target.includes(`/i/article/${article.id}`)) return 'article';
+    return '';
+  };
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
-  const replyTo = (entities.user_mentions || [])
+  post.replyTo = (entities.user_mentions || [])
     .filter((m) => m.indices && m.indices[1] <= start)
     .map((m) => m.screen_name);
-  if (!replyTo.length && raw.in_reply_to_screen_name && start > 0) replyTo.push(raw.in_reply_to_screen_name);
-  return {
-    v: SCHEMA,
-    id: raw.id_str,
-    url: `https://x.com/${handle || 'i'}/status/${raw.id_str}`,
-    lang: raw.lang || '',
-    created: raw.created_at || '',
-    user: {
-      name: String(user.name || handle),
-      handle,
-      avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
-      square: user.profile_image_shape === 'Square',
-      badge: badgeOf(user),
-    },
-    replyTo,
-    segments: textSegments(raw, hidden),
-    note: Boolean(raw.note_tweet),
-    sensitive: Boolean(raw.possibly_sensitive),
-    media: (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4),
-    card,
-    quote,
-    replies: count(raw.conversation_count),
-    likes: count(raw.favorite_count),
+  if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) post.replyTo.push(raw.in_reply_to_screen_name);
+  post.lang = raw.lang || '';
+  post.created = raw.created_at || '';
+  post.user = {
+    name: String(user.name || handle),
+    handle,
+    avatar: safeUrl(user.profile_image_url_https, IMAGE_HOSTS) || '',
+    square: user.profile_image_shape === 'Square',
+    badge: badgeOf(user),
   };
+  post.segments = textSegments(raw, hidden);
+  post.note = Boolean(raw.note_tweet);
+  post.sensitive = Boolean(raw.possibly_sensitive);
+  post.media = (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4);
+  post.edited = Boolean(raw.isEdited);
+  const edits = (raw.edit_control && raw.edit_control.edit_tweet_ids) || [];
+  const latest = edits[edits.length - 1];
+  post.latest = raw.isStaleEdit && /^\d+$/.test(String(latest)) && latest !== raw.id_str ? String(latest) : null;
+  post.replies = count(raw.conversation_count);
+  post.likes = count(raw.favorite_count);
+  return post;
 }
 
 /* ---------- Cache and request queue ---------- */
@@ -329,6 +531,8 @@ class PostStore {
     this.queue = [];
     this.active = 0;
     this.persist = persist;
+    this.limit = DEFAULTS.cacheSize;
+    this.staleAfter = DEFAULTS.refreshHours * 3600e3;
   }
 
   // Synchronous lookup so cached cards render without a loading flash.
@@ -336,7 +540,7 @@ class PostStore {
     const entry = this.posts.get(id);
     if (entry) {
       entry.used = Date.now();
-      if (Date.now() - entry.fetched > STALE_AFTER) this.load(id);
+      if (Date.now() - entry.fetched > this.staleAfter) this.load(id);
       return { state: 'ok', post: entry.post };
     }
     const failure = this.failures.get(id);
@@ -386,13 +590,14 @@ class PostStore {
     }
   }
 
+  recent() {
+    return [...this.posts.entries()].sort((a, b) => b[1].used - a[1].used);
+  }
+
+  // Memory keeps at least a working set even when nothing is saved to disk.
   trim() {
-    const extra = this.posts.size - CACHE_LIMIT;
-    if (extra <= 0) return;
-    [...this.posts.entries()]
-      .sort((a, b) => a[1].used - b[1].used)
-      .slice(0, extra)
-      .forEach(([id]) => this.posts.delete(id));
+    const keep = Math.max(this.limit, 50);
+    if (this.posts.size > keep) this.recent().slice(keep).forEach(([id]) => this.posts.delete(id));
   }
 
   forget(ids) {
@@ -408,8 +613,56 @@ class PostStore {
   }
 
   toJSON() {
-    return Object.fromEntries(this.posts);
+    return Object.fromEntries(this.recent().slice(0, this.limit));
   }
+}
+
+/* ---------- Media layout ---------- */
+
+// Media are never cropped. Items keep their own aspect ratio and sit in rows of
+// equal height; among all ways to split 1–4 items into rows, the one whose row
+// heights are closest to a comfortable target wins. A box that would be taller
+// than the height limit is scaled down as a whole instead of being cut.
+const ROW_TARGET = 0.45;  // preferred row height, as a share of the box width
+const HEIGHT_CAP = 0.85;  // nominal height limit (440px over a 518px box)
+
+function ratioOf(media) {
+  return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
+}
+
+// Flex grow factors whose sum is below 1 leave part of the box unfilled, so the
+// proportions are scaled up before they are used.
+function growOf(share) {
+  return String(Math.round(share * 10000));
+}
+
+// Every way to split n items, in order, into consecutive rows: 3 → [1,1,1], [1,2], [2,1], [3].
+function compositions(n) {
+  if (n === 0) return [[]];
+  const out = [];
+  for (let first = 1; first <= n; first += 1) {
+    for (const rest of compositions(n - first)) out.push([first, ...rest]);
+  }
+  return out;
+}
+
+function mediaLayout(items) {
+  const ratios = items.map(ratioOf);
+  let best = null;
+  for (const rows of compositions(ratios.length)) {
+    let index = 0;
+    const heights = rows.map((size) => {
+      const sum = ratios.slice(index, index + size).reduce((total, ratio) => total + ratio, 0);
+      index += size;
+      return 1 / sum;
+    });
+    const total = heights.reduce((sum, height) => sum + height, 0);
+    const fit = Math.min(1, HEIGHT_CAP / total);
+    const cost = heights.reduce((sum, height) => sum + Math.log((fit * height) / ROW_TARGET) ** 2, 0)
+      + 2 * Math.log(fit) ** 2 + 0.1 * (rows.length - 1);
+    if (!best || cost < best.cost) best = { cost, rows, heights, aspect: 1 / total };
+  }
+  return best;
 }
 
 /* ---------- Rendering ---------- */
@@ -421,6 +674,7 @@ const ICONS = {
   reply: 'M1.751 10c0-4.42 3.584-8.005 8.005-8.005h4.366c4.49 0 8.129 3.64 8.129 8.13 0 2.96-1.607 5.68-4.196 7.11L10 21.695v-3.69h-.244C5.335 18.005 1.751 14.42 1.751 10zm8.005-6.005a6.005 6.005 0 100 12.01H12v2.29l5.085-2.815a6.13 6.13 0 00-2.963-11.485H9.756z',
   like: 'M20.884 13.19c-1.351 2.48-4.001 5.12-8.38 7.67l-.504.3-.504-.3c-4.379-2.55-7.029-5.19-8.38-7.67-1.36-2.5-1.41-4.86-.514-6.67.887-1.79 2.647-2.91 4.601-3.01 1.651-.09 3.368.56 4.797 2.01 1.429-1.45 3.146-2.1 4.797-2.01 1.954.1 3.714 1.22 4.601 3.01.896 1.81.846 4.17-.514 6.67z',
   play: 'M8 5.14v13.72a1 1 0 0 0 1.52.85l11.04-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z',
+  people: 'M9 3a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM2 20v-1.5C2 15.5 5 13 9 13s7 2.5 7 5.5V20zM17 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6zm.5 8c2.6.3 4.5 2.4 4.5 5V20h-4v-1.5c0-2-.8-3.9-2.2-5.2.5-.2 1.1-.3 1.7-.3z',
 };
 
 function icon(parent, name, cls, label) {
@@ -450,9 +704,11 @@ function image(parent, src, alt, cls) {
   });
 }
 
+// Asks X's image CDN for a size that suits the box; other URLs pass through.
 function sized(src, name) {
   try {
     const url = new URL(src);
+    if (url.protocol !== 'https:') return src;
     url.searchParams.set('name', name);
     return url.href;
   } catch (_) {
@@ -468,12 +724,13 @@ function formatCount(value) {
   }
 }
 
-function formatTime(iso) {
+function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
   const day = { year: 'numeric', month: 'short', day: 'numeric' };
   // A bare date (oEmbed fallback) is shown without a time.
-  const options = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? { ...day, timeZone: 'UTC' } : { ...day, hour: 'numeric', minute: '2-digit' };
+  const bare = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  const options = bare ? { ...day, timeZone: 'UTC' } : dateOnly ? day : { ...day, hour: 'numeric', minute: '2-digit' };
   return new Intl.DateTimeFormat(LOCALE, options).format(date);
 }
 
@@ -507,32 +764,6 @@ function renderSegments(parent, segments, linked) {
   }
 }
 
-// One media box per post: a single landscape item and every grid are 16:9, a
-// single square or portrait item is 1:1, so card heights stay predictable.
-function shapeOf(media) {
-  return media.w && media.h && media.w / media.h < 1.2 ? 'square' : 'wide';
-}
-
-const SHAPE_RATIO = { wide: 16 / 9, square: 1 };
-const GRID_RATIOS = { 2: [8 / 9, 8 / 9], 3: [8 / 9, 16 / 9, 16 / 9], 4: [16 / 9, 16 / 9, 16 / 9, 16 / 9] };
-
-// Uses X's crop hints so cropped photos keep their subject in view.
-function focusPosition(media, ratio) {
-  if (!media.w || !media.h || !media.focus.length) return null;
-  let best = media.focus[0];
-  for (const rect of media.focus) {
-    if (Math.abs(Math.log(rect[2] / rect[3] / ratio)) < Math.abs(Math.log(best[2] / best[3] / ratio))) best = rect;
-  }
-  const [x, y, w, h] = best;
-  const wide = media.w / media.h > ratio;
-  const viewW = wide ? media.h * ratio : media.w;
-  const viewH = wide ? media.h : media.w / ratio;
-  const clamp = (n) => Math.min(Math.max(n, 0), 1);
-  const px = media.w > viewW ? clamp((x + w / 2 - viewW / 2) / (media.w - viewW)) : 0.5;
-  const py = media.h > viewH ? clamp((y + h / 2 - viewH / 2) / (media.h - viewH)) : 0.5;
-  return `${(px * 100).toFixed(1)}% ${(py * 100).toFixed(1)}%`;
-}
-
 function playVideo(cell, media) {
   cell.empty();
   const video = cell.createEl('video', { attr: { src: media.video, poster: media.src, playsinline: '', preload: 'auto' } });
@@ -546,12 +777,32 @@ function playVideo(cell, media) {
   if (started) started.catch(() => { video.controls = true; });
 }
 
-function renderMedia(parent, post, interactive) {
+function renderMediaItem(row, media, post, interactive, opts, single) {
+  const playable = interactive && opts.playInline && media.kind !== 'photo' && media.video;
+  const cell = interactive && !playable
+    ? link(row, media.href || post.url, 'tweet-card__media-item')
+    : row.createDiv({ cls: 'tweet-card__media-item' });
+  cell.addClass(`tweet-card__media-item--${media.kind}`);
+  cell.style.flexGrow = growOf(ratioOf(media));
+  image(cell, sized(media.src, single ? 'medium' : 'small'), media.alt);
+  if (media.kind === 'photo') return;
+  cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
+  if (!playable) return;
+  const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': T.play } });
+  icon(play, 'play');
+  cell.addEventListener('click', (event) => {
+    if (cell.querySelector('video')) return;
+    event.preventDefault();
+    playVideo(cell, media);
+  });
+}
+
+function renderMedia(parent, post, interactive, opts) {
   const items = post.media;
-  const shape = items.length === 1 && interactive ? shapeOf(items[0]) : 'wide';
-  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length, 'data-shape': shape } });
-  const ratios = GRID_RATIOS[items.length] || [SHAPE_RATIO[shape]];
-  if (post.sensitive) {
+  const layout = mediaLayout(items);
+  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length } });
+  box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
+  if (post.sensitive && opts.blurSensitive) {
     box.addClass('is-sensitive');
     if (interactive) {
       const veil = box.createEl('button', { cls: 'tweet-card__veil', text: T.sensitive });
@@ -562,69 +813,100 @@ function renderMedia(parent, post, interactive) {
       });
     }
   }
-  items.forEach((media, index) => {
-    const playable = interactive && media.kind !== 'photo' && media.video;
-    const cell = interactive && !playable
-      ? link(box, media.href || post.url, 'tweet-card__media-item')
-      : box.createDiv({ cls: 'tweet-card__media-item' });
-    cell.addClass(`tweet-card__media-item--${media.kind}`);
-    const img = image(cell, sized(media.src, items.length === 1 ? 'medium' : 'small'), media.alt);
-    const position = focusPosition(media, ratios[index] || 16 / 9);
-    if (position) img.style.objectPosition = position;
-    if (media.kind === 'photo') return;
-    cell.createSpan({ cls: 'tweet-card__media-tag', text: media.kind === 'gif' ? 'GIF' : formatDuration(media.duration) });
-    if (!playable) return;
-    const play = cell.createEl('button', { cls: 'tweet-card__play', attr: { 'aria-label': T.play } });
-    icon(play, 'play');
-    cell.addEventListener('click', (event) => {
-      if (cell.querySelector('video')) return;
-      event.preventDefault();
-      playVideo(cell, media);
-    });
+  let index = 0;
+  layout.rows.forEach((size, row) => {
+    const rowEl = box.createDiv({ cls: 'tweet-card__media-row' });
+    rowEl.style.flexGrow = growOf(layout.heights[row]);
+    for (const media of items.slice(index, index + size)) renderMediaItem(rowEl, media, post, interactive, opts, items.length === 1);
+    index += size;
   });
+}
+
+function renderPoll(parent, card) {
+  const box = parent.createDiv({ cls: 'tweet-card__poll' });
+  const total = card.choices.reduce((sum, choice) => sum + choice.votes, 0);
+  const top = Math.max(...card.choices.map((choice) => choice.votes));
+  for (const choice of card.choices) {
+    const share = total ? Math.round((choice.votes / total) * 100) : 0;
+    const row = box.createDiv({ cls: 'tweet-card__poll-row' });
+    if (card.final && total && choice.votes === top) row.addClass('is-winner');
+    row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
+    if (choice.image) image(row, sized(choice.image, 'small'), '', 'tweet-card__poll-image');
+    row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
+    row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
+  }
+  const meta = T.votes(new Intl.NumberFormat(LOCALE).format(total)) + (card.final ? ` · ${T.final}` : '');
+  box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
 }
 
 function renderPreview(parent, card) {
   if (card.kind === 'poll') {
-    const box = parent.createDiv({ cls: 'tweet-card__poll' });
-    const total = card.choices.reduce((sum, choice) => sum + choice.votes, 0);
-    const top = Math.max(...card.choices.map((choice) => choice.votes));
-    for (const choice of card.choices) {
-      const share = total ? Math.round((choice.votes / total) * 100) : 0;
-      const row = box.createDiv({ cls: 'tweet-card__poll-row' });
-      if (card.final && total && choice.votes === top) row.addClass('is-winner');
-      row.createDiv({ cls: 'tweet-card__poll-bar' }).style.width = `${share}%`;
-      row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
-      row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
-    }
-    const meta = T.votes(new Intl.NumberFormat(LOCALE).format(total)) + (card.final ? ` · ${T.final}` : '');
-    box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
+    renderPoll(parent, card);
     return;
   }
   const box = link(parent, card.href, `tweet-card__preview tweet-card__preview--${card.kind}`);
-  if (card.image) image(box.createDiv({ cls: 'tweet-card__preview-media' }), card.image, '');
+  if (card.image) {
+    const media = box.createDiv({ cls: 'tweet-card__preview-media' });
+    if (card.kind === 'large' && card.w > 0 && card.h > 0) media.style.setProperty('--tc-aspect', (card.w / card.h).toFixed(4));
+    image(media, card.image, '');
+    if (card.player) icon(media.createSpan({ cls: 'tweet-card__preview-play' }), 'play');
+  }
   const body = box.createDiv({ cls: 'tweet-card__preview-body' });
   if (card.domain) body.createDiv({ cls: 'tweet-card__preview-domain', text: card.domain });
   if (card.title) body.createDiv({ cls: 'tweet-card__preview-title', text: card.title });
   if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
 }
 
-function renderQuote(parent, quote) {
+// Inside a quoted post the whole quote is already a link, so the article is not.
+function renderArticle(parent, article, fallbackUrl, linked = true) {
+  const box = linked
+    ? link(parent, article.id ? `https://x.com/i/article/${article.id}` : fallbackUrl, 'tweet-card__article')
+    : parent.createDiv({ cls: 'tweet-card__article' });
+  if (article.image) {
+    const media = box.createDiv({ cls: 'tweet-card__article-media' });
+    if (article.w > 0 && article.h > 0) media.style.setProperty('--tc-aspect', (article.w / article.h).toFixed(4));
+    image(media, sized(article.image, 'medium'), '');
+  }
+  const body = box.createDiv({ cls: 'tweet-card__article-body' });
+  body.createDiv({ cls: 'tweet-card__article-label', text: T.article });
+  body.createDiv({ cls: 'tweet-card__article-title', text: article.title });
+  if (article.text) body.createDiv({ cls: 'tweet-card__article-text', text: article.text });
+}
+
+function renderCommunityNote(parent, note, linked) {
+  const box = parent.createDiv({ cls: 'tweet-card__community-note' });
+  const title = linked && note.href
+    ? link(box, note.href, 'tweet-card__community-note-title')
+    : box.createDiv({ cls: 'tweet-card__community-note-title' });
+  icon(title, 'people');
+  title.appendText(note.title || T.communityNote);
+  const text = box.createDiv({ cls: 'tweet-card__community-note-text', attr: { dir: 'auto' } });
+  renderSegments(text, note.segments, linked);
+}
+
+function renderQuote(parent, quote, opts) {
+  if (quote.unavailable) {
+    parent.createDiv({ cls: 'tweet-card__quote is-unavailable', text: T.quoteUnavailable });
+    return;
+  }
   const box = link(parent, quote.url, 'tweet-card__quote');
   const header = box.createDiv({ cls: 'tweet-card__quote-header' });
   avatar(header, quote.user);
   header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
   if (quote.user.badge) icon(header, 'badge', `tweet-card__badge tweet-card__badge--${quote.user.badge}`, T.verified);
   header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
-  if (quote.segments.length) {
+  const segments = visibleSegments(quote.segments, { article: Boolean(quote.article && opts.showPreviews) });
+  if (segments.length) {
     const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
-    renderSegments(text, quote.segments, false);
+    renderSegments(text, segments, false);
     if (quote.note) text.appendText('…');
   }
-  if (quote.media.length) renderMedia(box, quote, false);
+  if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
+  if (quote.media.length && opts.showMedia) renderMedia(box, quote, false, opts);
+  if (quote.communityNote && opts.showNotes) renderCommunityNote(box, quote.communityNote, false);
 }
 
-function renderPost(host, post) {
+function renderPost(host, post, opts) {
   host.empty();
   const { user } = post;
   const profile = user.handle ? `https://x.com/${user.handle}` : post.url;
@@ -641,7 +923,7 @@ function renderPost(host, post) {
   if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
   icon(link(header, post.url, 'tweet-card__logo'), 'x', '', T.viewOnX);
 
-  if (post.replyTo.length) {
+  if (post.replyTo.length && opts.showReplyTo) {
     const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${T.replyingTo} ` });
     post.replyTo.forEach((handle, index) => {
       if (index) reply.appendText(' ');
@@ -649,21 +931,34 @@ function renderPost(host, post) {
     });
   }
 
-  if (post.segments.length || post.note) {
+  const segments = visibleSegments(post.segments, {
+    card: Boolean(post.card && opts.showPreviews),
+    article: Boolean(post.article && opts.showPreviews),
+    quote: Boolean(post.quote && opts.showQuotes),
+  });
+  if (segments.length || post.note) {
     const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
-    renderSegments(text, post.segments, true);
+    renderSegments(text, segments, true);
     if (post.note) {
       text.appendText('… ');
       link(text, post.url, 'tweet-card__more', T.showMore);
     }
   }
-  if (post.media.length) renderMedia(card, post, true);
-  if (post.card) renderPreview(card, post.card);
-  if (post.quote) renderQuote(card, post.quote);
+  if (post.media.length && opts.showMedia) renderMedia(card, post, true, opts);
+  if (post.card && opts.showPreviews) renderPreview(card, post.card);
+  if (post.article && opts.showPreviews) renderArticle(card, post.article, post.url);
+  if (post.quote && opts.showQuotes) renderQuote(card, post.quote, opts);
+  if (post.communityNote && opts.showNotes) renderCommunityNote(card, post.communityNote, true);
+  if (post.latest) {
+    const notice = card.createDiv({ cls: 'tweet-card__notice' });
+    link(notice, `https://x.com/${user.handle || 'i'}/status/${post.latest}`, 'tweet-card__entity', T.newerVersion);
+  }
 
   const footer = card.createDiv({ cls: 'tweet-card__footer' });
   const time = link(footer, post.url, 'tweet-card__time');
-  time.createEl('time', { text: formatTime(post.created) || T.viewOnX, attr: { datetime: post.created || null } });
+  time.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || T.viewOnX, attr: { datetime: post.created || null } });
+  if (post.edited) time.appendText(` · ${T.edited}`);
+  if (!opts.showMetrics) return;
   const stats = footer.createDiv({ cls: 'tweet-card__stats' });
   for (const [kind, value, label] of [['reply', post.replies, T.replies], ['like', post.likes, T.likes]]) {
     if (value === null || value === undefined) continue;
@@ -703,6 +998,45 @@ function renderStatus(host, state, url, retry) {
   }
 }
 
+// Card size, alignment, colours and density are CSS variables and classes on
+// each window's body. Every card follows them, including Reading view sections
+// Obsidian keeps detached until they scroll into view, hover previews and
+// canvases, and a CSS snippet can still override them on .tweet-card-host.
+// `null` removes them when the plugin unloads.
+const BODY_CLASSES = ['tweet-card-centered', 'tweet-card-compact', 'tweet-card-light', 'tweet-card-dark'];
+
+function applyStyle(doc, settings) {
+  const { body } = doc;
+  if (!settings) {
+    body.style.removeProperty('--tweet-card-width');
+    body.style.removeProperty('--tweet-card-media-height');
+    BODY_CLASSES.forEach((cls) => body.classList.remove(cls));
+    return;
+  }
+  body.style.setProperty('--tweet-card-width', `${settings.width}px`);
+  body.style.setProperty('--tweet-card-media-height', `${settings.mediaHeight}px`);
+  body.classList.toggle('tweet-card-centered', settings.align === 'center');
+  body.classList.toggle('tweet-card-compact', settings.density === 'compact');
+  body.classList.toggle('tweet-card-light', settings.scheme === 'light');
+  body.classList.toggle('tweet-card-dark', settings.scheme === 'dark');
+}
+
+const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
+  + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
+  + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
+
+// A local post for the settings preview; it makes no network requests.
+function samplePost() {
+  const post = emptyPost('0', 'https://x.com');
+  post.created = new Date().toISOString();
+  post.user = { name: T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' };
+  post.segments = [{ text: T.sampleText }];
+  post.media = [{ kind: 'photo', src: SAMPLE_IMAGE, href: '', alt: '', w: 1600, h: 900 }];
+  post.replies = 12;
+  post.likes = 345;
+  return post;
+}
+
 /* ---------- Live Preview ---------- */
 
 const refreshCards = StateEffect.define();
@@ -730,8 +1064,8 @@ class CardWidget extends WidgetType {
 
   toDOM(view) {
     const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
-    // Clicking the card body (not a link or control) moves the cursor onto the
-    // line, which reveals the link text for editing.
+    // Clicking the card body (not a link, control or media) moves the cursor onto
+    // the line, which reveals the link text for editing.
     host.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.target.closest('a, button, .tweet-card__media')) return;
       event.preventDefault();
@@ -757,7 +1091,7 @@ function cardDecorations(plugin, view) {
     for (let pos = from; pos <= to;) {
       const line = state.doc.lineAt(pos);
       pos = line.to + 1;
-      const match = matchLinkLine(line.text);
+      const match = matchLinkLine(line.text, plugin.settings.namedLinks);
       if (!match || insideCode(tree, line.from + match.start)) continue;
       const editing = state.selection.ranges.some((r) => r.from <= line.to && r.to >= line.from);
       // Off the cursor line the link text is hidden; the card itself stays put either way.
@@ -804,7 +1138,7 @@ function lineEdge(node, step) {
   return node;
 }
 
-/* ---------- Plugin ---------- */
+/* ---------- Settings tab ---------- */
 
 class TweetCardSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -814,32 +1148,96 @@ class TweetCardSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl, plugin } = this;
+    const settings = plugin.settings;
     containerEl.empty();
-    new Setting(containerEl)
-      .setName(T.livePreview)
-      .setDesc(T.livePreviewDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.livePreview).onChange((value) => {
-        plugin.settings.livePreview = value;
-        plugin.save();
-        plugin.refreshViews(false);
-      }));
-    new Setting(containerEl)
-      .setName(T.cache)
-      .setDesc(T.cacheDesc(plugin.store.posts.size))
+    containerEl.addClass('tweet-card-settings');
+    this.previewEl = containerEl.createDiv({ cls: 'tweet-card-settings__preview' });
+    this.drawPreview();
+
+    const heading = (name) => new Setting(containerEl).setName(name).setHeading();
+    const toggle = (key, name, desc, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
+    const slider = (key, name, desc, step, apply) => new Setting(containerEl).setName(name).setDesc(desc)
+      .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
+        .setDynamicTooltip().onChange((value) => this.change(key, value, apply)));
+    const dropdown = (key, name, desc, labels, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addDropdown((control) => control.addOptions(Object.fromEntries(CHOICES[key].map((value, i) => [value, labels[i]])))
+        .setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
+
+    heading(T.display);
+    toggle('livePreview', T.livePreview, T.livePreviewDesc);
+    toggle('readingView', T.readingView, T.readingViewDesc);
+    toggle('namedLinks', T.namedLinks, T.namedLinksDesc);
+    slider('width', T.width, T.widthDesc, 10, 'style');
+    slider('mediaHeight', T.mediaHeight, T.mediaHeightDesc, 20, 'style');
+    dropdown('align', T.align, '', [T.alignLeft, T.alignCenter], 'style');
+    dropdown('scheme', T.scheme, '', [T.schemeAuto, T.schemeLight, T.schemeDark], 'style');
+    dropdown('density', T.density, '', [T.comfortable, T.compact], 'style');
+    dropdown('language', T.language, T.languageDesc, [T.languageAuto, 'English', '简体中文']);
+    dropdown('dateStyle', T.dateStyle, '', [T.dateTime, T.dateOnly]);
+
+    heading(T.content);
+    toggle('showMedia', T.showMedia);
+    toggle('playInline', T.playInline, T.playInlineDesc);
+    toggle('blurSensitive', T.blurSensitive);
+    toggle('showQuotes', T.showQuotes);
+    toggle('showPreviews', T.showPreviews);
+    toggle('showNotes', T.showNotes);
+    toggle('showReplyTo', T.showReplyTo, T.showReplyToDesc);
+    toggle('showMetrics', T.showMetrics);
+
+    heading(T.data);
+    slider('refreshHours', T.refreshHours, T.refreshHoursDesc, 1, 'data');
+    slider('cacheSize', T.cacheSize, T.cacheSizeDesc, 50, 'data');
+    new Setting(containerEl).setName(T.cached(plugin.store.posts.size)).setDesc(T.cachedDesc)
       .addButton((button) => button.setButtonText(T.clear).onClick(() => {
         plugin.store.clear();
         this.display();
       }));
+    new Setting(containerEl).setName(T.reset).setDesc(T.resetDesc)
+      .addButton((button) => button.setButtonText(T.resetButton).setWarning().onClick(() => {
+        plugin.settings = { ...DEFAULTS };
+        plugin.applySettings();
+        plugin.restyle();
+        plugin.refreshViews(false);
+        plugin.save();
+        this.display();
+      }));
+  }
+
+  drawPreview() {
+    this.previewEl.empty();
+    const host = this.previewEl.createDiv({ cls: 'tweet-card-host' });
+    renderPost(host, samplePost(), this.plugin.settings);
+  }
+
+  // `style` only restyles existing cards, `data` only changes the cache; anything
+  // else changes what cards contain, so open notes render their cards again.
+  // (Not named `update`: Obsidian's SettingTab already has a method by that name.)
+  change(key, value, apply) {
+    const { plugin } = this;
+    plugin.settings[key] = value;
+    plugin.save();
+    plugin.applySettings();
+    if (apply === 'style') plugin.restyle();
+    else if (apply !== 'data') plugin.refreshViews(false);
+    if (key === 'language') this.display();
+    else this.drawPreview();
   }
 }
+
+/* ---------- Plugin ---------- */
 
 module.exports = class TweetCardPlugin extends Plugin {
   async onload() {
     const saved = (await this.loadData()) || {};
-    this.settings = Object.assign({ livePreview: true }, saved.settings);
+    this.settings = sanitizeSettings(saved.settings);
     this.epoch = 0;
     this.save = debounce(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() }), 2000, true);
     this.store = new PostStore(saved.cache, () => this.save());
+    this.applySettings();
+    this.restyle();
+    this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
 
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el) => this.renderLinks(el));
@@ -849,12 +1247,20 @@ module.exports = class TweetCardPlugin extends Plugin {
 
   onunload() {
     if (this.save && this.save.run) this.save.run();
+    for (const doc of this.documents()) applyStyle(doc, null);
+  }
+
+  applySettings() {
+    setLanguage(this.settings.language);
+    this.store.limit = this.settings.cacheSize;
+    this.store.staleAfter = this.settings.refreshHours * 3600e3;
+    this.store.trim();
   }
 
   mount(host, id, url, onChange, settle) {
     const show = (result) => {
       if (!result) renderLoading(host);
-      else if (result.state === 'ok') renderPost(host, result.post);
+      else if (result.state === 'ok') renderPost(host, result.post, this.settings);
       else {
         const retry = result.state === 'error' ? () => {
           this.store.failures.delete(id);
@@ -874,11 +1280,12 @@ module.exports = class TweetCardPlugin extends Plugin {
   }
 
   renderLinks(el) {
+    if (!this.settings.readingView) return;
     for (const anchor of el.querySelectorAll('a.external-link')) {
       const href = anchor.getAttribute('href') || '';
       const id = postIdOf(href);
-      // Only bare links (text equals the URL) that stand on their own line.
-      if (!id || postIdOf(anchor.textContent) !== id) continue;
+      // Bare links (text equals the URL) that stand on their own line; named links if enabled.
+      if (!id || (postIdOf(anchor.textContent) !== id && !this.settings.namedLinks)) continue;
       const parent = anchor.parentElement;
       if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
       const before = lineEdge(anchor, 'previousSibling');
@@ -889,6 +1296,18 @@ module.exports = class TweetCardPlugin extends Plugin {
       if (after.tagName === 'BR') after.remove();
       this.mount(host, id, href);
     }
+  }
+
+  // The main window and any pop-out windows.
+  documents() {
+    const docs = new Set([document]);
+    this.app.workspace.iterateAllLeaves((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
+    return docs;
+  }
+
+  // Applies size, alignment, colour and density settings to every window.
+  restyle() {
+    for (const doc of this.documents()) applyStyle(doc, this.settings);
   }
 
   // Re-renders open notes; `refetch` also drops cached data for posts linked in the active note.

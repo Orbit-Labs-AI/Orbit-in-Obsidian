@@ -7,13 +7,13 @@ English | [简体中文](README.zh-CN.md)
 
 **Paste an X post link on its own line and Obsidian shows the post as a card.**
 
-Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards that show the author, the text, photos, videos, quoted posts, link previews and polls, in both Live Preview and Reading view. It has no dependencies and no build step: `main.js` is the source.
+Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards that show the author, the text, photos, videos, quoted posts, link previews, polls, X Articles and Community Notes, in both Live Preview and Reading view. Images are never cropped. It has no dependencies and no build step: `main.js` is the source.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
-- [Commands and settings](#commands-and-settings)
+- [Settings and commands](#settings-and-commands)
 - [Data and privacy](#data-and-privacy)
 - [Development and tests](#development-and-tests)
 - [Limitations](#limitations)
@@ -21,11 +21,12 @@ Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards
 
 ## What it does
 
-- **Cards for links that stand alone.** A bare post link on its own line becomes a card, also inside a list item, a task or a quote. Links inside a sentence, links with their own text such as `[text](url)`, and links in code blocks, inline code, math or comments stay ordinary links.
+- **Cards for links that stand alone.** A bare post link on its own line becomes a card, also inside a list item, a task or a quote. Links inside a sentence and links in code blocks, inline code, math or comments stay ordinary links. Links with their own text, such as `[text](url)`, become cards only if you turn that on.
 - **Live while you type.** In Live Preview the card appears as soon as the link is pasted. With the cursor on the line you see the link and can edit it; elsewhere only the card shows. Clicking an empty part of the card moves the cursor to its line.
-- **The whole post.** Author, verified badge, text with links, mentions, hashtags and cashtags, photos, videos and GIFs (videos play inside the card), quoted posts, link previews, polls, "Replying to" and **Show more** for long posts.
-- **Clear failure states.** A deleted or private post shows a notice; a post that fails to load offers **Retry**.
-- **Fits your vault.** Colours follow the active Obsidian theme, light or dark, and the card's words follow Obsidian's language (English or Simplified Chinese).
+- **Images shown whole.** Photos, videos and GIFs keep their own proportions and are never cropped. Two to four items share rows of equal height, arranged to suit their shapes. Anything taller than the media height limit is scaled down as a whole, so a tall screenshot becomes narrower rather than cut. Link previews and article covers keep their proportions too.
+- **Every kind of post.** Author and verified badge; text with links, mentions, hashtags and cashtags; photos, videos and GIFs (videos play inside the card); quoted posts; link previews, including video previews; polls, with choice images when a poll has them; X Articles with their cover, title and opening lines; Community Notes, also on quoted posts; "Replying to"; **Show more** for long posts; an *Edited* mark, and a link to the newest version when a post was edited later.
+- **Clear failure states.** A deleted or private post, or an unavailable quoted post, shows a notice; a post that fails to load offers **Retry**.
+- **Fits your vault.** Colours follow the active Obsidian theme unless you choose always light or always dark. The card's words follow Obsidian's language (English or Simplified Chinese) unless you pick one.
 
 Recognised links: `x.com`, `twitter.com` and their `www.` and `mobile.` hosts, plus `fxtwitter.com`, `vxtwitter.com`, `fixupx.com` and `fixvx.com`. Tracking parameters such as `?s=20` and suffixes such as `/photo/1` are ignored.
 
@@ -44,7 +45,7 @@ cd orbit-tools/Obsidian/tweet-card
 ./install.sh /path/to/vault
 ```
 
-Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Tweet Card**. Updating works the same way; the script never touches the vault's `data.json`.
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Tweet Card**. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
 
 ## Usage
 
@@ -57,19 +58,47 @@ Paste a post link on a line of its own:
 
 The card replaces the link. Put the cursor on that line to see or change the link.
 
-## Commands and settings
+## Settings and commands
 
-| Name | What it does | Default |
+**Settings → Tweet Card** starts with a sample card that shows the effect of every change at once. Changes apply to open notes straight away.
+
+| Setting | What it does | Default |
 |---|---|---|
-| Command: **Refresh tweet cards in this note** | Downloads the posts linked in the active note again, for example to update like counts | — |
-| Setting: **Cards in Live Preview** | Shows cards while editing; Reading view always shows them | On |
-| Setting: **Cached posts** → **Clear** | Empties this device's cache | — |
+| **Display** | | |
+| Cards in Live Preview | Show cards while editing | On |
+| Cards in Reading view | Show cards in Reading view, embeds, callouts and hover previews | On |
+| Cards for named links | Also turn `[text](post link)` into a card when it is alone on a line | Off |
+| Card width | Largest card width, 320–800 px; narrow panes shrink cards further | 550 |
+| Media height limit | Tallest photo or video box, 160–900 px; taller media are scaled down whole, never cropped. Quoted posts use half | 440 |
+| Alignment | Left, or centred in the note | Left |
+| Colours | Follow the theme, always light, or always dark | Follow the theme |
+| Density | Comfortable, or compact with less padding and smaller type | Comfortable |
+| Language | Follow Obsidian, English or Simplified Chinese | Follow Obsidian |
+| Date | Date and time, or date only | Date and time |
+| **Content** | | |
+| Photos and videos | Show media | On |
+| Play videos in the card | When off, clicking a video opens it on X | On |
+| Blur sensitive media | Blur media that X marks as sensitive until clicked | On |
+| Quoted posts | Show the quoted post; when off, its link stays in the text | On |
+| Link previews, polls and articles | Show link previews, polls and X Article cards; when off, their links stay in the text | On |
+| Community Notes | Show "Readers added context" notes | On |
+| Reply context | Show "Replying to @…" | On |
+| Reply and like counts | Show the counts in the footer | On |
+| **Data** | | |
+| Refresh counts after | Hours before a cached post is downloaded again in the background, 1–168 | 12 |
+| Posts kept on this device | How many posts `data.json` keeps, 0–1000; 0 keeps nothing between sessions | 300 |
+| Cached posts → **Clear** | Remove every cached post from this device | — |
+| Reset settings → **Reset** | Restore every setting to its default | — |
+
+Command: **Refresh tweet cards in this note** downloads the posts linked in the active note again, for example to update the counts.
+
+The size, alignment, colour and density settings apply to every card at once, including cards in hover previews and canvases. To go beyond the slider limits, a CSS snippet can set the variables on the cards, for example `.tweet-card-host { --tweet-card-width: 600px; }` or `--tweet-card-media-height`; a snippet takes precedence over the settings.
 
 ## Data and privacy
 
 - Post data comes from `cdn.syndication.twimg.com`, the public endpoint that X's own embeds use. When it fails, the plugin falls back to X's oEmbed endpoint `publish.x.com`, which only gives text. No account, token or API key is involved.
 - Showing a card requests the post and its images from X, the same as embedding a post in a web page. Nothing is sent anywhere else.
-- Up to 300 posts are cached on the device in `.obsidian/plugins/orbit-tweet-card/data.json`, together with the settings, so their text shows offline. Notes only ever contain the link itself.
+- Settings and up to the configured number of posts (300 by default) are stored on the device in `.obsidian/plugins/orbit-tweet-card/data.json`, so the text of cached posts shows offline. Notes only ever contain the link itself.
 - When X's data cannot be read, the card says so and links to the post; the note is never changed.
 
 ## Development and tests
@@ -81,13 +110,14 @@ cd Obsidian/tweet-card
 npm test
 ```
 
-The tests cover link recognition, text entities, replies, polls, link previews, quoted posts, video selection, the fallback chain, the cache and request queue, and the release metadata. Rendering, Live Preview editing and real network access were checked by hand in Obsidian 1.14 on macOS, in light and dark themes and narrow panes; they are not automated.
+The tests cover link recognition (including named links), text entities, replies, polls, link and video previews, X Articles, Community Notes, quoted and unavailable quoted posts, edits, video selection, the media layout, settings validation, the fallback chain, the cache and request queue, and the release metadata. Rendering, the settings page, Live Preview editing and real network access were checked by hand in Obsidian 1.14 on macOS, in light and dark themes and narrow panes, including that every photo and video cell matches its image's proportions; they are not automated. The [test record](docs/testing.md) lists what was checked for the current release, and the [development record](docs/development.md) explains how each version came about.
 
 ## Limitations
 
-- Media are cropped to fit two shapes: a single landscape item and every grid are 16:9, and a single square or portrait item is 1:1.
-- X only returns the start of a long post; **Show more** opens the full post on X.
+- Very tall or very wide images are shown whole, so a long screenshot can be narrow and a panorama short; click it to open the full image on X.
+- X only returns the start of a long post; **Show more** opens the full post on X. X Articles show their opening lines.
 - The syndication endpoint is undocumented. If X changes it, cards fall back to text from oEmbed or show the failure notice.
+- Changing the language renames the command after Obsidian restarts.
 - Mobile Obsidian is untested.
 
 ## Uninstalling

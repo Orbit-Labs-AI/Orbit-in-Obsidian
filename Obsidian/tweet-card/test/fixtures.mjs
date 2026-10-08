@@ -191,3 +191,121 @@ export const note = {
 export const tombstone = { __typename: "TweetTombstone", tombstone: { text: { text: "This Post is unavailable." } } };
 
 export const wrapped = { __typename: "TweetWithVisibilityResults", tweet: { ...reply, id_str: "1009" } };
+
+export const article = {
+  __typename: "Tweet",
+  id_str: "1010",
+  text: "Our long read https://t.co/article001",
+  display_text_range: [0, 37],
+  user,
+  entities: {
+    urls: [{
+      url: "https://t.co/article001",
+      expanded_url: "http://x.com/i/article/2100217797129240576",
+      display_url: "x.com/i/article/2100…",
+      indices: [14, 37],
+    }],
+  },
+  article: {
+    rest_id: "2100217797129240576",
+    title: "Introducing the Sample Institute ",
+    preview_text: "We are on the cusp of something new.",
+    cover_media: { media_info: { original_img_url: "https://pbs.twimg.com/media/COVER.png", original_img_width: 1343, original_img_height: 537 } },
+  },
+};
+
+const noteText = "Context 🔎 matters. See x.com/sample/s… for the source.";
+const noteLink = "x.com/sample/s…";
+const utf16 = noteText.indexOf(noteLink);
+const points = Array.from(noteText.slice(0, utf16)).length;
+export const communityNote = (pointIndices) => ({
+  __typename: "Tweet",
+  id_str: "1011",
+  text: "Claim",
+  display_text_range: [0, 5],
+  user,
+  entities: {},
+  birdwatch_pivot: {
+    destinationUrl: "https://twitter.com/i/birdwatch/n/2107916161027555782",
+    title: "Readers added context they thought people might want to know",
+    shorttitle: "Readers added context",
+    subtitle: {
+      text: noteText,
+      entities: [{
+        fromIndex: pointIndices ? points : utf16,
+        toIndex: (pointIndices ? points : utf16) + (pointIndices ? Array.from(noteLink).length : noteLink.length),
+        ref: { url: { url: "https://t.co/notelink01", urlType: "ExternalUrl" } },
+      }],
+    },
+  },
+});
+
+export const quoteGone = {
+  __typename: "Tweet",
+  id_str: "1012",
+  text: "Look at this",
+  display_text_range: [0, 12],
+  user,
+  entities: {},
+  quoted_tweet: { __typename: "TweetTombstone", tombstone: {} },
+};
+
+export const staleEdit = {
+  __typename: "Tweet",
+  id_str: "1013",
+  text: "First draft",
+  display_text_range: [0, 11],
+  user,
+  entities: {},
+  isEdited: true,
+  isStaleEdit: true,
+  edit_control: { edit_tweet_ids: ["1013", "1014", "1015"] },
+};
+
+export const player = {
+  __typename: "Tweet",
+  id_str: "1016",
+  text: "Watch https://t.co/video00001",
+  display_text_range: [0, 29],
+  user,
+  entities: { urls: [{ url: "https://t.co/video00001", expanded_url: "https://www.youtube.com/watch?v=abc", display_url: "youtube.com/watch?v=abc", indices: [6, 29] }] },
+  card: {
+    name: "player",
+    url: "https://t.co/video00001",
+    binding_values: {
+      title: { string_value: "A video" },
+      player_image_large: { image_value: { url: "https://pbs.twimg.com/card_img/2/p?format=jpg&name=800x450", width: 1280, height: 720 } },
+    },
+  },
+};
+
+const quoteLinkText = "Worth a read https://t.co/quote00001";
+export const quoteLink = {
+  ...quote,
+  id_str: "1017",
+  text: quoteLinkText,
+  display_text_range: [0, codePoints(quoteLinkText)],
+  entities: {
+    urls: [{
+      url: "https://t.co/quote00001",
+      expanded_url: "https://x.com/quoted/status/1006",
+      display_url: "x.com/quoted/status/1006",
+      indices: span(quoteLinkText, "https://t.co/quote00001"),
+    }],
+  },
+};
+
+// A Community Note whose single link covers [from, to) of `text`.
+export const noteWith = (text, from, to) => ({
+  __typename: "Tweet",
+  id_str: "1018",
+  text: "Claim",
+  display_text_range: [0, 5],
+  user,
+  entities: {},
+  birdwatch_pivot: {
+    shorttitle: "Readers added context",
+    destinationUrl: "https://x.com/i/birdwatch/n/1",
+    subtitle: { text, entities: [{ fromIndex: from, toIndex: to, ref: { url: { url: "https://t.co/notelink02" } } }] },
+  },
+});

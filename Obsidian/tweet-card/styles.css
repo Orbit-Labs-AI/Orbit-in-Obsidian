@@ -1,17 +1,23 @@
 /*
- * Tweet Card (Orbit Labs). Every card shares one width (up to 550px, narrower
- * panes shrink it) and media boxes use only two shapes: 16:9 and 1:1.
- * Colours follow the active Obsidian theme; override the width with
- * `.tweet-card-host { --tweet-card-width: 600px; }` in a snippet.
+ * Tweet Card (Orbit Labs). Cards share one width (550px by default; narrower
+ * panes shrink them). Photos and videos keep their own proportions and are never
+ * cropped: several items share rows of equal height, and anything taller than
+ * the media height limit is scaled down whole. The settings put
+ * --tweet-card-width, --tweet-card-media-height and the tweet-card-* classes on
+ * <body>; a snippet can override the variables on .tweet-card-host, for example
+ * `.tweet-card-host { --tweet-card-width: 600px; }`.
  */
 
 .tweet-card-host {
-  --tweet-card-width: 550px;
   display: block;
   width: 100%;
-  max-width: var(--tweet-card-width);
+  max-width: var(--tweet-card-width, 550px);
   margin: 0.75em 0;
   container-type: inline-size;
+}
+
+.tweet-card-centered .tweet-card-host {
+  margin-inline: auto;
 }
 
 /* Inside an editor line: sit after a list bullet and drop inherited line styles. */
@@ -25,6 +31,11 @@
   cursor: default;
 }
 
+.tweet-card-centered .tweet-card-host--editor {
+  display: block;
+  margin: 0.3em auto;
+}
+
 .tweet-card-host .tweet-card {
   --tc-bg: var(--background-primary);
   --tc-fg: var(--text-normal);
@@ -34,10 +45,12 @@
   --tc-hover: var(--background-modifier-hover);
   --tc-blue: #1d9bf0;
   --tc-pink: #f91880;
+  --tc-gap: 10px;
+  --tc-avatar: 40px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tc-gap);
   width: 100%;
   margin: 0;
   padding: 14px 16px;
@@ -52,6 +65,32 @@
   text-align: start;
   overflow-wrap: anywhere;
   transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* Fixed palettes for "Always light" and "Always dark", close to X's own. */
+.tweet-card-light .tweet-card-host .tweet-card {
+  --tc-bg: #ffffff;
+  --tc-fg: #0f1419;
+  --tc-muted: #536471;
+  --tc-border: #cfd9de;
+  --tc-soft: #f7f9f9;
+  --tc-hover: rgba(15, 20, 25, 0.05);
+}
+
+.tweet-card-dark .tweet-card-host .tweet-card {
+  --tc-bg: #000000;
+  --tc-fg: #e7e9ea;
+  --tc-muted: #71767b;
+  --tc-border: #2f3336;
+  --tc-soft: #16181c;
+  --tc-hover: rgba(231, 233, 234, 0.07);
+}
+
+.tweet-card-compact .tweet-card-host .tweet-card {
+  --tc-gap: 8px;
+  --tc-avatar: 32px;
+  padding: 10px 12px;
+  font-size: 14px;
 }
 
 .tweet-card-host .tweet-card:hover {
@@ -107,8 +146,8 @@
 
 .tweet-card-host .tweet-card__avatar {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--tc-avatar);
+  height: var(--tc-avatar);
 }
 
 .tweet-card-host .tweet-card .tweet-card__avatar-img {
@@ -214,41 +253,40 @@
   font-weight: 600;
 }
 
-/* Media: 16:9, or 1:1 for a single square or portrait item */
+/*
+ * Media: the box takes the aspect ratio of the whole arrangement and is never
+ * taller than the height limit; when it would be, it gets narrower instead.
+ * Rows and items grow in proportion to their heights and ratios, so each cell
+ * has its image's shape to within a pixel or two (the 2px gaps and the border
+ * are not part of the ratio). Images are fitted inside their cells rather than
+ * covering them, so that small difference never cuts an image.
+ */
 
 .tweet-card__media {
+  --tc-media-height: min(var(--tweet-card-media-height, 440px), 75vh);
   position: relative;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+  width: min(100%, calc(var(--tc-media-height) * var(--tc-aspect, 1.7778)));
+  aspect-ratio: var(--tc-aspect, 1.7778);
   overflow: hidden;
-  aspect-ratio: 16 / 9;
   border: 1px solid var(--tc-border);
   border-radius: 14px;
   background: var(--tc-soft);
 }
 
-.tweet-card__media[data-shape="square"] {
-  aspect-ratio: 1;
-}
-
-.tweet-card__media[data-count="2"],
-.tweet-card__media[data-count="3"],
-.tweet-card__media[data-count="4"] {
-  grid-template-columns: 1fr 1fr;
-}
-
-.tweet-card__media[data-count="3"],
-.tweet-card__media[data-count="4"] {
-  grid-template-rows: 1fr 1fr;
-}
-
-.tweet-card__media[data-count="3"] > :first-child {
-  grid-row: span 2;
+.tweet-card__media-row {
+  display: flex;
+  flex: 1 1 0;
+  gap: 2px;
+  min-height: 0;
 }
 
 .tweet-card-host .tweet-card .tweet-card__media-item {
   position: relative;
   display: block;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -261,11 +299,10 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .tweet-card__media-item video {
-  object-fit: contain;
   background: #000;
 }
 
@@ -325,33 +362,61 @@
   font-weight: 600;
 }
 
-/* Link preview and poll */
+/* Link preview, article and poll */
 
-.tweet-card-host .tweet-card__preview {
+.tweet-card-host .tweet-card .tweet-card__preview,
+.tweet-card-host .tweet-card .tweet-card__article {
   display: block;
   overflow: hidden;
   border: 1px solid var(--tc-border);
   border-radius: 14px;
 }
 
-.tweet-card-host .tweet-card__preview:hover,
-.tweet-card-host .tweet-card__quote:hover {
+.tweet-card-host .tweet-card a.tweet-card__preview:hover,
+.tweet-card-host .tweet-card a.tweet-card__article:hover,
+.tweet-card-host .tweet-card a.tweet-card__quote:hover {
   background: var(--tc-hover);
 }
 
-.tweet-card__preview-media {
-  aspect-ratio: 1.91 / 1;
+/* Preview and cover images keep their own proportions; a very tall one is letterboxed, never cut. */
+.tweet-card__preview-media,
+.tweet-card__article-media {
+  position: relative;
+  aspect-ratio: var(--tc-aspect, 1.91);
+  max-height: var(--tweet-card-media-height, 440px);
   border-bottom: 1px solid var(--tc-border);
   background: var(--tc-soft);
 }
 
-.tweet-card-host .tweet-card .tweet-card__preview-media img {
+.tweet-card-host .tweet-card .tweet-card__preview-media img,
+.tweet-card-host .tweet-card .tweet-card__article-media img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
-.tweet-card__preview-body {
+.tweet-card__preview-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: auto;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  pointer-events: none;
+}
+
+.tweet-card__preview-play .tweet-card__icon {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+}
+
+.tweet-card__preview-body,
+.tweet-card__article-body {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -362,23 +427,46 @@
 }
 
 .tweet-card__preview-domain,
-.tweet-card__preview-text {
+.tweet-card__preview-text,
+.tweet-card__article-text {
   color: var(--tc-muted);
 }
 
-.tweet-card__preview-title {
-  font-weight: 600;
+.tweet-card__preview-title,
+.tweet-card__article-title {
+  font-weight: 700;
+}
+
+.tweet-card__article-title {
+  font-size: 16px;
+}
+
+.tweet-card__article-label {
+  color: var(--tc-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .tweet-card__preview-title,
-.tweet-card__preview-text {
+.tweet-card__preview-text,
+.tweet-card__article-title {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-.tweet-card-host .tweet-card__preview--small {
+.tweet-card__article-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* Small previews put X's square thumbnail beside the text; the thumbnail is fitted, not cut, when the text is taller. */
+.tweet-card-host .tweet-card .tweet-card__preview--small {
   display: flex;
 }
 
@@ -388,6 +476,10 @@
   aspect-ratio: 1;
   border-right: 1px solid var(--tc-border);
   border-bottom: 0;
+}
+
+.tweet-card-host .tweet-card .tweet-card__preview--small .tweet-card__preview-media img {
+  object-fit: contain;
 }
 
 .tweet-card__preview--small .tweet-card__preview-body {
@@ -403,8 +495,8 @@
 .tweet-card__poll-row {
   position: relative;
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   padding: 6px 10px;
   overflow: hidden;
   border-radius: 6px;
@@ -426,7 +518,20 @@
   background: color-mix(in srgb, var(--tc-blue) 28%, transparent);
 }
 
-.tweet-card__poll-label,
+.tweet-card-host .tweet-card .tweet-card__poll-image {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--tc-soft);
+  object-fit: contain;
+}
+
+.tweet-card__poll-label {
+  position: relative;
+  flex: 1;
+}
+
 .tweet-card__poll-share {
   position: relative;
 }
@@ -446,6 +551,10 @@
   border: 1px solid var(--tc-border);
   border-radius: 14px;
   font-size: 14px;
+}
+
+.tweet-card-host .tweet-card .tweet-card__quote.is-unavailable {
+  color: var(--tc-muted);
 }
 
 .tweet-card__quote-header {
@@ -493,8 +602,49 @@
   color: var(--tc-blue);
 }
 
+/* Quoted media are half as tall, still uncropped. */
 .tweet-card__quote .tweet-card__media {
+  --tc-media-height: min(calc(var(--tweet-card-media-height, 440px) / 2), 50vh);
   border-radius: 10px;
+}
+
+/* Community Note and newer-version notice */
+
+.tweet-card__community-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--tc-border);
+  border-radius: 14px;
+  background: var(--tc-soft);
+  font-size: 14px;
+}
+
+.tweet-card__quote .tweet-card__community-note {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.tweet-card-host .tweet-card .tweet-card__community-note-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.tweet-card__community-note-title .tweet-card__icon {
+  width: 18px;
+  height: 18px;
+}
+
+.tweet-card__community-note-text {
+  white-space: pre-wrap;
+}
+
+.tweet-card__notice {
+  font-size: 14px;
 }
 
 /* Footer */
@@ -566,8 +716,8 @@
 
 .tweet-card__skeleton--avatar {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--tc-avatar);
+  height: var(--tc-avatar);
   border-radius: 50%;
 }
 
@@ -647,18 +797,25 @@
   }
 }
 
+/* Settings preview */
+
+.tweet-card-settings__preview {
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.tweet-card-settings__preview .tweet-card-host {
+  margin-block: 0;
+}
+
 /* Narrow panes and phones */
 
 @container (max-width: 380px) {
   .tweet-card-host .tweet-card {
-    gap: 8px;
+    --tc-gap: 8px;
+    --tc-avatar: 36px;
     padding: 12px;
     font-size: 14px;
-  }
-
-  .tweet-card-host .tweet-card__avatar {
-    width: 36px;
-    height: 36px;
   }
 
   .tweet-card__stats {

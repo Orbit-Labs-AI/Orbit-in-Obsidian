@@ -53,3 +53,27 @@ test("the cache keeps the most recently used posts", () => {
   assert.equal(store.posts.size, 300);
   assert.ok(!store.posts.has("0") && store.posts.has("304"));
 });
+
+test("the saved cache honours the size setting; zero keeps nothing between sessions", () => {
+  const store = new PostStore({}, () => {});
+  for (let i = 0; i < 10; i += 1) store.posts.set(String(i), { post: {}, fetched: Date.now(), used: i });
+  store.limit = 3;
+  assert.deepEqual(Object.keys(store.toJSON()).sort(), ["7", "8", "9"], "the three most recently used");
+  store.limit = 0;
+  assert.deepEqual(Object.keys(store.toJSON()), []);
+  store.trim();
+  assert.equal(store.posts.size, 10, "memory still keeps a working set");
+});
+
+test("cached posts older than the refresh interval reload in the background", async () => {
+  const store = new PostStore({}, () => {});
+  let loads = 0;
+  store.load = () => { loads += 1; return Promise.resolve(); };
+  store.posts.set("1", { post: {}, fetched: Date.now() - 2 * 3600e3, used: 0 });
+  store.staleAfter = 3 * 3600e3;
+  assert.equal(store.peek("1").state, "ok");
+  assert.equal(loads, 0);
+  store.staleAfter = 3600e3;
+  assert.equal(store.peek("1").state, "ok", "the cached post still shows at once");
+  assert.equal(loads, 1);
+});

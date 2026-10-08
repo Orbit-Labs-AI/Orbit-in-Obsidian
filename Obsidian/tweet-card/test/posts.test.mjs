@@ -3,8 +3,8 @@ import test from "node:test";
 import * as fixtures from "./fixtures.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
 
-const { prunePost, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
-  "prunePost", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
+const { prunePost, visibleSegments, fetchPost, formatDuration, formatTime, formatCount, langAttr } = loadPlugin([
+  "prunePost", "visibleSegments", "fetchPost", "formatDuration", "formatTime", "formatCount", "langAttr",
 ]);
 
 const plain = (segments) => segments.map((s) => (s.href ? `[${s.text}](${s.href})` : s.text)).join("");
@@ -34,9 +34,11 @@ test("replies list who they answer and drop the leading mentions", () => {
   assert.equal(plain(post.segments), "Thanks, both!");
 });
 
-test("a link shown as a preview card is dropped from the text", () => {
+test("a link shown as a preview card leaves the text only while the preview is shown", () => {
   const post = prunePost(fixtures.linkCard);
-  assert.equal(plain(post.segments), "Release notes are out");
+  assert.equal(plain(visibleSegments(post.segments, { card: true })), "Release notes are out");
+  assert.equal(plain(visibleSegments(post.segments, { card: false })),
+    "Release notes are out [example.com/blog/release](https://example.com/blog/release)");
   assert.equal(post.card.kind, "large");
   assert.equal(post.card.href, "https://example.com/blog/release");
   assert.equal(post.card.domain, "example.com");
@@ -98,4 +100,72 @@ test("formatting helpers", () => {
   assert.equal(langAttr("zh"), "zh");
   assert.equal(langAttr("und"), null);
   assert.equal(langAttr("qme"), null);
+});
+
+test("X Articles become an article card and their link leaves the text", () => {
+  const post = prunePost(fixtures.article);
+  assert.equal(plain(visibleSegments(post.segments, { article: true })), "Our long read");
+  assert.equal(plain(visibleSegments(post.segments, { article: false })),
+    "Our long read [x.com/i/article/2100…](http://x.com/i/article/2100217797129240576)", "the link returns when articles are hidden");
+  assert.deepEqual({ ...post.article }, {
+    id: "2100217797129240576", title: "Introducing the Sample Institute", text: "We are on the cusp of something new.",
+    image: "https://pbs.twimg.com/media/COVER.png", w: 1343, h: 537,
+  });
+});
+
+test("Community Notes keep their text and link the marked range, counted either way", () => {
+  for (const pointIndices of [false, true]) {
+    const note = prunePost(fixtures.communityNote(pointIndices)).communityNote;
+    assert.equal(note.title, "Readers added context");
+    assert.equal(note.href, "https://twitter.com/i/birdwatch/n/2107916161027555782");
+    assert.equal(plain(note.segments), "Context 🔎 matters. See [x.com/sample/s…](https://t.co/notelink01) for the source.");
+  }
+});
+
+test("an unavailable quoted post is shown as such", () => {
+  assert.deepEqual({ ...prunePost(fixtures.quoteGone).quote }, { unavailable: true });
+});
+
+test("an outdated edit points to the newest version", () => {
+  const post = prunePost(fixtures.staleEdit);
+  assert.equal(post.edited, true);
+  assert.equal(post.latest, "1015");
+  assert.equal(prunePost({ ...fixtures.staleEdit, isStaleEdit: false }).latest, null);
+});
+
+test("player cards keep their image proportions and say they play video", () => {
+  const { card } = prunePost(fixtures.player);
+  assert.deepEqual([card.kind, card.player, card.w, card.h], ["large", true, 1280, 720]);
+  assert.equal(card.href, "https://www.youtube.com/watch?v=abc");
+});
+
+test("a quoted post's trailing permalink returns when quotes are hidden", () => {
+  const post = prunePost(fixtures.quoteLink);
+  assert.equal(plain(visibleSegments(post.segments, { quote: true })), "Worth a read");
+  assert.equal(plain(visibleSegments(post.segments, { quote: false })),
+    "Worth a read [x.com/quoted/status/1006](https://x.com/quoted/status/1006)");
+});
+
+test("Community Note links keep exact boundaries next to emoji and punctuation", () => {
+  for (const [text, link] of [
+    ["这张图是合成的🤖。来源：https://example.com/report", "https://example.com/report"],
+    ["Fake 🤖 (source:https://example.com/a/b)", "https://example.com/a/b"],
+  ]) {
+    const units = text.indexOf(link);
+    const points = Array.from(text.slice(0, units)).length;
+    for (const from of [units, points]) {
+      const raw = fixtures.noteWith(text, from, from + link.length);
+      const note = prunePost(raw).communityNote;
+      const linked = note.segments.filter((segment) => segment.href).map((segment) => segment.text);
+      assert.deepEqual(linked, [link], `${text} (${from === units ? "UTF-16" : "code points"})`);
+      assert.equal(note.segments.map((segment) => segment.text).join(""), text);
+    }
+  }
+});
+
+test("quoted posts wrapped like top-level posts are unwrapped", () => {
+  const wrapped = { ...fixtures.quote, quoted_tweet: { __typename: "TweetWithVisibilityResults", tweet: fixtures.quote.quoted_tweet } };
+  const { quote } = prunePost(wrapped);
+  assert.equal(quote.unavailable, undefined);
+  assert.equal(quote.user.handle, "quoted");
 });
