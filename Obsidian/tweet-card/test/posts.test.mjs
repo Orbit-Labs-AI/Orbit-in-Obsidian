@@ -99,3 +99,38 @@ test("formatting helpers", () => {
   assert.equal(langAttr("und"), null);
   assert.equal(langAttr("qme"), null);
 });
+
+test("X Articles become an article card and their link leaves the text", () => {
+  const post = prunePost(fixtures.article);
+  assert.equal(plain(post.segments), "Our long read");
+  assert.deepEqual({ ...post.article }, {
+    id: "2100217797129240576", title: "Introducing the Sample Institute", text: "We are on the cusp of something new.",
+    image: "https://pbs.twimg.com/media/COVER.png", w: 1343, h: 537,
+  });
+});
+
+test("Community Notes keep their text and link the marked range, counted either way", () => {
+  for (const pointIndices of [false, true]) {
+    const note = prunePost(fixtures.communityNote(pointIndices)).communityNote;
+    assert.equal(note.title, "Readers added context");
+    assert.equal(note.href, "https://twitter.com/i/birdwatch/n/2107916161027555782");
+    assert.equal(plain(note.segments), "Context 🔎 matters. See [x.com/sample/s…](https://t.co/notelink01) for the source.");
+  }
+});
+
+test("an unavailable quoted post is shown as such", () => {
+  assert.deepEqual({ ...prunePost(fixtures.quoteGone).quote }, { unavailable: true });
+});
+
+test("an outdated edit points to the newest version", () => {
+  const post = prunePost(fixtures.staleEdit);
+  assert.equal(post.edited, true);
+  assert.equal(post.latest, "1015");
+  assert.equal(prunePost({ ...fixtures.staleEdit, isStaleEdit: false }).latest, null);
+});
+
+test("player cards keep their image proportions and say they play video", () => {
+  const { card } = prunePost(fixtures.player);
+  assert.deepEqual([card.kind, card.player, card.w, card.h], ["large", true, 1280, 720]);
+  assert.equal(card.href, "https://www.youtube.com/watch?v=abc");
+});
