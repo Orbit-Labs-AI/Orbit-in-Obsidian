@@ -12,7 +12,7 @@
     "bridgePath": {
       "type": "string",
       "title": "Translation worker",
-      "description": "Absolute path to claude-code/bridge.mjs; empty uses ~/.agents/hooks/translator/claude-code/bridge.mjs",
+      "description": "Absolute path to a translation worker (claude-code/bridge.mjs); empty uses the one in this plugin's own directory",
       "default": ""
     }
   }

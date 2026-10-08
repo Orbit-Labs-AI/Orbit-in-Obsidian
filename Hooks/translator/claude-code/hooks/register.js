@@ -10,7 +10,7 @@ const SETTINGS_PANE = 'translation-settings';
 const NEXT = Symbol('next');
 const MODEL_CYCLE = ['follow', 'haiku', 'sonnet', 'opus'];
 const following = (cycle, value) => cycle[(cycle.indexOf(value) + 1) % cycle.length];
-let bridgePath;
+let bridgePath; // The bridgePath option; otherwise the worker beside this module.
 const memoryModes = new Map();
 const modeUpdates = new Map();
 const paneMessages = new Map();
@@ -53,17 +53,29 @@ async function abortable(promise, signal) {
     })]);
   } finally { signal.removeEventListener('abort', abort); }
 }
+// The worker shipped beside this module, so a copy of the mod (a --plugin-dir
+// checkout, a moved install) never runs another copy's worker.
+async function workerFile($) {
+  if (!bridgePath) {
+    let root;
+    try { root = $.plugin.root; } catch { /* A host without $.plugin: the installed link below. */ }
+    bridgePath = typeof root === 'string' && root ? `${root.replace(/\/+$/, '')}/bridge.mjs`
+      : `${await $.env.get('HOME')}/.agents/hooks/translator/claude-code/bridge.mjs`;
+  }
+  return bridgePath;
+}
 async function invoke($, payload, signal) {
   if (signal?.aborted) throw new Error('Translation cancelled');
+  const file = await workerFile($);
   let stdout, exitCode;
   if (!signal) {
-    const result = await $.process.run(['node', bridgePath], { stdin: JSON.stringify(payload), timeoutMs: 125000 });
+    const result = await $.process.run(['node', file], { stdin: JSON.stringify(payload), timeoutMs: 125000 });
     if (result.isStdoutTruncated) throw new Error('Translation worker output was truncated');
     ({ stdout, exitCode } = result);
   } else {
     // 2.1.292 supports stream.return(), not a process.run signal. Closing it
     // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
-    const stream = $.process.spawn({ argv: ['node', bridgePath], input: JSON.stringify(payload) });
+    const stream = $.process.spawn({ argv: ['node', file], input: JSON.stringify(payload) });
     stream.result.catch(() => {});
     const stop = new AbortController();
     const close = () => { void stream.return().catch(() => {}); };
@@ -95,7 +107,6 @@ async function invoke($, payload, signal) {
   return result;
 }
 async function worker($, input, signal) {
-  if (!bridgePath) bridgePath = `${await $.env.get('HOME')}/.agents/hooks/translator/claude-code/bridge.mjs`;
   try {
     let result = await invoke($, input, signal);
     // The worker answers a draft that fails its checks with one repair request.
