@@ -28,7 +28,7 @@ Updates no longer break a running Claude Code session, and prompts you send whil
 
 ### Changed
 
-- **Documented how updates reach running agents.** Agents load Translator straight from your clone, so switching the clone to another branch switches every running agent too: keep it on `main` and develop in a separate Git worktree. Claude Code reloads the mod when its files change; a running Pi keeps the version it loaded until `/reload`, because Pi lets only commands reload extensions.
+- **Documented how updates reach running agents.** Agents load whatever the installed copy holds, so a checkout that switches branches, such as this repository's tool branches, changes every running agent with it: install the released npm package for everyday use and load a development checkout only for testing. Claude Code reloads the mod when its files change; a running Pi keeps the version it loaded until `/reload`, because Pi lets only commands reload extensions.
 
 ## 0.6.1 — 2026-10-09
 

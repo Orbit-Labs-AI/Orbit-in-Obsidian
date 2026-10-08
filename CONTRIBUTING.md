@@ -18,7 +18,7 @@ bash -n install.sh
 git diff --check
 ```
 
-Agents on your machine may load Translator straight from your clone: the installer links it, and whatever the clone holds is live in every running Pi and Claude Code session. Keep that clone on `main`, and develop in a separate Git worktree (`git worktree add ../orbit-tools-dev -b <branch>`), loading it with `claude --plugin-dir` or `pi -e` for manual checks.
+Agents on your machine load Translator from wherever it is installed, and whatever that copy holds is live in every running Pi and Claude Code session. A checkout that switches between this repository's tool branches is therefore not a stable install: run agents from the released npm package (or another release snapshot outside Git), and load your checkout only for testing, with `claude --plugin-dir` or `pi -e`.
 
 `npm run test:all` combines the Node tests, plugin validation and the Claude Code mod tests. Full verification needs both Pi and Claude Code installed in supported versions; tests for a missing agent are skipped and must be reported as skipped, not passed. The tests use local model fixtures and temporary configuration directories, never real paid completions or personal prompt history.
 
