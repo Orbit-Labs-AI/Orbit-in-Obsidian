@@ -20,7 +20,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 所有名称都已更改，安装器不会删除 0.6.0 的条目。请执行一次以下步骤：
 
 1. 删除旧条目：`~/.agents/hooks/prompt-translate` 和 `~/.local/bin/agent-translate` 链接、每个 Claude Code 账号中的 `skills/local-translation` 链接，以及 Pi `settings.json` 中的 `…/prompt-translate/pi/index.ts` 条目。
-2. **克隆：**执行 `git pull`，然后把 `config.json`、`history/` 和 `claude-sessions/` 从 `Hooks/prompt-translate/` 移到 `Hooks/translator/`；Git 不会移动被忽略的文件。**npm：**执行 `npm uninstall -g @orbit-labs-ai/prompt-translate` 和 `npm install -g @orbit-labs-ai/translator`，然后把 `~/.agents/prompt-translate/` 中的内容移到 `~/.agents/translator/`。
+2. **克隆**：执行 `git pull`，然后把 `config.json`、`history/` 和 `claude-sessions/` 从 `Hooks/prompt-translate/` 移到 `Hooks/translator/`；Git 不会移动被忽略的文件。**npm**：执行 `npm uninstall -g @orbit-labs-ai/prompt-translate` 和 `npm install -g @orbit-labs-ai/translator`，然后把 `~/.agents/prompt-translate/` 中的内容移到 `~/.agents/translator/`。
 3. 重新运行安装器：在克隆目录中运行 `./install.sh`，或运行 `translator install`。
 4. 把所有 `AGENT_TRANSLATE_*` 环境变量改名为 `TRANSLATOR_*`。
 5. 重启 Claude Code，并重载 Pi。
@@ -30,8 +30,8 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ### 新增
 
 - **`/translator` 设置面板**，两个 agent 都有，包含 Input、Instruction、Output、Model 和 Thinking：
-  - **Pi：**紧凑的原生列表，带可搜索的模型选择器，按 `?` 查看帮助。
-  - **Claude Code：**每行都有热键的面板（`1` `2` `3`、`m`、`t`、`i`、Esc），无需 Tab 导航。
+  - **Pi**：紧凑的原生列表，带可搜索的模型选择器，按 `?` 查看帮助。
+  - **Claude Code**：每行都有热键的面板（`1` `2` `3`、`m`、`t`、`i`、Esc），无需 Tab 导航。
 - **只作用于翻译器的模型和思考档位**，按 Pi 分支或 Claude Code 会话设置（`/translator model …`、`/translator thinking …`），从不改变主对话的模型。
 - **提示词下方显示原文。** Claude Code 在英文提示词下方绘制你的中文原文，标注 `Translator · Input · original · display only`。模型从不读取它。
 - **重启后仍能看到绘制内容。** Claude Code 在会话 journal 中记录每条译文显示在哪一 transcript 行，重启或恢复会话后会重新绘制原文和中文回答。此前，中文回答在重启后会消失。
@@ -59,7 +59,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 - **请求更省。** 占位符长度不到原来的一半（`__PT_` 后接 8 位十六进制数，而不是 32 位）。
 - **重新翻译一次。** 新规则会把旧的缓存条目搁置，因此每条提示词在第一次发送时会重新翻译。
 - **Claude Code 的状态显示更安静。** 状态现在位于输入框下方提示行的末尾，例如 `Translator · Input + Output`。不再有带警告符号的固定状态行。
-- **Pi：**Ctrl+Alt+C 现在也会取消待处理的回答翻译，而不仅是输入翻译。
+- **Pi**：Ctrl+Alt+C 现在也会取消待处理的回答翻译，而不仅是输入翻译。
 
 ### 修复
 
@@ -73,14 +73,14 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ## 0.6.0 — 2026-10-08
 
 - **识别字面量的语言判断。** 仅有中文文件名或路径时，不再触发输入翻译，也不再阻止英文回答被翻译。
-- **Pi：**
+- **Pi**：
   - 编辑器下方的开关栏
   - 升级后执行 `/reload` 也能正确加载
   - 可用 `/translate-cancel` 和 Ctrl+Alt+C 取消待处理的输入翻译
-- **Claude Code：**
+- **Claude Code**：
   - 中文回答按保存的回复 ID 关联，从不按重复的文本关联
   - 同一会话中重叠的设置修改会逐个处理
-- **更安全的文件写入：**
+- **更安全的文件写入**：
   - 安装器会锁定文件、保留符号链接和权限、在写入前再次检查改动，并保留恢复用的备份
   - 损坏的缓存记录会被拒绝
 
