@@ -992,15 +992,27 @@ function renderStatus(host, state, url, retry) {
   }
 }
 
-// Card size, alignment, colours and density live on the host element, so a
-// change restyles every card without downloading or rebuilding anything.
-function styleHost(host, settings) {
-  host.style.setProperty('--tweet-card-width', `${settings.width}px`);
-  host.style.setProperty('--tweet-card-media-height', `${settings.mediaHeight}px`);
-  host.toggleClass('is-centered', settings.align === 'center');
-  host.toggleClass('is-compact', settings.density === 'compact');
-  host.toggleClass('is-light', settings.scheme === 'light');
-  host.toggleClass('is-dark', settings.scheme === 'dark');
+// Card size, alignment, colours and density are CSS variables and classes on
+// each window's body. Every card follows them, including Reading view sections
+// Obsidian keeps detached until they scroll into view, hover previews and
+// canvases, and a CSS snippet can still override them on .tweet-card-host.
+// `null` removes them when the plugin unloads.
+const BODY_CLASSES = ['tweet-card-centered', 'tweet-card-compact', 'tweet-card-light', 'tweet-card-dark'];
+
+function applyStyle(doc, settings) {
+  const { body } = doc;
+  if (!settings) {
+    body.style.removeProperty('--tweet-card-width');
+    body.style.removeProperty('--tweet-card-media-height');
+    BODY_CLASSES.forEach((cls) => body.classList.remove(cls));
+    return;
+  }
+  body.style.setProperty('--tweet-card-width', `${settings.width}px`);
+  body.style.setProperty('--tweet-card-media-height', `${settings.mediaHeight}px`);
+  body.classList.toggle('tweet-card-centered', settings.align === 'center');
+  body.classList.toggle('tweet-card-compact', settings.density === 'compact');
+  body.classList.toggle('tweet-card-light', settings.scheme === 'light');
+  body.classList.toggle('tweet-card-dark', settings.scheme === 'dark');
 }
 
 const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
@@ -1046,7 +1058,6 @@ class CardWidget extends WidgetType {
 
   toDOM(view) {
     const host = createDiv({ cls: 'tweet-card-host tweet-card-host--editor' });
-    styleHost(host, this.plugin.settings);
     // Clicking the card body (not a link, control or media) moves the cursor onto
     // the line, which reveals the link text for editing.
     host.addEventListener('mousedown', (event) => {
@@ -1181,6 +1192,7 @@ class TweetCardSettingTab extends PluginSettingTab {
       .addButton((button) => button.setButtonText(T.resetButton).setWarning().onClick(() => {
         plugin.settings = { ...DEFAULTS };
         plugin.applySettings();
+        plugin.restyle();
         plugin.refreshViews(false);
         plugin.save();
         this.display();
@@ -1190,7 +1202,6 @@ class TweetCardSettingTab extends PluginSettingTab {
   drawPreview() {
     this.previewEl.empty();
     const host = this.previewEl.createDiv({ cls: 'tweet-card-host' });
-    styleHost(host, this.plugin.settings);
     renderPost(host, samplePost(), this.plugin.settings);
   }
 
@@ -1219,6 +1230,8 @@ module.exports = class TweetCardPlugin extends Plugin {
     this.save = debounce(() => this.saveData({ settings: this.settings, cache: this.store.toJSON() }), 2000, true);
     this.store = new PostStore(saved.cache, () => this.save());
     this.applySettings();
+    this.restyle();
+    this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
 
     this.registerEditorExtension(editorExtension(this));
     this.registerMarkdownPostProcessor((el) => this.renderLinks(el));
@@ -1228,6 +1241,7 @@ module.exports = class TweetCardPlugin extends Plugin {
 
   onunload() {
     if (this.save && this.save.run) this.save.run();
+    for (const doc of this.documents()) applyStyle(doc, null);
   }
 
   applySettings() {
@@ -1272,18 +1286,22 @@ module.exports = class TweetCardPlugin extends Plugin {
       const after = lineEdge(anchor, 'nextSibling');
       if (!before || !after) continue;
       const host = createDiv({ cls: 'tweet-card-host' });
-      styleHost(host, this.settings);
       anchor.replaceWith(host);
       if (after.tagName === 'BR') after.remove();
       this.mount(host, id, href);
     }
   }
 
-  // Applies size, alignment, colour and density changes to cards already on screen.
-  restyle() {
+  // The main window and any pop-out windows.
+  documents() {
     const docs = new Set([document]);
     this.app.workspace.iterateAllLeaves((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
-    for (const doc of docs) doc.querySelectorAll('.tweet-card-host').forEach((host) => styleHost(host, this.settings));
+    return docs;
+  }
+
+  // Applies size, alignment, colour and density settings to every window.
+  restyle() {
+    for (const doc of this.documents()) applyStyle(doc, this.settings);
   }
 
   // Re-renders open notes; `refetch` also drops cached data for posts linked in the active note.
