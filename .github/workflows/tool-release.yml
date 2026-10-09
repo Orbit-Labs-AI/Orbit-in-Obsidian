@@ -1,4 +1,7 @@
-name: Tool release
+# Checks only. GitHub Actions is disabled for Orbit-Labs-AI; if it is re-enabled,
+# this workflow still never tags or publishes. Agents publish releases by hand:
+# see docs/releases.md#publishing-a-release-by-hand.
+name: Tool release checks
 
 on:
   pull_request:
@@ -18,9 +21,6 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.policy.outputs.tag }}
-      directory: ${{ steps.context.outputs.directory }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,45 +96,3 @@ jobs:
           npm test
       - name: Check whitespace
         run: git diff --check HEAD^ HEAD
-
-  publish:
-    needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Tag verified merge and publish tool release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.verify.outputs.tag }}
-          TOOL_DIRECTORY: ${{ needs.verify.outputs.directory }}
-        run: |
-          test -n "$TAG"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if git rev-parse --verify "refs/tags/$TAG" >/dev/null 2>&1; then
-            test "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA"
-          else
-            git tag -a "$TAG" "$GITHUB_SHA" -m "$TAG"
-            git push origin "refs/tags/$TAG"
-          fi
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import {releaseNotes} from './scripts/release-policy.mjs';
-          const dir = process.env.TOOL_DIRECTORY;
-          const version = JSON.parse(fs.readFileSync(`${dir}/package.json`)).version;
-          const notes = releaseNotes(fs.readFileSync(`${dir}/CHANGELOG.md`, 'utf8'), version)
-            + '\n\n## 简体中文\n\n' + releaseNotes(fs.readFileSync(`${dir}/CHANGELOG.zh-CN.md`, 'utf8'), version) + '\n';
-          fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, notes);
-          JS
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
-          fi
