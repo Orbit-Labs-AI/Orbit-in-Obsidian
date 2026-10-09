@@ -152,10 +152,10 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 
 ### 你会看到什么
 
-- **你的提示词。** 提示词显示实际提交的英文，你的中文原文与它一起显示，标注 `Translator · Input · original · display only`。Pi 把原文显示在提示词之前的卡片中。Claude Code 把原文绘制在提示词行下方，并另存一条完整记录作为 transcript 通知（Ctrl+O）。
-- **agent 工作期间发送的提示词。** 同样会被翻译，并以相同方式显示。在 Claude Code 中，这包括用 Ctrl+X Ctrl+S（或 Ctrl+Enter）把提示词插入正在运行的轮次，以及按 Enter 将它排队到下一轮；在 Pi 中，包括 steering 和 follow-up 消息。
+- **你的提示词。** 提示词显示实际提交的英文，你的中文原文与它一起显示，标注 `Translator · Input · original · display only`。Pi 在提示词提交时就把原文显示在卡片中，位于提示词之前。Claude Code 把原文绘制在提示词行下方，并另存一条完整记录作为 transcript 通知（Ctrl+O）。
+- **agent 工作期间发送的提示词。** 同样会被翻译，并以相同方式显示；在 Pi 中，卡片会立即出现，英文则在 Pi 的队列中等到送达时才进入对话记录。在 Claude Code 中，这包括用 Ctrl+X Ctrl+S（或 Ctrl+Enter）把提示词插入正在运行的轮次，以及按 Enter 将它排队到下一轮；在 Pi 中，包括 steering 和 follow-up 消息。
 - **回答译文。** 中文紧接着显示在英文回答下方，标注 `Translator · Output · display only`：Claude Code 把它绘制在回答行下方，Pi 把它显示在回答之后的卡片中。两种情况下模型都不会读取译文。
-- **Pi 卡片中的 Markdown。** 卡片中的链接、路径、行内代码、代码块和列表，按 Pi 显示你的提示词和它的回答的方式绘制。按 Ctrl+O 展开卡片，可查看翻译模型和追踪信息。
+- **Pi 卡片中的 Markdown。** 卡片中的链接、路径、行内代码、代码块和列表，用 Pi 自己的 Markdown 渲染器和主题绘制。按 Ctrl+O 展开卡片，可查看翻译模型和追踪信息。
 - **重启之后。** 恢复会话时，Claude Code 会根据本地 journal 中保存的关联重新绘制原文和中文回答。Pi 把两者保存在自己的会话文件中。
 - **失败。** 输入翻译失败时，提示词被拦下并说明原因；在 Pi 中，由于提示词没有发出，卡片还会保留你的原文。回答翻译失败时，会显示一条简短警告，回答本身保持不变。
 

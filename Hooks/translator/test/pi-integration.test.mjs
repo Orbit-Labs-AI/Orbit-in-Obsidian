@@ -154,6 +154,9 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       const legacy = { data: { original: "旧的输入", translated: "Old input" } };
       const rendered = drawn(renderer(legacy, { expanded: false }, theme), 80);
       assert.ok(rendered.includes("旧的输入") && !rendered.includes("Old input"));
+      // Styled Markdown reaches Pi's Markdown theme, so the registered renderer must pass a real one.
+      const styled = drawn(renderer({ data: { original: "**粗体** 和 `代码`", translated: "Bold and code" } }, { expanded: false }, theme), 80);
+      assert.ok(styled.includes("粗体") && styled.includes("代码") && !/\*\*|`/u.test(styled));
     });
     await t.test("failure cards show the reason and the original input without expanding", () => {
       const rendered = drawn(renderer({ data: { original: "失败的输入", error: "Prompt NOT sent" } }, { expanded: false }, theme), 80);

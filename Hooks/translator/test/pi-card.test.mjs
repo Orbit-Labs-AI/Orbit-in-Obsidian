@@ -116,18 +116,21 @@ test("real Pi TUI: both cards render Markdown on the full-width card background"
   const piTheme = globalThis[Symbol.for("@earendil-works/pi-coding-agent:theme")];
   const render = (data, output, width = 60) => createTranslationCard(data, { output }, piTheme,
     { Box, Text, Spacer, Markdown, markdownTheme: sdk.getMarkdownTheme() }).render(width);
-  const plain = (lines) => lines.map((line) => line.replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;:]*[A-Za-z]/gu, "")).join("\n");
-  const original = "请阅读 [安装说明](https://example.com/docs/install_guide.md)，检查 **配置** 和 `~/.agents/hooks/translator`：\n\n1. 运行 `npm test`\n2. 查看 C:\\Users\\张三\\报告.md";
+  // Visible text only: a terminal with hyperlinks carries a link's URL inside an OSC 8 sequence.
+  const plain = (lines) => lines.map((line) => line.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:]*[A-Za-z]/gu, "")).join("\n");
+  const linked = (lines, url) => lines.some((line) => line.includes(url));
+  const original = "请阅读 [安装说明](https://example.com/docs/install_guide.md)，检查 **配置** 和 `~/.agents/hooks/translator`：\n\n3) 运行 `npm test`\n4) 查看 C:\\Users\\张三\\报告.md 和 \\*星号\\*";
   const translated = "已完成。见 [文档](https://example.com/a_b_c) 和 `src/app.ts`。\n\n```js\nconst label = '中文';\n```\n\n- 第一项\n- 第二项";
-  for (const [lines, kept, gone] of [
+  for (const [lines, kept, gone, url] of [
     [render({ original, translated: "Read the installation guide." }, false),
-      ["安装说明", "https://example.com/docs/install_guide.md", "配置", "~/.agents/hooks/translator", "1. 运行 npm test", "C:\\Users\\张三\\报告.md"],
-      ["**", "`", "](", "Read the installation guide."]],
+      ["安装说明", "配置", "~/.agents/hooks/translator", "3) 运行 npm test", "C:\\Users\\张三\\报告.md", "\\*星号\\*"],
+      ["**配置", "`", "](", "Read the installation guide."], "https://example.com/docs/install_guide.md"],
     [render({ direction: "output", original: "Done. See the docs.", translated }, true),
-      ["文档", "https://example.com/a_b_c", "src/app.ts", "const label = '中文';", "- 第一项", "- 第二项"],
-      ["](", "`src", "Done. See the docs."]],
+      ["文档", "src/app.ts", "const label = '中文';", "- 第一项", "- 第二项"],
+      ["](", "`src", "Done. See the docs."], "https://example.com/a_b_c"],
   ]) {
     const text = plain(lines);
+    assert.ok(linked(lines, url), `${url} is drawn or carried by the link`);
     for (const value of kept) assert.ok(text.includes(value), `${value} is drawn`);
     for (const value of gone) assert.ok(!text.includes(value), `${value} is not drawn`);
     for (const line of lines) {
