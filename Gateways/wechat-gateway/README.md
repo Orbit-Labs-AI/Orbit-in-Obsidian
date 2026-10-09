@@ -4,14 +4,15 @@ English | [简体中文](README.zh-CN.md)
 
 A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queues ↔ Pi CLI**. Receive and send text, images, video, audio and files without an OpenClaw service, public port or tunnel. This independently maintained Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
 
-## Changes in 0.2.4
+## Changes in 0.2.5
 
-Reply layout now uses explicit paragraphs for control lists and normal answers, with work-first status summaries, vertical table records and protected code blocks. This patch preserves existing tasks, sessions, memory and reminders; desktop/mobile rendering still needs owner acceptance after deployment.
+Add separately opted-in hourly feedback memory and explicitly scoped hourly/daily reviews. Reports save before model execution; reviews receive only authorized stored records. Existing preferences, tasks, sessions, reminders and paragraph-based replies are preserved. A safe deployment and explicit activation are required; upgrading alone does not enable recording, import history or install a review plan. Real WeChat acceptance remains separate from local fixture verification.
 
 ## Features
 
 - **Use Pi's complete configured tool set by default.** Every turn reloads the current model, thinking, extensions, MCP, skills and authentication, without a gateway allowlist, shell/file exclusion or mode switch. Pi's own configuration, project trust and extension constraints still apply.
 - **Cross-task memory** learns explicitly stated long-term preferences and project context, with bounded relevant recall, provenance, expiry and owner-controlled deletion/pause. No history mining, embeddings service or background model call.
+- **Opt-in hourly feedback memory:** immediately save explicitly marked activity reports with receipt timestamps, independently of model success. Authorized hourly/daily reviews receive only the saved time window, not other conversations. Memory pause/off still applies.
 - **Manage reminders and memory in ordinary conversation.** Ask for recurring or one-time reminders, inspect/change/pause/delete them, or ask what the assistant remembers. Commands remain optional fallbacks.
 - New tasks receive a simple **“任务 T1 已开启。”** receipt. Results use a lightweight task number and body, **without divider lines**, recurring capability explanations or command footers. Replies are warm and considerate without forced intimacy or guesses about feelings.
 - Receive native video, raw audio and arbitrary files; send native images, video, voice messages and file attachments.
@@ -153,9 +154,10 @@ Try ordinary conversation: “Remember that I prefer the conclusion first”, �
 | `/memory pause` | Stop learning; continue relevant recall |
 | `/memory off` | Stop both learning and recall; retain stored records |
 | `/memory on` | Resume learning and recall |
-| `/memory clear confirm` | Clear all memories and turn memory off |
+| `/memory clear confirm` | Clear stable memories and hourly feedback, disable feedback capture and turn memory off |
+| `/memory feedback help` | Optional controls for timestamped activity memory |
 
-Keys use `profile.`, `preference.` or `project.` plus a lowercase ASCII topic (letters, digits, `_`, `-`, up to 40 characters). Reuse the same key to correct a topic. Explicit records are not overwritten by automatic learning; change them by conversation or `set`. Limit: 200 records per binding and 280 characters of single-line text each. Invalid inputs do not partially modify records.
+Stable-memory keys use `profile.`, `preference.` or `project.` plus a lowercase ASCII topic (letters, digits, `_`, `-`, up to 40 characters). Reuse the same key to correct a topic. Explicit records are not overwritten by automatic learning; change them by conversation or `set`. Limit: 200 records per binding and 280 characters of single-line text each. Invalid inputs do not partially modify records.
 
 Automatic learning is conservative and model-assisted **within the existing task**, not a separate background extraction request. `wechat_remember` proposes at most three whole original user sentences per successful turn. Parent-process validation requires new, plain typed owner input and exact evidence; it rejects quoted/forwarded/example text, ASR, attachments, peer/scheduled output, obvious secrets, sensitive/temporary statements and opt-outs. It does not infer personality or save task transcripts. Unknown wording may be missed; explicit conversational `set` is the reliable fallback. These checks are heuristics, not general DLP or a guarantee against semantic mistakes.
 
@@ -164,6 +166,53 @@ Candidates commit atomically with successful results. Failed, cancelled, interru
 Recall uses local English-word/Chinese-bigram matching, not embeddings: unrelated project records are omitted, preferences/profile entries can be shared, and at most eight records / 3200 JSON characters are injected. Up to six eligible source sentences are separately exposed for learning. The injection is request-local through Pi's context event, not a saved transcript message. Current requests outrank remembered preferences; memories never authorize actions. The instructions encourage natural, considerate responses without invented familiarity, repeated nicknames or turning one difficult day into a lasting label.
 
 **Privacy:** memory/settings/tombstones live in the existing private `gateway.sqlite` (0600), scoped by bot and owner. Temporary turn snapshots are 0600 under the private output-turn directory and removed when the Pi process closes normally; abnormal termination can leave files. Recall and tool content are sent to the current model provider; `/memory` output/confirmations are sent through WeChat. No new external memory service or runtime dependency is used. Pausing/deleting affects subsequent turns, not information already received by an active model. Deleting memory does **not** erase original chats, jobs, tool traces, SQLite free pages/WAL, backups or provider retention; it is not secure erasure. Existing history/cache cleanup remains manual. `/new` retains memory; rebinding isolates it.
+
+## Hourly feedback memory
+
+Activity reports are a separate, **off-by-default** memory category. Upgrading does not enable it, change the memory mode, import old conversations, or create/replace any reminders. Ask explicitly to enable hourly feedback recording; conversational management uses `kind: "memory", action: "feedback_on"`. It refuses to override paused/disabled memory. Disabling capture uses `feedback_off`, which retains existing reports for authorized recall.
+
+After the saved enablement receipt, start each report with **`小时反馈：`**, `本小时反馈：` or `hourly feedback:`. For example:
+
+```text
+小时反馈：完成了提纲。正文还没开始，下一小时先写第一段。
+```
+
+This explicit label avoids treating every message, question or plan as an activity report. Only the newly typed text is eligible, including the typed comment on a quoted message and `/task new`/`say` input; the quote itself is never saved as feedback. ASR, mixed media, attachments, forwarded/examples, obvious sensitive content/secrets, opt-outs and unsafe instructions are rejected conservatively. These heuristics are not general DLP. Reports support line breaks, at most 2000 characters, not code blocks/control characters. Receipt time is the gateway's UTC timestamp, not an inferred time of activity; the original report is retained without inferring completed work or extracting a personality trait.
+
+The parent gateway records eligible feedback during inbox dispatch, **before model execution**, together with its durable receipt and routing decision. A model failure, full model queue or later cancellation does not erase an already confirmed record. Retried delivery/replayed input does not create another record. Memory-mode/consent changes between receipt and dispatch invalidate eligibility, even if re-enabled later; unrecorded input is never backfilled. If enabling and sending feedback in the same unprocessed batch, wait for enablement confirmation and resend any explicitly rejected report. All failures are reported without claiming a save.
+
+Each report has an `F1`-style ID and persists until deleted; it does not consume the 200 preference/profile/project slots or expire automatically. Maximum 10000 reports per binding, with a visible refusal rather than silent eviction when full. Settings, reports and their source-message association stay in the existing private SQLite store. No external service, model extraction call, transcript crawler or separate plaintext journal is added. Existing inbox/session retention is unchanged: deleting a feedback record is not secure erasure of chat, prior model context, SQLite/WAL, tool traces or backups.
+
+Ordinary conversation can inspect a date or delete a named report using `feedback_list` (`date`, optional `timezone`, `page`), `feedback_show` or `feedback_forget` (`id`). Dates use `YYYY-MM-DD`; default date/timezone is today in `Asia/Shanghai`, ten reports per page. Ambiguous deletion still requires clarification. Fallback commands:
+
+```text
+/memory feedback on
+/memory feedback list 2026-10-09 1
+/memory feedback show F1
+/memory feedback forget F1
+/memory feedback off
+```
+
+`/memory pause` stops new reports but permits recall, `/memory off` also stops automatic recall, and `/memory on` resumes the existing opt-in setting without enabling it for an unconsented owner. `clear confirm` deletes **both** stable memories and feedback and resets feedback opt-in; restoring memory afterward does not re-enable capture. Explicit owner list/show commands remain available while recall is off. Binding isolation and `/new` behavior match stable memory. Already active models may have received a prior snapshot.
+
+### Feedback-based reviews
+
+When the owner explicitly requests a review, `wechat_manage` schedule add/update accepts `feedback: "hour"`, `"day"` or `"none"`:
+
+- `hour`: the hour before the scheduled trigger, including midnight crossings.
+- `day`: the schedule timezone's calendar day, from local midnight until the trigger, not until the delayed model start. A 22:00 review does not include later feedback. IANA offsets and DST are respected.
+- `none`: no feedback access, the default for new plans. An update that omits the field preserves the existing scope and paused state; an explicit `none` removes it for future executions.
+
+The read grant and timezone are copied to each queued execution. The gateway injects a request-local data block from stored feedback, never a scan of other tasks; ordinary unrelated tasks receive no automatic activity recall. At most 100 records / 16000 JSON characters are selected, prioritizing recent reports and displaying them chronologically, with total/omitted counts. Empty/disabled/truncated context must be stated honestly; no report is not evidence of inactivity. Summaries distinguish reported completion from plans and give suggestions without writing those suggestions back as facts. Scheduled/peer turns still cannot manage or write memory.
+
+Optional plan examples (these create new plans; inspect existing reminders before adding duplicates):
+
+```text
+/cron add --feedback hour 0 * * * * | Summarize the provided hourly feedback; state gaps rather than inventing work.
+/cron add --tz Asia/Shanghai --feedback day 0 22 * * * | Review completed and unfinished work in the saved feedback, then suggest 2–3 priorities for tomorrow.
+```
+
+No schedule is automatically installed or changed by enabling capture. An existing hourly reminder can invite the explicit feedback label, while a review plan separately opts into reading. Usual online/queue/context-expiry limits still apply; enabling this feature is not a promise of timely delivery while the computer sleeps. After a safe deployment, verify one non-sensitive report's real saved receipt, date lookup, a scoped review, pause/off, and deletion; local fixtures are not phone acceptance.
 
 ## Scheduled tasks
 
@@ -250,16 +299,18 @@ Results persist before delivery. Uncertain network outcomes do not guarantee exa
 
 Coverage includes identity/binding isolation, durable queues/migrations, concurrency/FIFO/cancellation, quote ambiguity and media fingerprints, bounded collaboration, cron boundaries, Pi configuration/full-tool inheritance, UTF-8 splitting and JSONL, plus image/video/SILK conversion, upload grants/types/AES, secret/path protections, media retries/restart recovery, text delivery during slow uploads and attachment resends. Memory/control tests cover provenance, expiry/caps, bounded bilingual recall, opt-outs, forgotten-data suppression, parallel update ordering, rollback, ephemeral context, private-pipe management, idempotency, owner/background boundaries, one-time dates/restart/missed runs, updates and divider-free replies.
 
+Feedback regressions cover opt-in and consent epochs, raw-input boundaries, before-model durability, queue saturation, replay/rollback, persistent owner isolation, capacity and deletion, bounded scoped recall, timezone/DST/cutoff handling, schedule-scope updates and owner-only conversational controls. A separate short-timeout regression remains in place; semantic runner fixtures allow five seconds of startup headroom under parallel media-test load.
+
 Layout regressions additionally cover physical newline normalization, literal backslash escapes, all control-list/help entry points, narrow table records, protected inline/fenced code, balanced multipart fences, UTF-8 byte limits, copy warnings and truncation. Synthetic SQLite/restart/retry/iLink JSON tests assert that the sent text and durable quote index agree; no real WeChat message is sent.
 
-With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory, request-local recall and normal process shutdown. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. There is no active CI: GitHub Actions is disabled. Local release checks require FFmpeg/FFprobe; the retained checks-only workflow prepares them if Actions is re-enabled.
+With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory, request-local recall and normal process shutdown. The host fixture also exercises the new schedule feedback parameter, verifies scoped recall reaches the provider but not unrelated tasks or saved Pi transcripts, and rejects background memory writes. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. There is no active CI: GitHub Actions is disabled. Local release checks require FFmpeg/FFprobe; the retained checks-only workflow prepares them if Actions is re-enabled.
 
 General real-model tool execution/session continuation and natural-language interpretation quality still need separate local acceptance checks. Actual desktop/mobile text layout, media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
 
 ## Independent development, deployment and versions
 
 - Iterate only on the long-lived `wechat-gateway` branch, committing focused improvements and updating both changelogs. Version-release PRs alone enter `main`; retain merge commits and the branch. Never bundle unpublished Translator/Tweet Card work.
-- This patch release is **0.2.4**, following 0.2.3. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.5; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
+- This patch release is **0.2.5**, following 0.2.4. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.6; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
 - Synchronize package/lock root versions, protocol metadata and bilingual changelogs. After a main merge, the publishing agent manually creates `wechat-gateway-v<version>` on the merge commit and writes the GitHub Release title and bilingual notes. Record local verification in the PR; no active CI or automatic publication, and no npm publication. See the [release rules](../../docs/releases.md).
 - Do not run launchd from a branch-switching checkout. Extract tested, tagged tool source to a separate deployment directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, and run `npm ci --ignore-scripts`. Back up old source/plist, confirm no active/queued tasks or pending replies, gracefully stop, cold-back up private state, then run `node src/cli.mjs service install` from the deployment directory.
 - Relocation never moves/resets configuration, owner binding, SQLite, media or sessions, nor changes global Pi settings. `config.example.json` contains placeholders; `init` generates local settings. Never overwrite existing configuration. Keep `media-out/`, history and deployment reports out of Git.

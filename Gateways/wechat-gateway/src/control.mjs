@@ -3,13 +3,14 @@
 import { createHash } from 'node:crypto';
 import { CronInputError } from './cron.mjs';
 import { MemoryInputError } from './memory.mjs';
+import { FeedbackInputError } from './feedback.mjs';
 import { validateMemory } from './memory-policy.mjs';
 
 const ACTIONS = {
   cron: new Set(['list', 'show', 'add', 'update', 'pause', 'resume', 'delete', 'run']),
-  memory: new Set(['list', 'show', 'set', 'forget', 'pause', 'off', 'on', 'clear']),
+  memory: new Set(['list', 'show', 'set', 'forget', 'pause', 'off', 'on', 'clear', 'feedback_on', 'feedback_off', 'feedback_list', 'feedback_show', 'feedback_forget']),
 };
-const READ = new Set(['list', 'show']);
+const READ = new Set(['list', 'show', 'feedback_list', 'feedback_show']);
 class ControlInputError extends Error {}
 const invalid = message => new ControlInputError(message);
 function canonical(value) {
@@ -35,8 +36,8 @@ export class GatewayControl {
         if (!request || typeof request !== 'object' || Array.isArray(request) || JSON.stringify(request).length > 40000) throw invalid('管理请求无效或过长。');
         const { operation, kind, action, evidence, ...params } = request;
         if (typeof operation !== 'string' || !operation || operation.length > 256 || !ACTIONS[kind]?.has(action)) throw invalid('不支持的管理操作。');
-        const fields = kind === 'cron' ? ({ add: ['expression', 'at', 'timezone', 'prompt'], update: ['id', 'expression', 'at', 'timezone', 'prompt'], list: [] }[action] || ['id'])
-          : ({ set: ['key', 'text'], list: ['page'], show: ['id'], forget: ['id'] }[action] || []);
+        const fields = kind === 'cron' ? ({ add: ['expression', 'at', 'timezone', 'prompt', 'feedback'], update: ['id', 'expression', 'at', 'timezone', 'prompt', 'feedback'], list: [] }[action] || ['id'])
+          : ({ set: ['key', 'text'], list: ['page'], show: ['id'], forget: ['id'], feedback_list: ['date', 'timezone', 'page'], feedback_show: ['id'], feedback_forget: ['id'] }[action] || []);
         if (Object.keys(params).some(key => !fields.includes(key)) || Object.values(params).some(value => typeof value !== 'string' || /[\u0000]/.test(value))) throw invalid('管理参数无效。');
         const inputs = this.store.tasks.decorate(current).task_messages || [];
         // Entire current request, not a conveniently extracted substring. Prior
@@ -65,6 +66,8 @@ export class GatewayControl {
             if (params.id === 'all' && action !== 'pause') throw invalid('只有暂停全部支持 all。');
             text = this.store.cron.handleCommand(`/cron ${action} ${params.id || ''}`, current.sender, { maxQueue, now });
           }
+        } else if (action.startsWith('feedback_')) {
+          text = this.store.memory.feedback.handle(action.slice('feedback_'.length), params, current.sender, now);
         } else {
           if (action === 'clear' && !/^(?:我|请)?确认(?:清空|忘掉|删除)(?:全部|所有)(?:长期)?记忆[。！!]?\s*$|^confirm (?:clear|delete) all (?:long-term )?memor(?:y|ies)[.!]?\s*$/i.test(evidence)) throw invalid('清空全部记忆需你明确确认，例如“确认清空全部记忆”。');
           let rest = '';
@@ -84,7 +87,7 @@ export class GatewayControl {
         return { ok: true, text, notified: !READ.has(action) };
       });
     } catch (error) {
-      if (error instanceof CronInputError || error instanceof MemoryInputError || error instanceof ControlInputError) return { ok: false, text: error.message };
+      if (error instanceof CronInputError || error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof ControlInputError) return { ok: false, text: error.message };
       return { ok: false, text: '管理操作未完成，请稍后重试；不会声称已经保存。' };
     }
   }

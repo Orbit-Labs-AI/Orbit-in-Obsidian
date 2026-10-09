@@ -7,6 +7,7 @@ import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
 import { Tasks } from './tasks.mjs';
 import { Memories } from './memory.mjs';
+import { feedbackInput } from './feedback-policy.mjs';
 import { GatewayControl } from './control.mjs';
 import { normalizeItems, initializeMedia } from './media.mjs';
 
@@ -92,9 +93,10 @@ export class Store {
         const msg = decodeInbound(raw, owner);
         if (!msg) continue;
         const inserted = this.db.prepare(`INSERT OR IGNORE INTO jobs
-          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json,memory_text) VALUES (?,?,?,?,'received',?,?,?,?,?,?,?)`)
+          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json,memory_text,feedback_text,feedback_epoch) VALUES (?,?,?,?,'received',?,?,?,?,?,?,?,?,?)`)
           .run(msg.id, msg.sender, msg.text.slice(0, 32001), Number(msg.unsupported), Date.now(), JSON.stringify(msg.media), msg.unsupported_reason,
-            (msg.direct_text ?? msg.text).slice(0, 32001), JSON.stringify(msg.wireIds), JSON.stringify(msg.quotes), (msg.memory_text || '').slice(0, 32001));
+            (msg.direct_text ?? msg.text).slice(0, 32001), JSON.stringify(msg.wireIds), JSON.stringify(msg.quotes), (msg.memory_text || '').slice(0, 32001),
+            (feedbackInput(msg.feedback_text) || '').slice(0, 32001), this.memory.feedback.receiptEpoch());
         // A replayed old message must not roll back a fresher reply context.
         if (inserted.changes && msg.context) { this.set('context', msg.context); this.db.exec('UPDATE outbox SET next_attempt=0 WHERE sent IS NULL'); }
       }
@@ -154,7 +156,9 @@ export class Store {
         } else if (/^\/memory(?:\s|$)/i.test(job.text)) reply = this.memory.command(job.text, job.sender);
         else if (/^\/cron(?:\s|$)/i.test(job.text)) reply = this.cron.command(job.text, job.sender, { maxQueue });
         else if (/^\/task(?:\s|$)/i.test(job.text) || !job.text.startsWith('/')) {
+          const feedbackReceipt = this.memory.feedback.capture(job);
           reply = this.tasks.handle(job, { maxQueue, mergeWindowMs });
+          if (feedbackReceipt) reply += `\n\n${feedbackReceipt}`;
           const status = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status;
           if (status === 'queued' || status === 'merged') {
             this.links.inbound(job, job.replyTaskId);
