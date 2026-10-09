@@ -50,8 +50,21 @@ export class Gateway {
   }
   statusText() {
     const s = this.status();
-    const tasks = s.activeTasks.map(item => `${item.label}\n${Math.floor((Date.now() - item.startedAt) / 1000)} 秒 · ${toolLabel(item.lastTool)}${item.model ? `\n实际模型：${item.model}` : ''}`).join('\n\n');
-    return `Pi Gateway 在线\n模型：${s.model}\n推理：${s.thinking || '按配置'}\n任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}\n工作目录：${s.cwd}\n并行：${s.activeTasks.length}/${s.concurrency}\n当前任务：${tasks || '空闲'}\n排队：${s.counts.queued || 0}\n待发送回复：${s.pendingReplies}\n定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个\n长期记忆：${({ on: '参考并学习', pause: '只参考', off: '关闭' })[s.memory.mode]} · ${s.memory.count} 条`;
+    const phase = { connected: '在线', connecting: '连接中', reconnecting: '重连中' }[s.phase] || '运行中';
+    const tasks = s.activeTasks.map(item => [
+      `${item.label} · 已运行 ${Math.max(0, Math.floor((Date.now() - item.startedAt) / 1000))} 秒`,
+      `进度：${toolLabel(item.lastTool)}`, item.model ? `实际模型：${item.model}` : '',
+    ].filter(Boolean).join('\n\n')).join('\n\n');
+    return [
+      `Pi Gateway ${phase}`, `当前任务：${s.activeTasks.length ? `${s.activeTasks.length} 个` : '空闲'}`, tasks,
+      `并行：${s.activeTasks.length}/${s.concurrency} · 排队：${s.counts.queued || 0}`,
+      `待发送回复：${s.pendingReplies}`,
+      `定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个`,
+      `长期记忆：${({ on: '参考并学习', pause: '只参考', off: '关闭' })[s.memory.mode]} · ${s.memory.count} 条`,
+      `模型：${s.model}`, `推理：${s.thinking || '按配置'}`,
+      `任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}`,
+      `工作目录：\n\n${s.cwd}`,
+    ].filter(Boolean).join('\n\n');
   }
   cancelAll(reason = 'user') {
     for (const item of this.preparing.values()) item.controller.abort();
