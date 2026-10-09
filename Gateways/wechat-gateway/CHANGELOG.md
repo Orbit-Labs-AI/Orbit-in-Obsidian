@@ -2,6 +2,17 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- Let all owner task conversations contribute to the same binding-scoped memory: new typed words in quoted follow-ups and attachment captions now qualify, while quote bodies, media, filenames, ASR and other tasks' output remain ineligible. Recognize more ordinary Chinese/English lasting preferences, preserve negation and reject questions/hypotheticals; no history import or separate background model request.
+- Reserve bounded recall space for known name, language and communication style alongside relevant project context. Fairly expose learning sentences across coalesced messages, starting with the newest; encourage same-topic keys and natural use of preferences instead of repeated memory recitals. Keep owner controls, success-only persistence, expiry, task isolation and all Pi tools unchanged.
+
+### Notes
+
+- Add offline cross-task, quoted-input, caption, candidate-ordering and bounded-recall regressions. Extend the real-Pi localhost fixture to verify quoted learning, independent-session recall and memory-off behavior without external models or WeChat messages. Actual personalization quality still requires owner acceptance. No schema or runtime dependency change.
+
 ## 0.2.4 — 2026-10-09
 
 ### Changed
