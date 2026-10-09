@@ -38,11 +38,11 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Use the appropriate branch/test commands for other tools. Translator's complete local check remains `npm run test:all`; CI runs its offline `npm test` subset and may skip unavailable host integrations. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
+Use the appropriate branch/test commands for other tools. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
 
 The policy rejects mixed-tool releases, unknown tool paths/branches, unchanged/downgraded/skipped-patch/prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against current main, so an independent release does not pick up another branch's changes or reuse a stale version.
 
-GitHub Actions tests development branch pushes without demanding a release bump. For main PRs it additionally validates the release. A main push must be the merge commit of a release PR; validation and offline tests repeat before the workflow creates the annotated `<tool>-v<version>` tag and bilingual GitHub Release at that exact merge commit. Existing tags pointing elsewhere are never moved. Re-running a successful publication is safe. Never tag unfinished development commits or publish a version before its PR merges.
+There is no CI. GitHub Actions is disabled for the Orbit-Labs-AI organization (since 2026-10-09), so nothing is checked, tagged or published automatically. These local checks are the release evidence: list the commands and their results in the release PR. The `Tool release checks` workflow is kept only for checks, in case Actions is re-enabled; it never tags or publishes.
 
 ### Explicit milestone approval
 
@@ -52,15 +52,59 @@ After the user explicitly approves a particular minor/major milestone, record th
 Approve milestone: wechat-gateway-v0.3.0
 ```
 
-The workflow reads comments through GitHub's API and accepts only that account and the exact target. Rerun the PR workflow after the comment; a comment alone does not trigger a release. The approval must exist before merging and must not be edited after the merge for publication. It authorizes no other tool or version. **Agents must never generate this approval on their own initiative or manufacture it to make CI pass.** A shared GitHub login cannot cryptographically distinguish a human from an agent using the same credentials; the explicit user instruction remains mandatory.
+Before merging, and again before tagging, the publishing agent reads the PR comments through GitHub's API and accepts only a comment from that account whose body is exactly the target. A comment alone publishes nothing. The approval must exist before merging and must not be edited after the merge. It authorizes no other tool or version. **Agents must never generate this approval on their own initiative or manufacture it to make a check pass.** A shared GitHub login cannot cryptographically distinguish a human from an agent using the same credentials; the explicit user instruction remains mandatory.
 
-For an authorized local dry run only, `MILESTONE_APPROVALS='["wechat-gateway-v0.3.0"]'` can be supplied to the validator. It is not evidence of user approval and cannot authorize a release on its own. Routine agents leave it unset.
+Once that comment is confirmed, pass it to the validator as `MILESTONE_APPROVALS='["wechat-gateway-v0.3.0"]'`. The variable is not evidence of user approval and cannot authorize a release on its own; without the comment, use it only for an authorized local dry run. Routine patch releases leave it unset.
 
-### Enforcement limits and manual recovery
+### Enforcement limits
 
-At setup, GitHub returned HTTP 403 for rulesets because this private repository's plan does not support them. Therefore these are repository instructions and automated **detective checks**, not an unbypassable server-side ban on direct pushes, manual tags or administrator overrides. No visibility/plan change was made. When available, require the `verify` check and PRs for main, and restrict release tag creation. Do not claim protections are enabled until verified.
+At setup, GitHub returned HTTP 403 for rulesets because this private repository's plan does not support them, and GitHub Actions is now disabled. These are therefore repository instructions and local checks, not an unbypassable server-side ban on direct pushes, manual tags or administrator overrides. No visibility/plan change was made. When available, require PRs for main and restrict release tag creation. Do not claim protections are enabled until verified.
 
-If Actions is unavailable (for example billing or permission restrictions), do not blindly merge a failed check. Diagnose the cause, distinguish infrastructure failure from test failure, run the exact release-policy/tool tests locally and record actual evidence in the PR. An explicitly authorized maintainer release can then use a merge commit, run validation against its first parent, create an annotated tag on that merged commit and publish the bilingual notes. This is a transparent recovery path, not permission to bypass a failing policy or milestone approval. Never rewrite a tag, force-push main or automatically merge another tool's PR to unblock publication.
+Do not merge a release whose local checks fail. Distinguish an environment problem from a test failure, and record the actual evidence in the PR. Never bypass a failing policy or a missing milestone approval, rewrite a tag, force-push main or merge another tool's PR to unblock publication.
+
+## Publishing a release by hand
+
+Once the release PR is merged, the agent that merged it creates the tag and the GitHub Release by hand; npm or Obsidian registry publication still needs its own explicit approval. Never tag unfinished development commits or publish a version before its PR merges.
+
+1. Merge the release PR with a merge commit, not squash or rebase.
+2. Confirm that `main` received exactly that merge, then validate it against its first parent. The validator prints the tag:
+
+   ```sh
+   git fetch origin
+   MERGE=$(gh pr view <number> --json mergeCommit --jq .mergeCommit.oid)
+   git merge-base --is-ancestor "$MERGE" origin/main
+   git rev-list --parents -n 1 "$MERGE"   # the commit and exactly two parents
+   node scripts/release-policy.mjs --base "$MERGE^1" --head "$MERGE" --branch translator
+   ```
+
+3. Tag the merge commit, with the release title as the tag message, and push only that tag:
+
+   ```sh
+   git tag -a translator-v0.6.3 "$MERGE" -m "Translator 0.6.3"
+   git push origin refs/tags/translator-v0.6.3
+   ```
+
+4. Write the [release notes](#release-notes) to a file outside the repository (`$NOTES`) and publish them. When backfilling a release for an older tag, add `--latest=false`.
+
+   ```sh
+   gh release create translator-v0.6.3 --verify-tag --title "Translator 0.6.3" --notes-file "$NOTES"
+   ```
+
+5. Merge released `origin/main` back into the tool branch.
+
+Existing tags are never moved, deleted or recreated. To correct a published release, edit its title or notes on GitHub; the tag stays.
+
+### Release notes
+
+The publishing agent writes the title and notes itself, from the dated changelog sections and the PR record; do not paste the changelog unedited.
+
+- **Title:** `<Tool> <version>`, for example `Translator 0.6.3`, `Tweet Card 0.0.3` or `WeChat Gateway 0.2.4`. The tag message is the same text.
+- **Body**, in this order:
+  1. One sentence on what the release means for users.
+  2. The changes, under the changelog's headings (`### Highlights`, `### Added`, `### Changed`, `### Fixed`, `### Notes`) and rewritten for readers. Add `### Upgrading from <previous version>` when users must act.
+  3. `### Verification`: the release PR and merge commit, each local check with its result, anything skipped, and behavior that still needs a person to check. Never describe local checks as CI.
+  4. `## 简体中文`, with the same content and headings in Simplified Chinese (`### 亮点`, `### 新增`, `### 变更`, `### 修复`, `### 说明`, `### 从 <上一版本> 升级`, `### 验证`).
+- State only what the changelogs and the PR record support; do not invent features, numbers or checks.
 
 ## Running services
 
