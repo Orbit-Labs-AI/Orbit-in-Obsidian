@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queues ↔ Pi CLI**. Receive and send text, images, video, audio and files without an OpenClaw service, public port or tunnel. This independently maintained Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
 
-## Changes in 0.2.5
+## Changes in 0.2.6
 
-Add separately opted-in hourly feedback memory and explicitly scoped hourly/daily reviews. Reports save before model execution; reviews receive only authorized stored records. Existing preferences, tasks, sessions, reminders and paragraph-based replies are preserved. A safe deployment and explicit activation are required; upgrading alone does not enable recording, import history or install a review plan. Real WeChat acceptance remains separate from local fixture verification.
+Combine broader cross-task preference learning and foundational recall with 0.2.5's opt-in hourly feedback and scoped reviews. Newly typed words in quoted follow-ups and attachment captions can contribute preferences; names, language and reply style retain bounded recall space. Feedback keeps separate consent and saves before model execution, while automatic preferences commit only with successful turns. Preserve existing tasks, sessions, memories, reminders, full Pi tools and paragraph layout. Upgrading neither imports history, enables feedback nor creates a review plan; real personalization and WeChat behavior still require owner acceptance.
 
 ## Features
 
@@ -141,7 +141,7 @@ Input is stored under `media/`, output under `media-out/` (directories 0700, fil
 
 ## Cross-task memory
 
-Memory is enabled by default for the current bot/owner binding. New installations and upgrades start with **no imported memories**; old jobs, other Pi sessions, documents and desktop history are not scanned. Independent task sessions remain isolated: only a small relevant memory layer is shared by **all tasks for that binding**. New tasks, selected-task continuations, quoted replies and new typed captions beside attachments can contribute lasting information; this does not mean every turn must save something. These expanded learning paths and foundational recall are currently **Unreleased**, not a change to an already deployed 0.2.4 snapshot.
+Memory is enabled by default for the current bot/owner binding. New installations and upgrades start with **no imported memories**; old jobs, other Pi sessions, documents and desktop history are not scanned. Independent task sessions remain isolated: only a small relevant memory layer is shared by **all tasks for that binding**. New tasks, selected-task continuations, quoted replies and new typed captions beside attachments can contribute lasting information; this does not mean every turn must save something.
 
 Try ordinary conversation: “Remember that I prefer the conclusion first”, “What do you remember about me?”, “Forget that reply-style preference”, or “Pause learning new memories”. The model uses `wechat_manage` for explicit requests; you need not type commands. If a deletion target is ambiguous, it should inspect memories and ask. Clearing everything requires an explicit confirmation such as `确认清空全部记忆` or `confirm clear all memories`.
 
@@ -310,7 +310,7 @@ General real-model tool execution/session continuation and natural-language inte
 ## Independent development, deployment and versions
 
 - Iterate only on the long-lived `wechat-gateway` branch, committing focused improvements and updating both changelogs. Version-release PRs alone enter `main`; retain merge commits and the branch. Never bundle unpublished Translator/Tweet Card work.
-- This patch release is **0.2.5**, following 0.2.4. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.6; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
+- This patch release is **0.2.6**, following 0.2.5. Deployments still on 0.2.4 can upgrade directly: the additive feedback migration preserves old data and leaves feedback recording off. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.7; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
 - Synchronize package/lock root versions, protocol metadata and bilingual changelogs. After a main merge, the publishing agent manually creates `wechat-gateway-v<version>` on the merge commit and writes the GitHub Release title and bilingual notes. Record local verification in the PR; no active CI or automatic publication, and no npm publication. See the [release rules](../../docs/releases.md).
 - Do not run launchd from a branch-switching checkout. Extract tested, tagged tool source to a separate deployment directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, and run `npm ci --ignore-scripts`. Back up old source/plist, confirm no active/queued tasks or pending replies, gracefully stop, cold-back up private state, then run `node src/cli.mjs service install` from the deployment directory.
 - Relocation never moves/resets configuration, owner binding, SQLite, media or sessions, nor changes global Pi settings. `config.example.json` contains placeholders; `init` generates local settings. Never overwrite existing configuration. Keep `media-out/`, history and deployment reports out of Git.
