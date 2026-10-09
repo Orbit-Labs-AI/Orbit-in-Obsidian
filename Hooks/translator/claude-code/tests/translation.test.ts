@@ -104,12 +104,12 @@ test('subagent answers and interrupted turns never reach the output translator',
   expect(h.calls).toEqual([])
 })
 
-test('Chinese and mixed prose bypasses the worker and metadata reads even with output enabled', async ($, on) => {
+test('entirely Chinese prose bypasses the worker and metadata reads even with output enabled', async ($, on) => {
   const h = setup(on, { translated: true })
   await $.command.run({ command: 'translator', args: 'output on' })
   h.calls.length = 0
   h.reads.length = 0
-  const texts = ['已经是中文。', '  已完成 API checks。\r\n', '已读取 `src/组件.ts`.', 'Han extension: \u{20000}']
+  const texts = ['已经是中文。', '  已完成，PR #3 已合并。\r\n', '已读取 `src/组件.ts`.', '汉字扩展：\u{20000}']
   for (const [index, text] of texts.entries()) {
     const event = { ...finish, turnId: `chinese-${index}`, answer: text }
     expect((await $.turn.complete(event)).text).toBe(text)
@@ -119,12 +119,15 @@ test('Chinese and mixed prose bypasses the worker and metadata reads even with o
   expect(h.reads).toEqual([])
   await $.turn.complete({ ...finish, turnId: 'english-after-bypass' })
   expect(h.calls.filter(r => r.operation === 'output').length).toBe(1)
+  // One English prose word makes an otherwise Chinese answer mixed: it is translated.
+  await $.turn.complete({ ...finish, turnId: 'mixed-after-bypass', answer: '已完成 API checks。' })
+  expect(h.calls.filter(r => r.operation === 'output').map(r => r.text)).toEqual(['Keep this answer.', '已完成 API checks。'])
 })
 
 test('literal Han bypasses input locally but does not suppress English output translation', async ($, on) => {
   const h = setup(on, { translated: true })
   const texts = ['Read 报告.md', 'Read src/组件.ts', 'Read `echo 中文`', 'Read [guide](./资料/说明.md "中文标题")',
-    'Read <span title="中文属性">the guide</span>', 'Read "C:\\资料\\年度 报告.md"']
+    'Read [[项目/计划#目标|计划]]', 'Read "C:\\资料\\年度 报告.md"']
   for (const text of texts) expect((await $.prompt.submit({ ...prompt, text })).text).toBe(text)
   expect(h.calls).toEqual([])
   expect(h.reads).toEqual([])
@@ -134,9 +137,9 @@ test('literal Han bypasses input locally but does not suppress English output tr
   expect(h.calls.filter(r => r.operation === 'output').map(r => r.text)).toEqual(texts)
 })
 
-test('a Chinese step skips once even when turn.complete only carries its English last row', async ($, on) => {
+test('an entirely Chinese step skips once even when turn.complete only carries its Latin last row', async ($, on) => {
   const h = setup(on, { translated: true })
-  const answer = '已完成 API checks。\nFinal English row.'
+  const answer = '已完成，PR #3 已合并。\nOK'
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer, toolUses: [], stopReason: 'end_turn', usage: null }
   })
@@ -146,7 +149,7 @@ test('a Chinese step skips once even when turn.complete only carries its English
     while (!step.done) step = await stream.next()
     expect(step.value).toMatchObject({ answer, stopReason: 'end_turn' })
   }
-  expect((await $.turn.complete({ ...finish, turnId: 'mixed-rows-turn', answer: 'Final English row.' })).text).toBe('Final English row.')
+  expect((await $.turn.complete({ ...finish, turnId: 'mixed-rows-turn', answer: 'OK' })).text).toBe('OK')
   expect(h.calls).toEqual([])
   expect(h.reads).toEqual([])
 })

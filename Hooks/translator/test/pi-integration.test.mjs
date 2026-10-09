@@ -227,12 +227,13 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.equal(requests.length, resumedBefore + 5);
     });
 
-    await t.test("Chinese and mixed final answers bypass output translation with no trace", async () => {
+    await t.test("entirely Chinese answers bypass output translation with no trace; a mixed one is translated", async () => {
       await session.prompt("/translator output on");
       const outputJournal = join(dirname(manager.getSessionFile()), "output-translations", basename(manager.getSessionFile()));
       const beforeJournal = readFileSync(outputJournal, "utf8");
-      const beforeEntries = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
-      for (const text of ["已经完成。", "已完成 API checks。\nFinal English row."]) {
+      const outputEntries = () => readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
+      const beforeEntries = outputEntries();
+      for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。"]) {
         mainAnswer = text;
         const before = requests.length;
         await session.prompt("Check the current status.");
@@ -240,7 +241,13 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
         assert.equal(messageText(session.messages.at(-1)), text, "The original answer is retained");
       }
       assert.equal(readFileSync(outputJournal, "utf8"), beforeJournal);
-      assert.deepEqual(readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation"), beforeEntries);
+      assert.deepEqual(outputEntries(), beforeEntries);
+      mainAnswer = "已完成 API checks。\nFinal English row.";
+      const before = requests.length;
+      await session.prompt("Check the current status.");
+      assert.equal(requests.length, before + 2, "One English prose word makes it mixed: the main request plus a display translation");
+      assert.equal(messageText(session.messages.at(-1)), mainAnswer, "The original answer is retained");
+      assert.equal(outputEntries().at(-1).data.original, mainAnswer);
       mainAnswer = "OK";
     });
 

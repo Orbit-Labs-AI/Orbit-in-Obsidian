@@ -13,9 +13,6 @@ for (const [name, text] of [
   ["fullwidth filename brackets", "Read ./报告（最终）.md and 资料/说明【终稿】.md."],
   ["apostrophe in Markdown destination", "Read [guide](./Alice's笔记)."],
   ["angle-bracket Markdown destination", 'Read [guide](<./资料/a(b.md> "中文标题").'],
-  ["reference title on the next line", 'Read [guide][g].\n\n[g]: ./报告.md\n  "中文标题"'],
-  ["a quoted Chinese UI string", "Change the dialog title to “确认删除？”."],
-  ["a Chinese commit message argument", 'Run git commit -m "修复：登录页样式" and push.'],
 ]) {
   test(`literal edge preserves bytes and does not suppress English output: ${name}`, async () => {
     assert.equal(needsTranslation(text), false, proseText(text));
@@ -28,11 +25,30 @@ for (const [name, text] of [
   });
 }
 
+// Quoted Chinese in English is prose for the gates: the prompt goes to the
+// translator, which may keep a literal value verbatim inside its quotes, and the
+// stray check accepts that copy instead of blocking the prompt.
+for (const [name, text] of [
+  ["reference title on the next line", 'Read [guide][g].\n\n[g]: ./报告.md\n  "中文标题"'],
+  ["a quoted Chinese UI string", "Change the dialog title to “确认删除？”."],
+  ["a Chinese commit message argument", 'Run git commit -m "修复：登录页样式" and push.'],
+]) {
+  test(`quoted Chinese in English goes to the translator, which may keep it: ${name}`, async () => {
+    assert.equal(needsTranslation(text), true, proseText(text));
+    assert.equal(needsTranslation(text, { output: true }), true, proseText(text));
+    let calls = 0;
+    const result = await translatePrompt(text, { config, complete: (context) => { calls++; return answer(context.messages[0].content[0].text); } });
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.text, text, "Kept quotes and every literal byte come back");
+    assert.equal(calls, 1, "No repair pass: copied quotes are not stray Chinese");
+  });
+}
+
 test("indented code holding Chinese is uncertain, so it goes to the translator", () => {
   for (const text of ["Read:\n\n        中文变量();", "Read:\n\n\t    中文变量();"]) {
     assert.deepEqual(splitLiterals(text).filter((part) => part.literal), []);
     assert.equal(needsTranslation(text), true);
-    assert.equal(needsTranslation(text, { output: true }), false, "Bare Chinese makes an answer mixed");
+    assert.equal(needsTranslation(text, { output: true }), true, "English prose outside it makes the answer English");
   }
 });
 

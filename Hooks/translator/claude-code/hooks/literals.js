@@ -8,9 +8,17 @@
 // (Chinese file names in running text, JSON, HTML attributes, quoted strings) is
 // left to the translator, which keeps or translates it; `strayHan` then rejects
 // any Chinese prose the translator left behind.
-export const LITERAL_RULES_VERSION = "literal-whitelist-v4";
+//
+// The language gates set aside the masked spans and the names that are certainly
+// not prose, then translate unless what is left is entirely in the source's other
+// language: a prompt is skipped only when no Chinese prose remains, an answer only
+// when no English prose remains. Uncertain text counts as prose, so a doubtful
+// case costs one translation rather than a missed one.
+export const LITERAL_RULES_VERSION = "literal-whitelist-v5";
 const HAN = /\p{Script=Han}/u;
 const LATIN = /\p{Script=Latin}/u;
+// Chinese and Latin letters touching with nothing between them, in either order.
+const GLUED = /\p{Script=Han}\p{Script=Latin}|\p{Script=Latin}\p{Script=Han}/u;
 // Characters an ASCII URL may contain (RFC 3986), and those of an ASCII path.
 const URL_CHAR = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/u;
 const PATH_CHAR = /[A-Za-z0-9\-._~+@%=,:\\/]/u;
@@ -23,13 +31,57 @@ const QUOTED = /“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|
 // mention, ends in a file extension (optionally :line:col), or joins ASCII and
 // Chinese segments with code punctuation: 用户表_v2, LABEL=中文, 源码/src. Chinese
 // glued before a URL (看看https://…) or inside a segment (test文件夹) is prose.
-function literalLike(token) {
+//
+// `strict` is for the language gates, which may set aside only what is certainly
+// not prose: no Chinese glued straight to Latin letters (…/docs然后总结, 请查看data.csv),
+// no address with a Chinese local part (作者@example.test), and a path joined
+// without a prefix needs two separators (src/组件/按钮), since a single `/`, `\` or
+// `#` also joins prose (中文/English, 问题#3). `_` and `=` still join identifiers
+// and settings (用户表_v2, LABEL=中文).
+function literalLike(token, { strict = false } = {}) {
+  if (strict && GLUED.test(token)) return false;
   if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.|@)/iu.test(token) || PATH_PREFIX.test(token)) return true;
   if (/[a-z][a-z\d+.-]*:\/\/|www\./iu.test(token)) return false;
+  if (strict && token.includes("@")) return false;
   if (/\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?$/u.test(token)) return true;
   const segments = token.split(/[\\/=_#]/u);
-  return segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
+  const joined = segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
     segments.every((part) => /^[A-Za-z0-9.~+@%-]*$/u.test(part) || /^[\p{Script=Han}\p{N}-]+$/u.test(part));
+  return joined && (!strict || /[_=]/u.test(token) || (token.match(/[\\/]/gu) || []).length >= 2);
+}
+
+// ASCII URLs, addresses, mentions and paths may run straight into Chinese, but
+// their letters are never English prose: the output gate drops them wherever they
+// occur. A path needs a prefix, two separators or a file extension, so and/or or
+// input/output stay prose.
+const LINK_RUN = new RegExp([
+  String.raw`[a-z][a-z\d+.-]*:\/\/[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
+  String.raw`\bwww\.[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
+  String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
+  String.raw`(?<![A-Za-z0-9_])[@#][A-Za-z0-9_][A-Za-z0-9_.\/-]*`,
+  String.raw`(?:~|\.{1,2})?[\\/][A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]*)*`,
+  String.raw`[A-Za-z]:[\\/][A-Za-z0-9_.@%+~\\/-]*`,
+  String.raw`[A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]+){2,}[\\/]?`,
+  String.raw`[A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]+)*\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?`,
+].join("|"), "giu");
+
+// A Latin word that names something rather than saying something: an acronym
+// (PR, APIs), camelCase or PascalCase (TeamHub, macOS), a flag or setting
+// (--mode=production), or a word joined with digits, underscores or dots (v2,
+// snake_case, Node.js). Plain words, including hyphenated ones, are English prose.
+function identifierWord(word) {
+  return /^-{1,2}\p{Script=Latin}/u.test(word) || /[\d_=]/u.test(word) || /\p{Script=Latin}\.\p{Script=Latin}/u.test(word) ||
+    /\p{Ll}\p{Lu}/u.test(word) || /^\p{Lu}{2,}s?$/u.test(word.replace(/^[.'’-]+|[.'’-]+$/gu, ""));
+}
+
+// Whether a gate residual still reads as English: it has an English prose word
+// (two or more Latin letters, once links and paths are set aside, that is not an
+// identifier), or it has no Chinese at all but some Latin word, as in "OK".
+// Identifiers alone keep only a Chinese answer Chinese.
+function readsAsEnglish(rest) {
+  const words = (rest.replace(LINK_RUN, " ").match(/[\p{Script=Latin}\p{N}_.'’=-]+/gu) || [])
+    .filter((word) => /\p{Script=Latin}{2}/u.test(word));
+  return words.some((word) => !identifierWord(word)) || (words.length > 0 && !HAN.test(rest));
 }
 const EDGE_PUNCTUATION = /^[\s(（【[{<“‘「『《]+|[\s)）】\]}>.,;:!?，。；：！？、”’」』》]+$/gu;
 // Tokens for the literal-like test: tag brackets and Chinese sentence punctuation
@@ -201,29 +253,34 @@ export function proseText(text) {
   return splitLiterals(text).filter((part) => !part.literal).map((part) => part.text).join(" ");
 }
 
-// What reads as prose: the text outside the whitelist, quoted spans and
-// literal-like tokens. With `kept`, a quoted or literal-like span only counts as
-// kept when that exact text occurs in `kept` (the source), so Chinese a translator
-// invented is still prose. Placeholders (`__PT_…__`) are ignored.
+// What reads as prose: the text outside the whitelist, minus Placeholders
+// (`__PT_…__`) and literal-like tokens.
+// Without `kept` this is what the language gates read: only names that are
+// certainly not prose are set aside, and quoted Chinese stays prose.
+// With `kept` (the source) it is the stray check on a translation, which is
+// lenient: a quoted or literal-like span copied verbatim from the source is kept,
+// so a translator that keeps an uncertain name never blocks the prompt, while
+// Chinese the translator invented is still prose.
 function residual(text, kept) {
-  const keep = (value) => kept === undefined || kept.includes(value);
-  let rest = kept === undefined ? proseText(text) : text;
+  const gate = kept === undefined;
+  const keep = (value) => gate || kept.includes(value);
+  let rest = gate ? proseText(text) : text;
   // Checked against a source: its whitelisted literals, restored verbatim, are kept too.
-  if (kept !== undefined) for (const part of splitLiterals(kept)) if (part.literal) rest = rest.split(part.text).join(" ");
+  if (!gate) for (const part of splitLiterals(kept)) if (part.literal) rest = rest.split(part.text).join(" ");
   rest = rest.replace(/__PT_[a-f0-9]+_\d+__/gu, " ");
-  // A quoted Chinese string (no ASCII letters) is a literal; a quoted English
-  // sentence that names a Chinese file is still checked word by word.
-  rest = rest.replace(QUOTED, (span) => HAN.test(span) && !/[A-Za-z]/u.test(span) && keep(span.slice(1, -1)) ? " " : span);
+  // A quoted Chinese string (no ASCII letters) copied from the source is kept; a
+  // quoted English sentence that names a Chinese file is still checked word by word.
+  if (!gate) rest = rest.replace(QUOTED, (span) => HAN.test(span) && !/[A-Za-z]/u.test(span) && keep(span.slice(1, -1)) ? " " : span);
   return rest.split(TOKEN_SPLIT).filter((token) => {
     const bare = token.replace(EDGE_PUNCTUATION, "");
-    return !(HAN.test(bare) && literalLike(bare) && keep(bare));
+    return !(HAN.test(bare) && literalLike(bare, { strict: gate }) && keep(bare));
   }).join(" ");
 }
 
-/** Han literal-like tokens standing alone in the prose, such as " 中文说明.md ". */
+/** Han names standing alone in the prose that are certainly not prose, such as " 中文说明.md ". */
 export function hanLiterals(text) {
   return proseText(text).split(/\s+/u).map((token) => token.replace(EDGE_PUNCTUATION, ""))
-    .filter((token) => HAN.test(token) && literalLike(token) && !/[，。；！？]/u.test(token));
+    .filter((token) => HAN.test(token) && literalLike(token, { strict: true }) && !/[，。；！？]/u.test(token));
 }
 
 /** The Chinese prose snippets in `text`; see `residual` for `kept`. */
@@ -236,14 +293,17 @@ export function needsTranslation(text, { output = false } = {}) {
   // These raw negative checks are safe and avoid scanning irrelevant text.
   if (!(output ? LATIN : HAN).test(text)) return false;
   const rest = residual(text);
-  // An English prompt that only quotes or names Chinese literals stays as typed;
-  // Chinese prose, or a prompt with no English words at all, is translated.
+  // A prompt stays as typed only when it is entirely English once code, math,
+  // links, paths and names are set aside. Any Chinese prose, quoted or not, is
+  // translated, and so is a prompt whose Chinese is all in names when it has no
+  // English words either.
   if (!output) {
     if (HAN.test(rest)) return true;
-    const words = proseText(text).split(TOKEN_SPLIT).filter((token) => !literalLike(token.replace(EDGE_PUNCTUATION, "")));
+    const words = proseText(text).split(TOKEN_SPLIT).filter((token) => !literalLike(token.replace(EDGE_PUNCTUATION, ""), { strict: true }));
     return HAN.test(proseText(text)) && !LATIN.test(words.join(" "));
   }
-  // An English answer that names a Chinese file or quotes a Chinese string is
-  // still English; Chinese prose anywhere means it needs no translation.
-  return LATIN.test(rest) && !HAN.test(rest);
+  // An answer needs no translation only when it is entirely Chinese once the same
+  // literals, links and identifiers are set aside: one English prose word sends it
+  // to the translator, which keeps the Chinese it already has.
+  return readsAsEnglish(rest);
 }
