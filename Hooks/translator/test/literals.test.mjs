@@ -496,7 +496,8 @@ const mutations = [
   ["one marker substituted for another", ([first]) => `${first} ${first}`],
   ["literal renamed instead of a marker", ([, second]) => `manual.md ${second}`],
   ["marker prefix changed", ([first, second]) => `${first.replace("__PT_", "__BROKEN_")} ${second}`],
-  ["marker case changed", ([first, second]) => `${first.toUpperCase()} ${second}`],
+  // The fixed part, since the random hex may hold only digits, which have no case.
+  ["marker case changed", ([first, second]) => `${first.replace("__PT_", "__pt_")} ${second}`],
   ["marker truncated", ([first, second]) => `${first.slice(0, -1)} ${second}`],
   ["marker index changed", ([first, second]) => `${first.replace(/_\d+__$/u, "_99999__")} ${second}`],
   ["zero-width character inserted", ([first, second]) => `${first.slice(0, 6)}\u200b${first.slice(6)} ${second}`],
