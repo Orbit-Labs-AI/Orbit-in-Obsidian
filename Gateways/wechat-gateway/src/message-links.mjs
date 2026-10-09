@@ -2,8 +2,16 @@ import { createHash } from 'node:crypto';
 
 const textKey = text => String(text || '').replace(/\r\n?/g, '\n').trim();
 const idValue = value => (typeof value === 'string' || Number.isSafeInteger(value)) && String(value).length <= 256 ? String(value) : '';
+function mediaAlias(item) {
+  const media = (item?.image_item || item?.video_item || item?.voice_item || item?.file_item)?.media;
+  let param = media?.encrypt_query_param;
+  if (!param && media?.full_url) { try { param = new URL(media.full_url).searchParams.get('encrypted_query_param'); } catch {} }
+  return typeof param === 'string' && param.length > 0 && param.length <= 16000
+    ? 'media:' + createHash('sha256').update(param).digest('hex') : '';
+}
 export function wireIds(value = {}) {
-  return [...new Set([value.svr_id, value.message_id, value.msg_id, value.client_id, ...(Array.isArray(value.item_list) ? value.item_list : []).slice(0, 32).map(item => item?.msg_id)]
+  const items = (Array.isArray(value.item_list) ? value.item_list : []).slice(0, 32);
+  return [...new Set([value.svr_id, value.message_id, value.msg_id, value.client_id, ...items.map(item => item?.msg_id), mediaAlias(value), ...items.map(mediaAlias)]
     .map(idValue).filter(Boolean))];
 }
 export function quotedMessages(items) {
@@ -38,6 +46,21 @@ export class MessageLinks {
       INSERT OR IGNORE INTO message_links(binding,direction,message_key,task_id,job_id,text)
         SELECT binding,'out',id,task_id,job_id,text FROM outbox WHERE task_id IS NOT NULL AND binding IS NOT NULL;`);
     this.backfillLegacyReplies();
+    this.backfillMediaReferences();
+  }
+  backfillMediaReferences() {
+    const binding = this.store.get('binding');
+    if (!binding) return;
+    const marker = 'media_links_v1:' + createHash('sha256').update(binding).digest('hex').slice(0, 16);
+    if (this.store.get(marker)) return;
+    const jobs = this.db.prepare("SELECT j.id,j.task_id,j.text,j.media_json FROM jobs j JOIN tasks t ON t.id=j.task_id WHERE t.binding=? AND j.media_json!='[]'").all(binding);
+    for (const job of jobs) {
+      try {
+        const ids = JSON.parse(job.media_json).map(item => mediaAlias({ file_item: { media: { full_url: item.url } } })).filter(Boolean);
+        this.record('in', job.id, job.task_id, job.id, job.text, ids);
+      } catch { /* Do not infer associations from incomplete historical metadata. */ }
+    }
+    this.store.set(marker, '1');
   }
   backfillLegacyReplies() {
     if (this.store.get('message_links_migrated_v1')) return;
@@ -69,7 +92,7 @@ export class MessageLinks {
   }
   sent(reply, response) {
     if (reply.binding !== this.store.get('binding') || !reply.task_id) return;
-    this.record('out', reply.id, reply.task_id, reply.job_id, reply.text, [reply.id, ...wireIds(response || {}), ...wireIds(response?.msg || {})]);
+    this.record('out', reply.id, reply.task_id, reply.job_id, reply.text, [reply.id, ...wireIds(response || {}), ...wireIds(response?.msg || {}), ...wireIds(JSON.parse(reply.upload_json || '{}'))]);
   }
   echo(msg, owner) {
     if (msg.message_type !== 2 || msg.to_user_id !== owner || msg.group_id || !msg.client_id) return;
@@ -80,13 +103,17 @@ export class MessageLinks {
     const binding = this.store.get('binding'), targets = new Set();
     for (const quote of quotes) {
       let candidates = [];
-      for (const id of quote.ids) {
-        candidates.push(...this.db.prepare(`SELECT l.task_id FROM message_aliases a JOIN message_links l
-          ON l.binding=a.binding AND l.direction=a.direction AND l.message_key=a.message_key
-          WHERE a.binding=? AND a.alias=?`).all(binding, id));
-        // Older inboxes kept only a lossless digest of the original wire ID.
-        const digest = createHash('sha256').update(`${owner}\0${id}`).digest('hex');
-        candidates.push(...this.db.prepare("SELECT task_id FROM message_links WHERE binding=? AND direction='in' AND message_key=?").all(binding, digest));
+      // Native IDs take precedence over CDN-reference fingerprints, because
+      // forwarding the same media can legitimately occur in different tasks.
+      for (const aliases of [quote.ids.filter(id => !id.startsWith('media:')), quote.ids.filter(id => id.startsWith('media:'))]) {
+        for (const id of aliases) {
+          candidates.push(...this.db.prepare(`SELECT l.task_id FROM message_aliases a JOIN message_links l
+            ON l.binding=a.binding AND l.direction=a.direction AND l.message_key=a.message_key
+            WHERE a.binding=? AND a.alias=?`).all(binding, id));
+          const digest = createHash('sha256').update(`${owner}\0${id}`).digest('hex');
+          candidates.push(...this.db.prepare("SELECT task_id FROM message_links WHERE binding=? AND direction='in' AND message_key=?").all(binding, digest));
+        }
+        if (candidates.length) break;
       }
       if (!candidates.length && quote.text) {
         candidates = this.db.prepare('SELECT task_id FROM message_links WHERE binding=? AND text=?').all(binding, textKey(quote.text));

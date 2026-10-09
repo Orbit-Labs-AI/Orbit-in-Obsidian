@@ -58,11 +58,14 @@ export class ILink {
     }
   }
   send(to, text, context, clientId, signal) {
+    return this.sendItem(to, { type: 1, text_item: { text } }, context, clientId, signal);
+  }
+  sendItem(to, item, context, clientId, signal) {
     if (!context) throw new ILinkError('MISSING_CONTEXT');
     return this.request('ilink/bot/sendmessage', { signal, body: { msg: {
       from_user_id: '', to_user_id: to, client_id: clientId,
       message_type: 2, message_state: 2,
-      item_list: [{ type: 1, text_item: { text } }], context_token: context,
+      item_list: [item], context_token: context,
     } } });
   }
   notify(start, signal) {

@@ -3,13 +3,12 @@ import { chunkText } from './util.mjs';
 export const statusName = value => ({ queued: '等待中', running: '进行中', cancel_requested: '正在停止',
   done: '已完成', failed: '未完成', cancelled: '已停止', interrupted: '已中断', merged: '已合并',
   open: '可继续', paused: '已暂停', received: '已收到', control: '管理消息' })[value] || '暂无';
-export const modeName = value => value === 'read' ? '只读分析 / 联网查询' : '执行 / 修改';
 export function shortText(value, length = 30) {
   const chars = [...String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()];
   return chars.slice(0, length).join('') + (chars.length > length ? '…' : '');
 }
 export const taskCode = task => `T${task.display_no}`;
-export const taskLabel = task => `任务 ${taskCode(task)}｜${shortText(task.title, 36)}`;
+export const taskLabel = task => taskCode(task);
 export const cronCode = plan => `P${plan.display_no}`;
 export const cronLabel = plan => `计划 ${cronCode(plan)}｜${shortText(plan.prompt, 30)}`;
 export function taskTitle(text) {
@@ -61,5 +60,8 @@ export function replyChunks(text, { heading = '', maxBytes = 2800 } = {}) {
   // Reserve bytes for repeated task identity and the part counter.
   const budget = maxBytes - Buffer.byteLength(heading) - 80;
   const pieces = chunkText(body || '没有可显示的文字。', Math.max(100, budget));
-  return pieces.map((piece, index) => [heading, pieces.length > 1 ? `第 ${index + 1}/${pieces.length} 段` : '', piece].filter(Boolean).join('\n'));
+  return pieces.map((piece, index) => {
+    const label = [heading, pieces.length > 1 ? `${index + 1}/${pieces.length}` : ''].filter(Boolean).join(' · ');
+    return label ? `${label}\n────────\n${piece}` : piece;
+  });
 }

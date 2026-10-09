@@ -1,7 +1,8 @@
 Pi WeChat Gateway — third-party notices
 
 The Tencent iLink wire protocol in src/ilink.mjs, the QR login flow in
-src/login.mjs, and the CDN/media reference handling in src/media.mjs are
+src/login.mjs, and the CDN/media handling in src/media.mjs and
+src/outbound-media.mjs (upload grants, AES framing and media messages) are
 adapted from wechat-clawbot 0.9.6 (Alphainfix), whose
 src/ilink layer is ported from @tencent-weixin/openclaw-weixin.
 Quote metadata handling in src/message-links.mjs also follows Tencent's
@@ -9,10 +10,15 @@ RefMessage/PartialText/SendMessageResp interfaces (svr_id, message_item,
 partial_text, lossless message_id), consulted in:
 https://cdn.jsdelivr.net/npm/@tencent-weixin/openclaw-weixin/src/api/types.ts
 
+Audio codecs use silk-wasm 3.7.1 (MIT), including its distributed SILK
+implementation. The dependency's notices remain in node_modules/silk-wasm.
+FFmpeg/FFprobe are separately installed system executables, not bundled.
+
 MIT License
 
 Copyright (c) Tencent
 Copyright (c) 2026 wechat-clawbot contributors
+Copyright (c) 2024 idranme (silk-wasm)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

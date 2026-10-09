@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- Bring the completed local upgrade into the gateway branch: ordinary messages, follow-ups, collaboration and schedules use Pi's current full tool configuration. The gateway no longer imposes read/write tool filters or a global single-writer limit; Pi trust settings and explicit user authorization still apply. Legacy mode commands remain accepted but do not restrict tools. Coordinate concurrent edits to shared projects.
+- Simplify normal replies to the task number, divider and body; retain titles and progress in on-demand task details.
+- Receive native video, raw audio and arbitrary files. Preserve originals; extract video sample frames/audio, decode SILK/PCM and optionally transcribe through an administrator-configured argv adapter. Add the pinned silk-wasm 3.7.1 dependency; FFmpeg/FFprobe are separately installed requirements.
+- Add the gateway-local `wechat_send_media` tool for native image, video, voice and file replies, with bounded private snapshots, hashes, durable ordered media delivery, upload reuse, retries and explicit failure notices. Result resends include attachments; media quotes use message IDs first and hashed CDN references only as an unambiguous fallback.
+- Preserve the incremental database migration identifiers, existing sessions, job results and private-state paths. Do not replay completed/interrupted tasks. No independent speech-recognition model is bundled, and real phone media display/playback/quote acceptance still needs owner verification.
+
 ## 0.2.1 — 2026-10-09
 
 - Enforce isolated release PRs, synchronized versions and patch-only agent releases through offline policy tests and CI; exact maintainer approval is required for minor/major milestones. Publish tool-prefixed tags and bilingual GitHub Releases only from verified merge commits on main.

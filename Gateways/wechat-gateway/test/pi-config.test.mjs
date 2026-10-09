@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import policy, { readToolAllowed } from '../src/pi-policy.mjs';
+import policy from '../src/pi-policy.mjs';
 import { PiRunner } from '../src/runner.mjs';
 
 function harness(overrides = {}) {
@@ -32,20 +32,17 @@ test('current merged Pi model/thinking replace restored session values without w
   assert.equal(h.entries[0].data.model, 'current/new-model'); assert.equal(h.entries[0].data.projectTrusted, true);
 });
 
-test('read policy preserves websearch, enforces nested tool calls, and handles tools registered after startup', async () => {
-  const h = harness(); await h.handlers.session_start({}, h.ctx); h.handlers.before_agent_start({}, h.ctx);
-  assert.deepEqual(h.pi.getActiveTools(), ['read', 'codemode', 'websearch', 'mcp__exa__web_search_exa']);
-  for (const toolName of ['bash', 'write', 'untrusted_mutation', 'not_registered']) assert.equal(h.handlers.tool_call({ toolName, parentToolCallId: 'nested' }).block, true);
-  for (const toolName of ['codemode', 'websearch', 'mcp__exa__web_search_exa']) assert.equal(h.handlers.tool_call({ toolName }), undefined);
-  h.tools.push({ name: 'later_mcp', annotations: { readOnlyHint: true } });
-  assert.equal(h.handlers.tool_call({ toolName: 'later_mcp' }), undefined);
-  assert.equal(readToolAllowed({ name: 'bash', annotations: { readOnlyHint: true } }, ['bash']), false);
-  assert.equal(readToolAllowed({ name: 'danger', annotations: { readOnlyHint: true, destructiveHint: true } }), false);
-  assert.equal(readToolAllowed({ name: 'unreviewed' }), false);
+test('gateway never filters Pi tools, nested calls or tools registered after startup', async () => {
+  const h = harness(), before = [...h.pi.getActiveTools()];
+  await h.handlers.session_start({}, h.ctx); h.handlers.before_agent_start({}, h.ctx);
+  assert.deepEqual(h.pi.getActiveTools(), before);
+  for (const toolName of ['bash', 'edit', 'write', 'codemode', 'websearch', 'untrusted_mutation', 'mcp__exa__web_search_exa', 'later_mcp']) {
+    assert.equal(h.handlers.tool_call({ toolName, parentToolCallId: 'nested' }), undefined);
+  }
 });
 
-test('explicitly reviewed custom read tools work, while pinned gateway models and write tasks remain supported', async () => {
-  const h = harness({ 'wechat-read-only-tools': '["custom_search"]' });
+test('legacy permission flags are inert and pinned gateway models remain supported', async () => {
+  const h = harness({ 'wechat-read-only-tools': '{}'  });
   h.tools.push({ name: 'custom_search' }); await h.handlers.session_start({}, h.ctx);
   assert.equal(h.handlers.tool_call({ toolName: 'custom_search' }), undefined);
   const write = harness({ 'wechat-task-mode': 'write', 'wechat-model-source': 'gateway' });
@@ -54,10 +51,11 @@ test('explicitly reviewed custom read tools work, while pinned gateway models an
   assert.equal(write.handlers.tool_call({ toolName: 'bash' }), undefined);
 });
 
-test('policy initialization fails closed on unavailable current model or invalid allowlist', async () => {
-  for (const error of ['model', 'allowlist']) {
-    const h = harness(error === 'allowlist' ? { 'wechat-read-only-tools': '{}' } : {});
+test('runtime initialization fails closed on unavailable model or authentication', async () => {
+  for (const error of ['model', 'auth']) {
+    const h = harness();
     if (error === 'model') h.ctx.modelRegistry.find = () => undefined;
+    else h.pi.setModel = async () => false;
     await h.handlers.session_start({}, h.ctx);
     assert.deepEqual(h.handlers.input(), { action: 'handled' }); assert.equal(h.handlers.tool_call({ toolName: 'read' }).block, true);
   }
@@ -77,9 +75,9 @@ let input=''; process.stdin.on('data', c => input += c); process.stdin.on('end',
   const runner = new PiRunner({ piExecutable: executable, cwd: dir, piAgentDir: dir, provider: 'stale', model: 'stale-model', thinking: 'low', taskTimeoutMs: 5000 }, dir);
   const result = await runner.run({ id: 'test', task_mode: 'read', session_id: 'isolated-session', task_label: '任务 T1｜测试配置', text: 'literal --flag' });
   assert.equal(result.status, 'done'); const data = JSON.parse(result.text);
-  for (const disabled of ['--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-approve', '--provider', '--model', '--thinking']) assert.ok(!data.args.includes(disabled), disabled);
+  for (const disabled of ['--no-extensions', '--no-mcp', '--no-prompt-templates', '--no-approve', '--provider', '--model', '--thinking', '--tools', '--exclude-tools']) assert.ok(!data.args.includes(disabled), disabled);
   assert.equal(data.agentDir, dir); assert.equal(data.offline, '1'); assert.equal(data.session, undefined); assert.equal(data.provider, undefined);
-  assert.ok(data.args.includes('--extension')); assert.ok(data.args.includes('--exclude-tools')); assert.ok(data.args.includes('任务 T1｜测试配置'));
+  assert.ok(data.args.includes('--extension')); assert.ok(data.args.includes('--wechat-media-dir')); assert.ok(data.args.some(arg => arg.endsWith('pi-media-extension.ts'))); assert.ok(data.args.includes('任务 T1｜测试配置'));
   assert.equal(data.args[data.args.indexOf('--session-id') + 1], 'isolated-session');
   assert.equal(data.input, 'literal --flag');
   const pinned = new PiRunner({ ...runner.config, modelSource: 'gateway' }, dir);

@@ -1,13 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { replyChunks, taskLabel, statusName } from './presentation.mjs';
+import { replyChunks, taskLabel } from './presentation.mjs';
+import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
 import { Tasks } from './tasks.mjs';
 import { normalizeItems, initializeMedia } from './media.mjs';
 
-export const HELP = `Pi 微信助手\n直接发文字：创建独立只读任务（可并行、可联网查询）\n引用自己的消息或助手回执/结果回复：接着同一任务聊天\n任务以 T1、T2＋标题显示，不必记长 ID\n/task help：归并消息、执行权限与任务间协作\n/status 或 状态：查看运行和排队情况\n/stop 或 停止：停止当前任务，清空等待队列\n/new 或 新会话：空闲时开始新对话\n/last：重发本会话最近一次任务结果\n/cron help：创建、查看、暂停或删除定时任务\n/help 或 帮助：显示说明\n\n仅接受绑定者私聊。任务使用本机账号权限，不是沙箱。停止不会撤销已经完成的操作。支持图片、UTF-8 文本附件和带微信转写的语音；输出仍为文字，不处理视频或群聊。`;
+export const HELP = `直接发送文字、图片、视频、语音或文件即可。\n引用原消息或结果，继续同一任务。\n\n/task list：任务列表\n/task show T1：查看进度\n/task result T1：重发结果及附件\n/task help：任务与协作\n/status：运行情况\n/stop：停止当前和等待中的任务\n/last：重发最近结果及附件\n/cron help：定时任务\n/help：此说明`;
 
 export function decodeInbound(msg, owner) {
   if (!msg || msg.from_user_id !== owner || msg.group_id || msg.message_type !== 1 ||
@@ -44,6 +45,12 @@ export class Store {
       CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created);
       CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(sent, seq);`);
     initializeMedia(this.db);
+    const jobColumns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
+    if (!jobColumns.has('result_media_json')) this.db.exec("ALTER TABLE jobs ADD COLUMN result_media_json TEXT NOT NULL DEFAULT '[]'");
+    const outboxColumns = new Set(this.db.prepare('PRAGMA table_info(outbox)').all().map(row => row.name));
+    for (const [name, type] of Object.entries({ media_json: 'TEXT', upload_json: 'TEXT', failed: 'INTEGER' })) {
+      if (!outboxColumns.has(name)) this.db.exec(`ALTER TABLE outbox ADD COLUMN ${name} ${type}`);
+    }
     this.cron = new CronJobs(this);
     if (!this.get('session')) this.set('session', randomUUID());
     this.tasks = new Tasks(this);
@@ -70,6 +77,7 @@ export class Store {
       this.set('binding', identity);
       this.set('cursor', ''); this.set('context', ''); this.set('session', randomUUID());
     });
+    this.links.backfillMediaReferences();
   }
   ingest(response, owner) {
     // Persist inbox and continuation cursor in ONE transaction. A crash cannot
@@ -99,6 +107,16 @@ export class Store {
       if (taskId) this.links.record('out', id, taskId, jobId, content, [id]);
     }
   }
+  enqueueMedia(to, media, { taskId = null, jobId = null } = {}) {
+    if (!Array.isArray(media) || media.length > MAX_OUTPUT_COUNT) throw new Error('Invalid media output count');
+    for (const item of media) {
+      if (item.caption) this.enqueueReply(to, item.caption, { taskId, jobId });
+      const id = `pi-wx-${randomUUID()}`;
+      this.db.prepare('INSERT INTO outbox(id,recipient,text,binding,task_id,job_id,media_json) VALUES (?,?,\'\',?,?,?,?)')
+        .run(id, to, this.get('binding'), taskId, jobId, JSON.stringify(item));
+      if (taskId) this.links.record('out', id, taskId, jobId, '', [id]);
+    }
+  }
   counts() {
     return Object.fromEntries(this.db.prepare('SELECT status, COUNT(*) AS n FROM jobs GROUP BY status').all().map(row => [row.status, row.n]));
   }
@@ -126,6 +144,7 @@ export class Store {
           }
         } else if (command === '/last') {
           job.replyTaskId = this.get('focused_task') || this.get('last_task') || null;
+          if (job.replyTaskId) job.replyMedia = JSON.parse(this.db.prepare('SELECT result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(job.replyTaskId)?.result_media_json || '[]');
           reply = this.tasks.lastResult() || this.db.prepare(`SELECT result FROM jobs WHERE session_id=? AND result IS NOT NULL
             ORDER BY finished DESC LIMIT 1`).get(this.get('session'))?.result || '当前会话还没有任务结果。';
         } else if (/^\/cron(?:\s|$)/i.test(job.text)) reply = this.cron.command(job.text, job.sender, { maxQueue });
@@ -140,6 +159,7 @@ export class Store {
         this.db.prepare("UPDATE jobs SET status='control',finished=? WHERE id=?").run(Date.now(), job.id);
         if (job.replyTaskId) this.links.inbound(job, job.replyTaskId);
         this.enqueueReply(job.sender, reply, { taskId: job.replyTaskId, jobId: job.id });
+        if (job.replyMedia?.length) this.enqueueMedia(job.sender, job.replyMedia, { taskId: job.replyTaskId, jobId: job.id });
       }
     });
     return stop;
@@ -147,26 +167,40 @@ export class Store {
   nextJob(options) { return this.tx(() => this.tasks.claim(options)); }
   setPid(id, pid) { this.db.prepare('UPDATE jobs SET pid=? WHERE id=?').run(pid, id); }
   running() { return this.db.prepare("SELECT * FROM jobs WHERE status IN ('running','cancel_requested')").all(); }
-  finish(job, status, text) {
+  finish(job, status, text, media = []) {
     this.tx(() => {
       // Give each scheduled execution a resumable task, never the whole plan.
       if (!job.task_id && job.cron_id) {
-        const task = this.tasks.create(job.sender, `定时：${job.text.slice(0, 60)}`, 'read');
+        const task = this.tasks.create(job.sender, `定时：${job.text.slice(0, 60)}`);
         this.db.prepare('UPDATE tasks SET session_id=? WHERE id=?').run(job.session_id, task.id);
         this.db.prepare('UPDATE jobs SET task_id=? WHERE id=?').run(task.id, job.id);
         job = { ...job, task_id: task.id };
       }
       const wasCancelled = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id)?.status === 'cancel_requested';
       if (wasCancelled && job.task_id) status = 'cancelled';
-      this.db.prepare('UPDATE jobs SET status=?,result=?,finished=?,pid=NULL WHERE id=?').run(status, text, Date.now(), job.id);
+      if (status !== 'done' || wasCancelled) media = [];
+      this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), Date.now(), job.id);
       this.tasks.finished(job, status, text, wasCancelled);
-      const label = job.task_id ? `${taskLabel(this.tasks.resolve(job.task_id))}\n第 ${this.tasks.round(job)} 轮 · ${statusName(status)}${job.cron_id ? ' · 定时执行' : ''}` : `任务结果 · ${statusName(status)}`;
+      const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';
       this.enqueueReply(job.sender, text, { taskId: job.task_id, jobId: job.id, heading: label });
+      this.enqueueMedia(job.sender, media, { taskId: job.task_id, jobId: job.id });
     });
   }
-  nextReply() {
-    const reply = this.db.prepare('SELECT * FROM outbox WHERE sent IS NULL ORDER BY seq LIMIT 1').get();
-    return reply && reply.next_attempt <= Date.now() ? reply : null;
+  nextReply(kind = 'all') {
+    const filter = kind === 'media' ? 'AND o.media_json IS NOT NULL' : kind === 'text' ? 'AND o.media_json IS NULL' : '';
+    return this.db.prepare(`SELECT o.* FROM outbox o WHERE o.sent IS NULL AND o.failed IS NULL AND o.next_attempt<=? ${filter}
+      AND NOT EXISTS(SELECT 1 FROM outbox earlier WHERE earlier.seq<o.seq AND earlier.job_id IS o.job_id AND earlier.sent IS NULL AND earlier.failed IS NULL)
+      ORDER BY o.seq LIMIT 1`).get(Date.now()) || null;
+  }
+  uploaded(id, item) {
+    this.db.prepare('UPDATE outbox SET upload_json=? WHERE id=? AND sent IS NULL').run(JSON.stringify(item), id);
+  }
+  mediaFailed(reply) {
+    this.tx(() => {
+      const changed = this.db.prepare('UPDATE outbox SET failed=? WHERE id=? AND failed IS NULL AND sent IS NULL').run(Date.now(), reply.id);
+      if (!changed.changes) return;
+      this.enqueueReply(reply.recipient, '有一个附件未能发送。可以回复我重试，或换成较小的文件。', { taskId: reply.task_id, jobId: reply.job_id });
+    });
   }
   sent(id, response) {
     this.tx(() => {
@@ -180,5 +214,5 @@ export class Store {
     const delay = Math.min(60000, 2000 * 2 ** Math.min(reply.attempts, 5));
     this.db.prepare('UPDATE outbox SET attempts=attempts+1,next_attempt=? WHERE id=?').run(Date.now() + delay, reply.id);
   }
-  pendingReplies() { return this.db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE sent IS NULL').get().n; }
+  pendingReplies() { return this.db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE sent IS NULL AND failed IS NULL').get().n; }
 }

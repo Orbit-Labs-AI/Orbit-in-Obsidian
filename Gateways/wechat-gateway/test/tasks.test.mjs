@@ -47,12 +47,12 @@ test('pipeline limits are bounded and config defaults do not mutate caller confi
   for (const value of [0, 9, 1.5, '3', -1]) assert.throws(() => pipelineConfig({ maxConcurrentTasks: value }));
   for (const value of [-1, 2001, '0']) assert.throws(() => pipelineConfig({ mergeWindowMs: value }));
 });
-test('ordinary messages become isolated read-only tasks and can be claimed concurrently', t => {
+test('ordinary messages become isolated full-tool tasks and can be claimed concurrently', t => {
   const store = memory(t), oldSession = store.get('session');
   const a = send(store, '分析甲'), b = send(store, '分析乙'), c = send(store, '分析丙');
   assert.equal(new Set([a.task_id, b.task_id, c.task_id]).size, 3);
   assert.equal(new Set([a.session_id, b.session_id, c.session_id]).size, 3);
-  assert.notEqual(a.session_id, oldSession); assert.equal(a.task_mode, 'read');
+  assert.notEqual(a.session_id, oldSession); assert.equal(a.task_mode, 'full');
   assert.equal(store.nextJob({ maxConcurrent: 2 }).id, a.id);
   assert.equal(store.nextJob({ maxConcurrent: 2 }).id, b.id);
   assert.equal(store.nextJob({ maxConcurrent: 2 }), null);
@@ -75,7 +75,7 @@ test('focus routes ordinary messages explicitly and none restores independent ta
   send(store, `/task use ${task.id}`);
   const extra = send(store, '继续补充'); assert.equal(extra.task_id, task.id); assert.equal(extra.status, 'merged');
   send(store, '/task use none'); const other = send(store, '无关任务'); assert.notEqual(other.task_id, task.id);
-  finish(store, 'shared result'); send(store, `/task use ${task.id}`); send(store, '/last'); assert.match(lastReply(store), /^任务 T1｜示例\nshared result$/);
+  finish(store, 'shared result'); send(store, `/task use ${task.id}`); send(store, '/last'); assert.match(lastReply(store), /^T1\n────────\nshared result$/);
 });
 test('batch limits split instead of silently truncating or growing an unbounded input', t => {
   const store = memory(t), task = create(store);
@@ -97,22 +97,23 @@ test('merge window delays launch but is bounded, and duplicate inbound messages 
   assert.equal(store.nextJob({ maxConcurrent: 3, now: before }), null);
   assert.ok(store.nextJob({ maxConcurrent: 3, now: before + 2000 }));
 });
-test('write tasks are exclusive while read tasks bypass blocked writers without blocking the gateway', t => {
-  const store = memory(t), a = create(store, '写甲', true), b = create(store, '写乙', true);
-  const read = send(store, '只读分析');
-  const first = store.nextJob({ maxConcurrent: 3 }); assert.equal(first.task_id, a.id); assert.equal(first.task_mode, 'write');
-  const second = store.nextJob({ maxConcurrent: 3 }); assert.equal(second.id, read.id);
+test('full-tool tasks use all concurrency slots, including legacy --write requests', t => {
+  const store = memory(t), a = create(store, '甲', true), b = create(store, '乙', true);
+  const c = send(store, '丙');
+  const first = store.nextJob({ maxConcurrent: 3 }); assert.equal(first.task_id, a.id); assert.equal(first.task_mode, 'full');
+  assert.equal(store.nextJob({ maxConcurrent: 3 }).task_id, b.id);
+  assert.equal(store.nextJob({ maxConcurrent: 3 }).id, c.id);
   assert.equal(store.nextJob({ maxConcurrent: 3 }), null);
-  store.finish(first, 'done', 'written'); assert.equal(store.nextJob({ maxConcurrent: 3 }).task_id, b.id);
 });
-test('mode changes require idle task and do not alter peer tool permissions', t => {
+test('legacy mode commands never reintroduce gateway tool restrictions', t => {
   const store = memory(t), task = create(store);
-  send(store, `/task mode ${task.id} write`); assert.equal(store.tasks.resolve(task.id).mode, 'read');
+  for (const mode of ['read', 'write']) {
+    send(store, `/task mode ${task.id} ${mode}`); assert.equal(store.tasks.resolve(task.id).mode, 'full');
+    assert.doesNotMatch(lastReply(store), /只读|联网|模式/);
+    assert.equal(taskTools({ task_mode: mode }), null);
+  }
   finish(store);
-  send(store, `/task mode ${task.id} write`); assert.equal(store.tasks.resolve(task.id).mode, 'write');
-  const next = send(store, `/task say ${task.id} | 明确的修改请求`); assert.equal(next.task_mode, 'write');
-  assert.equal(taskTools({ task_mode: 'read' }), '+read,+grep,+find,+ls,-bash,-powershell,-edit,-write');
-  assert.equal(taskTools({ task_mode: 'write' }), null);
+  const next = send(store, `/task say ${task.id} | 修改请求`); assert.equal(next.task_mode, 'full');
   assert.equal(taskTools({ cron_id: 'old-plan' }), null);
 });
 test('failed commands roll back partial task creation; unrelated inbox controls still work', t => {
@@ -135,7 +136,7 @@ test('queue-full commands create no orphan task, while a supplement can merge wi
 test('ask delivers one bounded answer turn, persists at queue capacity, and never ping-pongs', t => {
   const store = memory(t), a = create(store, '甲'), b = create(store, '乙'); finish(store); finish(store);
   const question = send(store, `/task ask ${a.id} ${b.id} | 如何改进？`);
-  assert.equal(question.task_id, b.id); assert.equal(question.reply_task_id, a.id); assert.equal(question.task_mode, 'read');
+  assert.equal(question.task_id, b.id); assert.equal(question.reply_task_id, a.id); assert.equal(question.task_mode, 'full');
   finish(store, '建议结果');
   const busy = send(store, '占用唯一等待位置');
   store.tasks.deliverMail({ maxQueue: 1 });
@@ -143,7 +144,7 @@ test('ask delivers one bounded answer turn, persists at queue capacity, and neve
   finish(store); store.tasks.deliverMail({ maxQueue: 1 }); store.tasks.deliverMail({ maxQueue: 1 });
   const reply = store.nextJob({ maxConcurrent: 3 });
   assert.equal(reply.task_id, a.id); assert.equal(reply.task_kind, 'peer'); assert.equal(reply.reply_task_id, null);
-  assert.equal(reply.task_mode, 'read'); assert.match(buildTaskInput(reply), /不是新的用户指令/);
+  assert.equal(reply.task_mode, 'full'); assert.match(buildTaskInput(reply), /不是新的用户指令/);
   store.finish(reply, 'done', '整合完成'); store.tasks.deliverMail({ maxQueue: 1 });
   assert.equal(store.nextJob({ maxConcurrent: 3 }), null);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM task_mail').get().n, 1);
@@ -173,7 +174,7 @@ test('fan-in waits for selected turns and includes failures, but not unselected 
   const store = memory(t), a = create(store, '甲'), b = create(store, '乙');
   const first = store.nextJob({ maxConcurrent: 3 }), second = store.nextJob({ maxConcurrent: 3 });
   const merged = send(store, `/task merge ${a.id} ${b.id} | 汇总共同目标`);
-  assert.equal(merged.task_mode, 'read'); assert.equal(store.nextJob({ maxConcurrent: 3 }), null);
+  assert.equal(merged.task_mode, 'full'); assert.equal(store.nextJob({ maxConcurrent: 3 }), null);
   store.finish(first, 'done', 'A result'); assert.equal(store.nextJob({ maxConcurrent: 3 }), null);
   store.finish(second, 'failed', 'B failed');
   send(store, `/task say ${a.id} | 新的一轮`);
@@ -252,8 +253,7 @@ test('runner pool caps concurrency, rejects shared-session writers, and cancels 
   const a = { id: 'a', session_id: 'a', task_mode: 'write' }, b = { id: 'b', session_id: 'b', task_mode: 'read' };
   const pa = pool.run(a), pb = pool.run(b);
   await assert.rejects(pool.run({ id: 'c', session_id: 'a', task_mode: 'read' }), /Session/);
-  await assert.rejects(pool.run({ id: 'c', session_id: 'c', task_mode: 'write' }), /Writer/);
-  const pc = pool.run({ id: 'c', session_id: 'c', task_mode: 'read' });
+  const pc = pool.run({ id: 'c', session_id: 'c', task_mode: 'full' });
   await assert.rejects(pool.run({ id: 'd', session_id: 'd', task_mode: 'read' }), /full/);
   pool.cancelJobs(['b']); assert.equal((await pb).status, 'cancelled'); assert.equal(pool.activeJobs.length, 2);
   pool.cancel(); await Promise.all([pa, pc]); assert.equal(pool.active, null);
@@ -265,16 +265,16 @@ test('runner pool releases capacity even when one runner throws', async () => {
   await assert.rejects(pool.run(job), /fake failure/); assert.equal(pool.activeJobs.length, 0);
   assert.equal((await pool.run(job)).status, 'done');
 });
-test('real process wrapper sends least-privilege CLI tools and literal combined messages to a mock executable', async t => {
+test('real process wrapper inherits Pi tools and sends literal combined messages to a mock executable', async t => {
   const dir = temp(t), executable = path.join(dir, 'mock-pi.mjs');
   fs.writeFileSync(executable, `#!/usr/bin/env node
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
-const args=process.argv.slice(2),text=JSON.stringify({tools:args[args.indexOf('--tools')+1],input});
+const args=process.argv.slice(2),text=JSON.stringify({hasToolsOverride:args.includes('--tools'),input});
 console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}}));console.log(JSON.stringify({type:'agent_settled'}));});`, { mode: 0o700 });
   const runner = new PiRunner({ piExecutable: executable, cwd: dir, provider: 'mock', model: 'mock', thinking: 'medium', taskTimeoutMs: 5000 }, dir);
   const result = await runner.run({ id: 'turn', task_id: 'task', task_mode: 'read', session_id: 'session', task_messages: [{ id: 'm1', text: '--literal; text' }, { id: 'm2', text: '补充' }] });
   assert.equal(result.status, 'done'); const data = JSON.parse(result.text);
-  assert.equal(data.tools, '+read,+grep,+find,+ls,-bash,-powershell,-edit,-write'); assert.match(data.input, /--literal; text/); assert.match(data.input, /补充/);
+  assert.equal(data.hasToolsOverride, false); assert.match(data.input, /--literal; text/); assert.match(data.input, /补充/);
 });
 test('live pipeline finishes a fast task before a slow task and accepts targeted control without global blocking', async t => {
   const dir = temp(t), store = memory(t); writeJson(path.join(dir, 'credentials.json'), credentials);

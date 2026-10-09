@@ -24,7 +24,10 @@ function loadConfig() {
   if (config.thinking && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(config.thinking)) throw new Error('Invalid thinking level');
   if (!['pi', 'gateway'].includes(config.modelSource || 'pi')) throw new Error('Invalid modelSource');
   if (config.piAgentDir && (typeof config.piAgentDir !== 'string' || !path.isAbsolute(config.piAgentDir))) throw new Error('Invalid piAgentDir');
-  if (config.readOnlyTools !== undefined && (!Array.isArray(config.readOnlyTools) || config.readOnlyTools.some(name => typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name)))) throw new Error('Invalid readOnlyTools');
+  for (const key of ['ffmpegExecutable', 'ffprobeExecutable']) if (config[key] !== undefined && (typeof config[key] !== 'string' || !path.isAbsolute(config[key]))) throw new Error(`Invalid ${key}`);
+  if (config.transcribeCommand !== undefined && (!Array.isArray(config.transcribeCommand) || config.transcribeCommand.length < 2
+    || config.transcribeCommand.some(arg => typeof arg !== 'string' || !arg || arg.includes('\0'))
+    || !path.isAbsolute(config.transcribeCommand[0]) || !config.transcribeCommand.includes('{input}'))) throw new Error('Invalid transcribeCommand');
   if (!Number.isSafeInteger(config.taskTimeoutMs) || config.taskTimeoutMs < 1000 || config.taskTimeoutMs > 86400000) throw new Error('Invalid taskTimeoutMs');
   if (!Number.isSafeInteger(config.maxQueue) || config.maxQueue < 1 || config.maxQueue > 100) throw new Error('Invalid maxQueue');
   return { ...config, ...pipelineConfig(config) };
@@ -71,13 +74,13 @@ async function main() {
     if (!provider) throw new Error('Configure a default provider in Pi first');
     const check = spawnSync(config.piExecutable, ['auth', 'check', '--provider', provider, '--json'], { encoding: 'utf8', timeout: 30000, cwd: config.cwd,
       env: { ...process.env, PI_CODING_AGENT_DIR: agentDir } });
-    console.log(`Node ${process.version}\nPi：${config.piExecutable}\n模型配置：${config.modelSource === 'gateway' ? '网关固定设置' : '跟随 Pi，每轮刷新'}\n工具：继承 Pi 扩展、MCP、技能；只读轮次另有权限限制\n工作目录：${config.cwd}`);
+    console.log(`Node ${process.version}\nPi：${config.piExecutable}\n模型配置：${config.modelSource === 'gateway' ? '网关固定设置' : '跟随 Pi，每轮刷新'}\n工具：跟随 Pi 完整配置；媒体通过专用附件工具发送\n工作目录：${config.cwd}`);
     console.log(check.stdout.trim() || '认证检查未返回结果');
     if (check.status !== 0) process.exitCode = 1;
   } else if (command === 'smoke-test') {
     const config = loadConfig();
     const runner = new PiRunner({ ...config, thinking: 'low', taskTimeoutMs: 120000 }, privateDir(path.join(stateDir, 'smoke-sessions')));
-    const result = await runner.run({ id: 'smoke', task_mode: 'read', session_id: randomUUID(), text: '这是网关连通性测试。不要调用任何工具，不要读写文件。只回复：PI_GATEWAY_OK' });
+    const result = await runner.run({ id: 'smoke', task_mode: 'full', session_id: randomUUID(), text: '这是网关连通性测试。不要调用任何工具，不要读写文件。只回复：PI_GATEWAY_OK' });
     console.log(JSON.stringify(result, null, 2));
     if (result.status !== 'done' || !result.text.includes('PI_GATEWAY_OK')) process.exitCode = 1;
   } else {

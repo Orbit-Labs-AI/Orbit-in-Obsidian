@@ -15,7 +15,6 @@ export class RunnerPool {
     const entries = [...this.runners.values()];
     if (entries.length >= this.capacity || this.runners.has(job.id)) throw new Error('Runner pool is full');
     if (entries.some(entry => entry.job.session_id === job.session_id)) throw new Error('Session already running');
-    if (job.task_mode !== 'read' && entries.some(entry => entry.job.task_mode !== 'read')) throw new Error('Writer already running');
     const runner = this.factory(job);
     this.runners.set(job.id, { runner, job, started: Date.now(), lastTool: '' });
     try { return await runner.run(job, onPid); }

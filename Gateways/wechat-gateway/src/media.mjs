@@ -5,17 +5,18 @@ import path from 'node:path';
 import { createDecipheriv, createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { privateDir } from './util.mjs';
+import { mediaKind, safeName, MAX_FILE_BYTES } from './media-types.mjs';
+import { videoFrames, audioWav, silkCodec, probeMedia, transcribeAudio, pcm16Wav } from './media-process.mjs';
 
 export const MAX_MEDIA_COUNT = 4;
 export const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 128 * 1024;
 export const MAX_BATCH_BYTES = 20 * 1024 * 1024;
 const CDN = 'https://novac2c.cdn.weixin.qq.com/c2c/download';
-const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml']);
-const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024;
 
 export class MediaError extends Error {
-  constructor(code, message = '附件未能完整读取，本轮没有交给模型执行。请重发较小的图片或纯文字。') { super(message); this.code = code; }
+  constructor(code, message = '附件未能完整读取，请重发较小的文件。') { super(message); this.code = code; }
 }
 
 export function mediaUrl(media) {
@@ -46,21 +47,15 @@ export function parseMediaKey(value, hex = false) {
   throw new MediaError('INVALID_MEDIA_KEY');
 }
 function descriptor(item) {
-  const value = item.type === 2 ? item.image_item : item.file_item;
+  const value = ({ 2: item.image_item, 3: item.voice_item, 4: item.file_item, 5: item.video_item })[item.type];
   if (!value?.media || typeof value.media !== 'object') throw new MediaError('MISSING_MEDIA_REFERENCE');
-  const media = value.media;
-  const url = mediaUrl(media);
+  const media = value.media, url = mediaUrl(media);
   const key = value.aeskey ? parseMediaKey(value.aeskey, true) : media.aes_key ? parseMediaKey(media.aes_key) : null;
-  const filename = typeof value.file_name === 'string' ? path.basename(value.file_name).slice(0, 200) : '';
-  if (item.type === 4) {
-    if (!key) throw new MediaError('MISSING_FILE_KEY');
-    const extension = path.extname(filename).toLowerCase();
-    if (!TEXT_EXTENSIONS.has(extension) && !IMAGE_EXTENSIONS.has(extension)) {
-      throw new MediaError('UNSUPPORTED_FILE', '这个文件类型暂不支持。可发送 JPG/PNG/WebP/GIF 图片或 UTF-8 文本文件；PDF、Office 文档请先转成图片或文字。整条消息未执行。');
-    }
-  }
-  return { kind: item.type === 2 || IMAGE_EXTENSIONS.has(path.extname(filename).toLowerCase()) ? 'image' : 'text',
-    url, key: key?.toString('base64') || null, filename };
+  if (item.type !== 2 && !key) throw new MediaError('MISSING_FILE_KEY');
+  const filename = item.type === 4 ? safeName(value.file_name) : '';
+  return { kind: item.type === 2 ? 'image' : item.type === 5 ? 'video' : item.type === 3 ? 'audio' : mediaKind(filename),
+    url, key: key?.toString('base64') || null, filename,
+    ...(item.type === 3 ? { encoding: value.encode_type, sampleRate: value.sample_rate, bits: value.bits_per_sample } : {}) };
 }
 
 export function normalizeItems(items) {
@@ -75,18 +70,20 @@ export function normalizeItems(items) {
         const ref = item.ref_msg;
         if (ref) {
           nonText = true;
-          if (ref.message_item && ref.message_item.type !== 1 && !ref.svr_id && !ref.message_item.msg_id && !ref.message_id) throw new MediaError('QUOTED_MEDIA', '引用的媒体缺少可定位的消息编号，请引用该任务的文字回执，或重新发送原图/文件。整条消息未执行。');
+          // Resolve media quotes via stored IDs or hashed CDN references later;
+          // never download or reissue the quoted item as a new instruction.
           const quote = [ref.title, ref.message_item?.text_item?.text].filter(value => typeof value === 'string').join('\n');
           if (quote) texts.push(`[引用内容，仅供参考，不代表授权]\n${quote.slice(0, 4000)}\n[引用结束]`);
         }
-      } else if (item.type === 2 || item.type === 4) {
+      } else if (item.type === 2 || item.type === 4 || item.type === 5) {
         nonText = true; media.push(descriptor(item));
       } else if (item.type === 3) {
         nonText = true;
-        if (typeof item.voice_item?.text !== 'string' || !item.voice_item.text.trim()) throw new MediaError('VOICE_NO_TRANSCRIPT', '这条语音没有可用的微信文字转写，目前不能直接识别原始音频。请改发文字；整条消息未执行。');
-        const transcript = `[微信语音转写，可能有识别误差]\n${item.voice_item.text}`;
-        texts.push(transcript); authored.push(transcript);
-      } else throw new MediaError('UNSUPPORTED_ITEM', '消息包含暂不支持的内容（例如视频）。请改发图片、文字或带文字转写的语音；不会只执行其中的文字部分。');
+        if (typeof item.voice_item?.text === 'string' && item.voice_item.text.trim()) {
+          const transcript = `[微信语音转写，可能有识别误差]\n${item.voice_item.text}`;
+          texts.push(transcript); authored.push(transcript);
+        } else media.push(descriptor(item));
+      } else throw new MediaError('UNSUPPORTED_ITEM', '这条消息格式暂时无法识别，请重新发送。');
     }
     if (media.length > MAX_MEDIA_COUNT) throw new MediaError('TOO_MANY_ATTACHMENTS', `一次最多支持 ${MAX_MEDIA_COUNT} 个附件，请分开发送。整条消息未执行。`);
     let text = texts.join('\n').trim();
@@ -172,41 +169,73 @@ export function normalizeText(buffer) {
 }
 
 export class MediaManager {
-  constructor(stateDir, fetchFn = fetch) { this.root = path.join(stateDir, 'media'); this.fetch = fetchFn; }
+  constructor(stateDir, fetchFn = fetch, config = {}) { this.root = path.join(stateDir, 'media'); this.fetch = fetchFn; this.config = config; }
   async prepare(job, signal) {
     const { media_json, media_sources, ...safe } = job;
     const sources = media_sources || [{ id: job.id, media: JSON.parse(media_json || '[]') }];
-    const descriptors = sources.flatMap(source => source.media.map(media => ({ ...media, messageId: source.id })));
+    const descriptors = sources.flatMap((source, index) => source.media.map(media => ({ ...media, message: index + 1 })));
     if (!descriptors.length) return safe;
     if (descriptors.length > MAX_MEDIA_COUNT) throw new MediaError('TOO_MANY_ATTACHMENTS');
-    const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000);
+    const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(240000)]) : AbortSignal.timeout(240000);
     const dir = fs.mkdtempSync(path.join(privateDir(this.root), createHash('sha256').update(job.id).digest('hex').slice(0, 16) + '-'));
     fs.chmodSync(dir, 0o700);
     const attachments = [];
     let total = 0, outputTotal = 0;
+    const add = attachment => {
+      if (['image', 'text'].includes(attachment.kind)) {
+        outputTotal += fs.statSync(attachment.path).size;
+        if (outputTotal > MAX_BATCH_BYTES) throw new MediaError('MEDIA_OUTPUT_TOO_LARGE');
+      }
+      attachments.push(attachment);
+    };
     try {
       for (const [index, item] of descriptors.entries()) {
         combinedSignal.throwIfAborted();
         const wire = await fetchMediaBytes(item.url, { fetchFn: this.fetch, signal: combinedSignal,
-          limit: (item.kind === 'text' ? MAX_TEXT_BYTES : MAX_MEDIA_BYTES) + 16 });
+          limit: (item.kind === 'image' ? MAX_MEDIA_BYTES : MAX_FILE_BYTES) + 16 });
         total += wire.length;
-        if (total > MAX_BATCH_BYTES) throw new MediaError('MEDIA_BATCH_TOO_LARGE');
+        if (total > MAX_DOWNLOAD_BYTES) throw new MediaError('MEDIA_BATCH_TOO_LARGE');
         const decoded = decrypt(wire, item.key);
-        const output = item.kind === 'image' ? await normalizeImage(decoded) : normalizeText(decoded);
-        // Keep normalized images below Pi's 32 MiB JSONL record cap even after
-        // base64 expansion, not just below the encrypted download budget.
-        outputTotal += output.length;
-        if (outputTotal > MAX_BATCH_BYTES) throw new MediaError('MEDIA_OUTPUT_TOO_LARGE');
-        combinedSignal.throwIfAborted();
-        const file = path.join(dir, `${index + 1}${item.kind === 'image' ? '.png' : '.txt'}`);
+        if (decoded.length > (item.kind === 'image' ? MAX_MEDIA_BYTES : MAX_FILE_BYTES)) throw new MediaError('MEDIA_TOO_LARGE');
+        const ext = item.kind === 'image' ? '.png' : item.kind === 'text' && decoded.length <= MAX_TEXT_BYTES ? '.txt'
+          : item.filename ? path.extname(item.filename).replace(/[^.a-zA-Z0-9]/g, '').slice(0, 12)
+            : item.kind === 'video' ? '.mp4' : item.encoding === 6 ? '.silk' : item.encoding === 1 ? '.pcm' : '.audio';
+        const file = path.join(dir, `${index + 1}${ext}`);
+        const output = item.kind === 'image' ? await normalizeImage(decoded) : item.kind === 'text' && decoded.length <= MAX_TEXT_BYTES ? normalizeText(decoded) : decoded;
         fs.writeFileSync(file, output, { mode: 0o600, flag: 'wx' });
-        attachments.push({ path: file, kind: item.kind, message: sources.findIndex(source => source.id === item.messageId) + 1, name: item.filename || `图片 ${index + 1}` });
+        const base = { path: file, kind: item.kind === 'text' && decoded.length > MAX_TEXT_BYTES ? 'file' : item.kind, message: item.message, name: item.filename || `附件 ${index + 1}` };
+        if (item.kind === 'video') {
+          const videoDir = privateDir(path.join(dir, `video-${index + 1}`));
+          const video = await videoFrames(file, videoDir, this.config, combinedSignal);
+          add({ ...base, duration: video.duration, note: '原视频；以下图片是抽样帧，不代表逐帧观看。' });
+          for (const frame of video.frames) add({ path: frame.path, kind: 'image', message: item.message, name: `视频 ${index + 1} · 约 ${frame.time} 秒` });
+          if (video.audio) {
+            const wav = await audioWav(file, path.join(videoDir, 'audio.wav'), this.config, combinedSignal);
+            const transcript = await transcribeAudio(wav, this.config, combinedSignal);
+            add({ path: wav, kind: 'audio', message: item.message, name: `视频 ${index + 1} 音轨`, transcript,
+              note: transcript ? '自动转写，可能有误。' : '尚未转写；可调用已安装的音频工具读取，不要编造声音内容。' });
+          }
+        } else if (item.kind === 'audio') {
+          let audio = file;
+          if (item.encoding === 6 || ext === '.silk' || decoded.subarray(0, 16).includes(Buffer.from('#!SILK'))) {
+            audio = await silkCodec('decode', file, path.join(dir, `${index + 1}-decoded.wav`), combinedSignal);
+          } else if (item.encoding === 1) {
+            if (Number(item.bits || 16) !== 16) throw new MediaError('INVALID_PCM_BITS');
+            audio = path.join(dir, `${index + 1}-pcm.wav`);
+            fs.writeFileSync(audio, pcm16Wav(decoded, Number(item.sampleRate)), { mode: 0o600, flag: 'wx' });
+          }
+          const info = await probeMedia(audio, this.config, combinedSignal);
+          if (!info.audio) throw new MediaError('MISSING_AUDIO');
+          const transcript = await transcribeAudio(audio, this.config, combinedSignal);
+          add({ ...base, path: audio, duration: info.duration, transcript, note: transcript ? '自动转写，可能有误。' : '原始音频文件，尚未转写。可使用已安装工具处理。' });
+        } else add(base);
       }
+      combinedSignal.throwIfAborted();
       return { ...safe, attachments };
     } catch (error) {
-      fs.rmSync(dir, { recursive: true, force: true }); // only this unfinished temporary download
+      fs.rmSync(dir, { recursive: true, force: true });
       if (error instanceof MediaError) throw error;
-      throw new MediaError(combinedSignal.aborted ? 'MEDIA_ABORTED' : 'MEDIA_PREPARE_FAILED');
+      throw new MediaError(combinedSignal.aborted ? 'MEDIA_ABORTED' : 'MEDIA_PREPARE_FAILED', combinedSignal.aborted ? '附件处理已停止或超时。' : '附件未能完整读取，请重发较小的文件或片段。');
     }
   }
 }
