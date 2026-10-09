@@ -130,12 +130,13 @@ exhaustively testing all external API / operating-system failures.
 
 | Behavior / failure | Evidence |
 |---|---|
-| Chinese input, mixed prose, English/empty/extension bypass | `core.test.mjs` |
-| Pure literals containing Chinese bypass the input translator; English that only quotes or names Chinese literals is sent as typed | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs` |
+| Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
+| Pure literals containing Chinese bypass the input translator; English that only names Chinese files or paths is sent as typed, while quoted Chinese is translated and may be kept in its quotes | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs` |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
 | Stray-Chinese check after the call, one repair pass, fail closed naming the leftover; an untranslated echo never passes | `literals.test.mjs`, `bridge.test.mjs`, `hard-prompts.test.mjs`, `corpus-hosts.test.mjs`, both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
-| Han **prose** in output skips unchanged; Han only in literals does not suppress English-output translation; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| Entirely Chinese output skips unchanged; one English prose word makes an answer mixed and translated, while acronyms, camelCase names, flags, versions, mentions and ASCII links or paths glued to Chinese do not; an answer with no Chinese (`OK`) is translated; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| The gates set aside only certain names: Chinese glued to Latin letters, an address with a Chinese local part and a single `/` or `#` join read as prose; the stray check stays lenient, so a kept uncertain name never blocks a prompt, and a cached translation must keep only certain names | `literals.test.mjs`, `hard-prompts.test.mjs` |
 | Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments, whitelisted or left to the translator | `literals.test.mjs` |
 | Fullwidth path brackets, apostrophes/angle destinations, next-line reference titles, deeper indented code, quoted prose and custom/self-closing HTML tags | `literal-edge-cases.test.mjs` |
 | Claude uses the same scanner without forbidden cross-plugin imports; stale generated mirrors fail tests | `layout.test.mjs`, `npm run check:shared`, native Claude tests |
@@ -237,12 +238,14 @@ instead of being silently accepted.
   steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
-- The local scanner excludes literals before classifying visible prose. Chinese
-  prose skips before translation config, branch history, model, trace or UI work;
-  Chinese hidden thinking or Chinese resources alone do not suppress translation
-  of English prose. Real SDK fixtures verify literal-only input bypass, masked
-  output requests, exact filename/link/code restoration in both directions, and
-  no translation request/trace for Chinese prose even with output enabled.
+- The local scanner excludes literals before classifying visible prose. An
+  entirely Chinese answer skips before translation config, branch history, model,
+  trace or UI work, and one English prose word makes an answer mixed; Chinese
+  hidden thinking or Chinese resources alone do not suppress translation of
+  English prose. Real SDK fixtures verify literal-only input bypass, masked
+  output requests, exact filename/link/code restoration in both directions, no
+  translation request/trace for entirely Chinese answers even with output
+  enabled, and one display translation for a mixed answer.
 - Output failure, missing model, cancellation, session switch or UI/storage loss
   retains the already-completed main answer.
 - Actual provider requests are inspected before and **after reopening the native
@@ -312,12 +315,14 @@ key 4 is tested on native input and output completions, rejecting late replies
 without invoking finish or publishing a translation. Output warnings are
 best-effort: even a failed toast cannot break or retry the completed answer.
 
-Chinese/mixed **prose** skips before model/mode reads or worker startup, with
-output explicitly enabled; Chinese resources alone do not. The native test kit
-verifies local literal-only input bypass and that a Chinese-prose `turn.step`
-answer is marked handled even if `turn.complete` carries only its English last
-row. Both real backend integrations verify unchanged Chinese-prose answers with
-no translation request/trace, as well as English output containing Chinese
+An entirely Chinese answer skips before model/mode reads or worker startup, with
+output explicitly enabled; a mixed answer is translated, and Chinese resources
+alone do not stop it. The native test kit verifies local literal-only input bypass
+and that a skipped Chinese `turn.step` answer is marked handled even if
+`turn.complete` carries only a last row that alone reads as English (`OK`). Both
+real backend integrations verify unchanged entirely Chinese answers with no
+translation request/trace, one display translation for a mixed answer, as well
+as English output containing Chinese
 filenames, Markdown destinations/titles and code. Their isolated translator sees
 markers instead of those literal bytes; the restored output and translated input
 retain the original filenames. Real HTTP fixtures also return multiple text
@@ -407,7 +412,9 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   byte-integrity proof. The stray-Chinese check accepts Chinese copied verbatim
   inside quotes, backticks or literal-like tokens, so a translator that keeps a
   glued token such as `打开中文说明.md` whole is accepted. Use backticks for exact
-  strings.
+  strings. The language gates are stricter in the other direction: they read an
+  uncertain name as prose, so a doubtful prompt or answer costs a translation
+  call rather than being skipped.
 - Production provider credentials, billing, real network outages, organizational
   policies, or every future Pi/Claude release. No paid calls were made here.
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,

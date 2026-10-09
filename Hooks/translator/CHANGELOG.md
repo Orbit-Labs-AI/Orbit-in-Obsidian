@@ -4,6 +4,32 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+Translator now translates whenever a prompt or an answer is not entirely in one language, so mixed Chinese and English is no longer missed.
+
+### Highlights
+
+- **Mixed answers get their Chinese copy.** An English answer that mentions Chinese names or phrases in plain text, such as table cells or labels, is now translated for display. Only an answer that is already entirely Chinese is skipped; acronyms, camelCase names, versions, mentions, links and paths do not count as English.
+- **Quoted Chinese in English prompts is translated.** A prompt is sent as typed only when it is entirely English once code, math, links, paths and names are set aside. The translator may still keep a quoted value as it is.
+
+### Upgrading from 0.6.2
+
+- **Clone:** run `git pull` on `main`. Running Claude Code sessions load the new version by themselves; in Pi, run `/reload`.
+- **npm:** run `npm install -g @orbit-labs-ai/translator@latest`, then `/reload` in Pi. If a Claude Code session still runs the old version, run `/reload-plugins` once.
+- The literal rules changed, so translations cached by 0.6.2 are not reused: the first identical prompt after the upgrade is translated afresh.
+
+### Fixed
+
+- **Mixed answers were left untranslated.** Output translation skipped any answer with Chinese prose outside code, even one label in an English table. It now skips only when no English prose remains.
+- **Prompts quoting Chinese were sent untranslated.** Quoted Chinese counted as a literal, so an English prompt that quoted Chinese prose reached the model in Chinese. Quoted Chinese now counts as prose; the translator keeps literal values in their quotes, and the check accepts that copy.
+- **Uncertain names hid prose from the language check.** Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`), an address with a Chinese local part, or a single `/` or `#` join (`中文/English`, `问题#3`) was taken for a name. The language check now reads these as prose and translates. Masking and the post-translation check are unchanged, so a name the translator keeps never blocks a prompt.
+- **Links and paths glued to Chinese counted as English.** In a Chinese answer, an ASCII URL, path or mention glued to Chinese text no longer makes the answer look English.
+
+### Changed
+
+- The literal rules version is now `literal-whitelist-v5`.
+
 ## 0.6.2 — 2026-10-09
 
 Updates no longer break a running Claude Code session, and prompts you send while Claude is working show their original too.
