@@ -89,7 +89,7 @@ test('learning requires whole new authored sentences, not guesses, negation frag
   assert.throws(() => validateProposal({ key: 'preference.style', text: '我喜欢简短回复。', source: 'fake' }, { learning: true, sources: [] }));
 });
 
-test('ASR, quoted messages, attachments, old jobs, peer replies and schedules cannot teach memory', t => {
+test('ASR, reference content, old jobs, peer replies and schedules cannot teach memory', t => {
   const store = storeFor(t);
   const voice = start(store, '普通文字'); store.finish(voice, 'done', '完成');
   const raw = inbound('', { item_list: [{ type: 3, voice_item: { text: '我喜欢短回复。' } }] });
@@ -101,7 +101,7 @@ test('ASR, quoted messages, attachments, old jobs, peer replies and schedules ca
   store.db.prepare("UPDATE jobs SET memory_text='' WHERE id=?").run(voice.id);
   assert.equal(store.memory.snapshot(voice).learning, false);
   const quoted = inbound('我喜欢短回复。'); quoted.item_list[0].ref_msg = { message_item: { type: 1, text_item: { text: 'quoted' } } };
-  assert.equal(decodeInbound(quoted, owner).memory_text, '');
+  assert.equal(decodeInbound(quoted, owner).memory_text, '我喜欢短回复。');
 });
 
 test('pause/off/clear invalidate active-turn candidates and do not revive them when reenabled', t => {

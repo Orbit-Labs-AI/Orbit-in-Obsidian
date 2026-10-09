@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Store, decodeInbound } from '../src/store.mjs';
 import { feedbackDate, feedbackDay } from '../src/feedback.mjs';
 import { FEEDBACK_LIMIT, FEEDBACK_CONTEXT_LIMIT, validateFeedback } from '../src/feedback-policy.mjs';
-import { memoryContext } from '../src/memory-policy.mjs';
+import { memoryContext, memoryCandidates } from '../src/memory-policy.mjs';
 
 const owner = 'feedback-fixture-owner', credentials = { userId: owner, botId: 'fixture-bot' };
 const base = Date.parse('2026-10-09T00:00:00Z'), due = Date.parse('2026-10-09T14:00:00Z');
@@ -68,7 +68,8 @@ test('quote replies save only the new explicitly marked typed feedback, never th
   const raw = inbound('', { item_list: [{ type: 1, text_item: { text: '小时反馈：写完目录。' },
     ref_msg: { title: 'Quoted fixture', message_item: { type: 1, text_item: { text: '小时反馈：这不是本轮的反馈。' } } } }] });
   const decoded = decodeInbound(raw, owner);
-  assert.equal(decoded.memory_text, ''); assert.equal(decoded.feedback_text, '小时反馈：写完目录。');
+  assert.equal(decoded.memory_text, '小时反馈：写完目录。'); assert.equal(decoded.feedback_text, '小时反馈：写完目录。');
+  assert.deepEqual(memoryCandidates({ learning: true, sources: [{ id: decoded.id, text: decoded.memory_text }] }), []);
   receive(store, '', { raw });
   assert.equal(saved(store)[0].text, '小时反馈：写完目录。');
   assert.doesNotMatch(saved(store)[0].text, /本轮的反馈/);
