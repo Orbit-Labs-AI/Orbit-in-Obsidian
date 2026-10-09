@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.3 — 2026-10-09
 
 - Add owner-scoped cross-task memory with conservative, evidence-backed learning inside successful turns, relevant bounded recall, provenance, expiry, manual corrections and deletion/pause/off controls. No old-history import, external memory service or background extraction call. Forgetting blocks automatic resurrection; current requests and explicit authorization remain authoritative.
 - Add natural-language schedule and memory management through a private Pi-to-gateway pipe, with parent validation, transactional confirmations and idempotent creation. Support future one-time reminders and in-place schedule updates; vague times/targets require clarification. Commands remain optional fallbacks; background/peer turns cannot manage state.
