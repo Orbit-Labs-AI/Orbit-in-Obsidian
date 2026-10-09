@@ -7,8 +7,9 @@ Claude Code **2.1.295**.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.295) | **777 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
-| `npm run test:coverage` | The same 777 tests passed; raw V8 report: **90.1% lines, 89.7% branches, 92.7% functions**; `shared/literals.mjs` 95.5% lines |
+| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.295) | **778 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
+| `npm run test:coverage` | The same 778 tests passed; raw V8 report: **96.4% lines, 89.8% branches, 92.7% functions**; `shared/literals.mjs` 95.6% lines. An earlier run of this release reported 90.1% lines: V8 attributes the jiti-loaded Pi modules differently between runs |
+| Long unspaced runs | Both gates on 100,000-character runs shaped like addresses, dotted names, base64 and paths take at most about 110 ms. The guard test fails on the first 0.6.3 draft, whose address pattern took 785 ms on 20,000 characters |
 | Regression evidence | The updated tests fail on the 0.6.2 code: **30 of 547** Node tests in `literals`, `literal-edge-cases`, `hard-prompts`, `core`, `bridge`, `pi-output` and `features` (mixed answers skipped, quoted Chinese sent untranslated, uncertain names hiding prose), and **1 of 39** native tests (a mixed answer after an entirely Chinese one) |
 | Unchanged baseline | `npm test` on 0.6.2 `main` before the change: 763 passed, 0 failed |
 | `bash -n install.sh`, `git diff --check` | Passed |
