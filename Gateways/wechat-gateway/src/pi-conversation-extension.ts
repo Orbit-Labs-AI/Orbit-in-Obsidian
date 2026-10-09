@@ -16,7 +16,7 @@ export default function wechatConversation(pi: ExtensionAPI) {
   };
   pi.registerTool({
     name: 'wechat_remember', label: '记住长期偏好',
-    description: '提出一条跨任务的长期记忆候选，只用于本轮用户亲自输入的明确长期偏好、称呼或项目背景。text 必须是原句，不推测、不改写、不存秘密、敏感信息、临时任务或情绪，不读取历史。相同主题使用相同 key，如 preference.style/profile.name/project.gateway。保存要等本轮成功完成；没有合适信息时不要调用。用户明确要求查看、修改、忘记或停用记忆，改用 wechat_manage。',
+    description: '向当前绑定者所有任务共享的记忆库提出一条候选，只用于本轮用户新输入的明确长期偏好、称呼或项目背景。引用续聊、带附件的消息只能使用记忆上下文列出的新输入原句，不能使用引用、附件或转写。text 必须是完整原句，保留否定和限定；不推测、不改写、不存秘密、敏感信息、临时任务或情绪，不读取历史。相同主题复用相同 key，不按任务重复建条目；称呼用 profile.name，语言用 preference.language，表达方式用 preference.style，项目用 project.<主题>。保存要等本轮成功完成；没有合适信息时不要调用。用户明确要求查看、修改、忘记或停用记忆，改用 wechat_manage。',
     parameters: Type.Object({ key: Type.String({ maxLength: 51 }), text: Type.String({ maxLength: 280 }), source: Type.String({ description: '本轮记忆上下文中该用户消息的 id，不是任务编号。' }) }),
     execute: memoryChannel(pi, load),
   });

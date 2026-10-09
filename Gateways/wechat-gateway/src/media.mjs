@@ -96,8 +96,10 @@ export function normalizeItems(items) {
       throw new MediaError('MEDIA_CONTROL_COMMAND', '管理命令请单独发送纯文字。图片或文件可直接发送，或配合 /task new、/task say 的完整文字命令。整条消息未执行。');
     }
     return { text, direct_text: authored.join('\n').trim() || (media.length ? '请分析本条消息的附件。' : ''),
-      memory_text: nonText ? '' : directText,
-      // Feedback consent may cover the newly typed reply, never the quoted body.
+      // Only newly typed text is evidence, even beside quotes or attachments.
+      // Never use authored/text here: they may include ASR or reference content.
+      memory_text: directText,
+      // Feedback consent still covers text-only submissions, not mixed media.
       feedback_text: items.every(item => item.type === 1) ? directText : '',
       media, unsupported: false, unsupported_reason: '' };
   } catch (error) {

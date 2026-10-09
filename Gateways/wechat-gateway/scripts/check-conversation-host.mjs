@@ -9,46 +9,67 @@ import { PiRunner } from '../src/runner.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-conversation-host-'));
 const store = new Store(':memory:');
-let job, calls = 0, feedbackCalls = 0, phase = 'conversation', failure;
+let job, phase = 'conversation', failure;
+const calls = { conversation: 0, quote: 0, recall: 0, feedback: 0, off: 0 };
 const text = '我喜欢简短回复。\n每天九点根据当天已保存的小时反馈做复盘。';
+const updatedPreference = '以后回复请先说明重点，再给两个可执行步骤。';
 const marker = 'HOST_RECALL_FIXTURE_ONLY', feedbackMarker = 'HOST_FEEDBACK_FIXTURE_ONLY';
 const server = createServer(async (req, res) => {
   try {
     assert.equal(req.url, '/v1/chat/completions');
     let body = ''; for await (const chunk of req) body += chunk;
-    const request = JSON.parse(body);
-    assert.ok(JSON.stringify(request.messages).includes(marker), 'Recall must reach the actual provider context');
+    const request = JSON.parse(body), context = JSON.stringify(request.messages);
+    assert.equal(context.includes(marker), phase !== 'off', 'Recall must reach the provider only while enabled');
+    assert.equal(context.includes(feedbackMarker), phase === 'feedback', 'Only scoped reviews may receive activity records');
     assert.ok(request.tools.some(tool => tool.function.name === 'wechat_manage'));
     assert.ok(request.tools.some(tool => tool.function.name === 'wechat_remember'));
+    const count = ++calls[phase];
     let delta, finish;
     if (phase === 'feedback') {
-      assert.ok(JSON.stringify(request.messages).includes(feedbackMarker), 'Scheduled scope must supply stored feedback');
-      feedbackCalls++;
-      if (feedbackCalls === 1) {
+      assert.ok(context.includes(updatedPreference), 'Shared preferences and scoped feedback must coexist');
+      if (count === 1) {
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'host-feedback-denied', type: 'function', function: {
           name: 'wechat_manage', arguments: JSON.stringify({ kind: 'memory', action: 'feedback_off', evidence: job.text }),
         } }] }; finish = 'tool_calls';
       } else {
-        assert.equal(feedbackCalls, 2);
+        assert.equal(count, 2);
         assert.ok(request.messages.some(message => message.role === 'tool' && JSON.stringify(message).includes('只有当前绑定者')));
         assert.equal(store.memory.feedback.status().enabled, true, 'Background management must remain denied');
         delta = { role: 'assistant', content: 'HOST_FEEDBACK_OK' }; finish = 'stop';
       }
+    } else if (phase === 'off' || phase === 'recall') {
+      assert.equal(count, 1, 'Each read-only fixture turn must settle once');
+      assert.equal(context.includes(updatedPreference), phase === 'recall', 'Independent tasks receive shared preferences, not stale/off recall');
+      assert.ok(!context.includes('我喜欢简短回复。'), 'The old task transcript must not leak into independent tasks');
+      delta = { role: 'assistant', content: 'HOST_SHARED_MEMORY_OK' }; finish = 'stop';
+    } else if (phase === 'quote') {
+      assert.equal(job.memory_snapshot.sources.length, 1);
+      assert.equal(job.memory_snapshot.sources[0].text, updatedPreference);
+      assert.ok(context.includes(updatedPreference));
+      if (count === 1) {
+        delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'host-quoted-memory', type: 'function', function: {
+          name: 'wechat_remember', arguments: JSON.stringify({ key: 'preference.style', text: updatedPreference, source: job.id }),
+        } }] }; finish = 'tool_calls';
+      } else {
+        assert.equal(count, 2);
+        assert.equal(store.memory.list().find(row => row.key === 'preference.style')?.text, '我喜欢简短回复。', 'A proposal is not durable before successful completion');
+        assert.ok(request.messages.some(message => message.role === 'tool' && JSON.stringify(message).includes('记忆候选')));
+        delta = { role: 'assistant', content: 'HOST_QUOTED_MEMORY_OK' }; finish = 'stop';
+      }
     } else {
-      assert.ok(!JSON.stringify(request.messages).includes(feedbackMarker), 'Ordinary tasks must not receive unrelated feedback');
-      calls++;
-      if (calls === 1) {
+      assert.equal(phase, 'conversation');
+      if (count === 1) {
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'host-manage', type: 'function', function: {
           name: 'wechat_manage', arguments: JSON.stringify({ kind: 'cron', action: 'add', expression: '0 9 * * *', feedback: 'day', prompt: '根据当天反馈复盘。', evidence: text }),
         } }] }; finish = 'tool_calls';
-      } else if (calls === 2) {
+      } else if (count === 2) {
         assert.equal(store.cron.list().length, 1, 'Tool response must follow durable save');
         assert.ok(request.messages.some(message => message.role === 'tool' && JSON.stringify(message).includes('已创建定时任务')));
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'host-memory', type: 'function', function: {
           name: 'wechat_remember', arguments: JSON.stringify({ key: 'preference.style', text: '我喜欢简短回复。', source: job.id }),
         } }] }; finish = 'tool_calls';
       } else {
-        assert.equal(calls, 3, 'Fixture must settle without an agent loop');
+        assert.equal(count, 3, 'Fixture must settle without an agent loop');
         assert.ok(request.messages.some(message => message.role === 'tool' && JSON.stringify(message).includes('记忆候选')));
         delta = { role: 'assistant', content: 'HOST_CONVERSATION_OK' }; finish = 'stop';
       }
@@ -59,6 +80,12 @@ const server = createServer(async (req, res) => {
   } catch (error) { failure = error; res.writeHead(500); res.end('Local fixture failed'); }
 });
 const previousEnvironment = { PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+function receive(id, text, ref) {
+  store.ingest({ msgs: [{ from_user_id: 'fixture-owner', message_type: 1, message_id: id,
+    item_list: [{ type: 1, text_item: { text }, ...(ref ? { ref_msg: ref } : {}) }] }] }, 'fixture-owner');
+  store.handleReceived({ maxQueue: 20, statusText: () => '' });
+}
+function claim(now = Date.now()) { job = store.nextJob(); job.memory_snapshot = store.memory.snapshot(job, now); }
 try {
   process.env.PI_OFFLINE = '1'; process.env.HOME = dir;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -70,37 +97,45 @@ try {
   store.bind({ userId: 'fixture-owner', botId: 'fixture-bot' });
   store.memory.put('profile.fixture', marker);
   store.tx(() => store.memory.handleCommand('/memory feedback on', 'fixture-owner'));
-  store.ingest({ msgs: [{ from_user_id: 'fixture-owner', message_type: 1, message_id: 'fixture-feedback', item_list: [{ type: 1, text_item: { text: `小时反馈：${feedbackMarker}` } }] }] }, 'fixture-owner');
-  store.handleReceived({ maxQueue: 20, statusText: () => '' });
+  receive('fixture-feedback', `小时反馈：${feedbackMarker}`);
   store.finish(store.nextJob(), 'failed', 'Synthetic model failure after durable feedback capture.');
   assert.equal(store.memory.feedback.status().count, 1);
-  store.ingest({ msgs: [{ from_user_id: 'fixture-owner', message_type: 1, message_id: 'fixture-message', item_list: [{ type: 1, text_item: { text } }] }] }, 'fixture-owner');
-  store.handleReceived({ maxQueue: 20, statusText: () => '' }); job = store.nextJob(); job.memory_snapshot = store.memory.snapshot(job);
   const sessionDir = path.join(dir, 'sessions'); fs.mkdirSync(sessionDir, { mode: 0o700 });
   const runner = new PiRunner({ piExecutable: process.env.PI_EXECUTABLE || 'pi', cwd: dir, piAgentDir: dir, modelSource: 'gateway', provider: 'gateway-fixture', model: 'fixture', thinking: 'off', taskTimeoutMs: 20000 }, sessionDir);
-  const result = await runner.run(job, () => {}, request => store.control.execute(job, request));
-  if (failure) throw failure;
-  assert.equal(result.status, 'done', `Real Pi failed after ${calls} fixture calls: ${result.text}`);
-  assert.equal(result.text, 'HOST_CONVERSATION_OK'); assert.equal(result.memories.length, 1); assert.equal(calls, 3);
-  store.finish(job, result.status, result.text, [], result.memories);
+  const run = async (expected, memories) => {
+    const result = await runner.run(job, () => {}, request => store.control.execute(job, request));
+    if (failure) throw failure;
+    assert.equal(result.status, 'done', `Real Pi failed in ${phase}: ${result.text}`);
+    assert.equal(result.text, expected); assert.equal(result.memories.length, memories);
+    store.finish(job, result.status, result.text, [], result.memories);
+  };
+  receive('fixture-message', text); claim(); const firstJob = job;
+  await run('HOST_CONVERSATION_OK', 1);
   assert.equal(store.memory.list().find(row => row.key === 'preference.style')?.text, '我喜欢简短回复。');
-  phase = 'feedback';
-  const cutoff = Date.now() + 1;
-  store.tx(() => store.cron.enqueue(store.cron.list()[0], cutoff, cutoff));
-  job = store.nextJob(); job.memory_snapshot = store.memory.snapshot(job, cutoff);
-  assert.equal(job.memory_snapshot.feedback.records.length, 1);
-  const review = await runner.run(job, () => {}, request => store.control.execute(job, request));
-  if (failure) throw failure;
-  assert.equal(review.status, 'done'); assert.equal(review.text, 'HOST_FEEDBACK_OK');
-  assert.equal(review.memories.length, 0); assert.equal(feedbackCalls, 2);
-  store.finish(job, review.status, review.text);
+  for (const next of ['quote', 'recall', 'feedback', 'off']) {
+    phase = next;
+    if (phase === 'feedback') {
+      const cutoff = Date.now() + 1;
+      store.tx(() => store.cron.enqueue(store.cron.list()[0], cutoff, cutoff)); claim(cutoff);
+      assert.equal(job.memory_snapshot.feedback.records.length, 1);
+      await run('HOST_FEEDBACK_OK', 0);
+    } else {
+      if (phase === 'off') store.tx(() => store.memory.command('/memory off', 'fixture-owner'));
+      receive(`fixture-${phase}`, phase === 'quote' ? updatedPreference : '打个招呼。', phase === 'quote'
+        ? { svr_id: 'fixture-message', message_item: { type: 1, text_item: { text: '我喜欢从引用原文学习。' } } } : null);
+      claim(); assert.equal(job.session_id === firstJob.session_id, phase === 'quote', 'Only a quote resumes the original task');
+      await run(phase === 'quote' ? 'HOST_QUOTED_MEMORY_OK' : 'HOST_SHARED_MEMORY_OK', phase === 'quote' ? 1 : 0);
+    }
+    assert.equal(store.memory.list().find(row => row.key === 'preference.style')?.text, updatedPreference);
+  }
+  assert.deepEqual(calls, { conversation: 3, quote: 2, recall: 1, feedback: 2, off: 1 });
   const files = fs.readdirSync(sessionDir).filter(name => name.endsWith('.jsonl'));
-  assert.equal(files.length, 2);
+  assert.equal(files.length, 4);
   for (const file of files) {
     const transcript = fs.readFileSync(path.join(sessionDir, file), 'utf8');
-    assert.ok(!transcript.includes(marker) && !transcript.includes(feedbackMarker), 'Request-local recall must not be saved into the Pi transcript');
+    assert.ok(!transcript.includes(marker) && !transcript.includes(feedbackMarker), 'Request-local recall must not be saved into Pi transcripts');
   }
-  console.log('Real Pi executed scheduling/memory tools and scoped feedback recall; background writes were denied and recall stayed ephemeral. Local fixture only; no external model, WeChat or user configuration access.');
+  console.log('Real Pi verified durable scheduling, quoted preference learning, independent-task recall, scoped feedback, memory off and background-write denial with ephemeral context. Localhost fixture only; no external model, WeChat or user configuration access.');
 } catch (error) { console.error(error.message); process.exitCode = 1; }
 finally {
   for (const [key, value] of Object.entries(previousEnvironment)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
