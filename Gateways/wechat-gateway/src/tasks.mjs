@@ -140,7 +140,8 @@ export class Tasks {
     for (const dependency of dependencies) this.db.prepare('INSERT INTO task_dependencies VALUES (?,?)').run(job.id, dependency.id);
     this.db.prepare('UPDATE tasks SET updated=? WHERE id=?').run(now, task.id);
     const running = this.db.prepare("SELECT 1 FROM jobs WHERE task_id=? AND status IN ('running','cancel_requested')").get(task.id);
-    return `${taskLabel(task)}\n${running ? '已补充，接着上一条处理。' : '收到。'}`;
+    const first = this.db.prepare('SELECT COUNT(*) n FROM jobs WHERE task_id=?').get(task.id).n === 1;
+    return first ? `任务 ${taskCode(task)} 已开启。` : `${taskLabel(task)}\n${running ? '已补充，接着上一条处理。' : '收到，继续这个任务。'}`;
   }
   ordinary(job, options) {
     const quotes = JSON.parse(job.quote_json || '[]');
@@ -262,12 +263,12 @@ export class Tasks {
       const plan = job.cron_id && this.db.prepare('SELECT display_no,prompt FROM cron_schedules WHERE id=?').get(job.cron_id);
       return plan ? { ...job, cron_code: `P${plan.display_no}`, task_label: `计划 P${plan.display_no}｜${taskTitle(plan.prompt)}` } : job;
     }
-    const inputs = this.db.prepare('SELECT id,task_input,media_json FROM jobs WHERE id=? OR merged_into=? ORDER BY rowid').all(job.id, job.id);
+    const inputs = this.db.prepare('SELECT id,task_input,media_json,created FROM jobs WHERE id=? OR merged_into=? ORDER BY rowid').all(job.id, job.id);
     const references = this.db.prepare(`SELECT t.display_no,t.title,j.status,j.result FROM task_dependencies d JOIN jobs j ON j.id=d.source_job_id
       JOIN tasks t ON t.id=j.task_id WHERE d.job_id=?`).all(job.id);
     const task = this.resolve(job.task_id);
     return { ...job, task_title: task.title, task_code: taskCode(task), task_label: taskLabel(task), task_round: this.round(job),
-      task_messages: inputs.map((row, index) => ({ message: index + 1, text: row.task_input || '' })),
+      task_messages: inputs.map((row, index) => ({ message: index + 1, text: row.task_input || '', receivedAt: new Date(row.created).toISOString() })),
       media_sources: inputs.map(row => ({ id: row.id, media: JSON.parse(row.media_json || '[]') })),
       task_references: references.map(row => ({ task: taskLabel(row), status: row.status, result: row.result?.slice(0, 6000) || '', truncated: (row.result?.length || 0) > 6000 })) };
   }

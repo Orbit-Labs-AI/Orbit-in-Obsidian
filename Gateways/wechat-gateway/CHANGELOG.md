@@ -2,6 +2,13 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- Add owner-scoped cross-task memory with conservative, evidence-backed learning inside successful turns, relevant bounded recall, provenance, expiry, manual corrections and deletion/pause/off controls. No old-history import, external memory service or background extraction call. Forgetting blocks automatic resurrection; current requests and explicit authorization remain authoritative.
+- Add natural-language schedule and memory management through a private Pi-to-gateway pipe, with parent validation, transactional confirmations and idempotent creation. Support future one-time reminders and in-place schedule updates; vague times/targets require clarification. Commands remain optional fallbacks; background/peer turns cannot manage state.
+- Replace divider-heavy replies with a simple task-start receipt and lightweight numbered results. Encourage considerate, natural replies without forced intimacy or inferred emotional labels.
+- Extend offline regression tests and the real-Pi host check: a localhost-only deterministic provider exercises scheduling, memory tools and ephemeral recall without external model requests or user configuration changes. Preserve bindings, existing sessions, task/plan numbers and full Pi tools; phone acceptance and real-model intent quality remain separate checks.
+
 ## 0.2.2 — 2026-10-09
 
 - Refresh both tool/root guides for the completed feature set, add an offline real-Pi extension-loading check and prepare FFmpeg/FFprobe in CI. Preserve repository metadata and manifest-derived protocol versions; normalize the unapproved local 0.3.0 label to the next repository patch, 0.2.2, without publishing a milestone.

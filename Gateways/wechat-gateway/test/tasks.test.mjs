@@ -75,7 +75,7 @@ test('focus routes ordinary messages explicitly and none restores independent ta
   send(store, `/task use ${task.id}`);
   const extra = send(store, '继续补充'); assert.equal(extra.task_id, task.id); assert.equal(extra.status, 'merged');
   send(store, '/task use none'); const other = send(store, '无关任务'); assert.notEqual(other.task_id, task.id);
-  finish(store, 'shared result'); send(store, `/task use ${task.id}`); send(store, '/last'); assert.match(lastReply(store), /^T1\n────────\nshared result$/);
+  finish(store, 'shared result'); send(store, `/task use ${task.id}`); send(store, '/last'); assert.match(lastReply(store), /^T1\n\nshared result$/);
 });
 test('batch limits split instead of silently truncating or growing an unbounded input', t => {
   const store = memory(t), task = create(store);

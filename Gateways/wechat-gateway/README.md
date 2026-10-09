@@ -7,7 +7,9 @@ A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queu
 ## Changes in this release
 
 - **Use Pi's complete configured tool set by default.** Every turn reloads the current model, thinking, extensions, MCP, skills and authentication, without a gateway allowlist, shell/file exclusion or mode switch. Pi's own configuration, project trust and extension constraints still apply.
-- Normal replies contain only the **task number, divider and body**, without recurring permission/network explanations, tool lists or command footers. Inspect titles and progress on demand.
+- **Cross-task memory** learns explicitly stated long-term preferences and project context, with bounded relevant recall, provenance, expiry and owner-controlled deletion/pause. No history mining, embeddings service or background model call.
+- **Manage reminders and memory in ordinary conversation.** Ask for recurring or one-time reminders, inspect/change/pause/delete them, or ask what the assistant remembers. Commands remain optional fallbacks.
+- New tasks receive a simple **“任务 T1 已开启。”** receipt. Results use a lightweight task number and body, **without divider lines**, recurring capability explanations or command footers. Replies are warm and considerate without forced intimacy or guesses about feelings.
 - Receive native video, raw audio and arbitrary files; send native images, video, voice messages and file attachments.
 - A separate durable media-delivery queue prevents slow uploads from blocking other tasks' text/control messages. Completed uploads are reused when message delivery retries.
 - Quotes resolve through message IDs first, or hashed saved CDN references when only media metadata is supplied; ambiguous references are rejected.
@@ -42,11 +44,11 @@ Examples:
 - Ask for a short generated video (generation depends on Pi's available tools/models).
 - Ask for a CSV export delivered as a file.
 
-Normal reply:
+New-task receipt: `任务 T12 已开启。` (“Task T12 started.”). Normal result:
 
 ```text
 T12
-────────
+
 Here is the reply body.
 ```
 
@@ -70,6 +72,7 @@ For attachments, Pi calls `wechat_send_media` to prepare files; after a successf
 | `/stop` or `停止` | Stop current/queued tasks and collaboration replies; not rollback |
 | `/last` | Resend selected/latest task result and attachments |
 | `/new` or `新会话` | Start a new session when idle, retaining history |
+| `/memory`, `/memory help` | Inspect memory / optional management commands |
 | `/help`, `/task help`, `/cron help` | On-demand command help |
 
 Old UUIDs/unique prefixes remain compatible. Legacy `--write` and `/task mode` commands are accepted but no longer change tool selection.
@@ -121,13 +124,49 @@ Invalid or repeatedly failing attachments produce a failure notice rather than s
 
 Input is stored under `media/`, output under `media-out/` (directories 0700, files 0600). Successful caches and sessions have no automatic cleanup and may contain private data. Content needed for requests goes to the model provider; reply media is uploaded to Tencent CDN. Do not publicly share these directories.
 
+## Cross-task memory
+
+Memory is enabled by default for the current bot/owner binding. New installations and upgrades start with **no imported memories**; old jobs, other Pi sessions, documents and desktop history are not scanned. Independent task sessions remain isolated: only a small relevant memory layer is shared.
+
+Try ordinary conversation: “Remember that I prefer the conclusion first”, “What do you remember about me?”, “Forget that reply-style preference”, or “Pause learning new memories”. The model uses `wechat_manage` for explicit requests; you need not type commands. If a deletion target is ambiguous, it should inspect memories and ask. Clearing everything requires an explicit confirmation such as `确认清空全部记忆` or `confirm clear all memories`.
+
+| Optional command | Behavior |
+|---|---|
+| `/memory` or `/memory list 2` | Mode, count and paginated list, ten per page |
+| `/memory show M1` | Content, origin, source task when available, update and expiry |
+| `/memory set preference.style \| Conclusion first, then details` | Add/replace an explicitly specified memory |
+| `/memory forget M1` | Delete and block automatic relearning of that key/content |
+| `/memory pause` | Stop learning; continue relevant recall |
+| `/memory off` | Stop both learning and recall; retain stored records |
+| `/memory on` | Resume learning and recall |
+| `/memory clear confirm` | Clear all memories and turn memory off |
+
+Keys use `profile.`, `preference.` or `project.` plus a lowercase ASCII topic (letters, digits, `_`, `-`, up to 40 characters). Reuse the same key to correct a topic. Explicit records are not overwritten by automatic learning; change them by conversation or `set`. Limit: 200 records per binding and 280 characters of single-line text each. Invalid inputs do not partially modify records.
+
+Automatic learning is conservative and model-assisted **within the existing task**, not a separate background extraction request. `wechat_remember` proposes at most three whole original user sentences per successful turn. Parent-process validation requires new, plain typed owner input and exact evidence; it rejects quoted/forwarded/example text, ASR, attachments, peer/scheduled output, obvious secrets, sensitive/temporary statements and opt-outs. It does not infer personality or save task transcripts. Unknown wording may be missed; explicit conversational `set` is the reliable fallback. These checks are heuristics, not general DLP or a guarantee against semantic mistakes.
+
+Candidates commit atomically with successful results. Failed, cancelled, interrupted or length-truncated turns do not teach memory. Changed memories receive a brief notice. Newer input wins over older parallel completions; manual edits, forgetting and mode changes invalidate pending automatic candidates. Deleted key/content fingerprints (not the deleted text) prevent automatic resurrection; an explicit `set` can restore a topic. Learned project context expires after 90 days, other learned records after 180 days without renewed evidence; explicit records persist until changed/deleted. Expired records are removed on memory access; nothing is automatically evicted to make room.
+
+Recall uses local English-word/Chinese-bigram matching, not embeddings: unrelated project records are omitted, preferences/profile entries can be shared, and at most eight records / 3200 JSON characters are injected. Up to six eligible source sentences are separately exposed for learning. The injection is request-local through Pi's context event, not a saved transcript message. Current requests outrank remembered preferences; memories never authorize actions. The instructions encourage natural, considerate responses without invented familiarity, repeated nicknames or turning one difficult day into a lasting label.
+
+**Privacy:** memory/settings/tombstones live in the existing private `gateway.sqlite` (0600), scoped by bot and owner. Temporary turn snapshots are 0600 under the private output-turn directory and removed when the Pi process closes normally; abnormal termination can leave files. Recall and tool content are sent to the current model provider; `/memory` output/confirmations are sent through WeChat. No new external memory service or runtime dependency is used. Pausing/deleting affects subsequent turns, not information already received by an active model. Deleting memory does **not** erase original chats, jobs, tool traces, SQLite free pages/WAL, backups or provider retention; it is not secure erasure. Existing history/cache cleanup remains manual. `/new` retains memory; rebinding isolates it.
+
 ## Scheduled tasks
 
-The scheduler runs inside the gateway, not system crontab, and does not change desktop Pi configuration. Only explicit owner commands create schedules; ordinary natural-language chat does not become permanent work.
+The scheduler runs inside the gateway, not system crontab, and does not change desktop Pi configuration. **Ordinary conversation is the primary interface:** “Every morning at nine, remind me to plan my day”, “Remind me in ten minutes”, “Move the water reminder to ten”, “What reminders do I have?”, or “Pause all reminders”. Pi translates an explicit request into `wechat_manage`; vague times, ambiguous targets, examples or questions about setup are not permission to guess or create work.
+
+The tool communicates over a private inherited process pipe (no listening port), checks the currently running owner task, and commits the schedule, operation journal and confirmation together. A success receipt means **saved**, not WeChat delivery confirmed. Repeated create calls with identical parameters in the same turn deduplicate. Scheduled and peer turns cannot administer plans or memory. Mutations already confirmed remain if Pi later fails or you stop the turn; stopping is not rollback. This is model-based intent interpretation, not a semantic authorization sandbox.
+
+Relative times use each message's gateway receipt timestamp, not a later queue-start time; the current time is also supplied. Default timezone: `Asia/Shanghai`. Single reminders use an explicit future ISO timestamp with timezone, within eight years; invalid/past dates are rejected rather than silently becoming tomorrow. Changing a plan preserves its P-number and paused state, cancels unstarted old executions, and leaves running work alone.
+
+Commands remain available as fallbacks:
 
 ```text
 /cron add 0 9 * * * | Remind me in three sentences to organize today's tasks.
 /cron add --tz UTC 30 1 * * 1-5 | Review what needs attention today.
+/cron at 2026-12-01T09:00:00+08:00 | Remind me to prepare for the meeting.
+/cron update P1 0 10 * * * | Review today's plan at ten.
+/cron update P2 at 2026-12-02T09:00:00+08:00 | Rescheduled meeting reminder.
 ```
 
 Fields are **minute hour day month weekday**, timezone `Asia/Shanghai` by default. Supports numbers, stars, commas, ranges and steps, IANA timezones and DST. Restricted day/weekday use cron OR semantics. Seconds, named months/weekdays and `@daily/H/L` extensions are unsupported. Minimum interval: one minute; at most 50 schedules per binding, including paused ones; request at most 4000 characters. Text after `|` is a Pi request, not a direct shell command.
@@ -138,7 +177,7 @@ Fields are **minute hour day month weekday**, timezone `Asia/Shanghai` by defaul
 - `/cron run P1`: run once now without changing schedule time or paused state.
 - `/cron delete P1`: delete schedule and cancel queued runs, retaining history.
 
-Due schedules are checked every second. Overlapping queued/running executions or a full queue cause the new trigger to be skipped. Unqueued triggers at least 60 seconds late advance into the future, without offline catch-up. Enqueue/cursor advancement share a transaction and a unique index prevents duplicate scheduling, but external effects are not guaranteed exactly once.
+Due schedules are checked every second. Overlapping queued/running executions or a full queue cause the new trigger to be skipped. Recurring triggers at least 60 seconds late advance into the future, without offline catch-up. **One-time plans disable after the one due attempt**, whether queued or skipped; a skipped attempt gets a durable explanation and is never caught up later. A past single reminder cannot be resumed without setting a new future time. Completed/paused plans still count toward the 50-plan limit until deleted. Enqueue/cursor advancement share a transaction and a unique index prevents duplicate scheduling, but external effects are not guaranteed exactly once.
 
 Each trigger uses a fresh Pi session and current configuration and can return media. Results use ordinary task numbers; quoting continues that run only. `/stop` does not pause future plans: first send `/cron pause all`, then `/stop` to stop everything. Rebinding pauses old schedules, which do not resume automatically.
 
@@ -195,11 +234,11 @@ Results persist before delivery. Uncertain network outcomes do not guarantee exa
 
 `npm test` uses temporary databases, synthetic images/audio/video and simulated Pi/WeChat, without model requests, real credentials or real messages. Multimedia tests require FFmpeg/FFprobe.
 
-Coverage includes identity/binding isolation, durable queues/migrations, concurrency/FIFO/cancellation, quote ambiguity and media fingerprints, bounded collaboration, cron boundaries, Pi configuration/full-tool inheritance, UTF-8 splitting and JSONL, plus image/video/SILK conversion, upload grants/types/AES, secret/path protections, media retries/restart recovery, text delivery during slow uploads and attachment resends.
+Coverage includes identity/binding isolation, durable queues/migrations, concurrency/FIFO/cancellation, quote ambiguity and media fingerprints, bounded collaboration, cron boundaries, Pi configuration/full-tool inheritance, UTF-8 splitting and JSONL, plus image/video/SILK conversion, upload grants/types/AES, secret/path protections, media retries/restart recovery, text delivery during slow uploads and attachment resends. Memory/control tests cover provenance, expiry/caps, bounded bilingual recall, opt-outs, forgotten-data suppression, parallel update ordering, rollback, ephemeral context, private-pipe management, idempotency, owner/background boundaries, one-time dates/restart/missed runs, updates and divider-free replies.
 
-With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It actually loads the runtime and TypeScript media extensions using a temporary agent directory in offline mode, without model calls, WeChat requests or user configuration changes. Missing Pi fails this check explicitly; ordinary offline tests do not require Pi. CI prepares FFmpeg/FFprobe but does not install or call a model host.
+With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory, request-local recall and normal process shutdown. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. CI prepares FFmpeg/FFprobe but does not install a model host.
 
-Real Pi tool execution/session continuation need separate local integration checks. Native phone media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
+General real-model tool execution/session continuation and natural-language interpretation quality still need separate local acceptance checks. Native phone media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
 
 ## Independent development, deployment and versions
 

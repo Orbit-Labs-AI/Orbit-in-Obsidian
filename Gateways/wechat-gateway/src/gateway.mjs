@@ -41,17 +41,17 @@ export class Gateway {
       activeTask: active[0]?.job.task_label || active[0]?.job.cron_code || null,
       lastTool: active[0]?.lastTool || null,
       thinking: this.config.modelSource === 'gateway' ? this.config.thinking : '跟随 Pi 当前配置', concurrency: this.capacity, taskTimeoutMs: this.config.taskTimeoutMs,
-      capabilities: { fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
+      capabilities: { memory: true, conversationalManagement: true, oneTimeSchedules: true, fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
       activeTasks: active.map(item => ({ id: item.job.id.slice(0, 8), taskId: item.job.task_id?.slice(0, 8) || null,
         label: item.job.task_label || (item.job.task_id ? taskLabel(this.store.tasks.resolve(item.job.task_id)) : '定时任务'),
         model: item.runtime?.model || null, mode: item.job.task_mode || 'write', startedAt: item.started, lastTool: item.lastTool || null })),
-      counts: this.store.counts(), pendingReplies: this.store.pendingReplies(), cron: this.store.cron.counts(),
+      counts: this.store.counts(), pendingReplies: this.store.pendingReplies(), cron: this.store.cron.counts(), memory: this.store.memory.status(),
     };
   }
   statusText() {
     const s = this.status();
     const tasks = s.activeTasks.map(item => `${item.label}\n${Math.floor((Date.now() - item.startedAt) / 1000)} 秒 · ${toolLabel(item.lastTool)}${item.model ? `\n实际模型：${item.model}` : ''}`).join('\n\n');
-    return `Pi Gateway 在线\n模型：${s.model}\n推理：${s.thinking || '按配置'}\n任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}\n工作目录：${s.cwd}\n并行：${s.activeTasks.length}/${s.concurrency}\n当前任务：${tasks || '空闲'}\n排队：${s.counts.queued || 0}\n待发送回复：${s.pendingReplies}\n定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个（/cron help）`;
+    return `Pi Gateway 在线\n模型：${s.model}\n推理：${s.thinking || '按配置'}\n任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}\n工作目录：${s.cwd}\n并行：${s.activeTasks.length}/${s.concurrency}\n当前任务：${tasks || '空闲'}\n排队：${s.counts.queued || 0}\n待发送回复：${s.pendingReplies}\n定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个\n长期记忆：${({ on: '参考并学习', pause: '只参考', off: '关闭' })[s.memory.mode]} · ${s.memory.count} 条`;
   }
   cancelAll(reason = 'user') {
     for (const item of this.preparing.values()) item.controller.abort();
@@ -116,14 +116,17 @@ export class Gateway {
     try {
       const prepared = await this.media.prepare(job, controller.signal);
       controller.signal.throwIfAborted();
+      job.memory_snapshot = this.store.memory.snapshot(job);
+      prepared.memory_snapshot = job.memory_snapshot;
       this.preparing.delete(job.id);
-      result = await this.runner.run(prepared, pid => this.store.setPid(job.id, pid));
+      result = await this.runner.run(prepared, pid => this.store.setPid(job.id, pid),
+        request => this.store.control.execute(job, request, { maxQueue: this.config.maxQueue }));
     } catch (error) {
       log('runner_failed', { code: errorCode(error) });
       result = controller.signal.aborted ? { status: 'cancelled', text: '任务已停止，本轮未继续执行。已发生的操作不会自动撤销。' }
         : { status: 'failed', text: error instanceof MediaError ? error.message : '此轮任务未正常完成，其他任务可继续运行。为避免重复操作，不会自动重做。' };
     } finally { this.preparing.delete(job.id); }
-    this.store.finish(job, result.status, result.text, result.media || []);
+    this.store.finish(job, result.status, result.text, result.media || [], result.memories || []);
     log('task_finished', { task: job.task_code || job.cron_code || 'legacy', round: job.task_round || 1, status: result.status });
   }
   async work() {
