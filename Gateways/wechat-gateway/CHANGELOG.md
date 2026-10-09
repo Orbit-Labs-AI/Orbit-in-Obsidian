@@ -2,6 +2,19 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Added
+
+- Add separately opted-in, timestamped hourly feedback memory. The gateway saves explicitly labeled, newly typed owner reports and durable receipts before model execution, without scanning old conversations or replacing stable preferences. Reports survive model failure, persist until deletion, and support owner-only date pagination, inspection and deletion.
+- Add explicit `hour`/`day` feedback read scopes to scheduled reviews, copied with the timezone into each execution. Inject only the authorized saved time window as bounded, request-local data, including missing/truncated-context counts; do not share activity logs with unrelated tasks or write generated suggestions back as facts.
+
+### Notes
+
+- Preserve memory pause/off/clear, binding isolation and background-write denial. Default feedback recording and new-plan recall scopes remain off; no existing reminder or live setting changes automatically. Receipt-time consent epochs prevent delayed inputs from being recorded after settings change. Replays and failures are transactional; capacity is bounded without silent eviction.
+- Distinguish lack of automatic preference-learning evidence from an owner's explicit management request. Preserve all conservative preference-candidate rules; quoted reply feedback saves only the new, explicitly labeled typed comment, never the quote, ASR or attachments.
+- Add offline feedback/privacy/timezone regressions and extend the real-Pi localhost fixture with scoped feedback recall and background-write rejection. Allow semantic runner fixtures more startup headroom under parallel multimedia load while retaining the dedicated short-timeout test. No new runtime dependency, external model call or real WeChat acceptance claim.
+
 ## 0.2.4 — 2026-10-09
 
 ### Changed

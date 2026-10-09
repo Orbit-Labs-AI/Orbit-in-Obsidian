@@ -41,11 +41,11 @@ export class Gateway {
       activeTask: active[0]?.job.task_label || active[0]?.job.cron_code || null,
       lastTool: active[0]?.lastTool || null,
       thinking: this.config.modelSource === 'gateway' ? this.config.thinking : '跟随 Pi 当前配置', concurrency: this.capacity, taskTimeoutMs: this.config.taskTimeoutMs,
-      capabilities: { memory: true, conversationalManagement: true, oneTimeSchedules: true, fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
+      capabilities: { memory: true, feedbackMemory: true, conversationalManagement: true, oneTimeSchedules: true, fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
       activeTasks: active.map(item => ({ id: item.job.id.slice(0, 8), taskId: item.job.task_id?.slice(0, 8) || null,
         label: item.job.task_label || (item.job.task_id ? taskLabel(this.store.tasks.resolve(item.job.task_id)) : '定时任务'),
         model: item.runtime?.model || null, mode: item.job.task_mode || 'write', startedAt: item.started, lastTool: item.lastTool || null })),
-      counts: this.store.counts(), pendingReplies: this.store.pendingReplies(), cron: this.store.cron.counts(), memory: this.store.memory.status(),
+      counts: this.store.counts(), pendingReplies: this.store.pendingReplies(), cron: this.store.cron.counts(), memory: this.store.memory.status(), feedback: this.store.memory.feedback.status(),
     };
   }
   statusText() {
@@ -61,6 +61,7 @@ export class Gateway {
       `待发送回复：${s.pendingReplies}`,
       `定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个`,
       `长期记忆：${({ on: '参考并学习', pause: '只参考', off: '关闭' })[s.memory.mode]} · ${s.memory.count} 条`,
+      `小时反馈：${s.feedback.recording ? '正在记录' : '未记录新反馈'} · ${s.feedback.count} 条`,
       `模型：${s.model}`, `推理：${s.thinking || '按配置'}`,
       `任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}`,
       `工作目录：\n\n${s.cwd}`,

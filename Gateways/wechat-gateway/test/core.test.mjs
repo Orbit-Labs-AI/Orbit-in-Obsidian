@@ -143,7 +143,9 @@ let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>input+
  emit({type:'message_end',message:{role:'assistant',stopReason:input==='error'?'error':'stop',content:[{type:'text',text:'你好\\u2028🙂 '+input}]}});
  if(input!=='unsettled')emit({type:'agent_settled'});
 });`, { mode: 0o700 });
-  return { piExecutable: file, cwd: dir, provider: 'mock', model: 'mock', thinking: 'low', taskTimeoutMs: 1000 };
+  // Semantic/protocol tests need startup headroom under parallel media tests.
+  // The timeout regression below still overrides this with its deliberate 80ms limit.
+  return { piExecutable: file, cwd: dir, provider: 'mock', model: 'mock', thinking: 'low', taskTimeoutMs: 5000 };
 }
 test('runner inspects stopReason even with zero exit, waits for settled, passes literal stdin', async t => {
   const config = mockExecutable(t); const runner = new PiRunner(config, config.cwd);

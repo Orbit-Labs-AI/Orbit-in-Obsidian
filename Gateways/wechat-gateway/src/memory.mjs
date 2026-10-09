@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { MEMORY_LIMIT, MEMORY_TURN_LIMIT, validateMemory, validateProposal, selectMemories } from './memory-policy.mjs';
+import { FeedbackMemories, FeedbackInputError } from './feedback.mjs';
 
 const hash = value => createHash('sha256').update(value.normalize('NFKC').trim().toLowerCase()).digest('hex');
 const DAY = 86400000;
-export const MEMORY_HELP = `长期记忆：只保留你明确表达的长期偏好和背景，不扫描旧会话。也可以直接说“记住我的回复偏好”“忘掉 M1”“暂停学习”。
+export const MEMORY_HELP = `长期偏好记忆：保留你明确表达的长期偏好和背景，不扫描旧会话。小时反馈须另行开启并按时间保存。也可以直接说“记住我的回复偏好”“忘掉 M1”“暂停学习”。
 /memory 或 /memory list [页码]：查看记忆
 /memory show M1：来源和详情
 /memory set preference.style | 先说结论，再给细节：添加或替换
@@ -11,7 +12,8 @@ export const MEMORY_HELP = `长期记忆：只保留你明确表达的长期偏�
 /memory pause：暂停学习，仍参考已有记忆
 /memory off：停止学习和参考
 /memory on：恢复学习和参考
-/memory clear confirm：清空并关闭记忆
+/memory clear confirm：清空长期偏好和小时反馈，并关闭记忆
+/memory feedback help：按时间保存的小时反馈（需另行开启）
 键前缀：profile. 基本背景、preference. 偏好、project. 长期项目。
 删除只影响长期记忆，不删除微信消息、任务历史、备份或已送给模型的内容。`;
 
@@ -35,6 +37,7 @@ export class Memories {
     );`);
     const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
     if (!columns.has('memory_text')) this.db.exec("ALTER TABLE jobs ADD COLUMN memory_text TEXT NOT NULL DEFAULT ''");
+    this.feedback = new FeedbackMemories(this);
   }
   settings() {
     const binding = this.store.get('binding');
@@ -100,6 +103,7 @@ export class Memories {
     return { binding: settings.binding, epoch: settings.epoch, mode: settings.mode, timestamp: now,
       learning: settings.mode === 'on' && sources.length > 0,
       memories: settings.mode === 'off' ? [] : selectMemories(this.list(now), query, now),
+      feedback: this.feedback.snapshot(job, now), feedbackCapture: this.feedback.captureContext(job),
       sources: settings.mode === 'on' ? sources : [] };
   }
   learn(job, proposals, snapshot, now = Date.now()) {
@@ -119,7 +123,7 @@ export class Memories {
   }
   command(text, sender) {
     try { return this.handleCommand(text, sender); }
-    catch (error) { if (error instanceof MemoryInputError) return error.message; throw error; }
+    catch (error) { if (error instanceof MemoryInputError || error instanceof FeedbackInputError) return error.message; throw error; }
   }
   handleCommand(text, sender) {
     if (JSON.parse(this.store.get('binding') || '[]')[1] !== sender) throw invalid('只有当前绑定者可以管理记忆。');
@@ -127,6 +131,7 @@ export class Memories {
     const action = (match?.[1] || 'list').toLowerCase(), rest = (match?.[2] || '').trim();
     this.settings();
     if (action === 'help') return MEMORY_HELP;
+    if (action === 'feedback') return this.feedback.command(rest, sender);
     if (action === 'list') {
       if (rest && !/^[1-9]\d{0,3}$/.test(rest)) throw invalid('页码需要是正整数。');
       const rows = this.list(), page = Number(rest || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
@@ -160,8 +165,8 @@ export class Memories {
     if (action === 'clear') {
       if (rest !== 'confirm') throw invalid('清空会删除全部长期记忆并关闭学习，不删除聊天历史。确认请发送 /memory clear confirm，或在对话中明确确认。');
       for (const row of this.list()) this.block(row);
-      this.invalidate('off');
-      return '已清空长期记忆并关闭参考和学习。原聊天、模型已收到的内容及备份不会被删除。';
+      this.feedback.clear(); this.invalidate('off');
+      return '已清空长期记忆（含小时反馈），并关闭参考、学习和反馈记录。原聊天、模型已收到的内容及备份不会被删除。';
     }
     return MEMORY_HELP;
   }
