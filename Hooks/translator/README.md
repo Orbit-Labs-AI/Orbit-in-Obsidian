@@ -68,7 +68,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 **Display and records**
 
-- **Both texts on screen.** Pi shows your original and the English in one card. Claude Code draws your original Chinese under the English prompt, including prompts you send while it is working, and the Chinese translation under the answer, and draws them again when you resume the session.
+- **Both texts on screen, each once.** Your prompt shows the English that was sent and the answer stays in English; Translator adds only the Chinese: your original with each translated prompt and the translation with each answer. Pi shows them in cards rendered as Markdown. Claude Code draws them under the rows, including prompts you send while it is working, and draws them again when you resume the session.
 - **Quiet status.** Claude Code shows a short status at the end of the hint line under the prompt; Pi shows a toggle bar under the editor.
 - **Local records.** Originals, translations and the text actually sent are kept on your machine in plain text, including diagnostics for failed input. Memory-only modes keep nothing on disk.
 
@@ -152,11 +152,12 @@ Cancellation uses a shortcut/button, **not a slash command or a `cancel` subcomm
 
 ### What you see
 
-- **Your prompt.** Pi shows a card with your original text and the English that was submitted. Claude Code shows the English in your prompt row and draws your original Chinese under it, labelled `Translator · Input · original · display only`; a full record is also kept as a transcript notice (Ctrl+O).
-- **Prompts sent while the agent works.** They are translated and shown the same way. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter), which sends the prompt into the running turn, and Enter, which queues it for the next turn; in Pi, steering and follow-up messages.
-- **Answer translations.** In Claude Code, the Chinese is drawn directly under the English answer, labelled `Translator · Output · display only`. In Pi, it appears as a separate entry after the answer. In both, the model never reads it.
+- **Your prompt.** The prompt shows the English that was submitted, and your original Chinese appears with it, labelled `Translator · Input · original · display only`. Pi shows the original in a card as soon as the prompt is submitted, just before it. Claude Code draws it under the prompt row and also keeps a full record as a transcript notice (Ctrl+O).
+- **Prompts sent while the agent works.** They are translated and shown the same way; in Pi, the card appears at once, and the English waits in Pi's queue until it is delivered. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter), which sends the prompt into the running turn, and Enter, which queues it for the next turn; in Pi, steering and follow-up messages.
+- **Answer translations.** The Chinese appears right under the English answer, labelled `Translator · Output · display only`: drawn under the answer row in Claude Code, and in a card after the answer in Pi. In both, the model never reads it.
+- **Markdown in Pi's cards.** Links, paths, inline code, code blocks and lists in a card are drawn with Pi's own Markdown renderer and theme. Press Ctrl+O to expand cards with the translator model and trace.
 - **After a restart.** Claude Code draws the originals and Chinese answers again when you resume a session, from links kept in its local journal. Pi keeps both in its own session file.
-- **Failures.** A failed input translation blocks the prompt and says why. A failed answer translation shows a short warning and leaves the answer as it is.
+- **Failures.** A failed input translation blocks the prompt and says why; in Pi, the card also keeps your original, since no prompt was sent. A failed answer translation shows a short warning and leaves the answer as it is.
 
 ### Default settings for new sessions
 

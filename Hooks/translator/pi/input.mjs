@@ -75,7 +75,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       } else if (data.error) {
         ctx.ui.notify(data.error, "warning");
       }
-      // TUI's custom-entry renderer shows both prompts automatically.
+      // TUI's custom-entry renderer shows the original; the user message shows the English.
     };
 
     try {
