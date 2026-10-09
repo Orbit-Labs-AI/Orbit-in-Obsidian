@@ -31,7 +31,8 @@ export function chunkText(text, maxBytes = 3000) {
     const bytes = Buffer.byteLength(char);
     if (size + bytes > maxBytes) {
       // Keep paragraphs/lines together where possible, without losing a byte.
-      let split = chunk.lastIndexOf('\n\n') + 2;
+      const paragraph = chunk.lastIndexOf('\n\n');
+      let split = paragraph < 0 ? 0 : paragraph + 2;
       if (split < chunk.length / 2) split = chunk.lastIndexOf('\n') + 1;
       if (split < chunk.length / 2) {
         const boundaries = [...chunk.matchAll(/[。！？；.!?;]\s*|\s+/g)];

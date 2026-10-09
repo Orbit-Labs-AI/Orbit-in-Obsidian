@@ -211,18 +211,19 @@ test('old hashed bot reply headers are backfilled without rewriting sent message
   assert.equal(receive(store, raw('引用升级前结果', quoteText(text))).task_id, first.task_id);
 });
 
-test('phone formatting keeps code indentation and cron expressions intact', t => {
-  assert.equal(wechatText('```python\n    code = """a\n\n\n\nb"""\n```'), '    code = """a\n\n\n\nb"""');
+test('cross-client formatting keeps code fences, indentation and cron expressions intact', t => {
+  const literal = '```python\n    code = """a\n\n\n\nb"""\n```';
+  assert.equal(wechatText(literal), literal);
   const store = memory(t); receive(store, raw('/cron add * * * * * | 每分钟测试'));
   assert.match(last(store).text, /重复规则：\* \* \* \* \* ·/);
   receive(store, raw('/cron show P1'));
   assert.match(last(store).text, /时间规则：\* \* \* \* \* \|/);
 });
 
-test('phone formatting preserves code, readable links, and table data without wide Markdown tables', () => {
+test('cross-client formatting preserves code, readable links, and vertical table data', () => {
   const text = wechatText('## 摘要\n**完成**\n[来源](https://example.com)\n| 名称 | 状态 |\n| --- | --- |\n| 搜索 | 完成 |\n```js\nconst value = `literal`;\n```');
-  assert.match(text, /摘要\n完成/); assert.match(text, /来源：https:\/\/example.com/); assert.match(text, /名称：搜索；状态：完成/);
-  assert.match(text, /const value = `literal`;/); assert.doesNotMatch(text, /```|\*\*|\| ---/);
+  assert.match(text, /摘要\n\n完成/); assert.match(text, /来源：https:\/\/example.com/); assert.match(text, /名称：搜索\n\n状态：完成/);
+  assert.match(text, /```js\nconst value = `literal`;\n```/); assert.doesNotMatch(text, /\*\*|\| ---/);
   const parts = replyChunks('第一段。\n\n第二段。\n\n' + '🙂中文。'.repeat(600), { heading: '任务 T9｜格式测试', maxBytes: 400 });
   assert.ok(parts.every(part => Buffer.byteLength(part) <= 400)); assert.ok(parts.every(part => part.startsWith('任务 T9｜格式测试')));
 });
