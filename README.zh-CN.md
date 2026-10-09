@@ -18,7 +18,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
-| [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，支持持久并行任务、图片、引用续聊及定时计划 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
+| [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊及定时计划 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 
 ### Translator
 
@@ -64,7 +64,7 @@ cd orbit-tools/Obsidian/tweet-card
 
 ### WeChat Gateway
 
-独立的本机腾讯 iLink 网关：默认只读任务、显式执行任务、持久队列、图文输入、引用续聊和用户创建的 cron 计划。需要 Node.js 24+ 及已配置的 Pi 1.1.0+；输出仍为文字，无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
+独立的本机腾讯 iLink 网关：使用 Pi 当前完整工具配置，支持持久并行任务、图片／视频／音频／文件收发、引用续聊和用户创建的 cron 计划。回复采用任务编号、分隔线和正文。需要 Node.js 24+、已配置的 Pi 1.1.0+，音视频处理还需 FFmpeg/FFprobe；无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
 
 ## 仓库结构
 
@@ -104,7 +104,7 @@ cd Obsidian/tweet-card
 npm test
 ```
 
-WeChat Gateway 的离线测试：
+WeChat Gateway 的离线测试（需要 FFmpeg/FFprobe；另可用 `npm run test:host` 检查已安装 Pi 的扩展加载，不调用模型）：
 
 ```sh
 cd Gateways/wechat-gateway

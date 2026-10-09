@@ -4,6 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+- Refresh both tool/root guides for the completed feature set, add an offline real-Pi extension-loading check and prepare FFmpeg/FFprobe in CI. Preserve repository metadata and manifest-derived protocol versions; normalize the unapproved local 0.3.0 label to the next repository patch, 0.2.2, without publishing a milestone.
 - Bring the completed local upgrade into the gateway branch: ordinary messages, follow-ups, collaboration and schedules use Pi's current full tool configuration. The gateway no longer imposes read/write tool filters or a global single-writer limit; Pi trust settings and explicit user authorization still apply. Legacy mode commands remain accepted but do not restrict tools. Coordinate concurrent edits to shared projects.
 - Simplify normal replies to the task number, divider and body; retain titles and progress in on-demand task details.
 - Receive native video, raw audio and arbitrary files. Preserve originals; extract video sample frames/audio, decode SILK/PCM and optionally transcribe through an administrator-configured argv adapter. Add the pinned silk-wasm 3.7.1 dependency; FFmpeg/FFprobe are separately installed requirements.
