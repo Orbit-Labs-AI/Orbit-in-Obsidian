@@ -58,7 +58,7 @@ test('quote takes precedence over focus without changing focus; short numeric co
   assert.equal(store.tasks.resolve('T1').id, ja.task_id); assert.equal(store.tasks.resolve('1').id, ja.task_id);
   assert.equal(store.tasks.resolve(ja.task_id.slice(0, 8)).id, ja.task_id);
   receive(store, raw('/task list'));
-  assert.match(last(store).text, /任务 T1｜甲任务/); assert.doesNotMatch(last(store).text, /[a-f0-9]{8}-[a-f0-9-]{20,}/);
+  assert.match(last(store).text, /T1｜甲任务/); assert.doesNotMatch(last(store).text, /[a-f0-9]{8}-[a-f0-9-]{20,}/);
 });
 
 test('text-only legacy quotes require a unique task, not merely the newest identical message', t => {
@@ -106,7 +106,7 @@ test('quotes of task show, last, and each result chunk keep a durable task assoc
   const job = store.nextJob(); store.finish(job, 'done', '## 结论\n**重要结果**\n\n' + '分析正文🙂。\n'.repeat(800));
   const parts = store.db.prepare('SELECT * FROM outbox WHERE job_id=? ORDER BY seq').all(job.id).slice(1);
   assert.ok(parts.length > 2);
-  for (const part of parts) { assert.match(part.text, /^任务 T1｜长报告\n第 1 轮 · 已完成\n第 \d+\/\d+ 段/); assert.ok(Buffer.byteLength(part.text) <= 2800); }
+  for (const part of parts) { assert.match(part.text, /^T1 · \d+\/\d+\n────────\n/); assert.ok(Buffer.byteLength(part.text) <= 2800); }
   assert.equal(receive(store, raw('接着中间一段', quoteText(parts[1].text))).task_id, first.task_id);
   receive(store, raw('/task show T1'));
   assert.equal(receive(store, raw('接着详情', { client_id: last(store).id })).task_id, first.task_id);
@@ -146,7 +146,7 @@ test('reply acknowledgement and alias updates are atomic, and duplicate IDs cann
 test('normalization keeps typed control commands separate from quoted control text', t => {
   const store = memory(t), a = raw('原任务'); receive(store, a);
   const next = receive(store, raw('讨论这个例子', { svr_id: a.message_id, ...quoteText('/task mode T1 write') }));
-  assert.equal(next.task_mode, 'read'); assert.equal(store.tasks.resolve('T1').mode, 'read');
+  assert.equal(next.task_mode, 'full'); assert.equal(store.tasks.resolve('T1').mode, 'full');
   assert.equal(receive(store, raw('/stop', { svr_id: a.message_id })).status, 'control');
   assert.equal(store.counts().queued, 1); // quoted /stop rejected, not executed
 });
@@ -161,7 +161,7 @@ test('legacy link backfill and stable task numbers do not alter sessions, conten
   assert.equal(store.tasks.resolve('T1').title, '旧任务正文');
   const next = receive(store, raw('补充旧任务', { svr_id: original.message_id }));
   assert.equal(next.session_id, first.session_id);
-  assert.match(taskLabel(store.tasks.resolve(receive(store, raw('新任务')).task_id)), /任务 T2/);
+  assert.match(taskLabel(store.tasks.resolve(receive(store, raw('新任务')).task_id)), /^T2$/);
 });
 
 test('scheduled result quotes resume that execution only, never create or modify a schedule', t => {
@@ -169,7 +169,7 @@ test('scheduled result quotes resume that execution only, never create or modify
   receive(store, raw('/cron run P1')); const first = store.nextJob(); store.finish(first, 'done', '定时结果');
   const next = receive(store, raw('继续解释', quoteText(last(store).text)));
   assert.equal(next.session_id, first.session_id); assert.equal(next.cron_id, null); assert.equal(store.cron.list().length, 1);
-  assert.equal(store.nextJob().task_mode, 'read');
+  assert.equal(store.nextJob().task_mode, 'full');
 });
 
 test('gateway delivery saves the actual send response for a later ID-only quote', async t => {
@@ -189,7 +189,7 @@ test('task result can be fetched by short code without changing focus', t => {
   const store = memory(t); receive(store, raw('结果甲')); const a = store.nextJob(); store.finish(a, 'done', '完整结果甲');
   receive(store, raw('结果乙')); const b = store.nextJob(); store.finish(b, 'done', '完整结果乙');
   receive(store, raw('/task use T2')); receive(store, raw('/task result T1'));
-  assert.match(last(store).text, /任务 T1｜结果甲\n完整结果甲/);
+  assert.match(last(store).text, /T1\n────────\n完整结果甲/);
   assert.equal(store.get('focused_task'), b.task_id);
   assert.equal(receive(store, raw('引用指定结果', quoteText(last(store).text))).task_id, a.task_id);
 });

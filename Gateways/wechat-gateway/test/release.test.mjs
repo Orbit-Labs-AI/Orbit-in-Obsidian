@@ -24,12 +24,12 @@ test('wire client version follows the package instead of a stale hard-coded vers
   await api.request('ilink/bot/getupdates', { body: { get_updates_buf: '' } });
   assert.deepEqual(body.base_info, { channel_version: manifest.version, bot_agent: `PiWeChatGateway/${manifest.version}` });
 });
-test('configuration example has placeholders, no account secrets and safe defaults', () => {
+test('configuration example has placeholders and no account secrets or obsolete tool filters', () => {
   const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url)));
   assert.equal(example.modelSource, 'pi');
   assert.equal(example.maxConcurrentTasks, 3);
   assert.ok(example.piExecutable.startsWith('/absolute/path/'));
   assert.ok(example.cwd.startsWith('/absolute/path/'));
-  assert.deepEqual(example.readOnlyTools, []);
+  assert.equal(example.readOnlyTools, undefined);
   for (const name of ['token', 'userId', 'botId', 'apiKey', 'password']) assert.equal(example[name], undefined);
 });

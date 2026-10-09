@@ -5,6 +5,5 @@
   "taskTimeoutMs": 5400000,
   "maxQueue": 20,
   "maxConcurrentTasks": 3,
-  "mergeWindowMs": 600,
-  "readOnlyTools": []
+  "mergeWindowMs": 600
 }

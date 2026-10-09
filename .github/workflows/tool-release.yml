@@ -78,6 +78,15 @@ jobs:
         run: |
           node scripts/release-policy.mjs --base "$BASE" --head HEAD --branch "$BRANCH" > "$RUNNER_TEMP/release.json"
           node --input-type=module -e 'import fs from "node:fs"; const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/release.json")); fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${r.tag}\n`); console.log(r);'
+      - name: Ensure Gateway multimedia test dependencies
+        if: steps.context.outputs.branch == 'wechat-gateway'
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Install locked dependencies and run offline tool tests
         env:
           TOOL_DIRECTORY: ${{ steps.context.outputs.directory }}

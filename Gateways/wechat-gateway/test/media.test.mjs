@@ -64,15 +64,14 @@ test('CDN URLs are HTTPS allowlisted without redirects, credentials, or arbitrar
 test('voice transcripts are usable but cannot become management commands', t => {
   const store = memory(t);
   const job = receive(store, [{ type: 3, voice_item: { text: '/cron add * * * * * | 不应创建' } }]);
-  assert.equal(job.status, 'queued'); assert.equal(store.cron.counts().total, 0); assert.equal(job.task_mode, 'read');
+  assert.equal(job.status, 'queued'); assert.equal(store.cron.counts().total, 0); assert.equal(job.task_mode, 'full');
   assert.match(job.task_input, /语音转写/);
   assert.equal(normalizeItems([text('先运行这个'), { type: 3, voice_item: {} }]).unsupported, true);
 });
-test('unsupported video/PDF/quoted media and incomplete items reject the entire mixed message', t => {
+test('malformed video/quoted media and incomplete items reject the entire mixed message', t => {
   const store = memory(t);
   const bad = [
     { type: 5, video_item: {} },
-    { type: 4, file_item: { file_name: 'report.pdf', media: reference } },
     { type: 2, image_item: {} },
     { ...text('unfinished'), is_completed: false },
     { ...text('引用'), ref_msg: { message_item: image() } },
@@ -191,7 +190,8 @@ test('runtime status reports the loaded 90-minute timeout, not a newly saved fil
   config.taskTimeoutMs = 1800000;
   assert.equal(gateway.status().taskTimeoutMs, 5400000);
   assert.equal(gateway.status().capabilities.images, true);
-  assert.equal(gateway.status().capabilities.outboundMedia, false);
+  assert.equal(gateway.status().capabilities.outboundMedia, true);
+  assert.equal(gateway.status().capabilities.fullPiTools, true);
   assert.match(gateway.statusText(), /任务时限：90 分钟/);
 });
 test('normalized image output has its own batch budget even when JPEG downloads are small', async t => {

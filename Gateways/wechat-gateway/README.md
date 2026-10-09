@@ -2,11 +2,19 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A standalone local service: **official WeChat ClawBot (Tencent iLink) → text, images and transcripts → durable parallel tasks → Pi CLI → WeChat text replies**. It needs no DSH, OpenClaw service, public port or tunnel. This independent Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
+A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queues ↔ Pi CLI**. Receive and send text, images, video, audio and files without an OpenClaw service, public port or tunnel. This independently maintained Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
+
+## Changes in this release
+
+- **Use Pi's complete configured tool set by default.** Every turn reloads the current model, thinking, extensions, MCP, skills and authentication, without a gateway allowlist, shell/file exclusion or mode switch. Pi's own configuration, project trust and extension constraints still apply.
+- Normal replies contain only the **task number, divider and body**, without recurring permission/network explanations, tool lists or command footers. Inspect titles and progress on demand.
+- Receive native video, raw audio and arbitrary files; send native images, video, voice messages and file attachments.
+- A separate durable media-delivery queue prevents slow uploads from blocking other tasks' text/control messages. Completed uploads are reused when message delivery retries.
+- Quotes resolve through message IDs first, or hashed saved CDN references when only media metadata is supplied; ambiguous references are rejected.
 
 ## Installation and pairing
 
-Requirements: Node.js 24+, a configured and authenticated Pi CLI 1.1.0+ (JSON mode and extension permission events), and access to WeChat ClawBot on your phone. Background service management uses macOS launchd.
+Requirements: Node.js 24+, a configured/authenticated Pi CLI 1.1.0+, and WeChat ClawBot on your phone. Audio/video processing requires **FFmpeg/FFprobe** (`brew install ffmpeg` on macOS). Background service management uses launchd.
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
@@ -14,240 +22,192 @@ cd orbit-tools/Gateways/wechat-gateway
 npm ci --ignore-scripts
 node src/cli.mjs init
 node src/cli.mjs doctor
-node src/cli.mjs smoke-test  # Makes one model request; charges may apply.
+node src/cli.mjs smoke-test  # Calls a model; charges may apply.
 node src/cli.mjs service install
 npm run login
 ```
 
-The browser opens a temporary pairing page bound **only to 127.0.0.1, with a random path**. Scan it with your own WeChat account and confirm. If your phone requests a pairing number, enter it on that local page; it goes only to Tencent, not to a model.
+The browser opens a temporary pairing page bound only to `127.0.0.1`, with a random path. Scan with your own WeChat account and confirm. Enter any requested pairing number on that local page; it goes only to Tencent, not to a model. The page closes after ten idle minutes.
 
-After pairing, the gateway loads the credentials automatically, without restarting. The page expires after ten idle minutes; rerun `npm run login` if necessary. Do not share the QR code or page URL: whoever scans becomes the bound owner. No task is accepted until WeChat returns the owner's identity.
+Credentials reload automatically after pairing, without restarting. Do not forward the QR code or page URL: whoever scans becomes the owner. No work is accepted until the bound identity is returned. Only the owner's private messages are supported, not groups.
 
-## Using WeChat
+## Everyday use
 
-- Send ordinary text, for example `搜索今天的 AI 新闻，给我摘要和来源。` (search today's AI news with sources). The gateway inherits your Pi web-search/MCP tools.
-- **Quote your original message or an assistant receipt/result, then add new text** to continue the matching task's session without copying IDs.
-- Tasks have stable labels such as **T1 | task title**, and schedules **P1 | schedule summary**. Receipts, progress, details and every result part identify their task.
-- `/task list` lists tasks; `/task show T1` shows progress; `/task result T1` resends the full result.
-- `/status` (or `状态`) reports active tasks, recent tools and queue size.
-- `/stop` (or `停止`) stops all running Pi tasks and media downloads and cancels queued tasks and pending collaboration replies. **It is not rollback**; completed changes remain.
-- `/new` (or `新会话`) starts an independent session when idle; it does not delete history or files.
-- `/last` resends the selected task's result or the latest completed result. Use `/cron show <ID>` for scheduled results.
-- `/task help` explains parallel tasks, follow-ups, task-to-task questions and summaries.
-- Send images with text, images alone or supported text attachments. Voice needs a transcript supplied by WeChat.
-- `/cron help` explains schedule creation, inspection, pausing, resuming, deletion and manual execution.
-- `/help` (or `帮助`) lists commands.
+Examples:
 
-**Ordinary messages now create independent read-only tasks by default**, rather than sharing one conversation. Different tasks can run concurrently; turns of the same task run sequentially. For continuous conversation, quote a matching message, or use `/task use T1` or `/task say T1 | text`. The pre-upgrade WeChat conversation remains as a selectable legacy task; old history is not deleted. WeChat sessions stay separate from desktop Pi sessions.
+- Search today's AI news with summaries and sources.
+- Run tests in a specified project and fix a problem.
+- Send a picture with a question, or a video asking what happened in the clip.
+- Ask for a chart of your data and have it returned as an image.
+- Ask for a short generated video (generation depends on Pi's available tools/models).
+- Ask for a CSV export delivered as a file.
 
-## Parallel tasks and collaboration
-
-The default is **three concurrent tasks**, including media preparation, model requests and tools. `maxQueue` limits the queue. Optional settings are `maxConcurrentTasks` (1–8, default 3) and `mergeWindowMs` (0–2000 ms, default 600). These are gateway settings; they do not change desktop Pi configuration.
-
-### Independent tasks and combined follow-ups
-
-- Ordinary text creates a task titled from the first question, without a model naming request. Replies use a stable task number/title and turn number/status, rather than UUIDs or hashes. Numbers survive restarts; old UUID commands remain compatible.
-- **A quoted reply takes precedence over `/task use`**, but does not change the focus for later unquoted messages. Quote the original message, a combined follow-up, receipt, task detail, `/last` resend or any result part to continue the same session.
-- New clients resolve quotes through identifiers such as `ref_msg.svr_id`; large integer IDs remain lossless strings. Server message IDs, client IDs and incoming message/item IDs are durably linked to tasks. With older text-only quote metadata, the saved text must uniquely identify one task within the current binding. Explicit partial quotes must contain at least 16 characters and be unique. There is no semantic or most-recent-task guessing.
-- Missing, ambiguous, cross-binding or multi-task quotes fail explicitly without starting another session. Resume a paused task using `/task resume T1`. A quote is not authorization: only the new input becomes the request.
-- Quoting a scheduled result continues **that execution**, without changing or rerunning the schedule; follow-ups are read-only by default. Deterministically identifiable old messages/receipts are backfilled; otherwise use a task number.
-- Common Markdown headings, bold, links and tables become readable WeChat plain text while code is preserved. Output is split at paragraph/line and UTF-8 boundaries, at most 2800 bytes per result part, with repeated task title and part number.
-- `/task use <ID>` directs later ordinary messages, including images, into that task; `/task use none` restores independent tasks.
-- `/task say <ID> | text` adds a follow-up to one task without changing focus.
-- Adjacent user messages not yet started may combine into one turn: at most 20 messages, 32000 text characters and four attachments. The window never extends beyond two seconds after the first message.
-- A running turn is **not injected with new messages or restarted**. Follow-ups queue for the next turn with the same context. Each session has at most one Pi process and strict FIFO turns.
-- The model does not guess which task owns a message. Other tasks and desktop history are not read automatically.
-
-### Tool permissions and file conflicts
-
-Every turn starts the current `piExecutable`, loading current user settings, installed extensions/packages, MCP, skills and authentication instead of caching a copy. Project resources follow Pi's own trust decisions; the gateway neither auto-approves projects nor forcibly disables trusted project resources. Pi upgrades, web-search installation and MCP changes apply on the **next turn**, not halfway through a running turn.
-
-Read-only tasks allow core `read,grep,find,ls` and approved query tools, including current Exa/Tavily search, extraction, crawling and research. Ordinary messages can use these without write mode. **Read-only tasks cannot execute shell commands, tests, Git, data scripts or file changes.** The permission extension checks every call, including nested codemode calls and late-loaded MCP tools. Core read tools, known queries and tools annotated `readOnlyHint: true` without a destructive annotation are allowed; other unknown tools fail closed. An administrator can add reviewed exact tool names to `readOnlyTools`, but cannot use this to enable bash/edit/write.
-
-Extensions and MCP servers are trusted code; tool annotations are not a verified security guarantee. This is not a sandbox. Write turns inherit Pi's default tool selection rather than replacing extensions with a fixed allowlist. To request execution explicitly:
+Normal reply:
 
 ```text
-/task new --write Code check | Run tests in the specified project and report results without changing code.
+T12
+────────
+Here is the reply body.
 ```
 
-Alternatively, when a task is idle, use `/task mode <ID> write`, then send a specific request; `/task mode <ID> read` restores read-only mode. Mode changes affect future user turns only; collaboration questions, returned answers and summaries always remain read-only.
+For attachments, Pi calls `wechat_send_media` to prepare files; after a successful turn the gateway sends the body and native attachments. A path mentioned in ordinary text is not automatically uploaded, and unrelated tool images are not automatically sent.
 
-At most one execution/write task runs across the gateway, including legacy queued and cron jobs. Read-only tasks can run alongside it. This does not lock desktop Pi, other processes or external services, and reads have no filesystem snapshot. Parallelism never expands authorization for high-risk actions.
+**Quote your original message, a task receipt, result or attachment, then add new text to continue that task.** Without a quote or selected task, each ordinary message starts an independent task. WeChat sessions remain separate from desktop Pi history.
 
-### Bounded questions and summaries
-
-| Command | Behavior |
+| Command | Purpose |
 |---|---|
-| `/task new Name \| request` | Create an independent read-only task without changing focus |
-| `/task new --write Name \| request` | Create a task allowing shell execution/file changes |
-| `/task use <ID>` / `/task use none` | Select a continuous task or independent mode |
-| `/task say <ID> \| follow-up` | Combine into an unstarted user turn, or append a turn |
-| `/task ask <sourceID> <targetID> \| question` | Target answers, then source performs one read-only integration; one round trip maximum |
-| `/task share <sourceID> <targetID>` | Wait for the source's currently selected latest turn, then integrate its result at the target |
-| `/task merge <ID1> <ID2> ... \| goal` | Wait for the selected turns of 2–8 tasks, then create a summary task |
-| `/task list` / `/task show <ID>` | Show the latest 20 tasks, or one task's state, turns, pending replies and result excerpt |
-| `/task result <ID>` | Resend the full result without changing focus |
-| `/task stop <ID>` / `/task resume <ID>` | Pause/resume one task; cancel its unanswered collaboration questions; never redo canceled turns |
-| `/task mode <ID> <read\|write>` | Change future user-turn permissions while idle |
+| `/task list` | Recent task numbers, titles and status |
+| `/task show T1` | Progress, turns and result excerpt |
+| `/task result T1` | Resend result and attachments without changing focus |
+| `/task new Name \| request` | Create a task |
+| `/task say T1 \| text` | Add a follow-up to one task |
+| `/task use T1` / `/task use none` | Continue that task / restore independent messages |
+| `/task stop T1` / `/task resume T1` | Pause / accept new follow-ups, without rerunning old turns |
+| `/task ask T1 T2 \| question` | One task answers; source integrates the reply once |
+| `/task share T1 T2` | Share the source's currently selected turn with the target |
+| `/task merge T1 T2 \| goal` | Wait for selected turns, then create a summary task |
+| `/status` or `状态` | Running and queued work |
+| `/stop` or `停止` | Stop current/queued tasks and collaboration replies; not rollback |
+| `/last` | Resend selected/latest task result and attachments |
+| `/new` or `新会话` | Start a new session when idle, retaining history |
+| `/help`, `/task help`, `/cron help` | On-demand command help |
 
-Prefer `T1`, `T2`, etc.; numeric labels and unique old UUID prefixes of at least eight characters also work. For example, `/task ask T1 T2 | Identify the assumptions we should verify`, then `/task merge T1 T2 | Summarize actionable next steps`.
+Old UUIDs/unique prefixes remain compatible. Legacy `--write` and `/task mode` commands are accepted but no longer change tool selection.
 
-Collaboration is **explicit, bounded and turn-based**, not arbitrary live agent messaging or recursive automatic delegation. Sharing/merging captures the selected turn at command creation; it does not follow unlimited future turns. Quoted results have length limits, and source attachments are not copied automatically. Failures and interruptions are reported without rerunning external operations. Only a successful target answer creates the return turn; inspect failures with `/task show`.
+## Sessions, quotes and concurrency
 
-Pending returns live in a durable mailbox and wait when the queue is full. Enqueue and mailbox updates share a transaction, preventing duplicate internal delivery. Return turns have no further-return marker, preventing loops. Peer output is reference material, not new user authorization.
+- Default: **three concurrent tasks**, including media preparation, model requests and tool execution. Every task can use the full Pi configuration; the gateway no longer imposes a global single-writer gate. A session remains strictly sequential. Shared files have no snapshots or cross-task locks: coordinate edits to the same project.
+- Adjacent unstarted follow-ups can merge: default window 600 ms, at most 20 messages, 32000 characters and four input attachments, with a two-second maximum window. Follow-ups to active work queue for the next turn in the same session, never injected mid-turn.
+- Quotes override `/task use` for that message only. Originals/follow-ups, receipts/details, resends, result parts and media messages are durably associated with tasks.
+- Large message IDs remain lossless strings. Without a usable ID, hashed media CDN parameters can identify the task. Text quotes must exactly identify one task in the current binding; explicitly marked partial quotes require at least 16 characters and a unique match. No guessing from titles, semantics or recency.
+- Unknown, cross-binding, ambiguous or multi-task references fail with a request to specify the task. Forwarding the same media can create ambiguity; explicit message IDs take priority over fingerprints. A caption such as “[image]” alone is not enough.
+- Quotes do not reexecute old content. Quoting a cron result continues only that execution, not the schedule. Paused tasks must be explicitly resumed.
+- Collaboration is user-triggered and bounded, not endless agent-to-agent chat. Sharing/merging uses at most eight sources and only the selected turns; it does not copy attachments or follow unlimited future results. Peer output is not new authorization.
+- Dependencies, answer mailboxes and enqueue operations are transactional. Full queues wait for space; failures do not replay external effects.
 
-`/stop` cancels all current/queued tasks and pending collaboration replies; `/task stop <ID>` affects one task. Neither rolls back effects nor pauses future schedules. Already-started interrupted turns are not automatically rerun.
+## Multimodal input
 
-## Images and other input
+- **Images:** JPG/JPEG, PNG, WebP and GIF. Actually decoded, metadata-stripped and orientation-corrected, longest edge 2000 pixels; animated previews use only the first frame. Delivered through Pi's native `@file` input, requiring a vision-capable model.
+- **Video:** native videos or files such as MP4/MOV/WebM/MKV. Preserve the original and use FFmpeg to extract up to six timestamped sample frames and a WAV audio track when present. Sampling is not frame-by-frame viewing; Pi can further process the original as requested.
+- **Voice/audio:** prefer WeChat's transcript; otherwise download the audio. SILK decodes to WAV in a time-limited child process; FFmpeg recognizes formats such as MP3/WAV/M4A. Preserve audio for Pi tools, without claiming to have heard untranscribed content.
+- **Files:** small UTF-8 text goes directly through native text-attachment input. Larger text, PDF, Office, archives and other files are saved privately and exposed by local path for Pi tools/skills. Accepting a file does not mean every format has been interpreted.
+- A local transcription adapter is optional. Without one, raw-audio understanding depends on Pi having an available recognition tool. No speech-recognition model is bundled or automatically downloaded.
 
-### Supported input
+Input limits: four attachments per message/combined turn; images 10 MiB and 24 million pixels; other files 64 MiB; total downloads 128 MiB; normalized images/text entering the model 20 MiB. Text over 128 KiB becomes a local file instead of being silently truncated. Audio/video is limited to ten minutes; video input to 24 million pixels. Media preparation has a four-minute total limit.
 
-- **Images, with or without text:** JPG/JPEG, PNG, WebP and GIF, including files sent as attachments.
-- **Text files:** UTF-8 TXT, Markdown, CSV, TSV, JSON, LOG and YAML/YML.
-- **Voice transcripts:** only WeChat-provided `voice_item.text`, marked as possibly inaccurate; no independent speech recognition.
-- Multiple image/text messages can combine under the limits above while retaining message/attachment ownership.
+Downloads use only the designated Tencent CDN HTTPS host, without redirects, arbitrary domains or bot tokens. AES-128-ECB and common key encodings are supported. CDN parameters/keys are not handed to the model as attachment descriptions or printed in logs. Remote filenames never choose local output paths. Any attachment failure rejects the entire turn rather than executing text after silently dropping media.
 
-Images are validated, fully decoded, stripped of metadata and orientation-corrected; their longest edge is limited to 2000 pixels. GIF/APNG animations supply only the first frame. Images reach a vision-capable model through Pi's native `@file` input, not just a textual path. The configured model must support images; unsupported models/provider errors are reported as failures.
+`/stop` and `/task stop` can abort downloads/processing. Administrative commands must be separate plain text; attachments, transcripts and quotes cannot impersonate them. Complete `/task new ... | ...` and `/task say ... | ...` commands may carry attachments.
 
-### Limits and media security
+## Multimodal output
 
-- At most four attachments per message/combined turn. Each image download is limited to about 10 MiB and 24 million input pixels; each text file to 128 KiB. Total downloads and total processed attachments each stay within 20 MiB per turn to avoid Base64 exceeding Pi's event-stream limit.
-- Only allowlisted Tencent media CDN HTTPS URLs are fetched. Redirects, other hosts, URL credentials and arbitrary file paths are rejected. Media requests carry no bot token or cookie.
-- Supports iLink AES-128-ECB and common key encodings. CDN parameters/decryption keys remain in protected local state, never in model input, logs or WeChat replies. Models receive generated safe local paths and processed content.
-- Images are actually decoded, not accepted by extension. Disguised/corrupt/oversized images and decryption failures are rejected. Remote filenames never determine local output paths.
-- **Any attachment failure rejects the entire turn**, rather than silently executing text without the image. `/stop` and `/task stop` abort pending media downloads without blocking other tasks/control messages.
-- Administrative commands must be separate plain text. Voice transcripts, quotes and attachments cannot create cron jobs, enable write permission or trigger management. Complete plain-text `/task new ... | ...` and `/task say ... | ...` commands can carry image/text task attachments.
-- Video, raw audio without transcripts, PDF and Office files are unsupported; convert to images/text. Quoted historical media with resolvable IDs can resume a task, but its attachments are not downloaded again. Without IDs, quote the textual receipt or resend. Unsupported direct attachments reject the whole mixed message.
-- **Output is still text-only.** Image, file, voice and video uploads are not implemented.
+The Pi extension tool `wechat_send_media` takes a local absolute path and optional `kind/name/caption`:
 
-Processed attachments remain under `~/.local/state/pi-wechat-gateway/media/` (directories 0700, files 0600). Failed temporary downloads are cleaned up; successful caches and Pi sessions are not automatically expired. They may contain private data. Content goes to the configured model provider for the requested task, not back to WeChat as an attachment. Never commit or publicly share this directory.
+| kind | WeChat delivery |
+|---|---|
+| `auto` | Native images/video; other types as files |
+| `image` | Native image, normalized to a metadata-free JPEG with longest edge 1920 |
+| `video` | Native H.264/AAC MP4, at most 1280×720 |
+| `voice` | Native SILK voice message, at most 60 seconds; use file mode for longer audio |
+| `file` | Native file preserving original bytes, e.g. CSV, PDF or long audio |
 
-## WeChat cron jobs
+At most eight output attachments per turn; source files at most 64 MiB, output images at most 2 MiB and output videos at most 32 MiB. Generation, speech synthesis and recognition use existing Pi tools; this gateway does not conjure uninstalled generation models.
 
-The scheduler runs inside the gateway, not system crontab or another service, and does not modify desktop Pi. **No schedule is created automatically**; the bound owner must send a control command. Natural-language chat is not converted into a permanent schedule.
+Files are first copied to private snapshots independent of their original paths, with size and SHA-256 recorded. Only successful turns commit text/attachments transactionally to SQLite. Stopped/failed turns do not send prepared attachments. Tool success means **prepared**, not Tencent delivery confirmation.
 
-### Creating and managing schedules
+Delivery: Tencent upload grant → AES-encrypted CDN upload → persist download reference → native message. Bot tokens are never sent to the CDN; arbitrary upload destinations in grants are rejected. Retries reuse stable client IDs and completed uploads. Text/attachment ordering is preserved within one reply, while slow attachments do not block unrelated tasks' text.
 
-Every day at 09:00 Beijing time:
+Invalid or repeatedly failing attachments produce a failure notice rather than silently disappearing; context/authentication expiry is retained for retry separately. `/last` and `/task result T1` resend saved attachments. Common credential files, private sessions and key paths are rejected as attachments, but this is not general DLP or a filesystem sandbox.
+
+Input is stored under `media/`, output under `media-out/` (directories 0700, files 0600). Successful caches and sessions have no automatic cleanup and may contain private data. Content needed for requests goes to the model provider; reply media is uploaded to Tencent CDN. Do not publicly share these directories.
+
+## Scheduled tasks
+
+The scheduler runs inside the gateway, not system crontab, and does not change desktop Pi configuration. Only explicit owner commands create schedules; ordinary natural-language chat does not become permanent work.
 
 ```text
 /cron add 0 9 * * * | Remind me in three sentences to organize today's tasks.
+/cron add --tz UTC 30 1 * * 1-5 | Review what needs attention today.
 ```
 
-Every weekday at 01:30 UTC:
+Fields are **minute hour day month weekday**, timezone `Asia/Shanghai` by default. Supports numbers, stars, commas, ranges and steps, IANA timezones and DST. Restricted day/weekday use cron OR semantics. Seconds, named months/weekdays and `@daily/H/L` extensions are unsupported. Minimum interval: one minute; at most 50 schedules per binding, including paused ones; request at most 4000 characters. Text after `|` is a Pi request, not a direct shell command.
 
-```text
-/cron add --tz UTC 30 1 * * 1-5 | Briefly review what needs attention today.
-```
+- `/cron list`, `/cron show P1`: schedules, recent results and skip reasons.
+- `/cron pause P1` / `/cron pause all`: pause future triggers and cancel unstarted work, without killing running tasks.
+- `/cron resume P1`: resume from the next future trigger, without catch-up.
+- `/cron run P1`: run once now without changing schedule time or paused state.
+- `/cron delete P1`: delete schedule and cancel queued runs, retaining history.
 
-Expressions have five fields: **minute hour day month weekday**. Default timezone: `Asia/Shanghai`; `--tz` accepts valid IANA zones such as `America/New_York`, with DST handled by `cron-parser`. Numbers, `*`, commas, ranges and steps are supported; Sunday is 0 or 7. Restricted day and weekday use standard OR matching. Seconds, named months/weekdays, `@daily`, `H`, `L` and similar extensions are unsupported. Minimum interval: one minute. Maximum: 50 schedules per binding, including paused schedules; task text at most 4000 characters.
+Due schedules are checked every second. Overlapping queued/running executions or a full queue cause the new trigger to be skipped. Unqueued triggers at least 60 seconds late advance into the future, without offline catch-up. Enqueue/cursor advancement share a transaction and a unique index prevents duplicate scheduling, but external effects are not guaranteed exactly once.
 
-Text after the first `|` is a Pi request, **not a direct shell command**; later pipes are preserved as text. Creation reports the schedule ID and first trigger.
+Each trigger uses a fresh Pi session and current configuration and can return media. Results use ordinary task numbers; quoting continues that run only. `/stop` does not pause future plans: first send `/cron pause all`, then `/stop` to stop everything. Rebinding pauses old schedules, which do not resume automatically.
 
-| Command | Behavior |
-|---|---|
-| `/cron` or `/cron list` | List this binding's schedules, zones and next triggers |
-| `/cron show <ID>` | Show full request, recent run status/result excerpt and recent skip reason |
-| `/cron pause <ID>` | Pause future triggers and cancel unstarted executions |
-| `/cron pause all` | Pause all this binding's schedules and cancel unstarted executions |
-| `/cron resume <ID>` | Resume from the next future trigger, without catch-up |
-| `/cron run <ID>` | Enqueue one run now without changing next trigger or paused state |
-| `/cron delete <ID>` | Delete schedule and cancel queued executions, preserving run history |
-| `/cron help` | Show help |
-
-Prefer stable `P1`, `P2` labels; numbers and unique old UUID prefixes of at least eight characters also work. Pausing/deleting does not kill an active run. **`/stop` stops current/queued tasks, not future schedules.** To stop everything, send `/cron pause all`, then separately `/stop`.
-
-### Execution, recovery and limits
-
-- Due schedules are checked every second with minute-resolution triggers. Work enters the durable pipeline, so exact start times are not guaranteed. Cron retains execution-tool permissions and shares the single-writer and `maxQueue` limits.
-- If the same schedule has a queued, running or canceling task, its new trigger is skipped rather than stacked. Full queues also skip the trigger. `/cron show` reports the reason. Skip counts count scheduler checks, not every missed offline occurrence.
-- A trigger not yet enqueued and at least **60 seconds late** advances into the future without bulk catch-up. Persistently queued work follows normal recovery and may resume after restart; started interrupted work is never automatically redone. Future normal periods still run.
-- Cursor advancement and enqueue happen in one SQLite transaction, with a unique schedule-ID/trigger-time index. **This is not an exactly-once guarantee for external effects or WeChat delivery.**
-- Each execution gets a fresh WeChat Pi session without ordinary WeChat/desktop history; include necessary context and paths in the request. Results go to the original owner with task number/title and a scheduled-run label. Quoting continues that execution.
-- Every run uses current Pi model, thinking and tool settings plus gateway timeout/concurrency limits, and may cost money. High-risk operations still require explicit authorization. When more confirmation is needed, report it; do not retry, create extra schedules or expand permissions.
-- Computer, gateway, network and provider must be available. The scheduler does not wake the computer. An expired WeChat `context_token` can prevent proactive delivery; results remain queued until a new owner message refreshes context.
-- Rebinding pauses and hides old schedules and cancels old queued work. Returning to the old account does not automatically resume its schedules. Refreshing tokens for the same account does not pause them.
-
-### Upgrading
-
-Install locked dependencies with `npm ci --ignore-scripts`, then restart only when it will not interrupt work. First startup incrementally adds scheduling/task/dependency/mailbox/media/link tables, columns and indexes, retaining queues and history and leaving Pi configuration alone. Parallel/media support requires the locked image-decoding dependency. Updating source or running offline tests alone does not migrate the live database or create real schedules.
-
-## Local administration
+## Configuration and local administration
 
 ```sh
 npm run status
-node src/cli.mjs doctor
-node src/cli.mjs service stop       # Unload for this login session.
+node src/cli.mjs service stop
 node src/cli.mjs service start
-node src/cli.mjs service install    # Reinstall launchd job and reload settings.
-node src/cli.mjs service uninstall  # Stop/remove job; retain credentials/history.
-npm test                           # Offline; no models or real WeChat requests.
+node src/cli.mjs service install
+node src/cli.mjs service uninstall
+npm test
 ```
 
-`service stop` unloads the current job but leaves the plist, so it starts at the next macOS login. Use `service uninstall` for permanent disablement.
-
-### File locations and settings
+`service stop` unloads the current launchd job but retains its plist, so it starts at next login. Use `uninstall` for permanent disablement. Sleep, shutdown and network failure prevent timely execution; the gateway does not wake the computer.
 
 | Content | Location |
 |---|---|
 | Development source | `orbit-tools/Gateways/wechat-gateway/` |
 | Configuration | `~/.config/pi-wechat-gateway/config.json` |
-| WeChat credentials, SQLite queue, status, logs | `~/.local/state/pi-wechat-gateway/` |
-| Independent WeChat Pi sessions | `~/.local/state/pi-wechat-gateway/sessions/` |
-| Model smoke-test sessions | `~/.local/state/pi-wechat-gateway/smoke-sessions/` |
-| Pi authentication | Reuses `~/.pi/agent/`, without copying authentication files |
-| macOS service | `~/Library/LaunchAgents/local.pi-wechat-gateway.plist` |
+| WeChat credentials, database, logs, media | `~/.local/state/pi-wechat-gateway/` |
+| WeChat Pi sessions | `sessions/` under the state directory |
+| Pi authentication/configuration | Reuses `~/.pi/agent/`, without copying credentials |
+| launchd | `~/Library/LaunchAgents/local.pi-wechat-gateway.plist` |
 
-Configuration includes `piExecutable`, `cwd`, `taskTimeoutMs` (default 90 minutes / `5400000`), `maxQueue` (default 20), and optional `maxConcurrentTasks` (default 3) and `mergeWindowMs` (default 600 ms). Media preparation has a separate 45-second limit and image decoding a 10-second limit. Task timeout is loaded at gateway startup; changes do not extend active tasks and require an authorized safe restart, for example `service install`. `/status` reports the running instance's timeout.
+Configuration:
 
-### Pi configuration synchronization
+- `piExecutable`, `cwd`: absolute paths.
+- `modelSource: "pi"` (default): use Pi's merged default model/thinking on every turn, including resumed sessions. Old gateway `provider/model/thinking` do not override it.
+- `modelSource: "gateway"`: use gateway `provider/model/thinking`; tools still follow Pi.
+- `piAgentDir`: optional absolute path, otherwise `PI_CODING_AGENT_DIR` or `~/.pi/agent`.
+- `taskTimeoutMs`: default 5400000 (90 minutes); `maxQueue`: default 20; `maxConcurrentTasks`: 1–8, default 3; `mergeWindowMs`: 0–2000, default 600.
+- `ffmpegExecutable`, `ffprobeExecutable`: optional absolute paths, otherwise search Homebrew, `/usr/local/bin`, `/usr/bin` and PATH.
+- `transcribeCommand`: optional argv array. First entry is an absolute executable path; include a separate `{input}` argument, replaced by the local audio path. stdout must be UTF-8 transcript text, at most 128 KiB, within 120 seconds. No shell expansion; the administrator is responsible for the adapter's network access.
+- Legacy `readOnlyTools` is no longer used.
 
-- `modelSource`: defaults to `"pi"`. Every turn uses Pi's resolved/merged default model and thinking, including per-model thinking, even when resuming an old session. Old gateway `provider/model/thinking` fields do not override Pi in this mode.
-- For a fixed WeChat model, use `"modelSource": "gateway"` and set `provider`, `model`, `thinking`. Tools/extensions still follow Pi.
-- `piAgentDir`: optional absolute path, otherwise `PI_CODING_AGENT_DIR` or `~/.pi/agent`, including settings, MCP and authentication. WeChat sessions stay private and separate from desktop sessions.
-- `readOnlyTools`: optional array of exact reviewed query-tool names, e.g. `["my_websearch"]`, for custom tools without read-only annotations. No wildcards.
-- Pi configuration environment variables are retained; inherited session/model identity is removed. launchd does not source `.zshrc`. MCP authentication depending on environment variables must use the service environment or Pi-supported secure credentials. Never put secrets in task messages.
-- Extensions requiring interactive TUI confirmation may refuse in JSON mode; the gateway never auto-approves. WeChat `/` management commands are parsed by the gateway, not a complete forwarding of Pi TUI commands.
-- `/status` reports the configuration policy and may show active models. `smoke-test` reports actual model/thinking and a startup tool snapshot. MCP can connect asynchronously, so the snapshot is not a full tool-availability guarantee.
+Pi settings/extensions update naturally on the next turn. Gateway timeout, concurrency and media settings load at startup and require restart; active turns are not hot-switched. launchd does not read `.zshrc`; configure environment-based authentication in the service environment or use Pi's secure credential mechanisms.
 
-Override paths with `PI_WECHAT_CONFIG` and `PI_WECHAT_STATE_DIR`. State directories are 0700; configuration, credentials, databases and sessions use 0600/umask 0077. Treat raw sessions/databases as sensitive and exclude them from Git. Service logs contain events/error codes, not WeChat bodies or tool arguments. Session/queue history has no automatic retention cleanup; manage log size yourself.
+Pi configuration environment variables are retained while inherited session/model identity is removed. Interactive TUI tools may not work in JSON mode; the gateway never auto-approves dialogs and is not Pi TUI command forwarding. Asynchronous MCP tools may be absent from the startup snapshot; successful actual invocation is stronger evidence of availability.
 
-## Security boundaries
+`PI_WECHAT_CONFIG` and `PI_WECHAT_STATE_DIR` override locations. Treat all state/history as sensitive. Logs do not print bodies, tool arguments, media references or raw transport error text. History and successful caches have no automatic retention cleanup.
 
-- Only complete private USER messages from the **QR-bound owner** are accepted. Other users, groups, bot echoes and incomplete messages are ignored. There is no first-message claiming, remote add-admin endpoint or generic HTTP execution interface.
-- Pairing is temporary and local-only, with random paths, Host/POST Origin checks, no-cache headers and CSP. Credentials stay local, never returned to the browser, model or logs.
-- Protocol endpoints are HTTPS `*.weixin.qq.com`, with automatic redirects disabled to prevent token forwarding.
-- Pi loads currently trusted user extensions, MCP, prompt templates and skills; project resources follow Pi trust settings. The gateway adds read-only tool checks. Installing extensions expands capabilities reachable through WeChat, so trust their code. Task text goes through stdin, not a shell or CLI options; attachments use generated absolute local `@file` arguments.
-- **This is neither a sandbox nor a per-tool approval system.** The owner can ask Pi to read/write/execute with the macOS user's access; `cwd` is not confinement. Prompt instructions request confirmation for unauthorized high-risk actions, but cannot prevent every mistake or prompt injection. Use a dedicated account/container/VM with restricted mounts for stronger isolation.
-- Messages and necessary task context go to Pi's configured provider; text replies go through Tencent WeChat.
-- `/stop` sends SIGTERM. Previously verified Pi 1.1.0 cleans up tracked shell children; after eight seconds the gateway force-kills Pi. This cannot guarantee cancellation of submitted external jobs, detached services or remote side effects.
+## Upgrades, reliability and safety
 
-## Reliability and limitations
+Before upgrading, confirm idle work, back up source/configuration/private state, install locked dependencies and restart. Incremental migrations retain history, task numbers, sessions and results. Existing task configuration migrates to full tools, but **completed/interrupted jobs are not rerun**. Desktop Pi settings remain unchanged.
 
-- Inbox records and the iLink cursor commit in one SQLite transaction, with durable message-ID deduplication and lossless large integer IDs.
-- Receiving, control handling, task execution and reply delivery are independent, allowing `/status` and `/stop` during long tasks.
-- Results persist before sending. Retries use stable `client_id` values and UTF-8 byte splitting. **Strict exactly-once WeChat delivery is not promised** after uncertain network outcomes.
-- Queued work recovers after crashes; started unfinished work is marked interrupted and reported, **never automatically rerun**. Stale Pi PIDs are cleaned up only after verifying their session identity.
-- Invalid WeChat tokens (-14) pause for rescanning instead of endless login attempts.
-- Replies depend on the latest owner's `context_token`. Expired context leaves results pending; another message refreshes it and triggers retry. Proactive delivery after long silence is not guaranteed.
-- Only the input formats above are supported; output remains text. Unsupported media, voice without transcripts, groups and corrupt attachments are not represented as successfully processed.
-- Cron must be explicitly created with `/cron`. Automatic long-term memory, attachment uploads and per-tool WeChat approval are not implemented.
-- Computer, network and login session must remain active. LaunchAgent starts after user login and restarts after crashes; it is not a boot-time LaunchDaemon. Shutdown, sleep or outages prevent immediate response.
-- Rebinding cancels old pending work, clears old unsent replies and starts a new context to avoid disclosure to the new owner. Local history is retained.
+Inbox/cursor commits are transactional and message IDs are durably deduplicated. Receiving, control, model execution, text and media delivery are independent. Queued jobs can resume after restart; started unfinished jobs are marked interrupted and reported, never automatically redone. Stale process cleanup verifies session identity before signaling a PID.
 
-## Structure and tests
+Results persist before delivery. Uncertain network outcomes do not guarantee exactly-once WeChat delivery. New owner messages refresh `context_token`; expired context leaves replies pending. Invalid login (-14) waits for rescanning instead of endless relogin. Rebinding isolates old tasks/replies from the new owner.
 
-`src/ilink.mjs` implements the protocol; `login.mjs` pairing; `store.mjs` transactional queues; `message-links.mjs` durable quote routing; `presentation.mjs` formatting; `pi-policy.mjs` Pi synchronization/tool permissions; `tasks.mjs` turn merging/collaboration/scheduling; `pool.mjs` concurrency; `media.mjs` validation/download/decryption/normalization; `cron.mjs` schedules; `runner.mjs` Pi JSON subprocesses; `gateway.mjs` receive/execute loops; `service.mjs` launchd installation.
+**This is not a sandbox or a per-tool approval system.** The owner can use Pi with the macOS account's permissions; `cwd` is not confinement, and extensions/MCP are trusted code. Unauthorized high-risk operations require confirmation, but prompts cannot prevent every mistake or injection. Use a separate account/container/VM for stronger isolation. Stopping is not rollback and cannot guarantee cancellation of submitted external work or detached services.
 
-`npm test` uses only memory/temporary databases, synthetic images and simulated WeChat/Pi, never real credentials or sessions. It covers identity/group/echo filtering, deduplication and large IDs, transactions/persistence/rebinding/context refresh, UTF-8 splitting and JSONL boundaries, single-instance locks, process errors/timeouts and responsive controls during long work. Cron tests cover five-field expressions, zones/DST, limits, binding isolation, deduplication/rollback, no overlap, queue limits, pause/resume/delete/manual runs, missed-trigger handling, recovery/migration and concurrent control reception. Parallel tests cover session isolation, FIFO, merging limits, single-writer protection, bounded questions, summaries, targeted stopping, permissions, durable mailboxes and fast tasks not blocked by slow ones. Media tests cover types, AES encodings, CDN restrictions, streamed limits, decoding, UTF-8, secret isolation, all-or-nothing failure, aborting and `@file` forwarding. Quote tests cover originals/receipts/result parts, partial quotes, precedence, ambiguity, binding isolation, server IDs, delivery-ack transactions, restart and legacy migration. Pi tests cover current model settings without global mutation, nested calls, unknown-tool rejection and CLI/environment arguments. Actual phone pairing, quoting and delivery require separate end-to-end verification; offline success alone does not establish them.
+## Tests
 
-## Independent development and releases
+`npm test` uses temporary databases, synthetic images/audio/video and simulated Pi/WeChat, without model requests, real credentials or real messages. Multimedia tests require FFmpeg/FFprobe.
 
-- Develop on the long-lived `wechat-gateway` branch, touching this tool and necessary shared release rules only. Do not merge unpublished Translator or Tweet Card code. Commit small, complete improvements frequently; open a PR to `main` only for a version release, retaining commits through a merge commit.
-- The imported baseline is `0.2.0`; routine releases increment only the patch: `0.2.0 → 0.2.1 → 0.2.2`. Never reset to `0.0.x` or automatically choose `0.3.0`/`1.0.0` for features. Minor/major releases require `yhyfhgs`' explicit approval for the exact version. See the [release workflow](../../docs/releases.md).
-- Only after a PR merges into `main`, create `wechat-gateway-v<version>` and a GitHub Release. Keep package/lock root versions and both changelogs synchronized. npm publication is disabled (`private: true`).
-- Do not run the service from a checkout whose branch changes. Deploy tested, tagged source to a separate runtime directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, run `npm ci --ignore-scripts` there, confirm no running/queued tasks or pending replies, then run `node src/cli.mjs service install` from that directory. Back up old source and the plist first; gracefully stop before a cold backup of private state.
-- Relocating source does not move default configuration, credentials, SQLite, media or sessions. Never copy private state into Git, rebind without authorization or rerun history. `config.example.json` has no credentials and is only illustrative; `init` generates local paths. Do not overwrite existing configuration with the example.
-- Uninstall the service first, then optionally remove deployment/source directories. Configuration and history are retained by default. Delete those private data directories manually only after confirming they are no longer needed; deletion is irreversible.
+Coverage includes identity/binding isolation, durable queues/migrations, concurrency/FIFO/cancellation, quote ambiguity and media fingerprints, bounded collaboration, cron boundaries, Pi configuration/full-tool inheritance, UTF-8 splitting and JSONL, plus image/video/SILK conversion, upload grants/types/AES, secret/path protections, media retries/restart recovery, text delivery during slow uploads and attachment resends.
 
-[English changelog](CHANGELOG.md) · [Chinese changelog](CHANGELOG.zh-CN.md). See [NOTICE](NOTICE) for protocol attribution and third-party MIT notices. This tool uses the repository's [MIT license](../../LICENSE).
+With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It actually loads the runtime and TypeScript media extensions using a temporary agent directory in offline mode, without model calls, WeChat requests or user configuration changes. Missing Pi fails this check explicitly; ordinary offline tests do not require Pi. CI prepares FFmpeg/FFprobe but does not install or call a model host.
+
+Real Pi tool execution/session continuation need separate local integration checks. Native phone media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
+
+## Independent development, deployment and versions
+
+- Iterate only on the long-lived `wechat-gateway` branch, committing focused improvements and updating both changelogs. Version-release PRs alone enter `main`; retain merge commits and the branch. Never bundle unpublished Translator/Tweet Card work.
+- This repository release is **0.2.2**, following 0.2.1. The separate local working copy was provisionally labeled 0.3.0, not an authorized milestone; no 0.3.0 tag is created. Routine next releases are patches such as 0.2.3; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
+- Synchronize package/lock root versions, protocol metadata and bilingual changelogs. Only after a main merge create `wechat-gateway-v<version>` and its GitHub Release; no npm publication. See the [release rules](../../docs/releases.md).
+- Do not run launchd from a branch-switching checkout. Extract tested, tagged tool source to a separate deployment directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, and run `npm ci --ignore-scripts`. Back up old source/plist, confirm no active/queued tasks or pending replies, gracefully stop, cold-back up private state, then run `node src/cli.mjs service install` from the deployment directory.
+- Relocation never moves/resets configuration, owner binding, SQLite, media or sessions, nor changes global Pi settings. `config.example.json` contains placeholders; `init` generates local settings. Never overwrite existing configuration. Keep `media-out/`, history and deployment reports out of Git.
+- Uninstall the service first, then optionally remove source/deployment directories. Configuration, credentials and history remain by default. Delete private data only when confirmed unnecessary; deletion is irreversible.
+
+[English changelog](CHANGELOG.md) · [Chinese changelog](CHANGELOG.zh-CN.md). See [NOTICE](NOTICE) for protocol attribution/third-party notices and the root [MIT license](../../LICENSE). Implementation lives in `src/`, including `pi-media-extension.ts`, `outbound-media.mjs`, `media-process.mjs`, `media-types.mjs` and `silk-worker.mjs`.

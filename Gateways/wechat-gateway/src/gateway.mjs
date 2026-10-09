@@ -5,7 +5,8 @@ import { stopOrphan } from './runner.mjs';
 import { RunnerPool } from './pool.mjs';
 import { pipelineConfig } from './tasks.mjs';
 import { MediaManager, MediaError } from './media.mjs';
-import { taskLabel, modeName, toolLabel } from './presentation.mjs';
+import { taskLabel, toolLabel } from './presentation.mjs';
+import { uploadStaged, OutboundMediaError } from './outbound-media.mjs';
 import { ILink, trustedBase } from './ilink.mjs';
 import { privateDir, readJson, writeJson, sleep, log, errorCode } from './util.mjs';
 
@@ -21,11 +22,11 @@ export function validateCredentials(value) {
 
 export class Gateway {
   constructor(config, dir, store, credentials, api = new ILink(credentials), runner) {
-    this.config = { ...config, ...pipelineConfig(config) }; this.dir = dir; this.store = store;
+    this.config = { ...config, ...pipelineConfig(config), mediaOutDir: path.join(dir, 'media-out') }; this.dir = dir; this.store = store;
     this.credentials = credentials; this.api = api;
     this.runner = runner || new RunnerPool(this.config, privateDir(path.join(dir, 'sessions')));
     this.capacity = this.runner.capacity ?? 1;
-    this.media = new MediaManager(dir);
+    this.media = new MediaManager(dir, fetch, this.config);
     this.preparing = new Map();
     this.started = Date.now(); this.lastPoll = null; this.connection = 'connecting';
     this.controller = new AbortController(); this.stale = false;
@@ -40,7 +41,7 @@ export class Gateway {
       activeTask: active[0]?.job.task_label || active[0]?.job.cron_code || null,
       lastTool: active[0]?.lastTool || null,
       thinking: this.config.modelSource === 'gateway' ? this.config.thinking : '跟随 Pi 当前配置', concurrency: this.capacity, taskTimeoutMs: this.config.taskTimeoutMs,
-      capabilities: { parallelTasks: true, images: true, textFiles: true, voiceTranscripts: true, outboundMedia: false },
+      capabilities: { fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
       activeTasks: active.map(item => ({ id: item.job.id.slice(0, 8), taskId: item.job.task_id?.slice(0, 8) || null,
         label: item.job.task_label || (item.job.task_id ? taskLabel(this.store.tasks.resolve(item.job.task_id)) : '定时任务'),
         model: item.runtime?.model || null, mode: item.job.task_mode || 'write', startedAt: item.started, lastTool: item.lastTool || null })),
@@ -49,8 +50,8 @@ export class Gateway {
   }
   statusText() {
     const s = this.status();
-    const tasks = s.activeTasks.map(item => `${item.label}\n${modeName(item.mode)} · ${Math.floor((Date.now() - item.startedAt) / 1000)} 秒 · ${toolLabel(item.lastTool)}${item.model ? `\n实际模型：${item.model}` : ''}`).join('\n\n');
-    return `Pi Gateway 在线\n模型：${s.model}\n推理：${s.thinking || '按配置'}\n任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}\n工作目录：${s.cwd}\n并行：${s.activeTasks.length}/${s.concurrency}\n当前任务：${tasks || '空闲'}\n排队：${s.counts.queued || 0}\n待发送回复：${s.pendingReplies}\n定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个（/cron help）\n输入：图片、文本附件、语音转写（输出仍为文字）\nPi 工具：每轮加载最新扩展、MCP、技能；只读轮次拦截写入工具\n继续聊天：引用你的消息或对应任务回执回复\n/task list：编号与标题；/task help：详细说明`;
+    const tasks = s.activeTasks.map(item => `${item.label}\n${Math.floor((Date.now() - item.startedAt) / 1000)} 秒 · ${toolLabel(item.lastTool)}${item.model ? `\n实际模型：${item.model}` : ''}`).join('\n\n');
+    return `Pi Gateway 在线\n模型：${s.model}\n推理：${s.thinking || '按配置'}\n任务时限：${s.taskTimeoutMs ? `${s.taskTimeoutMs / 60000} 分钟` : '按配置'}\n工作目录：${s.cwd}\n并行：${s.activeTasks.length}/${s.concurrency}\n当前任务：${tasks || '空闲'}\n排队：${s.counts.queued || 0}\n待发送回复：${s.pendingReplies}\n定时计划：${s.cron.enabled} 个启用 / 共 ${s.cron.total} 个（/cron help）`;
   }
   cancelAll(reason = 'user') {
     for (const item of this.preparing.values()) item.controller.abort();
@@ -122,7 +123,7 @@ export class Gateway {
       result = controller.signal.aborted ? { status: 'cancelled', text: '任务已停止，本轮未继续执行。已发生的操作不会自动撤销。' }
         : { status: 'failed', text: error instanceof MediaError ? error.message : '此轮任务未正常完成，其他任务可继续运行。为避免重复操作，不会自动重做。' };
     } finally { this.preparing.delete(job.id); }
-    this.store.finish(job, result.status, result.text);
+    this.store.finish(job, result.status, result.text, result.media || []);
     log('task_finished', { task: job.task_code || job.cron_code || 'legacy', round: job.task_round || 1, status: result.status });
   }
   async work() {
@@ -146,19 +147,28 @@ export class Gateway {
     }
     if (failure) throw failure;
   }
-  async deliver() {
+  async deliver(kind = 'all') {
     const signal = this.controller.signal;
     while (!signal.aborted) {
-      const reply = this.store.nextReply();
+      const reply = this.store.nextReply(kind);
       if (!reply || !this.store.get('context')) { await sleep(300, signal); continue; }
       try {
-        // Use the newest owner context token, not the one from a long-running task.
-        const response = await this.api.send(reply.recipient, reply.text, this.store.get('context'), reply.id, signal);
+        // Persist completed uploads before sending, so a send retry need not
+        // upload again. Text and media lanes share per-job ordering, not HOL blocking.
+        let response;
+        if (reply.media_json) {
+          const item = reply.upload_json ? JSON.parse(reply.upload_json)
+            : await uploadStaged(this.api, JSON.parse(reply.media_json), reply.recipient, this.config.mediaOutDir, signal);
+          if (!reply.upload_json) this.store.uploaded(reply.id, item);
+          signal.throwIfAborted();
+          response = await this.api.sendItem(reply.recipient, item, this.store.get('context'), reply.id, signal);
+        } else response = await this.api.send(reply.recipient, reply.text, this.store.get('context'), reply.id, signal);
         this.store.sent(reply.id, response);
         await sleep(300, signal);
       } catch (error) {
         if (signal.aborted) break;
-        this.store.retry(reply);
+        if (reply.media_json && ![-2, -14].includes(Number(error.code)) && ((error instanceof OutboundMediaError && error.permanent) || reply.attempts >= 3)) this.store.mediaFailed(reply);
+        else this.store.retry(reply);
         log('reply_deferred', { code: errorCode(error), attempts: reply.attempts + 1 });
         if (Number(error.code) === -14) { this.stale = true; this.controller.abort(); break; }
       }
@@ -172,7 +182,7 @@ export class Gateway {
     const tasks = [];
     try {
       try { await this.api.notify(true, this.controller.signal); } catch {}
-      tasks.push(this.poll(), this.dispatch(), this.work(), this.deliver());
+      tasks.push(this.poll(), this.dispatch(), this.work(), this.deliver('text'), this.deliver('media'));
       await Promise.all(tasks);
     } finally {
       abort();
