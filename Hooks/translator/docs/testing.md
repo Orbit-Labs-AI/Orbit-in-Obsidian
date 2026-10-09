@@ -181,7 +181,12 @@ instead of being silently accepted.
   source symlink, with no duplicate extension.
 - Input replaces only submitted text, preserves images and queue behavior, and
   leaves original text exclusively in non-context records/previews.
-- TUI renderers show both full texts when collapsed and expanded; RPC shows the
+- TUI cards show only what the transcript lacks, collapsed or expanded: the
+  original before a translated prompt (never the English sent), the Chinese
+  after an answer (never the English answer), and the reason plus the original
+  for a blocked prompt. Rendered with Pi's own components and Markdown theme,
+  links, code and lists are drawn as Markdown and every line keeps the card
+  background (`pi-card.test.mjs`, `pi-integration.test.mjs`). RPC shows the
   bilingual notification; headless output goes to stderr.
 - A three-switch bar mounts below the editor only in TUI mode. Real raw SGR
   press/release/drag sequences run through Pi's fullscreen renderer and actual
@@ -230,7 +235,7 @@ instead of being silently accepted.
   while main requests keep the session's own level (`max`, clamped to `high` for
   that model). Unit tests cover clamping and models without reasoning.
 - Steering and follow-up input sent while Pi works is translated and gets the
-  same bilingual card (`pi-input.test.mjs`); a real SDK cancellation regression
+  same card (`pi-input.test.mjs`); a real SDK cancellation regression
   steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.

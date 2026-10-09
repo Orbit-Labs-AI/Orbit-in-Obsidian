@@ -38,7 +38,8 @@ translator/
 ├── pi/                               # ALL Pi-specific integration implementation
 │   ├── README.md                     # English Pi registration, lifecycle, data boundaries
 │   ├── README.zh-CN.md               # Complete Simplified Chinese counterpart
-│   ├── index.ts                      # Extension entry; renderers and event wiring
+│   ├── index.ts                      # Extension entry; card renderer and event wiring
+│   ├── card.mjs                      # Translation card: only the Chinese, as Markdown
 │   ├── input.mjs                     # input event: replace or block submission
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
@@ -99,6 +100,7 @@ translator/
 │   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
+│   ├── pi-card.test.mjs              # Card content, details, sanitizing; real Pi Markdown
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
 │   ├── pi-controls.test.mjs          # Toggle bar, mode sync, lifecycle, failure boundaries
 │   ├── pi-settings.test.mjs          # Native settings panel layout, keys, help and model search

@@ -12,7 +12,7 @@ All Pi-specific code lives here; the shared translation rules live in `../shared
 
 - **Input hook.** The `input` handler translates Chinese prompts and returns the English together with your images. Any failure, including a storage or UI error, blocks the prompt instead of sending the original.
 - **Answer translation.** With Output on, the `turn_end` handler translates each complete final answer and adds the Chinese as a separate entry after it. The answer itself is never replaced or resubmitted.
-- **Bilingual cards.** Each translation is a session entry that shows the original and the translation, collapsed or expanded. The model never reads these entries.
+- **Translation cards.** Each translation is a session entry drawn as a card with only what the transcript lacks: your original before a translated prompt, the Chinese translation after an answer. A card renders Markdown like Pi's own messages; expanding it (Ctrl+O) adds the translator model and trace. A blocked prompt's card shows the reason and the original. The model never reads these entries.
 - **Settings panel.** `/translator` opens a compact native panel with Input, Instruction, Output, Model (with search) and Thinking; `?` explains the selected row.
 - **Toggle bar and shortcuts.** A bar under the editor shows Input, Instruction and Output; click them in fullscreen mode, or press Ctrl+Alt+T, L or Y. Ctrl+Alt+C cancels pending translations in both directions.
 - **Branch settings.** Settings are saved per conversation branch and follow tree navigation, reload and resume.

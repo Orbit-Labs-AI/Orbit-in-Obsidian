@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+### Changed
+
+- **Pi cards show only what the transcript lacks.** The card before a translated prompt now holds only your Chinese original: the prompt itself shows the English that was sent, instruction included. The card after an answer holds only the Chinese translation: the English answer is right above it. A blocked prompt's card still shows the reason and your original. Expand a card (Ctrl+O) for the translator model and trace.
+- **Pi cards render Markdown.** Links, paths, inline code, code blocks and lists in a card are drawn the way Pi draws your prompts and its answers, instead of as raw text.
+
 ## 0.6.3 — 2026-10-09
 
 Translator now translates whenever a prompt or an answer is not entirely in one language, so mixed Chinese and English is no longer missed.
