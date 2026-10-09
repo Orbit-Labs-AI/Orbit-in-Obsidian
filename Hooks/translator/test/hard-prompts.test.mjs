@@ -43,8 +43,8 @@ for (const item of INPUT_CASES) {
     assert.deepEqual(literals, item.literals, "Exactly the listed spans are masked");
     for (const value of literals) assert.ok(EXPLICIT.test(value) || !/\p{Script=Han}/u.test(value), `A masked span never swallows prose: ${value}`);
     assert.equal(needsTranslation(item.source), true);
-    assert.equal(needsTranslation(item.english), Boolean(item.keepsQuotedChinese),
-      "The reference reads as English, unless it keeps a quoted Chinese value");
+    assert.equal(needsTranslation(item.english), Boolean(item.uncertainChinese),
+      "The reference reads as English, unless it keeps Chinese the gate reads as prose");
     assert.deepEqual(strayHan(item.english, { kept: item.source }), [], "The reference keeps Chinese only as copied literals");
     assert.equal(canReuseTranslation(item.source, item.english), true);
     const { text, restore } = protectLiterals(item.source);

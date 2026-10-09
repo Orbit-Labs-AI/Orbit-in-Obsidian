@@ -27,51 +27,74 @@ const EXTENSION_END = /\.[A-Za-z][A-Za-z0-9]{0,9}$/u;
 const PATH_PREFIX = /^(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/u;
 // Spans that read as kept text inside a translation: quoted, backticked or path-like.
 const QUOTED = /“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|《[^》\n]*》|"[^"\n]*"|`[^`\n]*`/gu;
+// A file extension at the end of a token, optionally :line:col. Strictly, an
+// extension is all lower or all upper case: 环境.Thanks is a sentence running into
+// the next one, not a file.
+const FILE_END = /\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?$/u;
+const STRICT_FILE_END = /\.(?:[a-z][a-z0-9]{0,9}|[A-Z][A-Z0-9]{0,9})(?::\d+(?::\d+)?)?$/u;
+// Scheme names are short; the bound keeps these tests linear on long tokens.
+const SCHEME_START = /^(?:[a-z][a-z\d+.-]{0,31}:\/\/|www\.)/iu;
+const SCHEME_INSIDE = /[a-z][a-z\d+.-]{0,31}:\/\/|www\./iu;
+
 // A token reads as a literal when it starts with a URL scheme, a path prefix or a
 // mention, ends in a file extension (optionally :line:col), or joins ASCII and
 // Chinese segments with code punctuation: 用户表_v2, LABEL=中文, 源码/src. Chinese
 // glued before a URL (看看https://…) or inside a segment (test文件夹) is prose.
 //
 // `strict` is for the language gates, which may set aside only what is certainly
-// not prose: no Chinese glued straight to Latin letters (…/docs然后总结, 请查看data.csv),
-// no address with a Chinese local part (作者@example.test), and a path joined
-// without a prefix needs two separators (src/组件/按钮), since a single `/`, `\` or
-// `#` also joins prose (中文/English, 问题#3). `_` and `=` still join identifiers
-// and settings (用户表_v2, LABEL=中文).
+// not prose, so anything doubtful goes to the translator:
+// - no Chinese glued straight to Latin letters (…/docs然后总结, 请查看data.csv), and
+//   no `：` or `、` (我觉得这里有问题：src/app.ts, 配置、README.md);
+// - a link or path whose last segment is Chinese needs a file extension or a
+//   closing separator (~/文档/), since prose may run into it
+//   (https://example.com/文档里的第三节, D:\备份里面);
+// - a mention with Chinese is a short name (@张三), not a request run into one;
+// - no address with a Chinese local part (作者@example.test);
+// - `_` and `=` join identifiers and settings (用户表_v2, LABEL=中文), but `/`, `\`
+//   and `#` without a prefix also join prose (中文/English, API/接口/文档, 问题#3).
 function literalLike(token, { strict = false } = {}) {
-  if (strict && GLUED.test(token)) return false;
-  if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.|@)/iu.test(token) || PATH_PREFIX.test(token)) return true;
-  if (/[a-z][a-z\d+.-]*:\/\/|www\./iu.test(token)) return false;
+  if (strict && (GLUED.test(token) || /[：、]/u.test(token))) return false;
+  if (token.startsWith("@") && !/[\\/]/u.test(token)) {
+    return !strict || !HAN.test(token) || /^@\p{Script=Han}{1,4}$/u.test(token);
+  }
+  if (SCHEME_START.test(token) || PATH_PREFIX.test(token) || token.startsWith("@")) {
+    if (!strict || !HAN.test(token)) return true;
+    return !HAN.test(token.split(/[\\/]/u).at(-1)) || STRICT_FILE_END.test(token) || /[\\/]$/u.test(token);
+  }
+  if (SCHEME_INSIDE.test(token)) return false;
   if (strict && token.includes("@")) return false;
-  if (/\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?$/u.test(token)) return true;
+  if ((strict ? STRICT_FILE_END : FILE_END).test(token)) return true;
   const segments = token.split(/[\\/=_#]/u);
   const joined = segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
     segments.every((part) => /^[A-Za-z0-9.~+@%-]*$/u.test(part) || /^[\p{Script=Han}\p{N}-]+$/u.test(part));
-  return joined && (!strict || /[_=]/u.test(token) || (token.match(/[\\/]/gu) || []).length >= 2);
+  return joined && (!strict || /[_=]/u.test(token));
 }
 
 // ASCII URLs, addresses, mentions and paths may run straight into Chinese, but
 // their letters are never English prose: the output gate drops them wherever they
-// occur. A path needs a prefix, two separators or a file extension, so and/or or
-// input/output stay prose.
+// occur. A path needs a prefix or a file extension; a separator glued to a word
+// starts a path only after Chinese and with a second separator (检查/tmp/test),
+// so and/or, 前端/backend and clone/fork/download stay prose.
 const LINK_RUN = new RegExp([
-  String.raw`[a-z][a-z\d+.-]*:\/\/[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
+  String.raw`[a-z][a-z\d+.-]{0,31}:\/\/[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
   String.raw`\bwww\.[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
   String.raw`[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}`,
   String.raw`(?<![A-Za-z0-9_])[@#][A-Za-z0-9_][A-Za-z0-9_.\/-]*`,
-  String.raw`(?:~|\.{1,2})?[\\/][A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]*)*`,
-  String.raw`[A-Za-z]:[\\/][A-Za-z0-9_.@%+~\\/-]*`,
-  String.raw`[A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]+){2,}[\\/]?`,
+  String.raw`(?<![\p{L}\p{N}_])(?:~|\.{1,2})?[\\/][A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]*)*`,
+  String.raw`(?<=\p{Script=Han})[\\/][A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]*)+`,
+  String.raw`(?<![\p{L}\p{N}_])[A-Za-z]:[\\/][A-Za-z0-9_.@%+~\\/-]*`,
   String.raw`[A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]+)*\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?`,
 ].join("|"), "giu");
 
 // A Latin word that names something rather than saying something: an acronym
 // (PR, APIs), camelCase or PascalCase (TeamHub, macOS), a flag or setting
-// (--mode=production), or a word joined with digits, underscores or dots (v2,
-// snake_case, Node.js). Plain words, including hyphenated ones, are English prose.
+// (--mode=production), a dotfile (.gitignore), or a word joined with digits, an
+// inner underscore or an inner dot (v2, snake_case, Node.js). Plain words, including
+// hyphenated ones and _emphasis_, are English prose. Every test here is linear.
 function identifierWord(word) {
-  return /^-{1,2}\p{Script=Latin}/u.test(word) || /[\d_=]/u.test(word) || /\p{Script=Latin}\.\p{Script=Latin}/u.test(word) ||
-    /\p{Ll}\p{Lu}/u.test(word) || /^\p{Lu}{2,}s?$/u.test(word.replace(/^[.'’-]+|[.'’-]+$/gu, ""));
+  return /^-{1,2}\p{Script=Latin}/u.test(word) || /^\.\p{Script=Latin}/u.test(word) || /[\d=]/u.test(word) ||
+    /[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(word) || /\p{Script=Latin}\.\p{Script=Latin}/u.test(word) ||
+    /\p{Ll}\p{Lu}/u.test(word) || /^[.'’_-]*\p{Lu}{2,}s?[.'’_-]*$/u.test(word);
 }
 
 // Whether a gate residual still reads as English: it has an English prose word
@@ -91,7 +114,18 @@ function readsAsEnglish(rest) {
   }
   return words.some((word) => !identifierWord(word)) || (words.length > 0 && !HAN.test(rest));
 }
-const EDGE_PUNCTUATION = /^[\s(（【[{<“‘「『《]+|[\s)）】\]}>.,;:!?，。；：！？、”’」』》]+$/gu;
+// Brackets, quotes and sentence punctuation around a token. A translator asked to
+// keep a name may put it in backticks or ASCII quotes, so those come off too.
+const EDGE_START = /[\s(（【[{<“‘「『《`"']/u;
+const EDGE_END = /[\s)）】\]}>.,;:!?，。；：！？、”’」』》`"']/u;
+// Trimmed in linear time: a regex anchored at the end would rescan a long inner
+// run of these characters from every position.
+function trimEdges(token) {
+  let from = 0, to = token.length;
+  while (from < to && EDGE_START.test(token[from])) from++;
+  while (to > from && EDGE_END.test(token[to - 1])) to--;
+  return token.slice(from, to);
+}
 // Tokens for the literal-like test: tag brackets and Chinese sentence punctuation
 // split them too, so 中文正文</span> or ./报告.md，然后解释 keeps its prose visible.
 const TOKEN_SPLIT = /[\s<>，。；！？]+/u;
@@ -131,12 +165,16 @@ function emailEnd(text, start) {
 }
 
 // Explicit paths only: a bare `src/app.ts` or `README.md` is left to the translator.
+// A lone separator right after Chinese may join two words (项目/Orbit, 前端/backend):
+// it starts a path only when a second separator follows (在/Users/dev/a.md).
 function pathEnd(text, start) {
   if (start > 0 && /[A-Za-z0-9_.~\-+@%:\\/<]/u.test(text[start - 1])) return 0; // not mid-word, not </tag>
   const prefix = /^(?:~[\\/]|\.{1,2}[\\/]|\/(?=[A-Za-z0-9_.~-])|[A-Za-z]:[\\/]|\\\\(?=[A-Za-z0-9])|@(?=[A-Za-z0-9_.~-]+\/))/u.exec(text.slice(start, start + 256));
   if (!prefix) return 0;
   const end = asciiRun(text, start, PATH_CHAR);
-  return end > start + prefix[0].length && clearRightEdge(text, start, end) ? end : 0;
+  if (end <= start + prefix[0].length || !clearRightEdge(text, start, end)) return 0;
+  if (prefix[0] === "/" && start > 0 && HAN.test(text[start - 1]) && !/[\\/]/u.test(text.slice(start + 1, end))) return 0;
+  return end;
 }
 
 function pairedEnd(text, start, open, close, markdown = false) {
@@ -280,14 +318,14 @@ function residual(text, kept) {
   // quoted English sentence that names a Chinese file is still checked word by word.
   if (!gate) rest = rest.replace(QUOTED, (span) => HAN.test(span) && !/[A-Za-z]/u.test(span) && keep(span.slice(1, -1)) ? " " : span);
   return rest.split(TOKEN_SPLIT).filter((token) => {
-    const bare = token.replace(EDGE_PUNCTUATION, "");
+    const bare = trimEdges(token);
     return !(HAN.test(bare) && literalLike(bare, { strict: gate }) && keep(bare));
   }).join(" ");
 }
 
 /** Han names standing alone in the prose that are certainly not prose, such as " 中文说明.md ". */
 export function hanLiterals(text) {
-  return proseText(text).split(/\s+/u).map((token) => token.replace(EDGE_PUNCTUATION, ""))
+  return proseText(text).split(/\s+/u).map(trimEdges)
     .filter((token) => HAN.test(token) && literalLike(token, { strict: true }) && !/[，。；！？]/u.test(token));
 }
 
@@ -307,7 +345,7 @@ export function needsTranslation(text, { output = false } = {}) {
   // English words either.
   if (!output) {
     if (HAN.test(rest)) return true;
-    const words = proseText(text).split(TOKEN_SPLIT).filter((token) => !literalLike(token.replace(EDGE_PUNCTUATION, ""), { strict: true }));
+    const words = proseText(text).split(TOKEN_SPLIT).filter((token) => !literalLike(trimEdges(token), { strict: true }));
     return HAN.test(proseText(text)) && !LATIN.test(words.join(" "));
   }
   // An answer needs no translation only when it is entirely Chinese once the same

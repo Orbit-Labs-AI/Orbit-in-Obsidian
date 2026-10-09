@@ -39,7 +39,7 @@ test("disabled translation bypasses the provider", async () => {
 });
 
 test("Chinese only inside literals or literal-like names does not trigger a request", async () => {
-  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档", "Read @src/组件.ts", "Edit ./中文.ts"]) {
+  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档.html", "Read @src/组件.ts", "Edit ./中文.ts"]) {
     assert.equal((await translate(text, () => assert.fail())).status, "skipped", text);
   }
 });
