@@ -95,7 +95,8 @@ export function normalizeItems(items) {
     if (nonText && text.startsWith('/') && !/^\/task\s+(?:new|say)\s+[^|]+\|/i.test(directText)) {
       throw new MediaError('MEDIA_CONTROL_COMMAND', '管理命令请单独发送纯文字。图片或文件可直接发送，或配合 /task new、/task say 的完整文字命令。整条消息未执行。');
     }
-    return { text, direct_text: authored.join('\n').trim() || (media.length ? '请分析本条消息的附件。' : ''), media, unsupported: false, unsupported_reason: '' };
+    return { text, direct_text: authored.join('\n').trim() || (media.length ? '请分析本条消息的附件。' : ''),
+      memory_text: nonText ? '' : directText, media, unsupported: false, unsupported_reason: '' };
   } catch (error) {
     if (!(error instanceof MediaError)) throw error;
     return { text: direct.join('\n').trim(), media: [], unsupported: true, unsupported_reason: error.message };

@@ -126,7 +126,7 @@ test('each due occurrence queues once, with an independent session and DB unique
   assert.equal(store.get('session'), originalSession);
   assert.match(command(store, `/cron show ${row.id}`), /等待中/);
   const replies = store.db.prepare('SELECT text FROM outbox').all();
-  assert.ok(replies.some(reply => /^T\d+\n────────\n完成测试/.test(reply.text)));
+  assert.ok(replies.some(reply => /^T\d+\n\n完成测试/.test(reply.text)));
 });
 test('clock rollback plus resume does not execute an already handled timestamp or crash', t => {
   const store = memory(t), row = add(store);

@@ -11,13 +11,14 @@ try {
   for (const key of ['PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL', 'PI_CODING_AGENT_SESSION_DIR']) delete env[key];
   const args = ['--offline', '--no-session', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve',
     '--extension', fileURLToPath(new URL('../src/pi-policy.mjs', import.meta.url)),
-    '--extension', fileURLToPath(new URL('../src/pi-media-extension.ts', import.meta.url)), '--help'];
+    '--extension', fileURLToPath(new URL('../src/pi-media-extension.ts', import.meta.url)),
+    '--extension', fileURLToPath(new URL('../src/pi-conversation-extension.ts', import.meta.url)), '--help'];
   const result = spawnSync(process.env.PI_EXECUTABLE || 'pi', args, { cwd: dir, env, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
   if (result.error || result.status !== 0 || /(?:error|failed|cannot find)/i.test(result.stderr || '')) throw new Error('Pi extension loading failed; install a supported Pi CLI and use PI_EXECUTABLE if needed.');
-  for (const flag of ['--wechat-model-source', '--wechat-media-dir', '--wechat-media-config']) {
+  for (const flag of ['--wechat-model-source', '--wechat-media-dir', '--wechat-media-config', '--wechat-memory-context', '--wechat-control']) {
     if (!result.stdout.includes(flag)) throw new Error(`Pi did not register ${flag}`);
   }
-  console.log('Real Pi loaded the runtime and TypeScript media extensions offline; no model call, WeChat request or user configuration change.');
+  console.log('Real Pi loaded the runtime, media and conversational memory/control extensions offline; no model call, WeChat request or user configuration change.');
 } catch (error) {
   console.error(error.message); process.exitCode = 1;
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -62,6 +62,7 @@ export function replyChunks(text, { heading = '', maxBytes = 2800 } = {}) {
   const pieces = chunkText(body || '没有可显示的文字。', Math.max(100, budget));
   return pieces.map((piece, index) => {
     const label = [heading, pieces.length > 1 ? `${index + 1}/${pieces.length}` : ''].filter(Boolean).join(' · ');
-    return label ? `${label}\n────────\n${piece}` : piece;
+    if (pieces.length === 1 && heading && piece.startsWith(`任务 ${heading} `)) return piece;
+    return label ? `${label}\n\n${piece}` : piece;
   });
 }

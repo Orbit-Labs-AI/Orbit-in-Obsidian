@@ -6,9 +6,11 @@ import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
 import { Tasks } from './tasks.mjs';
+import { Memories } from './memory.mjs';
+import { GatewayControl } from './control.mjs';
 import { normalizeItems, initializeMedia } from './media.mjs';
 
-export const HELP = `直接发送文字、图片、视频、语音或文件即可。\n引用原消息或结果，继续同一任务。\n\n/task list：任务列表\n/task show T1：查看进度\n/task result T1：重发结果及附件\n/task help：任务与协作\n/status：运行情况\n/stop：停止当前和等待中的任务\n/last：重发最近结果及附件\n/cron help：定时任务\n/help：此说明`;
+export const HELP = `直接发送文字、图片、视频、语音或文件即可。\n引用原消息或结果，继续同一任务。\n\n/task list：任务列表\n/task show T1：查看进度\n/task result T1：重发结果及附件\n/task help：任务与协作\n/status：运行情况\n/stop：停止当前和等待中的任务\n/last：重发最近结果及附件\n/cron help：定时任务（也可直接告诉我时间和内容）\n/memory：查看与管理长期记忆\n/help：此说明`;
 
 export function decodeInbound(msg, owner) {
   if (!msg || msg.from_user_id !== owner || msg.group_id || msg.message_type !== 1 ||
@@ -55,6 +57,8 @@ export class Store {
     if (!this.get('session')) this.set('session', randomUUID());
     this.tasks = new Tasks(this);
     this.links = new MessageLinks(this);
+    this.memory = new Memories(this);
+    this.control = new GatewayControl(this);
   }
   close() { this.db.close(); }
   get(key) { return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value || ''; }
@@ -88,9 +92,9 @@ export class Store {
         const msg = decodeInbound(raw, owner);
         if (!msg) continue;
         const inserted = this.db.prepare(`INSERT OR IGNORE INTO jobs
-          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json) VALUES (?,?,?,?,'received',?,?,?,?,?,?)`)
+          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json,memory_text) VALUES (?,?,?,?,'received',?,?,?,?,?,?,?)`)
           .run(msg.id, msg.sender, msg.text.slice(0, 32001), Number(msg.unsupported), Date.now(), JSON.stringify(msg.media), msg.unsupported_reason,
-            (msg.direct_text ?? msg.text).slice(0, 32001), JSON.stringify(msg.wireIds), JSON.stringify(msg.quotes));
+            (msg.direct_text ?? msg.text).slice(0, 32001), JSON.stringify(msg.wireIds), JSON.stringify(msg.quotes), (msg.memory_text || '').slice(0, 32001));
         // A replayed old message must not roll back a fresher reply context.
         if (inserted.changes && msg.context) { this.set('context', msg.context); this.db.exec('UPDATE outbox SET next_attempt=0 WHERE sent IS NULL'); }
       }
@@ -147,7 +151,8 @@ export class Store {
           if (job.replyTaskId) job.replyMedia = JSON.parse(this.db.prepare('SELECT result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(job.replyTaskId)?.result_media_json || '[]');
           reply = this.tasks.lastResult() || this.db.prepare(`SELECT result FROM jobs WHERE session_id=? AND result IS NOT NULL
             ORDER BY finished DESC LIMIT 1`).get(this.get('session'))?.result || '当前会话还没有任务结果。';
-        } else if (/^\/cron(?:\s|$)/i.test(job.text)) reply = this.cron.command(job.text, job.sender, { maxQueue });
+        } else if (/^\/memory(?:\s|$)/i.test(job.text)) reply = this.memory.command(job.text, job.sender);
+        else if (/^\/cron(?:\s|$)/i.test(job.text)) reply = this.cron.command(job.text, job.sender, { maxQueue });
         else if (/^\/task(?:\s|$)/i.test(job.text) || !job.text.startsWith('/')) {
           reply = this.tasks.handle(job, { maxQueue, mergeWindowMs });
           const status = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status;
@@ -167,7 +172,7 @@ export class Store {
   nextJob(options) { return this.tx(() => this.tasks.claim(options)); }
   setPid(id, pid) { this.db.prepare('UPDATE jobs SET pid=? WHERE id=?').run(pid, id); }
   running() { return this.db.prepare("SELECT * FROM jobs WHERE status IN ('running','cancel_requested')").all(); }
-  finish(job, status, text, media = []) {
+  finish(job, status, text, media = [], proposals = []) {
     this.tx(() => {
       // Give each scheduled execution a resumable task, never the whole plan.
       if (!job.task_id && job.cron_id) {
@@ -179,6 +184,8 @@ export class Store {
       const wasCancelled = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id)?.status === 'cancel_requested';
       if (wasCancelled && job.task_id) status = 'cancelled';
       if (status !== 'done' || wasCancelled) media = [];
+      const remembered = status === 'done' && !wasCancelled ? this.memory.learn(job, proposals, job.memory_snapshot) : 0;
+      if (remembered) text += `\n\n这次记下了 ${remembered} 条长期信息；想查看或删除，直接告诉我就好。`;
       this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), Date.now(), job.id);
       this.tasks.finished(job, status, text, wasCancelled);
       const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';

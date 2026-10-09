@@ -5,6 +5,8 @@ import path from 'node:path';
 import { sleep, privateDir } from './util.mjs';
 import { validateStaged } from './outbound-media.mjs';
 import { MAX_OUTPUT_COUNT } from './media-types.mjs';
+import { MEMORY_TURN_LIMIT, validateProposal } from './memory-policy.mjs';
+import { serveControl } from './control-channel.mjs';
 
 export function createJsonlParser(onRecord, onError, maxBytes = 32 * 1024 * 1024) {
   let buffer = '', failed = false;
@@ -40,18 +42,23 @@ export function buildTaskInput(job) {
 
 export class PiRunner {
   constructor(config, sessionDir) { this.config = config; this.sessionDir = sessionDir; this.active = null; }
-  run(job, onPid = () => {}) {
+  run(job, onPid = () => {}, onControl) {
     if (this.active) throw new Error('Runner is busy');
     const mediaDir = fs.mkdtempSync(path.join(privateDir(this.config.mediaOutDir || path.join(this.sessionDir, 'media-out')), 'turn-'));
-    const staged = [];
+    const staged = [], proposals = [];
+    const contextFile = path.join(mediaDir, 'memory-context.json');
+    if (job.memory_snapshot) fs.writeFileSync(contextFile, JSON.stringify(job.memory_snapshot), { mode: 0o600, flag: 'wx' });
     const args = [
       '--mode', 'json', '--session-id', job.session_id, '--session-dir', this.sessionDir,
       '--extension', fileURLToPath(new URL('./pi-policy.mjs', import.meta.url)),
       '--wechat-model-source', this.config.modelSource || 'pi',
       '--extension', fileURLToPath(new URL('./pi-media-extension.ts', import.meta.url)),
       '--wechat-media-dir', mediaDir, '--wechat-media-config', JSON.stringify({ ffmpegExecutable: this.config.ffmpegExecutable, ffprobeExecutable: this.config.ffprobeExecutable }),
+      '--extension', fileURLToPath(new URL('./pi-conversation-extension.ts', import.meta.url)),
       '--append-system-prompt', fileURLToPath(new URL('../instructions.md', import.meta.url)),
     ];
+    if (job.memory_snapshot) args.push('--wechat-memory-context', contextFile);
+    if (onControl) args.push('--wechat-control');
     if (this.config.modelSource === 'gateway') {
       args.push('--provider', this.config.provider, '--model', this.config.model, '--thinking', this.config.thinking);
     }
@@ -63,7 +70,8 @@ export class PiRunner {
     // Do not inherit this gateway author's active Pi session identity.
     for (const key of ['PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL', 'PI_CODING_AGENT_SESSION_DIR']) delete env[key];
     if (this.config.piAgentDir) env.PI_CODING_AGENT_DIR = this.config.piAgentDir;
-    const child = spawn(this.config.piExecutable, args, { cwd: this.config.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(this.config.piExecutable, args, { cwd: this.config.cwd, env, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+    serveControl(child.stdio[3], onControl || (() => ({ ok: false, text: '本轮管理通道未启用。' })));
     const active = { child, job, started: Date.now(), lastTool: '', reason: null, killTimer: null };
     this.active = active;
     if (child.pid) onPid(child.pid);
@@ -79,6 +87,9 @@ export class PiRunner {
           if (staged.length >= MAX_OUTPUT_COUNT) throw new Error('Too many media outputs');
           validateStaged(event.entry.data, mediaDir); staged.push(event.entry.data);
         }
+        if (event.type === 'entry_appended' && event.entry?.customType === 'wechat_memory_proposal' && proposals.length < MEMORY_TURN_LIMIT) {
+          try { proposals.push(validateProposal(event.entry.data, job.memory_snapshot)); } catch { /* Reject invalid candidates without failing the user's task. */ }
+        }
         if (event.type === 'agent_settled') settled = true;
       }, () => { protocolError = true; this.cancel('protocol'); }));
       // Always drain stderr, but never leak provider errors/tokens to service logs.
@@ -87,6 +98,8 @@ export class PiRunner {
       child.on('error', () => { spawnError = true; });
       child.on('close', code => {
         clearTimeout(timer); clearTimeout(active.killTimer);
+        child.stdio[3].destroy();
+        fs.rmSync(contextFile, { force: true });
         this.active = null;
         if (active.reason) {
           const text = active.reason === 'timeout' ? '任务已超时并停止。已完成的操作不会撤销，请检查现状后再继续。'
@@ -97,7 +110,7 @@ export class PiRunner {
           resolve({ status: 'failed', text: 'Pi 未正常完成任务（启动、模型调用或进程错误）。请在本机检查 Pi 登录状态和对应会话记录；网关不会自动重做此任务。' });
         } else {
           const text = lastMessage.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
-          resolve({ status: 'done', runtime: active.runtime, media: staged, text: (text || (staged.length ? '附件如下。' : '任务结束，模型没有返回文字。')) +
+          resolve({ status: 'done', runtime: active.runtime, media: staged, memories: lastMessage.stopReason === 'length' ? [] : proposals, text: (text || (staged.length ? '附件如下。' : '任务结束，模型没有返回文字。')) +
             (lastMessage.stopReason === 'length' ? '\n[模型输出达到长度限制，结果可能不完整。]' : '') });
         }
       });

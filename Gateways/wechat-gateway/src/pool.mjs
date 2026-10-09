@@ -11,13 +11,13 @@ export class RunnerPool {
   }
   get activeJobs() { return [...this.runners.values()].map(entry => entry.runner.active || entry); }
   get active() { return this.activeJobs[0] || null; } // compatible status consumers
-  async run(job, onPid = () => {}) {
+  async run(job, onPid = () => {}, onControl) {
     const entries = [...this.runners.values()];
     if (entries.length >= this.capacity || this.runners.has(job.id)) throw new Error('Runner pool is full');
     if (entries.some(entry => entry.job.session_id === job.session_id)) throw new Error('Session already running');
     const runner = this.factory(job);
     this.runners.set(job.id, { runner, job, started: Date.now(), lastTool: '' });
-    try { return await runner.run(job, onPid); }
+    try { return await runner.run(job, onPid, onControl); }
     finally { this.runners.delete(job.id); }
   }
   cancel(reason = 'user') { for (const { runner } of this.runners.values()) runner.cancel(reason); }

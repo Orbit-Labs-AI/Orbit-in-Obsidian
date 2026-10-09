@@ -106,7 +106,7 @@ test('quotes of task show, last, and each result chunk keep a durable task assoc
   const job = store.nextJob(); store.finish(job, 'done', '## 结论\n**重要结果**\n\n' + '分析正文🙂。\n'.repeat(800));
   const parts = store.db.prepare('SELECT * FROM outbox WHERE job_id=? ORDER BY seq').all(job.id).slice(1);
   assert.ok(parts.length > 2);
-  for (const part of parts) { assert.match(part.text, /^T1 · \d+\/\d+\n────────\n/); assert.ok(Buffer.byteLength(part.text) <= 2800); }
+  for (const part of parts) { assert.match(part.text, /^T1 · \d+\/\d+\n\n/); assert.ok(Buffer.byteLength(part.text) <= 2800); }
   assert.equal(receive(store, raw('接着中间一段', quoteText(parts[1].text))).task_id, first.task_id);
   receive(store, raw('/task show T1'));
   assert.equal(receive(store, raw('接着详情', { client_id: last(store).id })).task_id, first.task_id);
@@ -189,7 +189,7 @@ test('task result can be fetched by short code without changing focus', t => {
   const store = memory(t); receive(store, raw('结果甲')); const a = store.nextJob(); store.finish(a, 'done', '完整结果甲');
   receive(store, raw('结果乙')); const b = store.nextJob(); store.finish(b, 'done', '完整结果乙');
   receive(store, raw('/task use T2')); receive(store, raw('/task result T1'));
-  assert.match(last(store).text, /T1\n────────\n完整结果甲/);
+  assert.match(last(store).text, /T1\n\n完整结果甲/);
   assert.equal(store.get('focused_task'), b.task_id);
   assert.equal(receive(store, raw('引用指定结果', quoteText(last(store).text))).task_id, a.task_id);
 });
@@ -214,7 +214,7 @@ test('old hashed bot reply headers are backfilled without rewriting sent message
 test('phone formatting keeps code indentation and cron expressions intact', t => {
   assert.equal(wechatText('```python\n    code = """a\n\n\n\nb"""\n```'), '    code = """a\n\n\n\nb"""');
   const store = memory(t); receive(store, raw('/cron add * * * * * | 每分钟测试'));
-  assert.match(last(store).text, /时间规则：\* \* \* \* \* \|/);
+  assert.match(last(store).text, /重复规则：\* \* \* \* \* ·/);
   receive(store, raw('/cron show P1'));
   assert.match(last(store).text, /时间规则：\* \* \* \* \* \|/);
 });
