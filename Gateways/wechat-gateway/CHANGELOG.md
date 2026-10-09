@@ -2,11 +2,16 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.4 — 2026-10-09
+
+### Changed
 
 - Use explicit blank-separated paragraphs across status, task/plan/memory lists, help, normal replies and captions, reducing reliance on client-specific single-newline rendering. Show work/queue status first, actual connection phase and a standalone working directory; turn Markdown tables into narrow vertical records.
 - Preserve fenced code indentation/blank lines and inline literals; close/reopen code fences across bounded UTF-8 messages. Keep fitting links/inline code together, warn when oversized literals must split, and put truncation notices outside code. Fix a tiny-budget Unicode split that could cut an emoji surrogate pair. Multiline copyable content should use fenced blocks; large code should use attachments.
+### Notes
+
 - Keep exact formatted text stable through persistence, retries, resends and quote lookup without rewriting old sent messages, sessions or credentials. Add offline formatting/wire regressions and bilingual client-acceptance guidance; desktop/mobile UI rendering still requires owner verification. No new dependency, model request or automatic WeChat test message.
+- Update the guides for the repository's local-verification/manual-tag release process; GitHub Actions is disabled. Upgrade from a tested tag outside Git, with an idle check and private backup before restart.
 
 ## 0.2.3 — 2026-10-09
 

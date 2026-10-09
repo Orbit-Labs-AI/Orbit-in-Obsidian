@@ -18,7 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
-| [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, cross-task memory and conversational reminders | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
+| [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, cross-task memory, conversational reminders and paragraph-based replies | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 
 ### Translator
 
@@ -64,7 +64,7 @@ Then turn on **Tweet Card** in **Settings → Community plugins**. The [Tweet Ca
 
 ### WeChat Gateway
 
-An independent local Tencent iLink gateway using Pi's complete configured tools, persistent parallel tasks, image/video/audio/file input and replies, quoted conversation continuation, controlled cross-task memory and natural-language recurring/one-time reminders. New tasks have a simple start receipt; results use a lightweight task number without divider lines. Requires Node.js 24+, configured Pi 1.1.0+ and FFmpeg/FFprobe for audio/video; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
+An independent local Tencent iLink gateway using Pi's complete configured tools, persistent parallel tasks, image/video/audio/file input and replies, quoted conversation continuation, controlled cross-task memory and natural-language recurring/one-time reminders. New tasks have a simple start receipt; results use a lightweight task number without divider lines. Paragraph-separated lists, vertical table records and protected code blocks improve reply readability across desktop and mobile views; actual client rendering still needs owner acceptance. Requires Node.js 24+, configured Pi 1.1.0+ and FFmpeg/FFprobe for audio/video; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
 
 ## Repository layout
 

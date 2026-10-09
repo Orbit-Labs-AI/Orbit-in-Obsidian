@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queues ↔ Pi CLI**. Receive and send text, images, video, audio and files without an OpenClaw service, public port or tunnel. This independently maintained Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
 
-## Unreleased improvements
+## Changes in 0.2.4
 
-Reply layout now uses explicit paragraphs for control lists and normal answers, with work-first status summaries, vertical table records and protected code blocks. These development-branch changes are not yet a published release; the current release remains 0.2.3.
+Reply layout now uses explicit paragraphs for control lists and normal answers, with work-first status summaries, vertical table records and protected code blocks. This patch preserves existing tasks, sessions, memory and reminders; desktop/mobile rendering still needs owner acceptance after deployment.
 
 ## Features
 
@@ -252,15 +252,15 @@ Coverage includes identity/binding isolation, durable queues/migrations, concurr
 
 Layout regressions additionally cover physical newline normalization, literal backslash escapes, all control-list/help entry points, narrow table records, protected inline/fenced code, balanced multipart fences, UTF-8 byte limits, copy warnings and truncation. Synthetic SQLite/restart/retry/iLink JSON tests assert that the sent text and durable quote index agree; no real WeChat message is sent.
 
-With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory, request-local recall and normal process shutdown. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. CI prepares FFmpeg/FFprobe but does not install a model host.
+With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory, request-local recall and normal process shutdown. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. There is no active CI: GitHub Actions is disabled. Local release checks require FFmpeg/FFprobe; the retained checks-only workflow prepares them if Actions is re-enabled.
 
 General real-model tool execution/session continuation and natural-language interpretation quality still need separate local acceptance checks. Actual desktop/mobile text layout, media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
 
 ## Independent development, deployment and versions
 
 - Iterate only on the long-lived `wechat-gateway` branch, committing focused improvements and updating both changelogs. Version-release PRs alone enter `main`; retain merge commits and the branch. Never bundle unpublished Translator/Tweet Card work.
-- This patch release is **0.2.3**, following 0.2.2. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.4; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
-- Synchronize package/lock root versions, protocol metadata and bilingual changelogs. Only after a main merge create `wechat-gateway-v<version>` and its GitHub Release; no npm publication. See the [release rules](../../docs/releases.md).
+- This patch release is **0.2.4**, following 0.2.3. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.5; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
+- Synchronize package/lock root versions, protocol metadata and bilingual changelogs. After a main merge, the publishing agent manually creates `wechat-gateway-v<version>` on the merge commit and writes the GitHub Release title and bilingual notes. Record local verification in the PR; no active CI or automatic publication, and no npm publication. See the [release rules](../../docs/releases.md).
 - Do not run launchd from a branch-switching checkout. Extract tested, tagged tool source to a separate deployment directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, and run `npm ci --ignore-scripts`. Back up old source/plist, confirm no active/queued tasks or pending replies, gracefully stop, cold-back up private state, then run `node src/cli.mjs service install` from the deployment directory.
 - Relocation never moves/resets configuration, owner binding, SQLite, media or sessions, nor changes global Pi settings. `config.example.json` contains placeholders; `init` generates local settings. Never overwrite existing configuration. Keep `media-out/`, history and deployment reports out of Git.
 - Uninstall the service first, then optionally remove source/deployment directories. Configuration, credentials and history remain by default. Delete private data only when confirmed unnecessary; deletion is irreversible.
