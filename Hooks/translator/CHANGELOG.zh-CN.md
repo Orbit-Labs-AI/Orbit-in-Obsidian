@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## 未发布
+## 0.6.3 — 2026-10-09
 
 现在只要提示词或回答不是完全的单一语言，Translator 就会翻译，中英混排的内容不再被漏翻。
 

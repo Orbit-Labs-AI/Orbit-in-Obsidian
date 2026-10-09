@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.6.3 — 2026-10-09
 
 Translator now translates whenever a prompt or an answer is not entirely in one language, so mixed Chinese and English is no longer missed.
 
