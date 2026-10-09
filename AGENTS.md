@@ -43,12 +43,15 @@ working-tree changes.
   approval for the exact tool/version: those are periodic milestone releases,
   not the default for feature work. Do not manufacture approval comments.
 - Run `node --test scripts/release-policy.test.mjs` and validate the release
-  against `origin/main` with `scripts/release-policy.mjs`. GitHub Actions repeats
-  checks and publishes only after a release PR's merge commit reaches main.
-- Tag that merged release as `<tool>-v<version>` and publish its GitHub Release,
-  for example `translator-v0.6.2`. npm publication remains separately authorized.
-  Do not tag development commits or move existing tags. CI is not a substitute
-  for server-side branch protection; report unavailable protections honestly.
+  against `origin/main` with `scripts/release-policy.mjs`. There is no CI
+  (GitHub Actions is disabled), so record these results in the release PR.
+- After the release PR merges, tag its merge commit `<tool>-v<version>` by hand,
+  for example `translator-v0.6.2`, and publish the GitHub Release with a title
+  and bilingual notes you write, following
+  [Publishing a release by hand](docs/releases.md#publishing-a-release-by-hand).
+  npm publication remains separately authorized. Do not tag development commits
+  or move existing tags. Local checks are not server-side branch protection;
+  report unavailable protections honestly.
 
 ## Verification and safety
 
