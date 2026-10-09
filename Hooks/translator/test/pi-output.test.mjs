@@ -39,14 +39,14 @@ test("Pi output ignores unfinished/tool/non-assistant/empty answers and disabled
   assert.deepEqual(off.calls, []);
 });
 
-test("Pi output containing Han prose skips before config, history, model, trace and UI work", async () => {
+test("entirely Chinese Pi output skips before config, history, model, trace and UI work", async () => {
   const h = harness();
   const never = () => assert.fail("A language bypass must not read config or session history");
   h.handle = createOutputHandler(h.pi, { getConfig: never });
   h.ctx.sessionManager.getBranch = never;
-  for (const text of ["已经是中文。", "已完成 API checks。", "已读取 `src/组件.ts`.", "Han extension: \u{20000}"]) {
+  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}"]) {
     const event = { ...h.event, message: { ...answer, content: [
-      { type: "text", text }, { type: "text", text: "Final English row." },
+      { type: "text", text }, { type: "text", text: "最后一行也是中文，见 `README.md`。" },
     ] } };
     const before = structuredClone(event);
     await h.handle(event, h.ctx);
@@ -57,6 +57,16 @@ test("Pi output containing Han prose skips before config, history, model, trace 
   assert.deepEqual(h.entries, []);
   assert.deepEqual(h.notices, []);
   assert.deepEqual(h.statuses, []);
+});
+
+test("Pi output with one English row is mixed, so it is translated without mutating the answer", async () => {
+  const h = harness();
+  h.event.message.content = [{ type: "text", text: "已经是中文。" }, { type: "text", text: "Final English row." }];
+  const before = structuredClone(h.event);
+  await h.handle(h.event, h.ctx);
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.event, before, "The answer itself is never changed");
+  assert.equal(h.entries.at(-1).data.translated, "公开回答译文。");
 });
 
 test("Pi English output with Chinese resources translates only prose without mutating the answer", async () => {

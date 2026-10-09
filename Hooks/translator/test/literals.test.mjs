@@ -115,8 +115,9 @@ const whitelisted = [
   ["HTML style element", '<style>.中文::after { content: "说明"; }</style>'],
 ];
 
-// Uncertain: left to the translator, which keeps them verbatim here; the stray
-// check accepts them because they are copied, literal-like or quoted.
+// Left to the translator, which keeps them verbatim here; the stray check accepts
+// them because they are copied, literal-like or quoted. The gates set these names
+// aside: they are certainly not prose.
 const leftToTranslator = [
   ["Chinese basename", "中文说明.md"],
   ["multiple filename extensions", "数据备份.tar.gz"],
@@ -124,19 +125,32 @@ const leftToTranslator = [
   ["decomposed Unicode filename", "配置-e\u0301.json"],
   ["filename with line and column", "组件.ts:12:3"],
   ["Han relative path", "资料/年度报告.md"],
-  ["Han explicit relative path", "./资料/归档"],
+  ["Han folder with a closing separator", "./资料/归档/"],
   ["Han home path", "~/项目/资料.md"],
   ["Han POSIX path", "/工作区/中文/说明.md"],
   ["Han Windows path", String.raw`C:\工作区\中文\说明.md`],
   ["Han UNC path", String.raw`\\服务器\共享\文档.md`],
   ["Han file mention", "@src/组件.ts"],
-  ["Han URL", "https://example.test/文档_(草稿)"],
-  ["Han email", "作者@example.test"],
-  ["quoted option assignment", '--title="中文 标题"'],
+  ["Han URL ending in an extension", "https://example.test/文档_(草稿).html"],
   ["unquoted environment assignment", "LABEL=中文"],
   ["ASCII basename", "README.md"],
   ["bare ASCII relative path", "src/app.ts"],
 ];
+
+// Uncertain for the input gate: their Chinese may be prose, so an English prompt
+// holding one is translated. A link or path that ends in Chinese may have prose
+// running into it. Their ASCII part (a domain, a flag, a path prefix) is never
+// English prose, so a Chinese answer holding one stays Chinese. The translator
+// keeps them here, and the stray check still accepts the copied Chinese.
+const uncertainForGates = [
+  ["Han email", "作者@example.test"],
+  ["quoted option assignment", '--title="中文 标题"'],
+  ["Han explicit relative path", "./资料/归档"],
+  ["Han URL", "https://example.test/文档_(草稿)"],
+  ["Han Windows folder", String.raw`D:\备份`],
+];
+const chineseInEnglish = { input: { zh: true, en: true } };
+const bothTranslated = { input: { zh: true, en: true }, output: { zh: true, en: true } };
 
 const fixtures = [
   ...whitelisted.map(([name, value]) => ({ name: `whitelisted ${name}`, parts: [
@@ -145,9 +159,16 @@ const fixtures = [
   ...leftToTranslator.map(([name, value]) => ({ name: `left to the translator: ${name}`, parts: [
     prose("请检查 ", "Please inspect "), kept(value), prose(" 并解释。", " and explain."),
   ] })),
+  ...uncertainForGates.map(([name, value]) => ({ name: `left to the translator, prose for the input gate: ${name}`, gates: chineseInEnglish, parts: [
+    prose("请检查 ", "Please inspect "), kept(value), prose(" 并解释。", " and explain."),
+  ] })),
 ];
+// English words left outside literals (a glued jargon word, JSON keys, tag and
+// attribute names, indented code) make a Chinese text English enough to translate
+// for display; quoted Chinese left in English makes it Chinese enough to translate.
+const chineseWithEnglish = { output: { zh: true, en: true } };
 fixtures.push(
-  { name: "the screenshot: a URL glued to Chinese on both sides masks the URL alone", parts: [
+  { name: "the screenshot: a URL glued to Chinese on both sides masks the URL alone", gates: chineseWithEnglish, parts: [
     prose("请阅读", "Please read "), literal("https://claude.dev/blog/getting-started-with-claude-code-mods/"),
     prose("，然后告诉我mods的工作原理，尤其是那张调用链的图", ", then tell me how mods work, especially that call chain diagram."),
   ] },
@@ -160,10 +181,10 @@ fixtures.push(
   { name: "a path running straight into Chinese without an extension is left to the translator", parts: [
     prose("检查", "Check the permissions of "), keptInChinese("/tmp/test"), prose("文件夹里的权限", " folder"),
   ] },
-  { name: "JSON is left to the translator, except a quoted path inside it", parts: [
+  { name: "JSON is left to the translator, except a quoted path inside it", gates: bothTranslated, parts: [
     prose("请检查：", "Inspect: "), kept('{"路径":'), literal('"./资料/报告.md"'), kept(',"nested":{"items":["中文"]}}'),
   ] },
-  { name: "HTML attributes are left to the translator, except a quoted path", parts: [
+  { name: "HTML attributes are left to the translator, except a quoted path", gates: bothTranslated, parts: [
     prose("请查看 ", "Inspect "), kept("<img src="), literal('"图片/中文 截图.png"'), kept(' alt="中文替代文字">'),
     prose(" 后解释。", " and explain."),
   ] },
@@ -230,10 +251,10 @@ fixtures.push(
   { name: "unclosed HTML code block", parts: [
     prose("请检查：\n", "Inspect:\n"), literal('<code class="中文">保留中文\n./中文.md'),
   ] },
-  { name: "indented code is left to the translator", parts: [
+  { name: "indented code is left to the translator", gates: bothTranslated, parts: [
     prose("请检查：\n\n", "Inspect:\n\n"), kept('    const title = "中文";'), prose("\n\n然后解释。", "\n\nThen explain."),
   ] },
-  { name: "a closing HTML tag is not a path", parts: [
+  { name: "a closing HTML tag is not a path", gates: chineseWithEnglish, parts: [
     prose("把 ", "Wrap "), kept("<code-example>"), prose("示例", "the example"), kept("</code-example>"), prose(" 包起来", " in it"),
   ] },
 );
@@ -271,13 +292,13 @@ test("empty input has no artificial segments or protected markers", () => {
   assert.equal(protectedText.restore(""), "");
 });
 
-for (const { name, parts } of [...fixtures, ...plainFixtures]) {
+for (const { name, parts, gates } of [...fixtures, ...plainFixtures]) {
   test(`partition, exact restoration, and language gates: ${name}`, () => {
     for (const language of ["zh", "en"]) {
       assertPartitionAndRoundTrip(parts, language);
       const text = fixtureText(parts, language);
-      assert.equal(needsTranslation(text), language === "zh", "Input gates must inspect prose only");
-      assert.equal(needsTranslation(text, { output: true }), language === "en", "Output gates must inspect prose only");
+      assert.equal(needsTranslation(text), gates?.input?.[language] ?? language === "zh", "Input gates must inspect prose only");
+      assert.equal(needsTranslation(text, { output: true }), gates?.output?.[language] ?? language === "en", "Output gates must inspect prose only");
     }
   });
 
@@ -316,6 +337,11 @@ test("a masked span never swallows prose: only explicit syntax may hold Han", ()
     }
     assert.equal(needsTranslation(text), true, text);
   }
+  // A lone slash after Chinese joins two words; with a second slash it starts a path.
+  for (const text of ["看看项目/Orbit 的说明", "前端/backend，然后", "项目/Orbit"]) {
+    assert.deepEqual(splitLiterals(text).filter((p) => p.literal), [], text);
+  }
+  assert.deepEqual(splitLiterals("检查/tmp/test 目录").filter((p) => p.literal).map((p) => p.text), ["/tmp/test"]);
 });
 
 test("placeholders are short, unique per occurrence, and absent from the source", () => {
@@ -334,15 +360,61 @@ test("stray Chinese: quoted or literal-like Chinese copied from the source is ke
   assert.deepEqual(strayHan('Keep "删除全部" now.', { kept: source }), ["删除全部"], "Quoted Chinese the source never had is stray");
   assert.deepEqual(strayHan("然后告诉我mods的工作原理", { kept: "然后告诉我mods的工作原理" }), ["然后告诉我", "的工作原理"]);
   assert.deepEqual(strayHan("Read __PT_ab12cd34_0__ and 请阅读", { kept: "请阅读" }), ["请阅读"]);
+  assert.deepEqual(strayHan("Read `docs/中文指南`, then \"docs/中文指南\" and 'docs/中文指南'.", { kept: "阅读 docs/中文指南 并总结" }), [],
+    "A kept name may come back in backticks or ASCII quotes");
 });
 
-test("gates: English that only quotes or names Chinese literals stays as typed", () => {
-  assert.equal(needsTranslation("Change the title to “你好” and keep 中文说明.md"), false);
+test("gates: only an entirely English prompt or an entirely Chinese answer is left as is", () => {
+  assert.equal(needsTranslation("Rename 中文说明.md to guide.md and keep `中文` and LABEL=中文"), false, "Chinese only in names and code");
+  assert.equal(needsTranslation("Change the title to “你好”"), true, "Quoted Chinese is still Chinese prose");
   assert.equal(needsTranslation("Change the title to 你好"), true, "Bare Chinese prose is translated");
+  assert.equal(needsTranslation("Support English/中文 input"), true, "One slash also joins prose");
   assert.equal(needsTranslation("“提交”"), true, "A prompt with no English at all is translated");
   assert.equal(needsTranslation("Rename 中文说明.md to guide.md.", { output: true }), true);
   assert.equal(needsTranslation("Set LABEL=中文 and quote “你好”.", { output: true }), true);
-  assert.equal(needsTranslation("这是中文回答 with English.", { output: true }), false);
+  assert.equal(needsTranslation("这是中文回答 with English.", { output: true }), true, "One English prose word makes an answer mixed");
+  assert.equal(needsTranslation("这个PR的CI一直fail", { output: true }), true, "Glued English words are prose too");
+  assert.equal(needsTranslation("已合并 PR #3，TeamHub 的 `src/app.ts`、docs/config.md 和 https://example.com/x 都已更新，见 @yhyfhgs 的 v0.6.3。", { output: true }),
+    false, "Identifiers, code, paths, links and mentions keep an answer Chinese");
+  assert.equal(needsTranslation("看看https://example.com/docs然后总结", { output: true }), false, "A link glued to Chinese is still a link");
+  assert.equal(needsTranslation("OK", { output: true }), true, "An answer with no Chinese at all is English");
+});
+
+test("gates set aside only certain names: anything Chinese prose may run into stays prose", () => {
+  for (const text of [
+    "Open https://example.com/docs然后总结", "Check /tmp/test文件夹", "Read 第一章intro.md", "Mail 作者@example.test",
+    "Support English/中文 input", "See issue 问题#3", "Open src/组件/按钮 now", "Please check 我觉得这里有问题：src/app.ts",
+    "Update 配置、README.md today", "Deploy to 生产环境.Thanks", "Ping @李四麻烦今天合并一下", "Copy it to D:\\备份里面",
+    "See https://example.com/文档里的第三节", "Visit https://zh.wikipedia.org/wiki/中文 now",
+  ]) assert.equal(needsTranslation(text), true, text);
+  for (const text of [
+    "Rename 用户表_v2", "Set LABEL=中文", "Read 中文说明.md:12:3", "Copy C:\\工作区\\说明.md to D:\\备份\\",
+    "Visit https://zh.wikipedia.org/wiki/中文.html now", "List ~/文档/ files", "Ask @张三", 'Open "中文说明.md" now',
+    "Read [[项目/计划#目标|计划]] and [guide](./资料/说明.md)",
+  ]) assert.equal(needsTranslation(text), false, text);
+});
+
+test("the gates stay fast on long unspaced runs that look like addresses or paths", () => {
+  for (const text of [
+    `中文 ${"x".repeat(100000)}@`, `中文 ${"a.".repeat(50000)}`, `中文 ${"QUJD+/=".repeat(15000)}`,
+    `中文 ${`${"x".repeat(500)}@ `.repeat(200)}`, `中文 ${`${"ab.".repeat(150)}@x `.repeat(200)}`,
+    `中文 ab${"-".repeat(100000)}x`, `中文 a${".".repeat(100000)}a`, `中文 a${"、".repeat(100000)}a`, `中文 a${'"'.repeat(100000)}a`,
+    `中文 ${"a".repeat(100000)}`, `中文 ${`${"a".repeat(500)} `.repeat(200)}`, `中文 ${"中/a".repeat(33000)}`,
+  ]) {
+    const started = performance.now();
+    needsTranslation(text);
+    needsTranslation(text, { output: true });
+    assert.ok(performance.now() - started < 2000, `${text.length} characters took too long`);
+  }
+});
+
+test("the stray check stays lenient: a translation may keep an uncertain name it copied", () => {
+  const source = "给作者@example.test发邮件，说明中文/English都支持";
+  assert.deepEqual(strayHan("Email 作者@example.test that both 中文/English are supported.", { kept: source }), []);
+  assert.deepEqual(strayHan("Email 作者@example.test that both 中文 are supported.", { kept: source }), ["中文"], "A fragment the source never had alone is prose");
+  assert.equal(canReuseTranslation("请检查 中文/English 的支持", "Check the Chinese/English support"), true,
+    "Only certain names must survive in a cached translation");
+  assert.equal(canReuseTranslation("请检查 中文说明.md", "Check the guide"), false, "A certain Chinese file name must survive");
 });
 
 const literalOnlyCases = [
@@ -376,6 +448,8 @@ for (const [name, value] of literalOnlyCases) {
   });
 }
 
+// One English prose word outside literals makes an answer mixed: it is shown in
+// Chinese too, and the translator keeps the Chinese it already has.
 for (const [name, text] of [
   ["mixed Chinese and English", "已经完成 API checks。"],
   ["one prose Han character", "English with one 中 and 中文说明.md"],
@@ -384,8 +458,37 @@ for (const [name, text] of [
   ["Markdown link label", "Read [中文标签](./资料/说明.md) now."],
   ["Markdown reference label", "Read [说明][手册].\n\n[手册]: ./资料/说明.md"],
   ["footnote body", "Explanation[^备注].\n\n[^备注]: 中文注释 with API terms."],
+  ["Chinese table cells in an English answer", "| Board | Folder |\n| --- | --- |\n| 用户与需求 | `01-需求与反馈` |\nEach board owns one folder."],
+  ["English words joined by slashes", "请运行 clone/fork/download 之一。"],
+  ["an English word after a lone slash", "改一下项目/docs 再说。"],
+  ["underscore emphasis", "这一步 _really_ 重要。"],
 ]) {
-  test(`Chinese prose skips output translation unchanged: ${name}`, async () => {
+  test(`mixed answers are translated for display: ${name}`, async () => {
+    let calls = 0, starts = 0;
+    assert.equal(needsTranslation(text, { output: true }), true, text);
+    const result = await translateOutput(text, {
+      config,
+      onStart: () => { starts++; },
+      complete: (context) => { calls++; return answer(messageText(context)); },
+    });
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.text, text, "Literals come back exactly");
+    assert.equal(calls, 1);
+    assert.equal(starts, 1);
+  });
+}
+
+// Entirely Chinese once literals, links, paths and identifiers are set aside.
+for (const [name, text] of [
+  ["Chinese prose", "已经完成。"],
+  ["Chinese with code and a Chinese path", "已读取 `src/组件.ts` 和 ./资料/说明.md。"],
+  ["Chinese with acronyms, a camelCase name and a mention", "已合并 PR #3，TeamHub 的分工由 @yhyfhgs 确认。"],
+  ["Chinese with an ASCII path, a dotted name and a version", "用 Node.js 运行 scripts/check-repository.py，版本是 v0.6.3。"],
+  ["Chinese with a link glued on both sides", "请阅读https://example.com/docs，然后总结"],
+  ["Chinese with a wikilink and a fence", "见 [[项目/Orbit/README]]：\n```js\nrun()\n```"],
+  ["Chinese with a dotfile, a capitalized warning and a path glued after Chinese", "检查/tmp/test 目录里的 .gitignore，DO NOT MERGE 这个分支。"],
+]) {
+  test(`entirely Chinese answers skip output translation unchanged: ${name}`, async () => {
     let calls = 0, starts = 0;
     assert.equal(needsTranslation(text, { output: true }), false, text);
     const result = await translateOutput(text, {
@@ -413,7 +516,8 @@ const mutations = [
   ["one marker substituted for another", ([first]) => `${first} ${first}`],
   ["literal renamed instead of a marker", ([, second]) => `manual.md ${second}`],
   ["marker prefix changed", ([first, second]) => `${first.replace("__PT_", "__BROKEN_")} ${second}`],
-  ["marker case changed", ([first, second]) => `${first.toUpperCase()} ${second}`],
+  // The fixed part, since the random hex may hold only digits, which have no case.
+  ["marker case changed", ([first, second]) => `${first.replace("__PT_", "__pt_")} ${second}`],
   ["marker truncated", ([first, second]) => `${first.slice(0, -1)} ${second}`],
   ["marker index changed", ([first, second]) => `${first.replace(/_\d+__$/u, "_99999__")} ${second}`],
   ["zero-width character inserted", ([first, second]) => `${first.slice(0, 6)}\u200b${first.slice(6)} ${second}`],

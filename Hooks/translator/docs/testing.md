@@ -1,29 +1,24 @@
 # Test plan, coverage and verification record
 
-## Verification record for 0.6.2
+## Verification record for 0.6.3
 
-Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**. The full suite ran on
-Pi **1.1.0** and Claude Code **2.1.294**; the host-dependent tests also ran on
-Pi **1.0.4** and Claude Code **2.1.292**, the installer's minimum versions.
+Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** and
+Claude Code **2.1.295**.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.294) | **763 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed |
-| `npm run test:coverage` | The same 763 tests passed; raw V8 report: **83.6% lines, 89.7% branches, 92.4% functions** (see the jiti caveat below) |
-| `PI_SDK_PATH=<Pi 1.0.4 dist/index.js> node --test test/pi-*.test.mjs test/hard-prompts.test.mjs test/corpus-hosts.test.mjs` | **272 passed, 0 failed, 0 skipped** |
-| Claude Code 2.1.292 on `PATH`: `claude plugin validate`, `claude plugin test`, then `node --test test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/corpus-hosts.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs` | Validation passed. **34 native tests passed**; the 5 mid-turn prompt and reply-row cases did not run, because 2.1.292's test kit has no `session.append` (the run names them in a placeholder test). **8 real-binary tests passed**, including the long-lived session and terminal tests that cover those cases |
-| Mid-turn prompts and reloads, real hosts (`claude-live-session.test.mjs`, `claude-tui.test.mjs`, part of the full suite) | A prompt sent with Ctrl+X Ctrl+S during a turn is linked to its `queued_command` row and drawn under it; a prompt sent with Enter during a turn is linked to its own later prompt row. An edit to the mod reloads it between turns and translation continues. `/translator` typed after an edit reloads the mod mid-turn, and the answer is still translated once and drawn once. `--resume` in a new process draws all of them again. The plugin is loaded from a copy with no `~/.agents` link, so it runs the worker beside it |
-| Regression evidence | The new Node and native tests fail on the 0.6.1 code: 9 of the 10 new Node regressions and all 5 new native cases (the remaining Node case checks that a dropped prompt is forgotten, which 0.6.1 never kept). Before the fix, the same terminal scenario showed no original under the Ctrl+X Ctrl+S and Enter prompts, and after a mid-turn reload the answer was translated twice and drawn under neither copy |
+| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.295) | **788 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
+| `npm run test:coverage` | The same 788 tests passed; raw V8 report: **84.3% lines, 89.8% branches, 92.7% functions**; `shared/literals.mjs` 96.3% lines and 93.6% branches. The line total varies because V8 attributes the jiti-loaded Pi panel files differently between runs: here `pi/settings.mjs` and `pi/widget.mjs`, which this release does not touch, report 5–8% of lines but 88–91% of functions, and an earlier run of this release reported 96.4% lines |
+| Long inputs built to backtrack | Both gates together take at most about 80 ms on each 100,000-character input shaped like addresses, dotted names, base64, paths, long words, or runs of dashes, dots, quotes or `、`. On 0.6.2, runs of dots, `、` or letters took 4 to 7 seconds per check; the guard test fails on that code and on the first 0.6.3 draft, whose address pattern took 785 ms on 20,000 characters |
+| Regression evidence | The updated tests fail on the 0.6.2 code: **45 of 788** Node tests in `literals`, `literal-edge-cases`, `hard-prompts`, `core`, `pi-output` and both real-host integrations (mixed answers skipped, quoted Chinese sent untranslated, uncertain names hiding prose, a word after a lone slash masked, a quoted kept name blocked, slow long inputs), and **1 of 39** native tests (a mixed answer after an entirely Chinese one) |
+| Unchanged baseline | `npm test` on 0.6.2 `main` before the change: 763 passed, 0 failed |
 | `bash -n install.sh`, `git diff --check` | Passed |
-| Packed npm installation | The real 0.6.2 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator instruction on` worked, defaults lived in the npm data directory, and `claude plugin validate` passed on the installed mod |
-| Documentation | Local links and anchors in every Markdown file, and reciprocal language links, checked |
+| Packed npm installation | The real 0.6.3 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator output on` worked, defaults lived in the npm data directory, and `claude plugin validate` passed on the installed mod |
+| Documentation | Local links and anchors in the Translator documents and the repository guides (187 links), and reciprocal language links, checked |
 
-The raw coverage figures above are lower than 0.6.1's because of how V8 merges
-jiti-transformed scripts, not because tests were lost: the jiti-loaded Pi settings
-panel, toggle bar and controls report 5%, 8% and 68% of their lines in this run.
-The same command without the two new real-host test files reports 93.9% lines
-(98.7%, 100% and 78% for those three modules), and on the unchanged 0.6.1 code it
-reported 98.0% the same day. None of those modules changed in 0.6.2.
+Only the language gates, their tests and the documents changed, so the
+host-dependent tests were not repeated on the installer's minimum versions
+(Pi 1.0.4, Claude Code 2.1.292) for this release.
 
 `npm run eval:live`, the corpus against a real model, was **not** run because it
 makes paid calls, so hosted translation quality on the corpus is not claimed.
@@ -40,6 +35,7 @@ credential files.
 
 | Date | State | Hosts | Result |
 |---|---|---|---|
+| 2026-10-09 | 0.6.2 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 (Claude tests also on 2.1.292) | 763 Node + 39 native tests passed; raw coverage 83.6% lines, 89.7% branches, 92.4% functions (V8 merged the jiti-loaded Pi panel poorly; 93.9% lines without the two new real-host files); the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-09 | 0.6.1 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 (Claude tests also on 2.1.292) | 751 Node + 34 native tests passed; coverage 90.05% lines, 89.69% branches, 92.58% functions; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-08 | 0.6.0 release (then `prompt-translate`) | Pi 1.0.4, Claude Code 2.1.292 | 546 Node + 30 native tests passed; coverage 92.20% lines, 88.68% branches, 93.16% functions; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-08 | 0.6.1 in development: unified settings, compact Pi panel, literal whitelist | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 | 594 + 33, then 604 + 34, then 751 + 34 tests passed |
@@ -130,12 +126,13 @@ exhaustively testing all external API / operating-system failures.
 
 | Behavior / failure | Evidence |
 |---|---|
-| Chinese input, mixed prose, English/empty/extension bypass | `core.test.mjs` |
-| Pure literals containing Chinese bypass the input translator; English that only quotes or names Chinese literals is sent as typed | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs` |
-| Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
+| Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
+| Pure literals containing Chinese bypass the input translator; English that only names Chinese files or paths is sent as typed, while quoted Chinese is translated and may be kept in its quotes | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs` |
+| Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
 | Stray-Chinese check after the call, one repair pass, fail closed naming the leftover; an untranslated echo never passes | `literals.test.mjs`, `bridge.test.mjs`, `hard-prompts.test.mjs`, `corpus-hosts.test.mjs`, both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
-| Han **prose** in output skips unchanged; Han only in literals does not suppress English-output translation; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| Entirely Chinese output skips unchanged; one English prose word makes an answer mixed and translated, including words joined by slashes and `_emphasis_`, while acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths glued to Chinese do not; an answer with no Chinese (`OK`) is translated; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| The gates set aside only certain names: Chinese glued to Latin letters or tied by `：` or `、`, a link or path ending in Chinese, a mention that runs into a sentence, an address with a Chinese local part and a join by slashes or `#` alone read as prose; the stray check stays lenient, so a kept uncertain name, even in backticks or quotes, never blocks a prompt, and a cached translation must keep only certain names; both gates stay linear on 100,000-character inputs built to backtrack | `literals.test.mjs`, `hard-prompts.test.mjs` |
 | Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments, whitelisted or left to the translator | `literals.test.mjs` |
 | Fullwidth path brackets, apostrophes/angle destinations, next-line reference titles, deeper indented code, quoted prose and custom/self-closing HTML tags | `literal-edge-cases.test.mjs` |
 | Claude uses the same scanner without forbidden cross-plugin imports; stale generated mirrors fail tests | `layout.test.mjs`, `npm run check:shared`, native Claude tests |
@@ -237,12 +234,14 @@ instead of being silently accepted.
   steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
-- The local scanner excludes literals before classifying visible prose. Chinese
-  prose skips before translation config, branch history, model, trace or UI work;
-  Chinese hidden thinking or Chinese resources alone do not suppress translation
-  of English prose. Real SDK fixtures verify literal-only input bypass, masked
-  output requests, exact filename/link/code restoration in both directions, and
-  no translation request/trace for Chinese prose even with output enabled.
+- The local scanner excludes literals before classifying visible prose. An
+  entirely Chinese answer skips before translation config, branch history, model,
+  trace or UI work, and one English prose word makes an answer mixed; Chinese
+  hidden thinking or Chinese resources alone do not suppress translation of
+  English prose. Real SDK fixtures verify literal-only input bypass, masked
+  output requests, exact filename/link/code restoration in both directions, no
+  translation request/trace for entirely Chinese answers even with output
+  enabled, and one display translation for a mixed answer.
 - Output failure, missing model, cancellation, session switch or UI/storage loss
   retains the already-completed main answer.
 - Actual provider requests are inspected before and **after reopening the native
@@ -312,12 +311,14 @@ key 4 is tested on native input and output completions, rejecting late replies
 without invoking finish or publishing a translation. Output warnings are
 best-effort: even a failed toast cannot break or retry the completed answer.
 
-Chinese/mixed **prose** skips before model/mode reads or worker startup, with
-output explicitly enabled; Chinese resources alone do not. The native test kit
-verifies local literal-only input bypass and that a Chinese-prose `turn.step`
-answer is marked handled even if `turn.complete` carries only its English last
-row. Both real backend integrations verify unchanged Chinese-prose answers with
-no translation request/trace, as well as English output containing Chinese
+An entirely Chinese answer skips before model/mode reads or worker startup, with
+output explicitly enabled; a mixed answer is translated, and Chinese resources
+alone do not stop it. The native test kit verifies local literal-only input bypass
+and that a skipped Chinese `turn.step` answer is marked handled even if
+`turn.complete` carries only a last row that alone reads as English (`OK`). Both
+real backend integrations verify unchanged entirely Chinese answers with no
+translation request/trace, one display translation for a mixed answer, as well
+as English output containing Chinese
 filenames, Markdown destinations/titles and code. Their isolated translator sees
 markers instead of those literal bytes; the restored output and translated input
 retain the original filenames. Real HTTP fixtures also return multiple text
@@ -407,7 +408,9 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   byte-integrity proof. The stray-Chinese check accepts Chinese copied verbatim
   inside quotes, backticks or literal-like tokens, so a translator that keeps a
   glued token such as `打开中文说明.md` whole is accepted. Use backticks for exact
-  strings.
+  strings. The language gates are stricter in the other direction: they read an
+  uncertain name as prose, so a doubtful prompt or answer costs a translation
+  call rather than being skipped.
 - Production provider credentials, billing, real network outages, organizational
   policies, or every future Pi/Claude release. No paid calls were made here.
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,

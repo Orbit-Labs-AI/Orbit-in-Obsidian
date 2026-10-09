@@ -39,7 +39,7 @@ test("disabled translation bypasses the provider", async () => {
 });
 
 test("Chinese only inside literals or literal-like names does not trigger a request", async () => {
-  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档", "Read @src/组件.ts", "Edit ./中文.ts"]) {
+  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档.html", "Read @src/组件.ts", "Edit ./中文.ts"]) {
     assert.equal((await translate(text, () => assert.fail())).status, "skipped", text);
   }
 });
@@ -106,16 +106,29 @@ test("missing, duplicated and corrupted markers fail closed in input translation
   assert.equal(swapped.text, "Please check `b` and `a`");
 });
 
-test("output with Han prose bypasses preparation, trace and completion, retaining exact bytes", async () => {
+test("entirely Chinese output bypasses preparation, trace and completion, retaining exact bytes", async () => {
   const never = () => assert.fail("A language bypass must not start translation");
   for (const text of [
-    "已经是中文。", "  已完成 API checks。\r\n", "繁體中文 with English terms.", "English with one 中", "Han extension: \u{20000}",
+    "已经是中文。", "  已完成，PR #3 的 API 也已合并。\r\n", "繁體中文，含 TeamHub 與 v2 等名稱。", "汉字扩展：\u{20000}",
     "已读取 `src/组件.ts`.", "示例：\n```js\nconst label = '你好';\n```",
-    "查看 https://example.com/文档", "读取 @src/组件.ts", "修改 ./中文.ts",
+    "查看 https://example.com/文档", "读取 @src/组件.ts", "修改 ./中文.ts", "运行 scripts/check.py 和 Node.js",
   ]) {
     const options = { config: { ...config, outputEnabled: true }, complete: never, onStart: never };
     assert.deepEqual(prepareTranslation(text, { config: options.config, output: true }), { status: "skipped", text });
     assert.deepEqual(await translateOutput(text, options), { status: "skipped", text });
+  }
+});
+
+test("an English prose word makes otherwise Chinese output mixed, so it is translated", async () => {
+  for (const text of ["  已完成 API checks。\r\n", "繁體中文 with English terms.", "English with one 中", "Han extension: \u{20000}"]) {
+    let calls = 0;
+    const result = await translateOutput(text, { config: { ...config, outputEnabled: true }, complete: (context) => {
+      calls++;
+      return answer(context.messages[0].content[0].text);
+    } });
+    assert.equal(result.status, "translated", `${text}: ${result.error}`);
+    assert.equal(result.text, text.trim(), "The translator keeps the Chinese it already has");
+    assert.equal(calls, 1);
   }
 });
 
@@ -145,7 +158,7 @@ test("opposite input/output prose gates bypass even unreadable config", async (t
   });
   assert.throws(() => loadConfig(), /Cannot read translation config/);
   const never = () => assert.fail("A language bypass must not start translation");
-  for (const [text, output] of [["English input", false], ["Read 中文.md and `中文`", false], ["中文 output with API terms", true], ["`中文 English`", true]]) {
+  for (const [text, output] of [["English input", false], ["Read 中文.md and `中文`", false], ["中文回答，提到 PR #3 和 `src/app.ts`。", true], ["`中文 English`", true]]) {
     assert.deepEqual(prepareTranslation(text, { output }), { status: "skipped", text });
     const translate = output ? translateOutput : translatePrompt;
     assert.deepEqual(await translate(text, { complete: never, onStart: never }), { status: "skipped", text });

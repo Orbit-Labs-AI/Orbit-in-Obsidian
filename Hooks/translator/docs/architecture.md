@@ -211,17 +211,31 @@ declarations or local data.
 
 Both adapters and the shared core use `needsTranslation` from the same scanner.
 It applies Unicode script tests to the **residual**: the text outside whitelisted
-literal spans, pure-Chinese quoted spans and literal-like tokens (see below), not
-to all visible characters:
+literal spans and the Chinese tokens that are certainly names (the strict
+literal-like test, see below), not to all visible characters. A gate skips only
+when the residual is entirely in the other language. Anything uncertain stays in
+the residual, so a doubtful case costs a translation instead of a missed one:
 
 - Input is translated when Han remains in the residual, or when the prose has
-  Han and no English words outside literal-like tokens. An English prompt that
-  only quotes or names Chinese literals skips.
-- Output requires Latin and no Han in the residual. Chinese or mixed
-  Chinese/English prose skips the whole answer; a Chinese file name, path,
-  code-like name or quoted string does not.
+  Han and no English words outside literal-like tokens. Quoted Chinese stays in
+  the residual: an English prompt that quotes a Chinese value is translated, and
+  the translator may keep the value inside its quotes. An English prompt whose
+  Chinese is only in code or in file names and paths skips.
+- Output is translated when the residual still reads as English: it holds an
+  English prose word, or it holds no Han at all but some Latin word (`OK`). An
+  English prose word has two or more Latin letters once ASCII URLs, emails,
+  mentions and paths are removed (even where glued to Chinese), and is not an
+  identifier: an acronym, camelCase, a flag or setting, a dotfile, or a word with
+  digits, an inner underscore or an inner dot. A plain word that is a name
+  (`Orbit`) still counts, as do words joined only by slashes
+  (`clone/fork/download`): a removed path needs a prefix or a file extension, and
+  a slash glued after Chinese starts one only with a second slash
+  (`检查/tmp/test`). Otherwise the answer is entirely Chinese and skips.
 - Empty or literal-only text skips. Raw negative fast paths (no Han for input,
   no Latin for output) avoid unnecessary scanning without changing these rules.
+  Every step is linear in the text: quantifiers are bounded, edges are trimmed
+  by a loop, and link removal runs per token up to 512 characters, so a
+  100,000-character input built to backtrack takes milliseconds.
 
 These language gates run locally before Pi config/history/trace work and before
 Claude model/mode reads or worker startup, for both Claude backends. A language
@@ -233,7 +247,7 @@ check; the complete original answer remains unchanged.
 
 `splitLiterals` masks only spans that are **certainly not prose**, and a masked
 span can never swallow prose. Everything else, including anything uncertain, is
-the translator's to keep or translate (`literal-whitelist-v4`):
+the translator's to keep or translate (`literal-whitelist-v5`):
 
 - Explicit syntax, which may hold Han: backtick/tilde fences (blockquoted and
   unclosed too), inline backticks with exact runs, `pre`/`code`/`script`/`style`
@@ -246,7 +260,8 @@ the translator's to keep or translate (`literal-whitelist-v4`):
   drive letters, UNC, `@…/`). Their characters stop at Han, so `请阅读https://…`
   masks the URL alone. A run that continues straight into a letter (`/tmp/test文件`,
   `https://a.com/docs然后`) is ambiguous and left whole to the translator, unless a
-  file extension ends it.
+  file extension ends it. A `/` right after Han may join two words (`项目/Orbit`,
+  `前端/backend`), so there it starts a path only when a second `/` follows.
 
 Not masked: Chinese file names and paths in running text, bare relative paths,
 JSON, HTML tags and attributes, assignments, quoted strings, indented text and
@@ -267,7 +282,17 @@ source). After the model answers, `finishTranslation` checks the draft:
   left. A token is literal-like when it starts with a scheme, path prefix or
   mention, ends in a file extension, or joins ASCII and pure-Chinese segments
   with `/ \ = _ #` (`用户表_v2`, `LABEL=中文`). Han glued before a URL or inside a
-  segment is prose, so an untranslated echo never passes.
+  segment is prose, so an untranslated echo never passes. The gates use a strict
+  form of this test, which sets aside only what prose cannot run into: no Han
+  glued straight to Latin letters and no `：` or `、` (`问题：src/app.ts`); a link
+  or path whose last segment holds Han needs a file extension or a closing
+  separator (not `https://example.com/文档里的第三节` or `D:\备份里面`); a mention
+  with Han is one to four Han characters (`@张三`); no address with a Chinese
+  local part; an extension is all lower or all upper case (not `环境.Thanks`);
+  and a join without a prefix needs `_` or `=`, since `/`, `\` and `#` also join
+  prose (`English/中文`, `src/组件/按钮`, `问题#3`). The stray check keeps the
+  lenient form and trims backticks and ASCII quotes from a token's edges, so a
+  draft that copies an uncertain name verbatim, even quoted, is not blocked.
 - **Output** must contain Han.
 
 A failed check raises `TranslationCheckError`. The shared path makes **one
@@ -289,7 +314,8 @@ model. Disable the cache when a fresh translation is needed.
 
 Before reuse, `canReuseTranslation` also checks that the candidate is nonempty,
 leaves no stray Chinese, and keeps each masked literal and each stand-alone
-Chinese literal-like token of the original exactly as often as it occurs (order
+Chinese token of the original that is certainly a name (strict literal-like)
+exactly as often as it occurs (order
 may change, as in a live translation). This applies to unversioned legacy Pi
 records as well as current cache entries. Importing a legacy record does not
 exempt it from the check; a literal-changing cached result triggers a fresh
@@ -318,8 +344,8 @@ No setting operation makes a model call.
 
 ### Pi
 
-1. `input` skips when no Chinese prose remains after literal masking, for
-   extension-generated inputs, or for explicitly disabled translation.
+1. `input` skips when no Chinese remains in the residual, for extension-generated
+   inputs, or for explicitly disabled translation.
 2. Write the original to the sidecar before any model call. Check the active
    branch/shared exact cache when enabled.
 3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`,
@@ -330,10 +356,10 @@ No setting operation makes a model call.
 5. Save non-context entries and show the bilingual preview. Return `transform`
    with the English text and original images, or `handled` on failure.
 6. `turn_end` independently translates only complete, final public assistant text.
-   Han prose or no Latin prose after literal masking skips before config/history
-   reads or trace creation. Chinese filenames and other recognized literals do
-   not suppress English-prose translation. It never replaces the answer, submits
-   another turn, or forwards thinking/tools.
+   An entirely Chinese answer skips before config/history reads or trace
+   creation; one English prose word outside literals, links and identifiers makes
+   it mixed, and it is translated. It never replaces the answer, submits another
+   turn, or forwards thinking/tools.
 
 Input and output each own AbortControllers, combined with `ctx.signal` when
 available. Ctrl+Alt+C cancels all pending controllers in both directions, including
@@ -396,7 +422,7 @@ and completion validation are therefore split across the existing Node worker:
 
 1. Mod applies the local language gate before model/mode reads or worker startup.
    For output, mark a skipped step as handled so `turn.complete` cannot translate
-   an English last row of an answer containing Chinese prose. Non-bypassed `input`
+   a last row of an entirely Chinese answer that alone reads as English (`OK`). Non-bypassed `input`
    / `output` goes to the worker on **JSON stdin**, with the current model from
    `$.session.model()` and the session settings, read per request.
 2. Worker loads file defaults and applies validated session overrides via the

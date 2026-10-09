@@ -66,9 +66,9 @@ test("native output is independent, display-only, and never populates input cach
   assert.equal(existsSync(f.cache), false);
 });
 
-for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} output with Han prose bypasses completion, journals and cache`, async (t) => {
+for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} entirely Chinese output bypasses completion, journals and cache`, async (t) => {
   const f = setup(t, { outputEnabled: true, claudeBackend });
-  for (const text of ["已经是中文。", "已完成 API checks。", "已读取 `src/组件.ts`.", "Han extension: \u{20000}"]) {
+  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}"]) {
     const result = await runBridge({ operation: "output", sessionId: "session-a", model: null, text });
     assert.deepEqual(result, { status: "skipped", text });
   }

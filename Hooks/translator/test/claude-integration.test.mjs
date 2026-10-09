@@ -186,15 +186,23 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     await run("/translator output on", ["--resume", id]);
     const beforeTranslations = translations.length;
     const beforeJournal = readFileSync(journal, "utf8");
-    for (const text of ["已经完成。", "已完成 API checks。\nFinal English row."]) {
+    for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。"]) {
       mainAnswer = text;
       const before = requests.length;
       const result = JSON.parse(await run("Check the current status.", ["--resume", id]));
-      assert.equal(result.result, text, "Chinese/mixed answers are retained exactly");
+      assert.equal(result.result, text, "Entirely Chinese answers are retained exactly");
       assert.equal(requests.length, before + 1, "Only the main request; no input or output translation");
       assert.equal(translations.length, beforeTranslations);
       assert.equal(readFileSync(journal, "utf8"), beforeJournal, "Bypasses create no translation traces");
     }
+    // One English prose word makes an answer mixed: it gets a display translation.
+    mainAnswer = "已完成 API checks。\nFinal English row.";
+    const beforeMixed = requests.length;
+    const mixed = JSON.parse(await run("Check the current status.", ["--resume", id]));
+    assert.equal(mixed.result, mainAnswer, "A mixed answer is retained exactly");
+    assert.equal(requests.length, beforeMixed + 1, "The display translation never reaches the main model");
+    assert.equal(readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").at(-1).original, mainAnswer);
+    assert.equal(translations.length, beforeTranslations + (backend === "native" ? 1 : 0));
 
     await run("/translator input on", ["--resume", id]);
     mainAnswer = 'Read 报告.md and [guide](./资料/说明.md "中文标题") and `echo 中文`.';

@@ -41,8 +41,8 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 **Translation**
 
-- **Chinese in, English out (Input).** A prompt with Chinese prose is translated by a separate request that sees only that prompt, and the English is sent instead. English prompts, and prompts whose Chinese sits only in code, quotes or file names, pass through without a model call.
-- **Answers in Chinese (Output).** Optionally, each final answer is also translated into Chinese for you to read. The model never sees that translation.
+- **Chinese in, English out (Input).** A prompt with Chinese prose is translated by a separate request that sees only that prompt, and the English is sent instead. A prompt that is entirely English once code, math, links, paths and names are set aside passes through without a model call; quoted Chinese counts as prose and is translated.
+- **Answers in Chinese (Output).** Optionally, each final answer is also translated into Chinese for you to read; only an answer that is already entirely Chinese is skipped. The model never sees that translation.
 - **A language instruction (Instruction).** Optionally, translated prompts ask the model to reason in English and answer in Simplified Chinese.
 - **Faithful, minimal edits.** The translator fixes only obvious typos and grammar slips; it does not rephrase, answer, summarize or expand.
 - **Reuse.** Submitting an identical prompt again reuses its earlier translation instead of calling a model.
@@ -177,7 +177,7 @@ It changes only the field you name. Concurrent invocations serialize read/modify
 
 ```text
 Your prompt
-  |-- input off / English / Chinese only in code, quotes or file names --> sent unchanged
+  |-- input off / entirely English once literals and names are set aside --> sent unchanged
   `-- Chinese prose
        |-- same text translated before (same rules) --> reuse that translation
        `-- mask whitelisted literals --> isolated translation request
@@ -189,18 +189,20 @@ Your prompt
                                     Chinese is shown beside it, display only
 
 The model's final answer ----------------------------------> left unchanged
-  |-- Chinese prose / no Latin prose after literal masking --> unchanged, no translation
-  `-- otherwise + answer translation on --> isolated request --> Chinese shown/stored only
+  |-- entirely Chinese once literals, links and names are set aside --> no translation
+  `-- any English prose + answer translation on --> isolated request --> Chinese shown/stored only
 ```
 
 **A failed input translation blocks the prompt**: the tool never falls back to sending the Chinese original. To send the original on purpose, run `/translator input off` first. **A failed answer translation keeps the original answer**: nothing is rewritten and the model is not asked again.
 
 ### Local language detection
 
-Both directions decide locally, before any model call or record, by looking at the text outside masked literals, quoted Chinese strings and code-like names (file names, paths, `用户表_v2`, `LABEL=中文`):
+Both directions decide locally, before any model call or record. They set aside the masked literals and the names that are certainly not prose (file names, explicit paths, URLs, mentions, `用户表_v2`, `LABEL=中文`), then skip only when what is left is entirely in the other language:
 
-- **Input** is translated when Chinese prose remains there, or when the prompt has no English words at all. An English prompt that only quotes or names Chinese literals (`Change the title to “你好”`, `Read 报告.md`) is sent as typed.
-- **Output** is translated when English prose remains and no Chinese prose does. Chinese or mixed Chinese/English prose skips the whole answer; a Chinese file name or quoted string does not.
+- **Input** is sent as typed only when no Chinese remains, so `Read 报告.md` costs no model call. Quoted Chinese is prose: `Change the title to “你好”` is translated, and the translator may keep the quoted value. A prompt whose Chinese is all in names, with no English words either, is translated too.
+- **Output** is skipped only when no English prose remains. Acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths, even glued to Chinese, are not English prose, so `已合并 PR #3，见 docs/config.md` stays as it is, while `已完成 API checks` is translated. A plain English word counts even when it is a name, so `已更新 Orbit 的文档` is translated too. An answer with no Chinese at all, such as `OK`, is translated.
+
+An uncertain name counts as prose: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`, `配置、README.md`), a link or path that ends in Chinese without a file extension (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence (`@李四麻烦今天合并一下`), an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). A doubtful case costs one translation rather than a missed one. A name the translator keeps, even in backticks or quotes, never blocks a prompt.
 
 `请检查 报告.md` is translated; the translator keeps the file name.
 
@@ -227,7 +229,7 @@ Translator masks only what is **certainly not prose**, and a masked span can nev
 | Code | Backtick and tilde fences (also blockquoted and unclosed ones), inline code with an exact backtick run, `<pre>`, `<code>`, `<script>` and `<style>` blocks. Chinese inside code stays as written |
 | Math | `$…$` (one line, not `$5 to $10`), `$$…$$`, `\(…\)`, `\[…\]` |
 | URLs and emails | ASCII URLs (`https://…`, `www.…`, `mailto:`) and ASCII email addresses. `请阅读https://…，然后` masks the URL alone; a URL that runs straight into Chinese, as in `看看https://a.com/docs然后`, is left whole to the translator |
-| Paths | ASCII paths with an explicit start (`/`, `~/`, `./`, `../`, `C:\`, `\\server`, `@src/…`), and any path or file name inside quotes, spaces and Chinese included. A path that runs straight into Chinese is masked only when it ends in a file extension |
+| Paths | ASCII paths with an explicit start (`/`, `~/`, `./`, `../`, `C:\`, `\\server`, `@src/…`), and any path or file name inside quotes, spaces and Chinese included. A path that runs straight into Chinese is masked only when it ends in a file extension. A `/` right after Chinese starts a path only when another `/` follows, so `项目/Orbit` stays prose |
 | Markdown links | Link and image destinations, reference definitions and identifiers, footnote identifiers and wikilinks; link labels and titles are prose |
 
 **Left to the translator:** Chinese file names and paths in running text, JSON, HTML tags and attributes, command-line values, quoted strings, indented text and formulas without delimiters. The translator is told to keep code, names, paths, URLs, formulas and quoted values exactly, and to put any Chinese it keeps in quotes or backticks.
@@ -302,7 +304,7 @@ The instruction is fixed:
 Use English for intermediate reasoning. Write your final response in Simplified Chinese.
 ```
 
-It is added only to translated or reused input, never to English prompts, prompts whose only Chinese is in code, quotes or file names, or input with translation turned off. In the records, `translated` holds the translation alone and `submitted` holds what was actually sent, including the instruction. The instruction does not change the thinking level or ask the model to reveal hidden reasoning.
+It is added only to translated or reused input, never to prompts sent as typed (entirely English once literals and names are set aside) or input with translation turned off. In the records, `translated` holds the translation alone and `submitted` holds what was actually sent, including the instruction. The instruction does not change the thinking level or ask the model to reveal hidden reasoning.
 
 ### Environment variables and plugin options
 
@@ -485,8 +487,9 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |
 | Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty composer or a focused button row. Use `/translator` for settings; cancellation uses the controls below, not a slash command |
-| A Chinese answer is still translated | Reload Pi or restart Claude Code to load the current local check: an answer with Chinese prose is never translated, even when mixed with English |
-| An English answer containing a Chinese filename is translated | Expected: a Chinese file name, path or quoted string does not make an answer Chinese, and the translator keeps it |
+| A mostly Chinese answer is still translated | Expected when English prose remains outside code, links and names, including a plain English word such as a product name: only an entirely Chinese answer is skipped. The translator keeps the Chinese it already has |
+| An English answer containing Chinese names or phrases is translated | Expected: Chinese in an answer does not stop the translation while English prose remains, and the translator keeps names and paths |
+| An English prompt quoting Chinese is translated | Expected: quoted Chinese counts as prose. The translator keeps a quoted literal value; wrap it in backticks to keep the prompt out of translation |
 | A prompt is blocked with `Chinese left untranslated: …` | The translator left Chinese prose twice, including the repair pass. Rephrase, wrap literal Chinese you want kept in backticks or quotes, or try another translator model |
 | Need to cancel a translation | Pi: Ctrl+Alt+C. Claude: pending-only **Cancel translation**, key 4 with an empty composer or Ctrl+X, Tab, 4. Both cancel input/output without changing settings; do not rely on ordinary Pi abort during idle input preprocessing |
 | File lock timeout / incomplete rollback | Stop concurrent settings changes and inspect the reported lock and retained backup; never remove active locks or overwrite newer settings blindly |
