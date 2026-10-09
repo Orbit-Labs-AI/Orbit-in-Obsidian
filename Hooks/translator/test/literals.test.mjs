@@ -380,6 +380,18 @@ test("gates set aside only certain names: Chinese glued to Latin letters or join
   ]) assert.equal(needsTranslation(text), false, text);
 });
 
+test("the gates stay fast on long unspaced runs that look like addresses or paths", () => {
+  for (const text of [
+    `中文 ${"x".repeat(100000)}@`, `中文 ${"a.".repeat(50000)}`, `中文 ${"QUJD+/=".repeat(15000)}`,
+    `中文 ${`${"x".repeat(500)}@ `.repeat(200)}`, `中文 ${`${"ab.".repeat(150)}@x `.repeat(200)}`,
+  ]) {
+    const started = performance.now();
+    needsTranslation(text);
+    needsTranslation(text, { output: true });
+    assert.ok(performance.now() - started < 2000, `${text.length} characters took too long`);
+  }
+});
+
 test("the stray check stays lenient: a translation may keep an uncertain name it copied", () => {
   const source = "给作者@example.test发邮件，说明中文/English都支持";
   assert.deepEqual(strayHan("Email 作者@example.test that both 中文/English are supported.", { kept: source }), []);

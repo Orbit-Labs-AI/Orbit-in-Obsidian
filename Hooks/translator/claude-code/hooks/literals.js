@@ -57,7 +57,7 @@ function literalLike(token, { strict = false } = {}) {
 const LINK_RUN = new RegExp([
   String.raw`[a-z][a-z\d+.-]*:\/\/[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
   String.raw`\bwww\.[^\s<>"'\p{Script=Han}（）【】，。；：！？、“”‘’]*`,
-  String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
+  String.raw`[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}`,
   String.raw`(?<![A-Za-z0-9_])[@#][A-Za-z0-9_][A-Za-z0-9_.\/-]*`,
   String.raw`(?:~|\.{1,2})?[\\/][A-Za-z0-9_.@%+~-]+(?:[\\/][A-Za-z0-9_.@%+~-]*)*`,
   String.raw`[A-Za-z]:[\\/][A-Za-z0-9_.@%+~\\/-]*`,
@@ -77,10 +77,18 @@ function identifierWord(word) {
 // Whether a gate residual still reads as English: it has an English prose word
 // (two or more Latin letters, once links and paths are set aside, that is not an
 // identifier), or it has no Chinese at all but some Latin word, as in "OK".
-// Identifiers alone keep only a Chinese answer Chinese.
+// Identifiers alone keep only a Chinese answer Chinese. Links are stripped token by
+// token; a run longer than 512 characters keeps its links, since stripping them
+// could take quadratic time, and their letters then err toward translating.
 function readsAsEnglish(rest) {
-  const words = (rest.replace(LINK_RUN, " ").match(/[\p{Script=Latin}\p{N}_.'’=-]+/gu) || [])
-    .filter((word) => /\p{Script=Latin}{2}/u.test(word));
+  const words = [];
+  for (const token of rest.split(/\s+/u)) {
+    if (!LATIN.test(token)) continue;
+    const text = token.length > 512 ? token : token.replace(LINK_RUN, " ");
+    for (const word of text.match(/[\p{Script=Latin}\p{N}_.'’=-]+/gu) || []) {
+      if (/\p{Script=Latin}{2}/u.test(word)) words.push(word);
+    }
+  }
   return words.some((word) => !identifierWord(word)) || (words.length > 0 && !HAN.test(rest));
 }
 const EDGE_PUNCTUATION = /^[\s(（【[{<“‘「『《]+|[\s)）】\]}>.,;:!?，。；：！？、”’」』》]+$/gu;
