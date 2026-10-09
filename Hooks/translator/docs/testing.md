@@ -1,24 +1,24 @@
 # Test plan, coverage and verification record
 
-## Verification record for 0.6.3
+## Verification record for 0.6.4
 
-Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** and
-Claude Code **2.1.295**.
+Local run: **2026-10-09**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** (Pi tests also on
+**1.0.4**) and Claude Code **2.1.295**.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.295) | **788 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
-| `npm run test:coverage` | The same 788 tests passed; raw V8 report: **84.3% lines, 89.8% branches, 92.7% functions**; `shared/literals.mjs` 96.3% lines and 93.6% branches. The line total varies because V8 attributes the jiti-loaded Pi panel files differently between runs: here `pi/settings.mjs` and `pi/widget.mjs`, which this release does not touch, report 5–8% of lines but 88–91% of functions, and an earlier run of this release reported 96.4% lines |
-| Long inputs built to backtrack | Both gates together take at most about 80 ms on each 100,000-character input shaped like addresses, dotted names, base64, paths, long words, or runs of dashes, dots, quotes or `、`. On 0.6.2, runs of dots, `、` or letters took 4 to 7 seconds per check; the guard test fails on that code and on the first 0.6.3 draft, whose address pattern took 785 ms on 20,000 characters |
-| Regression evidence | The updated tests fail on the 0.6.2 code: **45 of 788** Node tests in `literals`, `literal-edge-cases`, `hard-prompts`, `core`, `pi-output` and both real-host integrations (mixed answers skipped, quoted Chinese sent untranslated, uncertain names hiding prose, a word after a lone slash masked, a quoted kept name blocked, slow long inputs), and **1 of 39** native tests (a mixed answer after an entirely Chinese one) |
-| Unchanged baseline | `npm test` on 0.6.2 `main` before the change: 763 passed, 0 failed |
+| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.295) | **795 Node tests + 39 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
+| Pi 1.0.4 | The 102 tests in `pi-*.test.mjs` and `corpus-hosts.test.mjs` passed with `PI_SDK_PATH` set to Pi 1.0.4, including cards drawn with its own components and theme |
+| `npm run test:coverage` (before the last test additions) | 795 passed; raw V8 report: **90.6% lines, 89.6% branches, 93.0% functions**; `pi/card.mjs` 98.0% of lines and all functions (its one reported line runs in the card tests; V8 counts the jiti-loaded copy separately) |
+| Real Pi terminal | Pi 1.1.0 in tmux with the dark theme, a local fixture model and Translator installed into a temporary home. A prompt with a link, a path, inline code and bold text, and a Markdown answer, appeared as: the card with only the Chinese original, the blue prompt with the English sent, the English answer, the card with only the Chinese translation. Markdown rendered, and every row of both cards kept the card background |
+| Regression evidence | `pi-integration.test.mjs` fails on the 0.6.3 cards, which repeated the English sent and the English answer. The new tests also fail when the renderer passes an uncalled theme function or drops the prompt's Markdown options |
+| Review | An independent reviewer agent found no blocking issue. Its findings were addressed in tests and documents; a queued prompt's card keeps only the original, and the docs say its English follows on delivery |
 | `bash -n install.sh`, `git diff --check` | Passed |
-| Packed npm installation | The real 0.6.3 tarball (43 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home with a clean environment. `translator`, `translator install --agent claude` (dry run, real, then repeated idempotently) and `translator output on` worked, defaults lived in the npm data directory, and `claude plugin validate` passed on the installed mod |
-| Documentation | Local links and anchors in the Translator documents and the repository guides (187 links), and reciprocal language links, checked |
+| Packed npm installation | The 0.6.4 tarball (44 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix and home. The installer for Claude Code and Pi, and `translator output on`, worked; `claude plugin validate` passed on the installed mod, and Pi 1.0.4 and 1.1.0 loaded the installed extension and drew both cards |
+| Documentation | Local links and anchors in the Translator documents (129 links) checked |
 
-Only the language gates, their tests and the documents changed, so the
-host-dependent tests were not repeated on the installer's minimum versions
-(Pi 1.0.4, Claude Code 2.1.292) for this release.
+Only the Pi card, its tests and the documents changed, so the Claude host tests
+were not repeated on the installer's minimum version (Claude Code 2.1.292).
 
 `npm run eval:live`, the corpus against a real model, was **not** run because it
 makes paid calls, so hosted translation quality on the corpus is not claimed.
@@ -35,6 +35,7 @@ credential files.
 
 | Date | State | Hosts | Result |
 |---|---|---|---|
+| 2026-10-09 | 0.6.3 release | Pi 1.1.0, Claude Code 2.1.295 | 788 Node + 39 native tests passed; raw coverage 84.3% lines (V8 jiti attribution), 89.8% branches, 92.7% functions; 45 of the 788 updated tests failed on 0.6.2; both language checks stayed under about 80 ms on 100,000-character inputs; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-09 | 0.6.2 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 (Claude tests also on 2.1.292) | 763 Node + 39 native tests passed; raw coverage 83.6% lines, 89.7% branches, 92.4% functions (V8 merged the jiti-loaded Pi panel poorly; 93.9% lines without the two new real-host files); the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-09 | 0.6.1 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.294 (Claude tests also on 2.1.292) | 751 Node + 34 native tests passed; coverage 90.05% lines, 89.69% branches, 92.58% functions; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-08 | 0.6.0 release (then `prompt-translate`) | Pi 1.0.4, Claude Code 2.1.292 | 546 Node + 30 native tests passed; coverage 92.20% lines, 88.68% branches, 93.16% functions; the packed npm tarball installed into a temporary prefix and home |
@@ -144,7 +145,7 @@ exhaustively testing all external API / operating-system failures.
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
 | Translator follows the current session or a branch/session/file pin; independent thinking applies to both directions; explicit follow clears file pins; a missing model blocks uncached input | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
-| Display control-character sanitizing and complete bilingual text | `preview.test.mjs`, real Pi renderer assertions |
+| Display control-character sanitizing; complete bilingual text in previews, only the Chinese in Pi's cards | `preview.test.mjs`, `pi-card.test.mjs`, real Pi renderer assertions |
 
 The correction-policy assertions prove that the intended prompt is supplied.
 They deliberately do **not** pretend that mocked completions demonstrate a real
@@ -181,7 +182,12 @@ instead of being silently accepted.
   source symlink, with no duplicate extension.
 - Input replaces only submitted text, preserves images and queue behavior, and
   leaves original text exclusively in non-context records/previews.
-- TUI renderers show both full texts when collapsed and expanded; RPC shows the
+- TUI cards show only what the transcript lacks, collapsed or expanded: the
+  original before a translated prompt (never the English sent), the Chinese
+  after an answer (never the English answer), and the reason plus the original
+  for a blocked prompt. Rendered with Pi's own components and Markdown theme,
+  links, code and lists are drawn as Markdown and every line keeps the card
+  background (`pi-card.test.mjs`, `pi-integration.test.mjs`). RPC shows the
   bilingual notification; headless output goes to stderr.
 - A three-switch bar mounts below the editor only in TUI mode. Real raw SGR
   press/release/drag sequences run through Pi's fullscreen renderer and actual
@@ -230,7 +236,7 @@ instead of being silently accepted.
   while main requests keep the session's own level (`max`, clamped to `high` for
   that model). Unit tests cover clamping and models without reasoning.
 - Steering and follow-up input sent while Pi works is translated and gets the
-  same bilingual card (`pi-input.test.mjs`); a real SDK cancellation regression
+  same card (`pi-input.test.mjs`); a real SDK cancellation regression
   steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.

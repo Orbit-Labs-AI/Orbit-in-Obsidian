@@ -23,7 +23,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   skip: !sdkPath && "Pi SDK not installed; set PI_SDK_PATH to run integration test",
   timeout: 30000,
 }, async (t) => {
-  const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(pathToFileURL(sdkPath).href);
+  const { createAgentSession, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager } = await import(pathToFileURL(sdkPath).href);
   const dir = mkdtempSync(join(tmpdir(), "translator-integration-"));
   process.env.TRANSLATOR_CONFIG = join(dir, "translate.json");
   delete process.env.TRANSLATOR_DISABLE;
@@ -137,23 +137,29 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     assert.equal(recordsAtRequest[0].status, "started", "Original is on disk before the isolated request begins");
     assert.equal(recordsAtRequest[0].original, original);
 
+    // Entries are drawn in interactive mode, where Pi has started its theme.
+    initTheme("dark");
     const renderer = loader.getExtensions().extensions[0].entryRenderers.get("prompt-translation");
+    const outputRenderer = loader.getExtensions().extensions[0].entryRenderers.get("output-translation");
     const theme = { fg: (_color, text) => text, bg: (_color, text) => text };
-    await t.test("both full prompts render without expanding; legacy session entries still render", () => {
+    const drawn = (component, width) => component.render(width).join("\n").replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;:]*[A-Za-z]/gu, "");
+    await t.test("the prompt card shows only the original, collapsed or expanded; legacy session entries still render", () => {
       for (const expanded of [false, true]) {
-        const rendered = renderer(previews[0], { expanded }, theme).render(100).join("\n");
-        assert.ok(rendered.includes("Original prompt"));
+        const rendered = drawn(renderer(previews[0], { expanded }, theme), 100);
         assert.ok(rendered.includes("请只回复 OK。"));
         assert.ok(rendered.includes("不要添加其他内容。"));
-        assert.ok(rendered.includes("English translation"));
-        assert.ok(rendered.includes("Please reply only with OK."));
+        assert.ok(!rendered.includes("Please reply only with OK."), "The English sent is the user message after the card");
+        assert.equal(rendered.includes(previews[0].data.requestId), expanded, "Trace details only when expanded");
       }
       const legacy = { data: { original: "旧的输入", translated: "Old input" } };
-      const rendered = renderer(legacy, { expanded: false }, theme).render(80).join("\n");
-      assert.ok(rendered.includes("旧的输入") && rendered.includes("Old input"));
+      const rendered = drawn(renderer(legacy, { expanded: false }, theme), 80);
+      assert.ok(rendered.includes("旧的输入") && !rendered.includes("Old input"));
+      // Styled Markdown reaches Pi's Markdown theme, so the registered renderer must pass a real one.
+      const styled = drawn(renderer({ data: { original: "**粗体** 和 `代码`", translated: "Bold and code" } }, { expanded: false }, theme), 80);
+      assert.ok(styled.includes("粗体") && styled.includes("代码") && !/\*\*|`/u.test(styled));
     });
-    await t.test("failure cards show original input without expanding", () => {
-      const rendered = renderer({ data: { original: "失败的输入", error: "Prompt NOT sent" } }, { expanded: false }, theme).render(80).join("\n");
+    await t.test("failure cards show the reason and the original input without expanding", () => {
+      const rendered = drawn(renderer({ data: { original: "失败的输入", error: "Prompt NOT sent" } }, { expanded: false }, theme), 80);
       assert.ok(rendered.includes("失败的输入"));
       assert.ok(rendered.includes("Prompt NOT sent"));
     });
@@ -209,6 +215,8 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.equal(outputEntries.at(-1).data.original, "OK");
       assert.equal(outputEntries.at(-1).data.translated, "好的，这是显示专用译文。");
       assert.ok(!JSON.stringify(session.messages).includes("显示专用译文"));
+      const card = drawn(outputRenderer(outputEntries.at(-1), { expanded: false }, theme), 80);
+      assert.ok(card.includes("好的，这是显示专用译文。") && !card.includes("OK"), "The answer card holds only the translation");
       const inputEntry = readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data;
       assert.equal(inputEntry.translated, "Please reply only with OK.");
       assert.match(inputEntry.submitted, /Simplified Chinese/);
