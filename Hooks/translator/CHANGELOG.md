@@ -23,11 +23,14 @@ Translator now translates whenever a prompt or an answer is not entirely in one 
 
 - **Mixed answers were left untranslated.** Output translation skipped any answer with Chinese prose outside code, even one label in an English table. It now skips only when no English prose remains.
 - **Prompts quoting Chinese were sent untranslated.** Quoted Chinese counted as a literal, so an English prompt that quoted Chinese prose reached the model in Chinese. Quoted Chinese now counts as prose; the translator keeps literal values in their quotes, and the check accepts that copy.
-- **Uncertain names hid prose from the language check.** Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`), an address with a Chinese local part, or a single `/` or `#` join (`中文/English`, `问题#3`) was taken for a name. The language check now reads these as prose and translates. Masking and the post-translation check are unchanged, so a name the translator keeps never blocks a prompt.
-- **Links and paths glued to Chinese counted as English.** In a Chinese answer, an ASCII URL, path or mention glued to Chinese text no longer makes the answer look English.
+- **Uncertain names hid prose from the language check.** Text that only looks like a name was set aside: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`), a link or path that ends in Chinese (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence, an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). The language check now reads these as prose and translates.
+- **A word after a slash was masked as a path.** In `项目/Orbit` or `前端/backend`, the part from the slash on was protected as an absolute path, so the translator saw half a phrase. After Chinese, a slash now starts a path only when a second slash follows.
+- **A kept name in quotes could block a prompt.** When the translator kept a Chinese name such as `docs/中文指南` but put it in backticks or ASCII quotes, the check after translation reported it as untranslated Chinese.
+- **Long runs of punctuation or letters slowed the language check.** A 100,000-character run could hold up a prompt or an answer for four to seven seconds per check; the check now takes milliseconds.
 
 ### Changed
 
+- A Chinese answer that uses a plain English word, even a product name such as `Orbit`, now gets a Chinese copy too. Acronyms, camelCase names, dotfiles, versions, links and paths still do not count as English.
 - The literal rules version is now `literal-whitelist-v5`.
 
 ## 0.6.2 — 2026-10-09

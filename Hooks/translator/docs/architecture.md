@@ -225,10 +225,17 @@ the residual, so a doubtful case costs a translation instead of a missed one:
   English prose word, or it holds no Han at all but some Latin word (`OK`). An
   English prose word has two or more Latin letters once ASCII URLs, emails,
   mentions and paths are removed (even where glued to Chinese), and is not an
-  identifier: an acronym, camelCase, a flag or setting, or a word with digits,
-  underscores or inner dots. Otherwise the answer is entirely Chinese and skips.
+  identifier: an acronym, camelCase, a flag or setting, a dotfile, or a word with
+  digits, an inner underscore or an inner dot. A plain word that is a name
+  (`Orbit`) still counts, as do words joined only by slashes
+  (`clone/fork/download`): a removed path needs a prefix or a file extension, and
+  a slash glued after Chinese starts one only with a second slash
+  (`检查/tmp/test`). Otherwise the answer is entirely Chinese and skips.
 - Empty or literal-only text skips. Raw negative fast paths (no Han for input,
   no Latin for output) avoid unnecessary scanning without changing these rules.
+  Every step is linear in the text: quantifiers are bounded, edges are trimmed
+  by a loop, and link removal runs per token up to 512 characters, so a
+  100,000-character input built to backtrack takes milliseconds.
 
 These language gates run locally before Pi config/history/trace work and before
 Claude model/mode reads or worker startup, for both Claude backends. A language
@@ -253,7 +260,8 @@ the translator's to keep or translate (`literal-whitelist-v5`):
   drive letters, UNC, `@…/`). Their characters stop at Han, so `请阅读https://…`
   masks the URL alone. A run that continues straight into a letter (`/tmp/test文件`,
   `https://a.com/docs然后`) is ambiguous and left whole to the translator, unless a
-  file extension ends it.
+  file extension ends it. A `/` right after Han may join two words (`项目/Orbit`,
+  `前端/backend`), so there it starts a path only when a second `/` follows.
 
 Not masked: Chinese file names and paths in running text, bare relative paths,
 JSON, HTML tags and attributes, assignments, quoted strings, indented text and
@@ -275,11 +283,16 @@ source). After the model answers, `finishTranslation` checks the draft:
   mention, ends in a file extension, or joins ASCII and pure-Chinese segments
   with `/ \ = _ #` (`用户表_v2`, `LABEL=中文`). Han glued before a URL or inside a
   segment is prose, so an untranslated echo never passes. The gates use a strict
-  form of this test: no Han glued straight to Latin letters, no address with a
-  Chinese local part, and a join without a prefix needs `_`, `=` or two path
-  separators (`src/组件/按钮`), since one `/`, `\` or `#` also joins prose
-  (`中文/English`, `问题#3`). The stray check keeps the lenient form, so a draft
-  that copies an uncertain name verbatim is not blocked.
+  form of this test, which sets aside only what prose cannot run into: no Han
+  glued straight to Latin letters and no `：` or `、` (`问题：src/app.ts`); a link
+  or path whose last segment holds Han needs a file extension or a closing
+  separator (not `https://example.com/文档里的第三节` or `D:\备份里面`); a mention
+  with Han is one to four Han characters (`@张三`); no address with a Chinese
+  local part; an extension is all lower or all upper case (not `环境.Thanks`);
+  and a join without a prefix needs `_` or `=`, since `/`, `\` and `#` also join
+  prose (`English/中文`, `src/组件/按钮`, `问题#3`). The stray check keeps the
+  lenient form and trims backticks and ASCII quotes from a token's edges, so a
+  draft that copies an uncertain name verbatim, even quoted, is not blocked.
 - **Output** must contain Han.
 
 A failed check raises `TranslationCheckError`. The shared path makes **one
