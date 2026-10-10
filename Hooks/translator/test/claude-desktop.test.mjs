@@ -182,6 +182,10 @@ test("real Claude, drawn as the desktop app draws: English prompt rows, Chinese 
       (drawn) => drawn.lines.includes("插入的提示"));
     assert.ok(original.lines.includes("插入的提示"), `The original is drawn under the app's mid-turn row; artifacts: ${dir}`);
     assert.equal(original.text, "The inserted prompt.");
+    // Drawn from the app's own copy of what it sent, the row gets the English too.
+    const own = await app.render("UserMessage", inserted, { text: "插入的提示", origin: { kind: "sdk" }, isExpanded: true });
+    assert.equal(own.text, "The inserted prompt.");
+    assert.deepEqual(own.lines.filter((line) => line === "插入的提示"), ["插入的提示"]);
     const saw = answerOf("Saw both.");
     assert.deepEqual(transcript().filter((row) => row.message?.id === saw.message.id).map((row) => row.message.content.map((block) => block.type).join()),
       ["thinking", "text"], "The answer's message is stored as a thinking row and a text row");

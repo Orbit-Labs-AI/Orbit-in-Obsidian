@@ -504,22 +504,29 @@ terminal, both seen on the app's engine (2.1.293) and in its logs:
   uuid while its `queued_command` row gets a new one, recorded as the attachment's
   `source_uuid`. Neither the API message id nor `source_uuid` reaches a hook, so the
   worker reads them from the session's transcript (op `ids`): found by session ID
-  under `$CLAUDE_CONFIG_DIR/projects/*/`, read only, never a path from the mod. For
-  each linked row it returns those ids, or reports the row missing while the
-  transcript does not hold it. The app's way of counting `n` is not documented, so
-  an answer gets both counts, its message's text blocks and all its blocks, each
-  with the row's text; the `AssistantMessage` hook draws a record that has a
-  `text` only under a block whose trimmed text that row text contains, so the
-  other count cannot name another block of the same message.
+  under `$CLAUDE_CONFIG_DIR/projects/*/` (the newest copy, links followed), read
+  only, never a path from the mod. It streams the file and parses only assistant
+  rows, which the counts need, and lines naming a row it was asked about. For each
+  linked row it returns those ids, or reports the row missing while the transcript
+  does not hold it. The app's way of counting `n` is not documented, so an answer
+  gets both counts, its message's text blocks and all its blocks, each with the
+  row's text; the `AssistantMessage` hook draws a record that has a `text` only
+  under a block whose trimmed text equals it, so the other count cannot name
+  another block of the same message.
 
 The mod writes the row's display record under each such id (`row:<id>`, still an
-id of the row that shows it, never a text key) right after linking a row while a
-remote surface is attached (`$.session.surfaces()`, or one has drawn in this copy),
-retrying every 500 ms up to eight times while the row is missing, and once per
-session for all linked rows when a remote surface first draws in this copy, which
-also covers a resume and a reload. A prompt row needs no other id and is not asked
-for. Memory-only mode has no journal, so only rows linked live get the app's ids.
-How the app paints the result, and the mobile app and VS Code, are not verified.
+id of the row that shows it, never a text key) right after linking an answer or a
+folded prompt while a remote surface is attached (`$.session.surfaces()`, or one
+has drawn in this copy), asking up to eight times, 500 ms apart, while the row is
+missing. Once per session in this copy it does the same for all linked rows,
+prompt rows included: as `rows` restores them with a remote surface attached, or
+when one first draws, which also covers a resume and a reload. A pass that fails is
+tried again by a later draw 30 seconds on. Memory-only mode has no journal, so
+only rows linked live get the app's ids. The desktop app's sessions are headless
+and, per Claude Code's mod reference, watch a mod's folder only under
+`CLAUDE_CODE_PLUGIN_DIR_WATCH=1`, so an update reaches them through
+`/reload-plugins` or a new session. How the app paints the result, and the mobile
+app and VS Code, are not verified.
 
 Claude Code reloads the module when its files change: when the turn ends, or
 sooner when a command or tool the plugin registered is about to run. The old copy

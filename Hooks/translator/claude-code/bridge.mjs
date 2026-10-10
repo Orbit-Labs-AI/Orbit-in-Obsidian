@@ -2,7 +2,7 @@
 // Node-only persistence/literal worker. Native Claude completions run in the mod,
 // never in a recursive Claude process. The optional Pi backend remains available.
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
@@ -130,16 +130,43 @@ function displayRows(input) {
 }
 
 // The session's transcript, where Claude Code keeps it: found by the session ID
-// alone, never by a path received from the mod, and only ever read.
+// alone, never by a path received from the mod, and only ever read. Of several
+// copies (a workspace moved or linked), the one written last.
 function transcriptPath(sessionId) {
   checkSession(sessionId);
   const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
-  let workspaces;
-  try { workspaces = readdirSync(projects, { withFileTypes: true }); } catch { return undefined; }
+  let workspaces, newest;
+  try { workspaces = readdirSync(projects); } catch { return undefined; }
   for (const workspace of workspaces) {
-    const path = join(projects, workspace.name, `${sessionId}.jsonl`);
-    if (workspace.isDirectory() && existsSync(path)) return path;
+    const path = join(projects, workspace, `${sessionId}.jsonl`);
+    try {
+      const { mtimeMs } = statSync(path);
+      if (!newest || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs };
+    } catch { /* Not in this workspace. */ }
   }
+  return newest?.path;
+}
+// A transcript's lines, read a chunk at a time: transcripts grow past what one
+// string can hold, and most of their bytes are tool results this never parses.
+function* transcriptLines(path) {
+  const fd = openSync(path, "r"), chunk = Buffer.alloc(1 << 20);
+  try {
+    let rest = Buffer.alloc(0);
+    for (let read; (read = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+      const data = Buffer.concat([rest, chunk.subarray(0, read)]);
+      let start = 0;
+      for (let end; (end = data.indexOf(10, start)) >= 0; start = end + 1) yield data.toString("utf8", start, end);
+      rest = data.subarray(start);
+    }
+    if (rest.length) yield rest.toString("utf8");
+  } finally { closeSync(fd); }
+}
+// Whether a line can be a row of `wanted`: some `"uuid":"…"` in it names one.
+function names(line, wanted) {
+  for (let at = line.indexOf('"uuid":"'); at >= 0; at = line.indexOf('"uuid":"', at + 8)) {
+    if (wanted.has(line.slice(at + 8, line.indexOf('"', at + 8)))) return true;
+  }
+  return false;
 }
 const textOf = (content) => content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
 // The ids another surface draws linked rows under, read from the transcript. The
@@ -148,19 +175,23 @@ const textOf = (content) => content.filter((block) => block?.type === "text" && 
 // (its text blocks, all its blocks) are given, with the row's text to tell them
 // apart. A prompt typed mid-turn it draws under the id it sent the prompt with,
 // the queued_command's source_uuid; any other prompt under the row's own id.
-// Rows the transcript does not hold yet are reported missing.
+// Rows the transcript does not hold yet are reported missing. Only assistant
+// rows, which the counts need, and lines naming a wanted row are parsed.
 function surfaceIds(input) {
   if (!Array.isArray(input.rows) || input.rows.length > 500 || !input.rows.every((row) => typeof row === "string" && ROW.test(row))) {
     throw new Error("Invalid display rows");
   }
   const wanted = new Set(input.rows), found = new Map(), counts = new Map(), seen = new Set();
   const path = transcriptPath(input.sessionId);
-  for (const record of path ? readRecords(path) : []) {
-    if (typeof record.uuid !== "string" || seen.has(record.uuid)) continue;
+  for (const line of path ? transcriptLines(path) : []) {
+    if (!line.includes('"type":"assistant"') && !names(line, wanted)) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; } // A torn append.
+    if (typeof record?.uuid !== "string" || seen.has(record.uuid)) continue;
     seen.add(record.uuid);
     const content = Array.isArray(record.message?.content) ? record.message.content : [];
     let last;
-    if (record.type === "assistant" && typeof record.message.id === "string") {
+    if (record.type === "assistant" && typeof record.message?.id === "string") {
       const count = counts.get(record.message.id) || { blocks: 0, texts: 0 };
       counts.set(record.message.id, count);
       for (const block of content) {

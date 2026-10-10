@@ -331,11 +331,13 @@ async function linkRow($, sessionId, requestId, row) {
 // under the id it sent the prompt with. The worker reads them from the session's
 // transcript, and each one gets its row's display record; an answer's keeps the
 // row's text, since a block of the same message may answer to one of them. A row
-// the transcript does not hold yet is asked for again, up to `tries` times.
+// the transcript does not hold yet is asked for again, up to `tries` asks in all.
+// False when the worker could not answer.
 async function shareRows($, sessionId, entries, tries = 1) {
   for (let attempt = 1; entries.length; attempt++) {
     const result = await invoke($, { operation: 'ids', sessionId, rows: entries.map((entry) => entry.row) }, undefined, 10000);
-    if (result.status !== 'ids' || await $.session.id() !== sessionId) return;
+    if (await $.session.id() !== sessionId) return true;
+    if (result.status !== 'ids') return false;
     for (const { row, ids, text } of result.rows) {
       const entry = entries.findLast((candidate) => candidate.row === row);
       for (const id of entry ? ids : []) {
@@ -345,23 +347,40 @@ async function shareRows($, sessionId, entries, tries = 1) {
     }
     const missing = new Set(result.missing);
     entries = entries.filter((entry) => missing.has(entry.row));
-    if (entries.length && attempt < tries) await $.clock.sleep(500);
-    else return;
+    if (!entries.length || attempt >= tries) break;
+    await $.clock.sleep(500);
   }
+  return true;
 }
 const promptRecord = ({ original, translated, submitted }) => ({ original, translated, ...(typeof submitted === 'string' && { submitted }) });
 async function drawnElsewhere($, sessionId) {
-  if (remoteSessions.has(sessionId)) return true;
-  try { return (await $.session.surfaces()).some((surface) => surface !== 'terminal'); } catch { return false; }
+  try { return (await $.session.surfaces()).some((surface) => surface !== 'terminal'); }
+  catch { return remoteSessions.has(sessionId); } // A host without $.session.surfaces.
 }
-// The first row a remote surface draws in a session gives the rows linked so far
-// that surface's ids too.
+// Once per session in this copy, the rows linked so far get a remote surface's
+// ids: as they are restored with one attached, or when one first draws a row. A
+// pass that fails is tried again by a later draw, 30 seconds on.
+const sharedSessions = new Map(); // session -> true, or when to try again
+async function shareJournal($, sessionId, rows) {
+  const state = sharedSessions.get(sessionId);
+  if (state === true || (state !== undefined && await $.clock.now() < state)) return;
+  sharedSessions.set(sessionId, true);
+  let shared = false;
+  try {
+    if (!rows) {
+      const result = await worker($, { operation: 'rows', sessionId });
+      if (result.status === 'rows') rows = result.rows;
+    }
+    shared = !!rows && (!rows.length || await shareRows($, sessionId, rows));
+  } finally {
+    if (!shared) sharedSessions.set(sessionId, await $.clock.now() + 30000);
+  }
+}
 async function noteSurface($, e) {
   if (e.surface === 'terminal') return;
   const sessionId = await $.session.id();
-  if (remoteSessions.has(sessionId)) return;
   remoteSessions.add(sessionId);
-  void restoreRows($).catch(() => {});
+  void shareJournal($, sessionId).catch(() => {});
 }
 
 const textOf = (content) => (Array.isArray(content) ? content : [])
@@ -445,7 +464,7 @@ async function restoreRows($) {
     if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
     else await $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
   }
-  if (result.rows.length && await drawnElsewhere($, sessionId)) await shareRows($, sessionId, result.rows);
+  if (await drawnElsewhere($, sessionId)) await shareJournal($, sessionId, result.rows);
 }
 async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
   sessionId ??= await $.session.id();
@@ -590,9 +609,9 @@ export function register(on, options) {
     if (e.props.isSummary || !e.props.text.trim() || !e.requestId) return drawn;
     const { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
     if (typeof value?.translated !== 'string') return drawn;
-    // Under a surface's own id (see shareRows), only the block showing the reply
-    // row's text draws the answer, never another block of the same message.
-    if (typeof value.text === 'string' && !value.text.includes(e.props.text.trim())) return drawn;
+    // Under a surface's own id (see shareRows), only the block showing exactly the
+    // reply row's text draws the answer, never another block of the same message.
+    if (typeof value.text === 'string' && value.text.trim() !== e.props.text.trim()) return drawn;
     const { Box, Text, Markdown } = $.ui.resolve(e);
     return Box({ flexDirection: 'column', children: [
       drawn,

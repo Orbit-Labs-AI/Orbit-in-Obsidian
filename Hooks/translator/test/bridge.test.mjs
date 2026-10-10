@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -235,7 +235,12 @@ test("surface ids come from the session transcript: answer blocks by message id,
     { type: "assistant", uuid: "tool-row", message: { id: "msg_b", role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Read", input: {} }] } },
     { type: "assistant", uuid: "second-text", message: { id: "msg_b", role: "assistant", content: [{ type: "text", text: "Second." }] } },
   ];
-  writeFileSync(join(workspace, "session-a.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n{torn");
+  // An assistant line without its message is skipped, not fatal.
+  writeFileSync(join(workspace, "session-a.jsonl"), [...rows.slice(0, 3), { type: "assistant", uuid: "no-message" }, ...rows.slice(3)]
+    .map((row) => JSON.stringify(row)).join("\n") + "\n{torn");
+  // An older copy in another workspace is not the one read.
+  writeFileSync(join(f.dir, "claude", "projects", "-other-project", "session-a.jsonl"), JSON.stringify(rows[0]) + "\n");
+  utimesSync(join(f.dir, "claude", "projects", "-other-project", "session-a.jsonl"), new Date(2020, 0, 1), new Date(2020, 0, 1));
   assert.deepEqual(await ids("session-a", ["prompt-row", "answer-row", "folded-row", "other-attachment", "second-text", "not-stored-yet"]), {
     status: "ids", missing: ["not-stored-yet"], rows: [
       { row: "prompt-row", ids: [] },
@@ -247,6 +252,14 @@ test("surface ids come from the session transcript: answer blocks by message id,
     ],
   });
   assert.deepEqual((await ids("session-a", ["first-text"])).rows, [{ row: "first-text", ids: ["msg_b-t0"], text: "First." }], "One id when both counts agree");
+  // A linked workspace is followed, and the copy written last wins.
+  const elsewhere = join(f.dir, "linked-workspace");
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, "session-a.jsonl"), JSON.stringify({ ...rows[3], uuid: "linked-answer" }) + "\n");
+  symlinkSync(elsewhere, join(f.dir, "claude", "projects", "-linked-project"), "dir");
+  utimesSync(join(workspace, "session-a.jsonl"), new Date(2021, 0, 1), new Date(2021, 0, 1));
+  assert.deepEqual(await ids("session-a", ["linked-answer", "answer-row"]), { status: "ids",
+    rows: [{ row: "linked-answer", ids: ["msg_a-t0"], text: "Done." }], missing: ["answer-row"] });
   for (const bad of ["answer-row", ["../escape"], [""], Array(501).fill("row")]) {
     await assert.rejects(ids("session-a", bad), /Invalid display rows/);
   }

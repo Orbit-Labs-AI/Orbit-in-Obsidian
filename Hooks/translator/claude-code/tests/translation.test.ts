@@ -4,14 +4,15 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
-// `rows` is the journal's linked rows; `surfaceIds` the transcript's ids for rows
-// (absent: not stored yet), `storedAfter` how many asks miss them first.
+// `rows` is the journal's linked rows, the first `rowsFailures` asks for them
+// failing; `surfaceIds` the transcript's ids for rows (absent: not stored yet),
+// `storedAfter` how many asks miss them first.
 type SurfaceIds = Record<string, { ids: string[]; text?: string }>
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[] } = {}) {
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[] } = {}) {
   const clock = mock.clock(on)
   const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
-  let configFailed = false, storeFailed = false, idAsks = 0
+  let configFailed = false, storeFailed = false, idAsks = 0, rowAsks = 0
   on('session.id', () => ({ value: id }))
   on('session.surfaces', () => ({ value: options.surfaces ?? [] }))
   on('session.model', () => { reads.push('model'); return options.noModel ? { deny: 'model unavailable' } : { value: model } })
@@ -50,7 +51,7 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
       : options.translated && req.operation === 'output' ? { status: 'translated', text: TRANSLATED, data: { direction: 'output', sessionId: req.sessionId, turnId: req.turnId, original: req.text, translated: TRANSLATED, requestId: 'trace-1' } }
       : options.inputTranslated && req.operation === 'input' ? { status: 'translated', text: ENGLISH, data: { direction: 'input', sessionId: req.sessionId, original: req.text, translated: ENGLISH, requestId: INPUT_TRACE } }
       : req.operation === 'link' ? { status: 'linked', persisted: true }
-      : req.operation === 'rows' ? { status: 'rows', rows: options.rows ?? [] }
+      : req.operation === 'rows' ? (++rowAsks > (options.rowsFailures ?? 0) ? { status: 'rows', rows: options.rows ?? [] } : { status: 'failed', error: 'fixture rows failure' })
       : req.operation === 'ids' ? (() => {
         const stored = ++idAsks > (options.storedAfter ?? 0) ? options.surfaceIds ?? {} : {}
         return { status: 'ids', rows: req.rows.filter((row) => stored[row]).map((row) => ({ row, ...stored[row] })), missing: req.rows.filter((row) => !stored[row]) }
@@ -517,9 +518,41 @@ test("an answer under a remote surface's own id is drawn only under the block sh
     return { value: { value: ['row:msg_a-t0', 'row:msg_a-t1'].includes(e.id) ? { translated: TRANSLATED, text: 'Keep this answer.' } : undefined, version: 1 } }
   })
   expect((await (await appReply($, 'msg_a-t1', 'Keep this answer.')).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
-  // The other way of counting names another block of the same message.
-  expect(await (await appReply($, 'msg_a-t0', 'Let me check first.')).find({ type: 'Markdown' })).toBeUndefined()
+  // The other way of counting names another block of the same message, even one
+  // whose text is part of the reply row's.
+  for (const text of ['Let me check first.', 'Keep this']) {
+    const other = await appReply($, 'msg_a-t0', text)
+    expect(await other.find({ type: 'Markdown' })).toBeUndefined()
+    await other.unmount()
+  }
   expect(reads.every((id) => id.startsWith('row:'))).toBe(true)
+})
+
+test('a failed pass for a remote surface is tried again by a later draw, 30 seconds on, and a pass that ran is not repeated', async ($, on) => {
+  const h = setup(on, { rowsFailures: 1, rows: [{ row: 'reply-row', direction: 'output', original: 'Keep this answer.', translated: TRANSLATED }],
+    surfaceIds: { 'reply-row': { ids: ['msg_a-t0'], text: 'Keep this answer.' } } })
+  const asks = (operation: string) => h.calls.filter((r) => r.operation === operation).length
+  const draw = async (requestId: string) => { const row = await appReply($, requestId, 'Keep this answer.'); await h.clock.settle(); return row }
+  await (await draw('first-block')).unmount()
+  await (await draw('second-block')).unmount()
+  expect([asks('rows'), asks('ids')]).toEqual([1, 0])
+  await h.clock.advance(30000)
+  const answer = await draw('msg_a-t0')
+  await answer.redraw()
+  expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  await (await draw('later-block')).unmount()
+  expect([asks('rows'), asks('ids')]).toEqual([2, 1])
+})
+
+test('rows restored with a remote surface attached get its ids then, and its first draw asks no more', async ($, on) => {
+  const h = setup(on, { surfaces: ['desktop'], rows: [{ row: 'reply-row', direction: 'output', original: 'Keep this answer.', translated: TRANSLATED }],
+    surfaceIds: { 'reply-row': { ids: ['msg_a-t0'], text: 'Keep this answer.' } } })
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
+  await h.clock.settle()
+  const answer = await appReply($, 'msg_a-t0', 'Keep this answer.')
+  await h.clock.settle()
+  expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(h.calls.filter((r) => ['rows', 'ids'].includes(r.operation)).map((r) => r.operation)).toEqual(['rows', 'ids'])
 })
 
 test('the first row a remote surface draws gives the rows linked so far the ids it draws them under', async ($, on) => {
@@ -615,11 +648,16 @@ kitTest('with a remote surface attached, a prompt folded mid-turn and an answer 
   expect(h.calls.filter((r) => r.operation === 'ids').map((r) => r.rows)).toEqual([['queued-row'], ['queued-row'], ['reply-row']])
 })
 
-kitTest('a prompt stored as its own row, or with no remote surface attached, asks the transcript for nothing', async ($, on) => {
-  const h = setup(on, { inputTranslated: true, surfaces: ['terminal'], surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
-  mock.session(on)
-  await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
-  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
-  await h.clock.settle()
-  expect(h.calls.some((r) => r.operation === 'ids')).toBe(false)
-})
+for (const [stored, surfaces] of [['its own row', ['desktop']], ['a folded row', ['terminal']]] as const) {
+  kitTest(`a prompt stored as ${stored}, with ${surfaces[0]} attached, asks the transcript for nothing`, async ($, on) => {
+    const h = setup(on, { inputTranslated: true, surfaces: [...surfaces], surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
+    mock.session(on)
+    await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
+    await $.session.append(stored === 'a folded row'
+      ? { door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) }
+      : { door: 'prompt', origin: { kind: 'composer' }, uuid: 'queued-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: ENGLISH }] } })
+    await h.clock.settle()
+    expect(h.calls.filter((r) => r.operation === 'link').map((r) => r.row)).toEqual(['queued-row'])
+    expect(h.calls.some((r) => r.operation === 'ids')).toBe(false)
+  })
+}
