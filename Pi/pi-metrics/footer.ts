@@ -14,6 +14,7 @@ export interface FooterState {
   active?: Measurement;
   latest?: MetricRecord;
   run?: RunRecord;
+  retainedEffectiveTps?: number | null;
   context: ContextUsage | null;
   totals: Totals;
   statuses: ReadonlyMap<string, string>;
@@ -77,7 +78,10 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   const waiting = activity?.state === "running" && activity.ttftMs === null && activity.elapsedMs !== null;
   const ttft = waiting ? `… ${formatTime(activity.elapsedMs)}` : formatTime(activity?.ttftMs ?? null);
   const rate = activity ? activity.effectiveTps : state.latest ? effectiveRate(state.latest) : null;
-  const tps = formatRate(rate) + (state.active ? " · pending" : activity?.state === "running" ? " · so far" : "");
+  const retained = rate === null && state.retainedEffectiveTps != null;
+  const tps = formatRate(rate ?? state.retainedEffectiveTps ?? null)
+    + (retained ? " · last" : state.active ? " · pending" : activity?.state === "running" ? " · so far" : "");
+  const observedRate = state.active?.liveTps;
   const sameActivity = !activity || (state.latest?.schemaVersion === 2 && state.latest.runId === activity.runId);
   const failure = activity?.aborted ? " · aborted"
     : !state.active && sameActivity && state.latest && ["error", "aborted", "deferred"].includes(state.latest.stopReason)
@@ -85,7 +89,7 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   const performance = pack([
     chip("◷", "TTFT", `${ttft} obs${failure}`),
     chip("↯", "EFF TPS", tps, "success"),
-    ...(state.active ? [chip("⋯", "OBS TPS", `${state.active.liveTps === null ? "" : "≈"}${formatRate(state.active.liveTps)}`)] : []),
+    ...(observedRate != null && observedRate > 0 ? [chip("⋯", "OBS TPS", `≈${formatRate(observedRate)}`)] : []),
     chip("↗", "IN", formatTokens(state.totals.input)),
     chip("↙", "OUT", formatTokens(state.totals.output)),
   ], width);

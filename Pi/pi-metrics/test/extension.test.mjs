@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import { hostImports, hostSkip } from "./host.mjs";
 import { ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, SAMPLE_CHUNK_SIZE } from "../metrics.ts";
 
@@ -65,6 +66,7 @@ async function harness(t, options = {}) {
   return { ctx, entries, notifications, intervals, listeners, visibleWidth, handlers, emit, tick,
     get records() { return records(); }, get lastRecord() { return records().at(-1)?.data; },
     get footer() { return footer; }, get renders() { return renders; },
+    get view() { return stripVTControlCharacters(footer.render(180).join("\n")); },
     branch(value) { branch = value; }, failSaving(value) { failSaving = value; },
     command(args = "") { return commands.get("metrics").handler(args, ctx); },
     async response(id = "a", stopReason = "stop") {
@@ -134,6 +136,34 @@ test("later message_end transformations supply authoritative final usage at turn
   assert.equal(h.lastRecord.outputTps, 160);
 });
 
+test("authoritative invalidation discards provisional EFF TPS without overwriting the retained valid estimate", { skip: hostSkip }, async t => {
+  for (const prior of [false, true]) for (const invalid of ["zero-output", "error"]) {
+    await t.test(`${prior ? "with" : "without"} previous estimate: ${invalid}`, async t => {
+      const h = await harness(t);
+      await h.emit("session_start");
+      if (prior) await h.response("earlier");
+      h.tick(40000); await h.emit("agent_start"); await h.emit("context_with_system");
+      h.tick(50000); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+      h.tick(50500); await h.emit("message_end", { message: message() });
+      assert.match(h.view, /EFF TPS 80.0 tok\/s · so far/);
+      const final = message(invalid === "error" ? "error" : "stop");
+      if (invalid === "zero-output") final.usage.output = 0;
+      h.entries.push({ type: "message", id: "invalidated", message: final });
+      await h.emit("turn_end", { message: final, messageEntryId: "invalidated" });
+      await h.emit("agent_settled", { aborted: false });
+      assert.equal(h.lastRecord.outputTps, null);
+      assert.equal(h.lastRecord.run.effectiveTps, null);
+      const expected = prior ? /EFF TPS 57.1 tok\/s · last/ : /EFF TPS —/;
+      assert.match(h.view, expected);
+      assert.doesNotMatch(h.view, /80.0 tok\/s/);
+      await h.emit("session_start");
+      assert.match(h.view, expected, "live and restored display agree after authoritative invalidation");
+      await h.command();
+      assert.match(h.notifications.at(-1).text, prior ? /coverage 1\/2 requests/ : /coverage 0\/1 requests/);
+    });
+  }
+});
+
 test("theme-aware footer preserves status text, sanitizes controls and fits narrow/Unicode widths", { skip: hostSkip }, async t => {
   const h = await harness(t);
   await h.emit("session_start");
@@ -161,22 +191,33 @@ test("theme-aware footer preserves status text, sanitizes controls and fits narr
   assert.ok(h.footer.render(180).some(line => line.includes("<TTFT>")), "uses current theme, not cached ANSI");
 });
 
-test("new request shows waiting latency and approximate live TPS, then freezes during tools", { skip: hostSkip }, async t => {
+test("OBS TPS hides while unavailable or zero, returns when output resumes, and resets between requests", { skip: hostSkip }, async t => {
   const h = await harness(t);
   await h.emit("session_start");
   await h.emit("agent_start");
   await h.emit("context_with_system");
   h.tick(500);
   assert.ok(h.footer.render(180).join("\n").includes("… 500ms"));
+  assert.doesNotMatch(h.view, /OBS TPS/);
   await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+  assert.doesNotMatch(h.view, /OBS TPS/, "one delta does not provide a live estimate");
   h.tick(900);
   await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "efgh" } });
   assert.ok(h.footer.render(180).join("\n").includes("≈2.2 tok/s"));
   h.tick(4000);
-  assert.ok(h.footer.render(180).join("\n").includes("≈0.0 tok/s"));
+  assert.doesNotMatch(h.view, /OBS TPS|≈0.0 tok\/s/);
+  assert.equal(h.intervals.size, 1, "hiding the display must not stop observation sampling");
+  await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "abcdefgh" } });
+  h.tick(4250);
+  assert.match(h.view, /OBS TPS ≈1.0 tok\/s/);
   await h.emit("message_end", { message: message("aborted") });
   assert.equal(h.intervals.size, 0);
-  assert.ok(h.footer.render(180).join("\n").includes("aborted"));
+  assert.match(h.view, /aborted/);
+  assert.doesNotMatch(h.view, /OBS TPS/);
+  const samples = h.entries.filter(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "samples").flatMap(e => e.data.samples);
+  assert.ok(samples.some(sample => sample.tps === 0), "zero samples are still recorded");
+  await h.emit("context_with_system");
+  assert.doesNotMatch(h.view, /OBS TPS/, "a new request must not inherit the previous live rate");
 });
 
 test("resume/tree/new-session state is branch-correct and historical native usage still counts", { skip: hostSkip }, async t => {
@@ -272,7 +313,7 @@ test("activity TTFT is fixed through tools and continuation loops while request 
   h.tick(40000); await h.emit("agent_end"); await h.emit("agent_start");
   await h.emit("context_with_system");
   assert.match(h.footer.render(180).join("\n"), /TTFT.*700ms obs/);
-  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*pending/);
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/);
   h.tick(45000); await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "more thinking" } });
   h.tick(47000); const final = message(); await h.emit("message_end", { message: final });
   h.entries.push({ type: "message", id: "b", message: final });
@@ -295,7 +336,7 @@ test("long TTFT is excluded from the completed footer and summary but OBS remain
   assert.match(h.footer.render(180).join("\n"), /OBS TPS.*≈1.0 tok\/s/);
   assert.match(h.footer.render(180).join("\n"), /EFF TPS.*pending/);
   h.tick(23000);
-  assert.match(h.footer.render(180).join("\n"), /OBS TPS.*≈0.0 tok\/s/);
+  assert.doesNotMatch(h.view, /OBS TPS/);
   h.tick(25000); const final = message(); await h.emit("message_end", { message: final });
   h.entries.push({ type: "message", id: "slow-start", message: final });
   await h.emit("turn_end", { message: final, messageEntryId: "slow-start" });
@@ -308,6 +349,78 @@ test("long TTFT is excluded from the completed footer and summary but OBS remain
   assert.match(h.notifications.at(-1).text, /TTFT and tool time are excluded/);
   await h.emit("session_start");
   assert.match(h.footer.render(180).join("\n"), /EFF TPS.*8.0 tok\/s/);
+});
+
+test("EFF TPS holds each estimate through tools, continuations and content until the next estimate", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  await h.emit("context_with_system");
+  assert.match(h.view, /EFF TPS — · pending/, "no number is invented before the first estimate");
+  // Start afresh so this preliminary pending request is not part of the measured activity.
+  await h.emit("session_start");
+  await h.response("first", "toolUse");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · so far/);
+  await h.emit("tool_execution_start", { toolCallId: "tool", toolName: "read" });
+  h.tick(35000);
+  await h.emit("tool_execution_end", { toolCallId: "tool", isError: false });
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · so far/);
+  await h.emit("agent_end"); await h.emit("agent_start");
+  await h.emit("context_with_system");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/);
+  for (const [index, type] of ["thinking_delta", "text_delta", "toolcall_delta"].entries()) {
+    h.tick(40000 + index * 500);
+    await h.emit("message_update", { assistantMessageEvent: { type, delta: "abcd" } });
+    assert.match(h.view, /EFF TPS 57.1 tok\/s · last/);
+    assert.doesNotMatch(h.view, /EFF TPS —/);
+  }
+  h.tick(42000);
+  const final = message();
+  await h.emit("message_end", { message: final });
+  assert.match(h.view, /EFF TPS 29.6 tok\/s · so far/, "the next completed aggregate replaces the held rate");
+  final.usage.output = 200;
+  h.entries.push({ type: "message", id: "second", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "second" });
+  assert.match(h.view, /EFF TPS 88.9 tok\/s · so far/, "authoritative usage replaces the provisional estimate");
+  await h.emit("agent_settled", { aborted: false });
+  assert.match(h.view, /EFF TPS 88.9 tok\/s/);
+  assert.doesNotMatch(h.view, /last|so far|pending/);
+  await h.emit("agent_start");
+  assert.match(h.view, /EFF TPS 88.9 tok\/s · last/, "a new activity keeps the previous estimate too");
+  await h.emit("context_with_system");
+  h.tick(45000); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "next" } });
+  assert.match(h.view, /EFF TPS 88.9 tok\/s · last/);
+  h.tick(46000); await h.emit("message_end", { message: message() });
+  assert.match(h.view, /EFF TPS 40.0 tok\/s · so far/);
+});
+
+test("held EFF TPS survives unavailable estimates and footer toggles, restores only its branch, and never changes coverage", { skip: hostSkip }, async t => {
+  const h = await harness(t, { noFooter: true });
+  await h.emit("session_start");
+  await h.response("first", "toolUse");
+  const branchA = [...h.entries];
+  await h.response("failed", "error");
+  const before = JSON.stringify(h.entries);
+  assert.equal(h.lastRecord.run.effectiveTps, null);
+  assert.equal(h.lastRecord.run.eligibleRequests, 1);
+  assert.equal(h.lastRecord.run.requestCount, 2);
+  await h.command("footer on");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/, "retention is independent of rendering or footer ownership");
+  assert.match(h.view, /error/);
+  await h.command("footer off"); await h.command("footer on");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/);
+  await h.emit("session_start"); await h.command("footer on");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/, "restore the eligible prefix, not the failed activity's final rate");
+  assert.equal(JSON.stringify(h.entries), before, "display retention never rewrites measurements");
+  await h.command();
+  assert.match(h.notifications.at(-1).text, /coverage 1\/2 requests/);
+  h.branch(branchA); await h.emit("session_tree");
+  assert.match(h.view, /EFF TPS 57.1 tok\/s · last/);
+  h.branch([h.entries.find(e => e.type === "message")]); await h.emit("session_tree");
+  assert.match(h.view, /EFF TPS —/);
+  assert.doesNotMatch(h.view, /57.1 tok\/s/);
+  h.branch([]); await h.emit("session_start"); await h.command("footer on");
+  assert.match(h.view, /EFF TPS —/);
+  assert.doesNotMatch(h.view, /57.1 tok\/s|last|OBS TPS/);
 });
 
 test("all numeric samples are persisted in ordered chunks and a response checkpoint exists before tools finish", { skip: hostSkip }, async t => {

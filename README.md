@@ -71,7 +71,7 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.2`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.2) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
+Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.3`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.3) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts

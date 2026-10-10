@@ -4,6 +4,14 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.3 — 2026-10-10
+
+### Fixed
+
+- Keep the last valid EFF TPS estimate visible across tool calls, new content, continuation requests and new activities until a new estimate replaces it. A retained value is labeled `last`; pending/incomplete recorded coverage and `/metrics` calculations remain unchanged.
+- Restore retained estimates from finalized records on the active branch without treating provisional response checkpoints as final measurements or carrying values into a new session.
+- Hide OBS TPS while no positive live estimate exists, including initial waits and silent windows that decay to zero. Resume its real-time display when the rolling rate becomes positive; keep zero/silent samples in session storage.
+
 ## 0.0.2 — 2026-10-10
 
 ### Fixed

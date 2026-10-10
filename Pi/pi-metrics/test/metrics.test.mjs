@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  branchRecords, branchRuns, effectiveRate, ENTRY_TYPE, LEGACY_ENTRY_TYPE, RUN_ENTRY_TYPE, isMetricRecord, isRunRecord,
+  branchRecords, branchRuns, effectiveRate, ENTRY_TYPE, LEGACY_ENTRY_TYPE, RUN_ENTRY_TYPE, isMetricRecord, isRunRecord, lastEffectiveRate,
   makeRecord, SAMPLE_CHUNK_SIZE, RequestMeter, RunMeter, sessionTotals, snapshotContext, snapshotUsage, summarize, THROUGHPUT_BASIS, TRACE_ENTRY_TYPE,
 } from "../metrics.ts";
 
@@ -319,6 +319,35 @@ test("v2 full-request history is recomputed for requests and activities without 
     { type: "custom", customType: RUN_ENTRY_TYPE, data: saved }];
   assert.equal(branchRuns(incomplete).at(-1).effectiveTps, null);
   assert.equal(summarize(branchRecords(incomplete)).measuredRequests, 1);
+});
+
+test("retained display rate replays eligible activity prefixes without reusing historical cached rates", () => {
+  const run = new RunMeter(true, () => 0, () => 0);
+  const a = record("a", 100, 21000, 20000), b = record("b", 200, 63000, 60000), failed = { ...record("c"), stopReason: "error" };
+  for (const r of [a, b, failed]) {
+    r.runId = run.id; r.requestIndex = run.startRequest(r.requestId); run.completeRequest(r); r.run = run.view();
+    // Exercise old formula records with deliberately wrong cached request/activity rates.
+    r.throughputBasis = r.run.throughputBasis = "reported_output_tokens/full_request_elapsed_seconds";
+    r.outputTps = r.run.effectiveTps = 999;
+  }
+  const before = JSON.stringify([a, b, failed]);
+  assert.equal(lastEffectiveRate([]), null);
+  assert.equal(lastEffectiveRate([a]), 100);
+  assert.equal(lastEffectiveRate([a, b]), 75, "weighted activity aggregate, not the latest request's rate");
+  assert.equal(lastEffectiveRate([a, b, failed]), 75, "a failed request cannot replace the display estimate");
+  assert.equal(lastEffectiveRate([b, failed]), null, "missing earlier request records cannot form an activity estimate");
+  assert.equal(lastEffectiveRate([a, { ...b, streamMs: null }]), 100);
+  const next = record("next", 40, 3000, 1000); next.runId = "new-run";
+  assert.equal(lastEffectiveRate([a, b, failed, next]), 20, "a new activity can replace the old rate");
+  assert.equal(JSON.stringify([a, b, failed]), before);
+});
+
+test("retained legacy/ungrouped rates require eligible stream timing and skip unavailable estimates", () => {
+  const legacy = { ...record(), schemaVersion: 1, outputTps: 999, run: undefined };
+  assert.equal(lastEffectiveRate([legacy]), 100);
+  assert.equal(lastEffectiveRate([{ ...legacy, streamMs: null }]), null);
+  assert.equal(lastEffectiveRate([legacy, { ...record("failed"), stopReason: "aborted" }]), 100);
+  assert.equal(lastEffectiveRate([legacy, record("next", 200, 5000, 1000)]), 50);
 });
 
 test("summary uses aggregate output/stream duration with explicit coverage, not an unweighted mean of request TPS", () => {
