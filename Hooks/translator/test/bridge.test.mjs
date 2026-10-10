@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -201,7 +201,8 @@ test("display links persist with the session journal and rebuild rows; memory mo
   const link = (fields) => runBridge({ operation: "link", sessionId: "session-a", ...fields });
   assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-1" }), { status: "linked", persisted: true });
   const rows = await runBridge({ operation: "rows", sessionId: "session-a" });
-  assert.deepEqual(rows, { status: "rows", rows: [{ row: "row-1", direction: "input", original: input.text, translated: done.data.translated }] });
+  assert.deepEqual(rows, { status: "rows", rows: [{ row: "row-1", direction: "input", original: input.text, translated: done.data.translated, submitted: done.text }] });
+  assert.notEqual(done.text, done.data.translated, "The submitted prompt carries the language instruction the row shows");
   for (const bad of [{ requestId: "not-a-request", row: "row-1" }, { requestId: done.data.requestId, row: "../escape" }, { requestId: done.data.requestId, row: "" }]) {
     await assert.rejects(link(bad), /Invalid display link/);
   }
@@ -211,6 +212,45 @@ test("display links persist with the session journal and rebuild rows; memory mo
   process.env.TRANSLATOR_NO_PERSIST = "1";
   assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-3" }), { status: "linked", persisted: false });
   assert.deepEqual((await runBridge({ operation: "rows", sessionId: "session-a" })).rows, []);
+});
+
+test("surface ids come from the session transcript: answer blocks by message id, mid-turn prompts by the id they were sent with", async (t) => {
+  const f = setup(t);
+  const old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, "claude");
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  const ids = (sessionId, rows) => runBridge({ operation: "ids", sessionId, rows });
+  assert.deepEqual(await ids("session-a", ["answer-row"]), { status: "ids", rows: [], missing: ["answer-row"] }, "No transcript yet: every row is missing");
+  const workspace = join(f.dir, "claude", "projects", "-work-project");
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(join(f.dir, "claude", "projects", "-other-project"));
+  const thinking = { type: "assistant", uuid: "thinking-row", message: { id: "msg_a", role: "assistant", content: [{ type: "thinking", thinking: "Checking." }] } };
+  const rows = [
+    { type: "user", uuid: "prompt-row", message: { role: "user", content: "Please check." } },
+    thinking, thinking, // A row written twice is counted once.
+    { type: "assistant", uuid: "answer-row", message: { id: "msg_a", role: "assistant", content: [{ type: "text", text: "Done." }] } },
+    { type: "attachment", uuid: "folded-row", attachment: { type: "queued_command", prompt: "The inserted prompt.", source_uuid: "8aa81242-047f-4006-a7d9-c6656d6ab24b" } },
+    { type: "attachment", uuid: "other-attachment", attachment: { type: "nested_memory", source_uuid: "not-a-prompt" } },
+    { type: "assistant", uuid: "first-text", message: { id: "msg_b", role: "assistant", content: [{ type: "text", text: "First." }] } },
+    { type: "assistant", uuid: "tool-row", message: { id: "msg_b", role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Read", input: {} }] } },
+    { type: "assistant", uuid: "second-text", message: { id: "msg_b", role: "assistant", content: [{ type: "text", text: "Second." }] } },
+  ];
+  writeFileSync(join(workspace, "session-a.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n{torn");
+  assert.deepEqual(await ids("session-a", ["prompt-row", "answer-row", "folded-row", "other-attachment", "second-text", "not-stored-yet"]), {
+    status: "ids", missing: ["not-stored-yet"], rows: [
+      { row: "prompt-row", ids: [] },
+      // Its message's first text block, and its second block counting the thinking.
+      { row: "answer-row", ids: ["msg_a-t0", "msg_a-t1"], text: "Done." },
+      { row: "folded-row", ids: ["8aa81242-047f-4006-a7d9-c6656d6ab24b"] },
+      { row: "other-attachment", ids: [] },
+      { row: "second-text", ids: ["msg_b-t1", "msg_b-t2"], text: "Second." },
+    ],
+  });
+  assert.deepEqual((await ids("session-a", ["first-text"])).rows, [{ row: "first-text", ids: ["msg_b-t0"], text: "First." }], "One id when both counts agree");
+  for (const bad of ["answer-row", ["../escape"], [""], Array(501).fill("row")]) {
+    await assert.rejects(ids("session-a", bad), /Invalid display rows/);
+  }
+  await assert.rejects(ids("../x", []), /Invalid session ID/);
 });
 
 test("obsolete, expired, cross-session, and malformed continuations are rejected", async (t) => {
