@@ -1,0 +1,416 @@
+import { randomUUID } from "node:crypto";
+import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
+import type { ContextUsage, SessionEntry } from "@earendil-works/pi-coding-agent";
+
+export const ENTRY_TYPE = "orbit.pi-metrics.v2";
+export const LEGACY_ENTRY_TYPE = "orbit.pi-metrics.v1";
+export const RUN_ENTRY_TYPE = "orbit.pi-metrics.run.v2";
+export const TRACE_ENTRY_TYPE = "orbit.pi-metrics.trace.v2";
+export const REFRESH_MS = 250;
+export const WINDOW_MS = 2000;
+export const SAMPLE_CHUNK_SIZE = 128;
+const BUCKET_MS = 100;
+export const THROUGHPUT_BASIS = "reported_output_tokens/full_request_elapsed_seconds";
+
+export interface Totals { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
+export type DeltaKind = "text_delta" | "thinking_delta" | "toolcall_delta";
+export interface CharacterCounts { text: number; thinking: number; toolArguments: number }
+export interface RateSample {
+  elapsedMs: number;
+  /** Estimated OBSERVED output only, not provider tokens or hidden reasoning. */
+  tps: number | null;
+  observedCharacters?: CharacterCounts; // Absent in v1 samples.
+}
+
+export interface Timing {
+  startedAt: string | null;
+  timingBasis: "context_with_system" | "unavailable";
+  ttftMs: number | null;
+  firstTextMs: number | null;
+  responseMs: number | null;
+  streamMs: number | null;
+  observedCharacters: number;
+  deltaCount: number;
+  estimatedOutputTokens: number;
+  liveTps: number | null;
+  samples: RateSample[];
+  sampleIntervalMs: number;
+  requestContext: ContextUsage | null;
+}
+export interface Measurement extends Timing {
+  observedRateBasis: "codepoints/4/request-clipped-rolling-window";
+  observedWindowMs: number;
+  observedBucketMs: number;
+  endedAt: string | null;
+  firstThinkingMs: number | null;
+  firstToolCallMs: number | null;
+  firstDeltaKind: DeltaKind | null;
+  charactersByKind: CharacterCounts;
+  sampleCount: number;
+}
+interface RecordBase extends Timing {
+  messageEntryId: string;
+  provider: string;
+  api: string;
+  model: string;
+  responseModel?: string;
+  stopReason: string;
+  providerDurationMs: number | null;
+  outputTps: number | null;
+  usage: Usage;
+  context: ContextUsage | null;
+  sessionTotals: Totals;
+}
+export interface LegacyMetricRecord extends RecordBase { schemaVersion: 1; run?: undefined }
+export type RateUnavailable = "incomplete-response" | "invalid-output-usage" | "missing-output-usage" | "unknown-request-duration";
+export interface RequestRecord extends RecordBase, Measurement {
+  schemaVersion: 2;
+  requestId: string;
+  runId: string | null;
+  requestIndex: number;
+  requestStartOffsetMs: number | null;
+  throughputBasis: typeof THROUGHPUT_BASIS;
+  rateUnavailable: RateUnavailable | null;
+  /** Pi's normalized breakdown; zero may be an adapter default, not evidence of no thinking. */
+  reasoningTokens: number | null;
+  reasoningBreakdown: "positive" | "zero-or-unreported";
+  hiddenReasoningTokens: null;
+  hiddenReasoningMs: null;
+  sampleChunks: number;
+  samplesComplete: boolean;
+  run: RunRecord | null;
+}
+export type MetricRecord = RequestRecord | LegacyMetricRecord;
+export interface ToolTiming {
+  requestId: string | null;
+  toolCallId: string;
+  toolName: string;
+  parentToolCallId?: string;
+  startOffsetMs: number | null;
+  endOffsetMs: number | null;
+  durationMs: number;
+  finished: boolean;
+  isError: boolean | null;
+}
+export interface RunRecord {
+  schemaVersion: 2;
+  runId: string;
+  state: "running" | "settled" | "interrupted";
+  timingBasis: "agent_start" | "unavailable";
+  startedAt: string | null;
+  endedAt: string | null;
+  elapsedMs: number | null;
+  ttftMs: number | null;
+  firstTextMs: number | null;
+  firstThinkingMs: number | null;
+  firstToolCallMs: number | null;
+  firstDeltaKind: DeltaKind | null;
+  loops: number;
+  /** Full ID/tool lists are emitted at settlement/interruption, not copied into every checkpoint. */
+  listsComplete: boolean;
+  requestCount: number;
+  toolCount: number;
+  requestIds: string[];
+  messageEntryIds: string[];
+  completedRequests: number;
+  pendingRequests: number;
+  eligibleRequests: number;
+  reportedOutputTokens: number;
+  knownReasoningTokens: number;
+  positiveReasoningBreakdowns: number;
+  reasoningUnknownOrZeroRequests: number;
+  measuredRequestMs: number;
+  coveredRequestMs: number;
+  coveredOutputTokens: number;
+  effectiveTps: number | null;
+  throughputBasis: typeof THROUGHPUT_BASIS;
+  toolWallMs: number;
+  tools: ToolTiming[];
+  aborted: boolean;
+  recordingComplete: boolean;
+}
+
+export const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+const number = (n: unknown) => finite(n) ? n : 0;
+const optionalNumber = (n: unknown) => n === null || finite(n);
+const emptyCounts = (): CharacterCounts => ({ text: 0, thinking: 0, toolArguments: 0 });
+export const isDeltaKind = (kind: string): kind is DeltaKind => ["text_delta", "thinking_delta", "toolcall_delta"].includes(kind);
+
+export function snapshotContext(usage: ContextUsage | undefined): ContextUsage | null {
+  if (!usage || !finite(usage.contextWindow) || usage.contextWindow === 0) return null;
+  return { tokens: finite(usage.tokens) ? usage.tokens : null, contextWindow: usage.contextWindow, percent: finite(usage.percent) ? usage.percent : null };
+}
+/** Numerical allowlist; never retain text, arguments, credentials or raw provider events. */
+export function snapshotUsage(usage: Usage): Usage {
+  return {
+    input: number(usage?.input), output: number(usage?.output), cacheRead: number(usage?.cacheRead), cacheWrite: number(usage?.cacheWrite),
+    totalTokens: number(usage?.totalTokens),
+    ...(finite(usage?.reasoning) ? { reasoning: usage.reasoning } : {}),
+    ...(finite(usage?.cacheWrite1h) ? { cacheWrite1h: usage.cacheWrite1h } : {}),
+    cost: { input: number(usage?.cost?.input), output: number(usage?.cost?.output), cacheRead: number(usage?.cost?.cacheRead),
+      cacheWrite: number(usage?.cost?.cacheWrite), total: number(usage?.cost?.total) },
+  };
+}
+/** Pi-native whole-session accounting, including abandoned branches and auxiliary usage. */
+export function sessionTotals(entries: readonly SessionEntry[]): Totals {
+  const totals: Totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  for (const entry of entries) {
+    const usage = entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary" ? entry.usage
+      : entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult") ? entry.message.usage : undefined;
+    if (!usage) continue;
+    for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) totals[key] += number(usage[key]);
+    totals.cost += number(usage.cost?.total);
+  }
+  return totals;
+}
+
+/** One conversational request. All duration arithmetic uses the monotonic clock, without rounding. */
+export class RequestMeter {
+  private start: number | null;
+  private first: number | null = null;
+  private firstText: number | null = null;
+  private firstThinking: number | null = null;
+  private firstToolCall: number | null = null;
+  private firstKind: DeltaKind | null = null;
+  private end: number | null = null;
+  private endWall: string | null = null;
+  private characters = emptyCounts();
+  private deltas = 0;
+  private buckets = new Map<number, number>();
+  private samples: RateSample[] = [];
+  private totalSamples = 0;
+  private lastSample: number | null = null;
+  private startedAt: string | null;
+  private requestContext: ContextUsage | null;
+  private now: () => number;
+  private wallNow: () => number;
+
+  constructor(context: ContextUsage | undefined, now: () => number = () => performance.now(), wallNow: () => number = Date.now, knownStart = true) {
+    this.now = now; this.wallNow = wallNow;
+    this.start = knownStart ? now() : null;
+    this.startedAt = knownStart ? new Date(wallNow()).toISOString() : null;
+    this.requestContext = snapshotContext(context);
+  }
+  observe(type: string, delta: string, now = this.now()): boolean {
+    if (this.end !== null || !isDeltaKind(type) || !delta) return false;
+    const firstOfKind = (type === "text_delta" ? this.firstText : type === "thinking_delta" ? this.firstThinking : this.firstToolCall) === null;
+    this.first ??= now; this.firstKind ??= type;
+    if (type === "text_delta") this.firstText ??= now;
+    if (type === "thinking_delta") this.firstThinking ??= now;
+    if (type === "toolcall_delta") this.firstToolCall ??= now;
+    let length = 0;
+    for (const _character of delta) length++;
+    this.characters[type === "text_delta" ? "text" : type === "thinking_delta" ? "thinking" : "toolArguments"] += length;
+    this.deltas++;
+    const bucket = Math.floor(now / BUCKET_MS);
+    this.buckets.set(bucket, (this.buckets.get(bucket) ?? 0) + length);
+    this.prune(now);
+    return firstOfKind;
+  }
+  private prune(now: number): void {
+    for (const bucket of this.buckets.keys()) if ((bucket + 1) * BUCKET_MS <= now - WINDOW_MS) this.buckets.delete(bucket);
+  }
+  rate(now = this.end ?? this.now()): number | null {
+    this.prune(now);
+    if (this.start === null || this.first === null || this.deltas < 2 || now - this.first < REFRESH_MS) return null;
+    // Clip the observation window at request start, not the first arrival. Counting
+    // the entire first chunk over only the time after it would inflate startup rates.
+    return [...this.buckets.values()].reduce((sum, n) => sum + n, 0) / 4 / (Math.min(WINDOW_MS, now - this.start) / 1000);
+  }
+  sample(force = false): void {
+    if (this.start === null) return;
+    const now = this.end ?? this.now(), elapsedMs = now - this.start;
+    if (this.lastSample !== null && (elapsedMs <= this.lastSample || (!force && elapsedMs - this.lastSample < REFRESH_MS))) return;
+    this.lastSample = elapsedMs; this.totalSamples++;
+    this.samples.push({ elapsedMs, tps: this.rate(now), observedCharacters: { ...this.characters } });
+  }
+  pendingSamples(): RateSample[] { return this.samples.map(sample => ({ ...sample, observedCharacters: { ...sample.observedCharacters! } })); }
+  get pendingSampleCount(): number { return this.samples.length; }
+  acknowledgeSamples(count: number): void { this.samples.splice(0, count); }
+  finish(): void {
+    if (this.end !== null) return;
+    this.end = this.now(); this.endWall = new Date(this.wallNow()).toISOString(); this.sample(true);
+  }
+  view(includeSamples = false): Measurement {
+    const now = this.end ?? this.now();
+    const offset = (n: number | null) => n === null || this.start === null ? null : n - this.start;
+    const total = this.characters.text + this.characters.thinking + this.characters.toolArguments;
+    return {
+      observedRateBasis: "codepoints/4/request-clipped-rolling-window", observedWindowMs: WINDOW_MS, observedBucketMs: BUCKET_MS,
+      startedAt: this.startedAt, endedAt: this.endWall, timingBasis: this.start === null ? "unavailable" : "context_with_system",
+      ttftMs: offset(this.first), firstTextMs: offset(this.firstText), firstThinkingMs: offset(this.firstThinking), firstToolCallMs: offset(this.firstToolCall),
+      firstDeltaKind: this.firstKind, responseMs: offset(now), streamMs: this.first === null ? null : now - this.first,
+      observedCharacters: total, charactersByKind: { ...this.characters }, deltaCount: this.deltas, estimatedOutputTokens: total / 4,
+      liveTps: this.rate(now), samples: includeSamples ? this.pendingSamples() : [], sampleCount: this.totalSamples,
+      sampleIntervalMs: REFRESH_MS, requestContext: this.requestContext,
+    };
+  }
+}
+
+export function rateUnavailable(record: Pick<RecordBase, "stopReason" | "usage" | "responseMs">): RateUnavailable | null {
+  if (!["stop", "length", "toolUse"].includes(record.stopReason)) return "incomplete-response";
+  if (!finite(record.usage?.output) || (record.usage.reasoning !== undefined && (!finite(record.usage.reasoning) || record.usage.reasoning > record.usage.output))) return "invalid-output-usage";
+  if (record.usage.output === 0) return "missing-output-usage"; // Pi also uses zero when usage was not reported.
+  if (!finite(record.responseMs) || record.responseMs === 0) return "unknown-request-duration";
+  return null;
+}
+/** Never reuse v1's first-delta denominator, even when displaying a historical record. */
+export function effectiveRate(record: Pick<RecordBase, "stopReason" | "usage" | "responseMs">): number | null {
+  if (rateUnavailable(record)) return null;
+  const value = record.usage.output / (record.responseMs! / 1000);
+  return finite(value) ? value : null;
+}
+export function makeRecord(
+  measurement: Measurement, message: AssistantMessage, messageEntryId: string, context: ContextUsage | undefined, totals: Totals,
+  identity: { requestId: string; runId: string | null; requestIndex: number; requestStartOffsetMs: number | null } =
+    { requestId: messageEntryId || randomUUID(), runId: null, requestIndex: 1, requestStartOffsetMs: null },
+): RequestRecord {
+  const usage = snapshotUsage(message.usage);
+  const raw = { stopReason: message.stopReason, usage: message.usage, responseMs: measurement.responseMs };
+  return {
+    ...measurement, ...identity, schemaVersion: 2, messageEntryId,
+    provider: message.provider, api: message.api, model: message.model, stopReason: message.stopReason,
+    ...(message.responseModel ? { responseModel: message.responseModel } : {}),
+    providerDurationMs: finite(message.durationMs) ? message.durationMs : null,
+    outputTps: effectiveRate(raw), throughputBasis: THROUGHPUT_BASIS, rateUnavailable: rateUnavailable(raw),
+    reasoningTokens: finite(message.usage?.reasoning) ? message.usage.reasoning : null,
+    reasoningBreakdown: (message.usage?.reasoning ?? 0) > 0 ? "positive" : "zero-or-unreported",
+    hiddenReasoningTokens: null, hiddenReasoningMs: null,
+    usage, context: snapshotContext(context), sessionTotals: { ...totals }, sampleChunks: 0, samplesComplete: true, run: null,
+  };
+}
+
+/** One activity through agent_settled, including tool rounds, automatic retries and continuations. */
+export class RunMeter {
+  readonly id = randomUUID();
+  private start: number | null;
+  private startedAt: string | null;
+  private first: number | null = null;
+  private firstText: number | null = null;
+  private firstThinking: number | null = null;
+  private firstToolCall: number | null = null;
+  private firstKind: DeltaKind | null = null;
+  private requests: string[] = [];
+  private records = new Map<string, RequestRecord>();
+  private tools = new Map<string, { requestId?: string; toolCallId: string; start: number; end: number | null; toolName: string; parentToolCallId?: string; isError: boolean | null }>();
+  private loops = 1;
+  private now: () => number;
+  private wallNow: () => number;
+  recordingComplete = true;
+  constructor(knownStart = true, now: () => number = () => performance.now(), wallNow: () => number = Date.now) {
+    this.now = now; this.wallNow = wallNow; this.start = knownStart ? now() : null;
+    this.startedAt = knownStart ? new Date(wallNow()).toISOString() : null;
+  }
+  nextLoop(): void { this.loops++; }
+  offset(): number | null { return this.start === null ? null : this.now() - this.start; }
+  startRequest(id: string): number { this.requests.push(id); return this.requests.length; }
+  observe(kind: DeltaKind, delta: string, now = this.now()): void {
+    if (!delta) return;
+    this.first ??= now; this.firstKind ??= kind;
+    if (kind === "text_delta") this.firstText ??= now;
+    if (kind === "thinking_delta") this.firstThinking ??= now;
+    if (kind === "toolcall_delta") this.firstToolCall ??= now;
+  }
+  completeRequest(record: RequestRecord): void { this.records.set(record.requestId, record); }
+  startTool(toolCallId: string, toolName: string, parentToolCallId?: string, requestId?: string): void {
+    const key = JSON.stringify([requestId ?? null, toolCallId]);
+    if (!this.tools.has(key)) this.tools.set(key, { requestId, toolCallId, start: this.now(), end: null, toolName, parentToolCallId, isError: null });
+  }
+  endTool(toolCallId: string, isError: boolean, requestId?: string): void {
+    const tool = this.tools.get(JSON.stringify([requestId ?? null, toolCallId]));
+    if (tool && tool.end === null) { tool.end = this.now(); tool.isError = isError; }
+  }
+  toolTiming(toolCallId: string, requestId?: string, now = this.now()): ToolTiming | null {
+    const tool = this.tools.get(JSON.stringify([requestId ?? null, toolCallId]));
+    if (!tool) return null;
+    const offset = (n: number | null) => this.start === null || n === null ? null : n - this.start;
+    return { requestId: tool.requestId ?? null, toolCallId, toolName: tool.toolName, ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}),
+      startOffsetMs: offset(tool.start), endOffsetMs: offset(tool.end), durationMs: (tool.end ?? now) - tool.start,
+      finished: tool.end !== null, isError: tool.isError };
+  }
+  view(state: RunRecord["state"] = "running", aborted = false): RunRecord {
+    const now = this.now(), records = [...this.records.values()];
+    const eligible = records.filter(record => record.rateUnavailable === null && record.outputTps !== null);
+    const offset = (n: number | null) => this.start === null || n === null ? null : n - this.start;
+    const coveredOutputTokens = eligible.reduce((sum, record) => sum + record.usage.output, 0);
+    const coveredRequestMs = eligible.reduce((sum, record) => sum + record.responseMs!, 0);
+    const intervals = [...this.tools.values()].map(tool => [tool.start, tool.end ?? now]).sort((a, b) => a[0] - b[0]);
+    let toolWallMs = 0, end = -Infinity;
+    for (const [start, stop] of intervals) { toolWallMs += Math.max(0, stop - Math.max(start, end)); end = Math.max(end, stop); }
+    return {
+      schemaVersion: 2, runId: this.id, state, timingBasis: this.start === null ? "unavailable" : "agent_start",
+      startedAt: this.startedAt, endedAt: state === "running" ? null : new Date(this.wallNow()).toISOString(), elapsedMs: offset(now),
+      ttftMs: offset(this.first), firstTextMs: offset(this.firstText), firstThinkingMs: offset(this.firstThinking), firstToolCallMs: offset(this.firstToolCall),
+      firstDeltaKind: this.firstKind, loops: this.loops, listsComplete: state !== "running", requestCount: this.requests.length, toolCount: this.tools.size,
+      requestIds: state === "running" ? [] : [...this.requests],
+      messageEntryIds: state === "running" ? [] : records.map(record => record.messageEntryId).filter(Boolean), completedRequests: records.length,
+      pendingRequests: this.requests.length - records.length, eligibleRequests: eligible.length,
+      reportedOutputTokens: records.reduce((sum, record) => sum + record.usage.output, 0),
+      knownReasoningTokens: records.reduce((sum, record) => sum + (record.reasoningTokens ?? 0), 0),
+      positiveReasoningBreakdowns: records.filter(record => record.reasoningBreakdown === "positive").length,
+      reasoningUnknownOrZeroRequests: records.filter(record => record.reasoningBreakdown !== "positive").length,
+      measuredRequestMs: records.reduce((sum, record) => sum + (record.responseMs ?? 0), 0), coveredRequestMs, coveredOutputTokens,
+      effectiveTps: eligible.length === this.requests.length && coveredRequestMs > 0 ? coveredOutputTokens / (coveredRequestMs / 1000) : null,
+      throughputBasis: THROUGHPUT_BASIS, toolWallMs,
+      tools: state === "running" ? [] : [...this.tools.values()].map(tool => this.toolTiming(tool.toolCallId, tool.requestId, now)!),
+      aborted, recordingComplete: this.recordingComplete && (state === "running" ||
+        (records.length === this.requests.length && records.every(record => !!record.messageEntryId && record.samplesComplete)
+          && [...this.tools.values()].every(tool => tool.end !== null))),
+    };
+  }
+}
+
+export function isRunRecord(data: unknown): data is RunRecord {
+  if (!data || typeof data !== "object") return false;
+  const d = data as RunRecord;
+  return d.schemaVersion === 2 && typeof d.runId === "string" && ["running", "settled", "interrupted"].includes(d.state)
+    && [d.ttftMs, d.firstTextMs, d.firstThinkingMs, d.firstToolCallMs, d.elapsedMs, d.effectiveTps].every(optionalNumber)
+    && [d.requestCount, d.toolCount, d.completedRequests, d.pendingRequests, d.eligibleRequests, d.reportedOutputTokens, d.coveredRequestMs, d.coveredOutputTokens,
+      d.measuredRequestMs, d.knownReasoningTokens, d.positiveReasoningBreakdowns, d.reasoningUnknownOrZeroRequests, d.toolWallMs].every(finite)
+    && Array.isArray(d.requestIds) && d.requestIds.every(id => typeof id === "string")
+    && Array.isArray(d.messageEntryIds) && d.messageEntryIds.every(id => typeof id === "string")
+    && typeof d.listsComplete === "boolean" && typeof d.recordingComplete === "boolean" && d.throughputBasis === THROUGHPUT_BASIS;
+}
+export function isMetricRecord(data: unknown): data is MetricRecord {
+  if (!data || typeof data !== "object") return false;
+  const d = data as MetricRecord;
+  const common = typeof d.messageEntryId === "string" && [d.provider, d.api, d.model, d.stopReason].every(s => typeof s === "string")
+    && (d.responseModel === undefined || typeof d.responseModel === "string")
+    && [d.ttftMs, d.firstTextMs, d.responseMs, d.streamMs, d.outputTps, d.liveTps].every(optionalNumber)
+    && [d.usage?.output, d.usage?.input, d.usage?.cacheRead, d.usage?.cacheWrite].every(finite);
+  return common && (d.schemaVersion === 1 || (d.schemaVersion === 2 && typeof d.requestId === "string"
+    && (d.runId === null || typeof d.runId === "string") && (d.run === null || isRunRecord(d.run))
+    && d.throughputBasis === THROUGHPUT_BASIS));
+}
+export function branchRecords(entries: readonly SessionEntry[]): MetricRecord[] {
+  const records = new Map<string, MetricRecord>();
+  const messages = new Set(entries.filter(e => e.type === "message" && e.message.role === "assistant").map(e => e.id));
+  for (const entry of entries) {
+    if (entry.type === "custom" && [ENTRY_TYPE, LEGACY_ENTRY_TYPE].includes(entry.customType) && isMetricRecord(entry.data)
+      && messages.has(entry.data.messageEntryId)) records.set(entry.data.messageEntryId, entry.data);
+  }
+  return [...records.values()];
+}
+export function branchRuns(entries: readonly SessionEntry[]): RunRecord[] {
+  const runs = new Map<string, RunRecord>();
+  const messages = new Set(entries.filter(e => e.type === "message" && e.message.role === "assistant").map(e => e.id));
+  for (const entry of entries) {
+    if (entry.type !== "custom") continue;
+    const trace = entry.customType === TRACE_ENTRY_TYPE && entry.data && typeof entry.data === "object"
+      ? entry.data as { kind?: string; run?: unknown; record?: unknown } : undefined;
+    const candidate = entry.customType === RUN_ENTRY_TYPE ? entry.data
+      : entry.customType === ENTRY_TYPE && isMetricRecord(entry.data) && messages.has(entry.data.messageEntryId) ? entry.data.run
+        : trace?.kind === "first_observation" || trace?.kind === "request_interrupted" ? trace.run
+          : trace?.kind === "response_checkpoint" && isMetricRecord(trace.record) ? trace.record.run : null;
+    if (isRunRecord(candidate) && candidate.messageEntryIds.every(id => messages.has(id))) runs.set(candidate.runId, candidate);
+  }
+  return [...runs.values()];
+}
+export function summarize(records: readonly MetricRecord[]) {
+  const latencies = records.flatMap(record => record.ttftMs === null ? [] : [record.ttftMs]);
+  const measured = records.filter(record => record.schemaVersion === 2 ? record.rateUnavailable === null && record.outputTps !== null : effectiveRate(record) !== null);
+  const seconds = measured.reduce((sum, record) => sum + record.responseMs! / 1000, 0);
+  return { requests: records.length, measuredRequests: measured.length,
+    meanTtftMs: latencies.length ? latencies.reduce((sum, n) => sum + n, 0) / latencies.length : null,
+    outputTps: seconds ? measured.reduce((sum, record) => sum + record.usage.output, 0) / seconds : null };
+}

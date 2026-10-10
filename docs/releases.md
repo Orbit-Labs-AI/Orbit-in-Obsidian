@@ -7,12 +7,13 @@
 | Translator | `translator` | `Hooks/translator` | 0.6.1 |
 | Tweet Card | `tweet-card` | `Obsidian/tweet-card` | 0.0.1 |
 | WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
+| Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
 
 Use one checkout of `Orbit-Labs-AI/orbit-tools`; no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.
 
 Commit small, complete improvements frequently, with English messages and offline tests. Add user-visible changes to both tool changelogs under `## Unreleased`. Development commits do not need a version bump or PR every time. When a coherent increment is ready, open a **version-release PR** from the tool branch to `main`; use a merge commit, not squash/rebase, so progress remains visible. Do not push development commits straight to `main`.
 
-After publication, merge released `origin/main` back into the tool branch to keep ancestry current. Keep all three development branches. Other released tools may appear through this main backflow, but their unpublished changes remain isolated. Never synchronize another branch's uncommitted work or merge its pending release automatically.
+After publication, merge released `origin/main` back into the tool branch to keep ancestry current. Keep all development branches. Other released tools may appear through this main backflow, but their unpublished changes remain isolated. Never synchronize another branch's uncommitted work or merge its pending release automatically.
 
 ## Version policy
 
@@ -20,7 +21,7 @@ Agents may increment **only the last component, exactly once per routine release
 
 - Translator: `0.6.1 → 0.6.2`.
 - WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
-- Tweet Card: first `0.0.1`, then `0.0.2`.
+- Tweet Card and Pi Metrics: first `0.0.1`, then `0.0.2`.
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 
@@ -38,7 +39,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Use the appropriate branch/test commands for other tools. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
+Use the appropriate branch/test commands for other tools. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
 
 The policy rejects mixed-tool releases, unknown tool paths/branches, unchanged/downgraded/skipped-patch/prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against current main, so an independent release does not pick up another branch's changes or reuse a stale version.
 

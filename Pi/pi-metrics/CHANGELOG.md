@@ -1,0 +1,42 @@
+# Changelog
+
+English | [简体中文](CHANGELOG.zh-CN.md)
+
+User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
+
+## 0.0.1 — 2026-10-10
+
+### Added
+
+- Theme-aware Pi 1.1.0+ footer with activity TTFT, effective request throughput, a separately labeled approximate observed-stream rate, context/cache information, and Pi-native whole-session usage/cost. Other extensions' status text is preserved; headless sessions record without a footer.
+- `/metrics` active-branch summaries and coverage counts, `/metrics footer on|off`, and `--metrics-no-footer`. No extra model calls or prompt transformations.
+- Schema 2 request, activity and trace entries in the Pi session, including per-request latency, reasoning accounting, tool timings, timing definitions, capture status, provisional checkpoints and durable assistant IDs.
+- Lossless retention of all produced numeric samples in 128-sample batches, including silent waiting periods. First-observation and response-end checkpoints save timing before tools finish. Tool IDs are scoped to requests; parallel/nested tool wall time uses interval unions.
+- Bilingual guides for loading, stable-copy installation/updates outside Git, definitions, privacy, failures and removal without deleting session history.
+- Offline deterministic, real-SDK/local-provider and shipped-CLI/PTY tests, plus strict host-SDK type checking. `npm run test:cli` covers installation/removal, JSON, fullscreen/regular modes, themes, resize, opt-out/toggles, source reload, cancellation, clean exit and resume.
+
+### Changed
+
+- The headline TTFT is now the first observed content of an activity, fixed through tool rounds and automatic continuation loops until `agent_settled`. Individual request TTFT remains recorded separately.
+- Completed throughput now divides normalized output by **full request elapsed time**, including the silent pre-delta period. Reported reasoning is already part of output and is never added twice. The old first-visible-delta denominator could exaggerate reasoning-inclusive speed.
+- The footer distinguishes `EFF TPS` from `OBS TPS ≈`. Pending or incomplete activity coverage does not display a supposedly final rate. `/metrics` gives explicit covered/recorded request counts.
+- Reasoning hidden by the UI still counts; reasoning hidden by the provider contributes through normalized final usage and full request time. Unobservable hidden-token counts/durations remain null. A zero/absent normalized reasoning breakdown does not prove no thinking.
+- Removed sample downsampling and the 1,200-sample history cap. Session files and in-memory history grow with full retention; crashes can still lose an unflushed batch or final record. Storage failures are reported and marked incomplete.
+- Existing schema 1 entries remain unchanged. Readers recompute eligible request rates from stored full durations; they do not invent legacy activity grouping or recover discarded samples.
+
+### Fixed
+
+- Host dependency lookup supports nested npm layouts and pnpm-style SDK/dependency symlinks, including a symlinked SDK entry.
+- Handle late settlement notifications after direct SDK disposal without using an invalid context. Retain partial/interrupted checkpoints rather than presenting them as completed activities.
+- Preserve partial measurements on a superseded request and reset sample counters after setup failures.
+- Clip the approximate arrival-rate window at request start rather than first arrival, avoiding startup inflation from counting the first chunk over only the time after it arrived.
+
+### Notes
+
+- First GitHub release. The package remains private and is not published to npm. This release does not change existing personal installations.
+
+### Verification and limitations
+
+- On macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c: **48 tests passed with no skips**, and strict TypeScript checking passed. Tests cover both API-unstreamed reasoning and UI-hidden thinking, activity/tool boundaries, full sample persistence and v1 compatibility.
+- These are client-observed metrics, not server first-token/decode timing. Provider-reported usage can be incomplete; hidden internal reasoning cannot be reconstructed. Native whole-session accounting includes auxiliary work, but conversational throughput does not.
+- Host-dependent checks explicitly skip without their prerequisites. Desktop visual acceptance, arbitrary footer combinations, other host versions/platforms and live-provider benchmarks remain separate checks. These are local checks, not CI.

@@ -1,0 +1,209 @@
+# Pi Metrics
+
+English | [简体中文](README.zh-CN.md)
+
+Observed activity latency, reasoning-inclusive **effective request throughput**, and an explicitly approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
+
+**Version:** `0.0.1` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+
+## Requirements
+
+- **Pi 1.1.0+**, **Node.js 22.19+**.
+- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui`. No `npm install` or build is needed.
+- The footer requires the interactive terminal UI. Recording also works in print, JSON, RPC and SDK sessions. `/metrics` notifications require a UI-capable host, such as the TUI or a supporting RPC client.
+
+## Quick start
+
+From the **repository root**, load for one invocation without registering an installation:
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts
+```
+
+To record without replacing the footer:
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts --metrics-no-footer
+```
+
+Loading does not send a model request. Ordinary prompts and Pi's own background work still follow your provider configuration and billing.
+
+## Persistent local installation
+
+**Do not install from a checkout that switches tool branches.** Pi loads a local package in place. Copy it to a fresh, stable directory outside Git:
+
+```sh
+mkdir -p "$HOME/.local/share/orbit-tools" &&
+mkdir "$HOME/.local/share/orbit-tools/pi-metrics" &&
+cp -R ./Pi/pi-metrics/. "$HOME/.local/share/orbit-tools/pi-metrics/" &&
+cp ./LICENSE "$HOME/.local/share/orbit-tools/pi-metrics/LICENSE" &&
+pi install "$HOME/.local/share/orbit-tools/pi-metrics"
+```
+
+Run this from the repository root. It deliberately fails if the destination exists. The last command registers a local directory in your personal Pi settings; it is not an npm installation. Start a new session or use `/reload` when idle. Do not also load another copy with `-e`.
+
+**Updates:** inspect the existing installation, copy the new source into another fresh directory, and replace the old package registration with the new path. Do not overwrite a copy used by running sessions or register both versions simultaneously. Retain the old copy until no session uses it. Updates are manual, not automatic pulls from this branch. If another path was chosen, use that exact path for removal too.
+
+## Commands and defaults
+
+| Command or flag | Behavior |
+|---|---|
+| `/metrics` | Active-branch activity/request latency means, effective throughput, and request coverage. |
+| `/metrics footer on` | Enable/reclaim the Metrics footer in the TUI. |
+| `/metrics footer off` | Disable the footer; recording continues. |
+| `--metrics-no-footer` | Start without a custom footer. Default `false`. Recording continues. |
+
+Toggles are in-memory only; new sessions and reloads initialize them from the CLI flag. There is no reset/delete-records command or separate preferences file.
+
+### Footer compatibility
+
+Pi has **one custom footer slot**. Enabling Metrics can replace another extension's footer. Turning Metrics off restores Pi's built-in footer only if Metrics still owns the slot, not another extension's earlier layout. If another extension has displaced Metrics, disabling Metrics leaves that replacement alone.
+
+Text from other extensions' `ctx.ui.setStatus()` is retained with control sequences stripped; custom footer layouts cannot be composed. Use `--metrics-no-footer` when another extension should own the slot. Do not reset unrelated extensions to solve a footer conflict.
+
+## Reading the footer
+
+The footer uses the active theme, wraps groups, truncates over-wide groups, and fits Unicode terminal widths. No Nerd Font is required. Illustrative streaming display:
+
+```text
+~/project · ⎇ feature/demo                         provider/model · high
+◷ TTFT 840ms obs   ↯ EFF TPS — · pending   ⋯ OBS TPS ≈42.6 tok/s
+↗ IN 12k   ↙ OUT 2.1k
+◫ CTX ━╌╌╌╌╌ 24.0% · 48k/200k   ◈ CACHE R 8.2k · W 0 · HIT 40%   ◇ COST $0.012
+```
+
+| Field | Meaning |
+|---|---|
+| Header | Directory, Git branch, session name, selected provider/model and thinking level. Identifies the latest concrete responder when it differs. |
+| `TTFT … obs` | Time to first **observed** content in the activity. Fixed across tool rounds and automatic continuation loops, not restarted with each API request. |
+| `EFF TPS` | Reported output / full measured request time for the activity. Includes reported reasoning and the otherwise invisible wait before the first delta; excludes tool execution and gaps between requests. |
+| `pending` / `so far` | While a request is in flight its token usage is unknown, so activity EFF TPS is unavailable. Between requests, an eligible completed-request aggregate is marked `so far`, not final. |
+| `OBS TPS ≈` | Only during streaming: approximate arrival rate of exposed text, thinking and tool-argument characters. Not a rate for hidden reasoning. |
+| `IN` / `OUT` | Pi-native input/output totals for the **whole session file**, including abandoned branches. Output already includes normalized reasoning usage. |
+| `CTX` | Pi's current estimate of context tokens/window and percentage; `?` when unknown, including after compaction. |
+| `CACHE` | Whole-session read/write tokens. `HIT` is the latest finalized request's `cacheRead / (input + cacheRead + cacheWrite)`. |
+| `COST` | Whole-session dollars from Pi's stored usage and configured prices, not an invoice or subscription balance. Missing cost does not prove a request was free. |
+
+Unavailable latency/rates use `—`, not invented zeroes; usage/cost retain Pi's normalized values, including its zero defaults. Failed, aborted and deferred responses are labeled. Resumed partial activities are marked incomplete and do not show a final effective rate. Save failures produce a warning/status and are reported through Pi's extension error handler at handler boundaries, without writing protocol-breaking text to JSON/RPC stdout.
+
+## Measurement definitions
+
+### Observed TTFT and activity boundaries
+
+An **activity** begins at the first `agent_start` and ends at `agent_settled`. This includes tool rounds, automatic retries, compaction-related continuation and queued work inside that activity. A queued steering/follow-up message can therefore belong to the same activity; this is not necessarily one typed prompt or one low-level Pi `turn`.
+
+The first nonempty normalized `thinking_delta`, `text_delta` or `toolcall_delta` fixes activity TTFT. Empty deltas, start markers and transport metadata do not count. First thinking, first text and first tool-argument times are recorded separately. The clock does not reset after tools or a later `agent_start` continuation within the same unsettled activity.
+
+Each conversational request **also retains its own timing**, from this extension's `context_with_system` handler to its first observed delta and `message_end`. The response clock freezes before tools execute; final usage is taken at `turn_end`, after message transformations and tool results have been persisted. Activity timestamps and request timestamps use the same monotonic clock; persisted durations retain full numeric precision. Wall-clock ISO start/end timestamps are separate and must not be used instead of monotonic durations.
+
+These are **client-observed boundaries**, not pressing-Enter latency, first HTTP byte time, or server first-generated-token time. Work before the corresponding hook is excluded; authentication, later preparation, transport, buffering, provider retries and observer overhead inside its interval are included. Attaching after activity/request start leaves missing timing unknown.
+
+### Hidden thinking: what can and cannot be measured
+
+- Thinking hidden only by Pi's UI still generates normalized events and is observed normally.
+- A provider may expose reasoning summaries, not its full internal reasoning. Those summaries are just the observed stream.
+- Reasoning never streamed cannot be counted live or assigned an exact first-token/generation timestamp by this extension.
+- Pi's normalized **`usage.output` includes `usage.reasoning`**. Reasoning is a subset: never add it again. The final output total is used even if no thinking/text deltas were exposed.
+- Preserve Pi's normalized reasoning count when available, but do not interpret absent or zero breakdown as proof of no thinking: some Pi adapters default an omitted breakdown to zero. `reasoningBreakdown` explicitly distinguishes `positive` from `zero-or-unreported`.
+- The number of specifically **hidden** reasoning tokens and their duration cannot be separated from exposed summaries, prefill, queues or other delays. `hiddenReasoningTokens` and `hiddenReasoningMs` are explicitly `null`, not guessed.
+
+Accounting depends on what the provider reports and Pi/other extensions normalize. No client-only metric can recover unreported token usage, undisclosed reasoning text, or exact server decode timing.
+
+### Effective TPS
+
+```text
+request effective TPS = normalized output tokens / (full request responseMs / 1000)
+activity effective TPS = sum(output tokens) / (sum(full request responseMs) / 1000)
+```
+
+The denominator begins at `context_with_system`, **not at the first visible delta**. Thus hidden-thinking time before the first visible output is included along with authentication, prefill, transport and client overhead. Tool time, between-request gaps, and separate auxiliary model work are not included. This is **effective client throughput**, not pure decode speed or per-token latency.
+
+For example, 1,000 hidden reasoning tokens over a 20-second silent period followed by 200 visible tokens over 5 seconds produce **1,200 / 25 = 48 effective tok/s**, not 1,200 / 5 = 240 and not (1,200 + 1,000) / 25 = 88.
+
+A request is eligible only when it ends with `stop`, `length` or `toolUse`, has positive valid output usage, and has a known positive full duration. Inconsistent reasoning/output counts, missing usage, errors, aborts and deferred responses are ineligible. A single buffered chunk or a usage-only response **can** have effective throughput; it does not require a meaningful observed-stream rate. Zero output is treated conservatively as unavailable because Pi also uses zero for missing usage.
+
+Activity EFF TPS is unavailable if any started request is pending or ineligible; failures are not silently excluded from the headline. `/metrics` separately reports aggregate output / aggregate duration for covered requests (a duration-weighted rate), with an explicit **covered/recorded** count, never an unweighted mean of individual rates. Historical or auxiliary native usage is not mixed into its numerator. Provider `durationMs` is stored separately, not substituted into the formula.
+
+### Approximate observed-stream TPS
+
+Observed text, thinking and tool-argument **Unicode code points / 4**, including whitespace, divided by the observed elapsed time up to a rolling **2-second** window. The window is clipped at request start, not the first arriving chunk, to avoid inflating startup rates. Counts use **100 ms buckets**; boundary buckets make this approximate. At least two nonempty deltas and 250 ms after the first are needed. The rate can decay to zero when no exposed output arrives, even while hidden reasoning continues.
+
+Sampling/redraw uses **250 ms** intervals, subject to event-loop delays. This is not tokenization; language, code, emoji, JSON, summaries and batching can substantially change the estimate. The `≈` and separate `OBS` label are intentional. No hidden-token rate is extrapolated from it.
+
+## Session records and privacy
+
+All data is stored as Pi **custom entries**, excluded from model context, normally in `~/.pi/agent/sessions/` or your configured session directory. `/session` locates the active file. No extra database, metrics file, network endpoint or telemetry upload is created. With `--no-session` or an in-memory SDK session, storage remains in memory.
+
+Schema 2 uses three entry types:
+
+| `customType` | Stored data |
+|---|---|
+| `orbit.pi-metrics.v2` | Authoritative finalized request, linked by `messageEntryId`, `requestId`, `runId` and request index. |
+| `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
+| `orbit.pi-metrics.trace.v2` | `request_start`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
+
+Records preserve all available numerical measurements:
+
+- Activity/request observed TTFT, first text/thinking/tool arguments, full response time, observed stream span, ISO timestamps, timing/throughput definitions and unavailable-rate reasons.
+- Requested/response model, provider/API, stop reason, provider duration, starting thinking level, allowlisted final Pi usage/cost, normalized reasoning breakdown and explicit unknown hidden-thinking fields.
+- Per-kind observed character counts, delta counts, estimates and sample timestamps/rates/cumulative character counts, including samples during silent waits.
+- Starting/ending context snapshots, whole-session usage/cost, request coverage and weighted activity throughput.
+- Individual tool identifiers, names, parent IDs, request IDs, start/end offsets, elapsed time and error/finished status. **Parallel/nested tool wall time is the union of intervals**, not their sum. Reused provider tool IDs are scoped to their request.
+
+**No downsampling or history cap:** every produced sample is retained. Normally samples are appended in ordered batches of **128** (about 32 seconds), then flushed at response end or orderly interruption. `chunkIndex`, `firstSampleIndex`, `sampleCount`, `sampleChunks` and `samplesComplete` make reconstruction auditable. Join matching `samples` trace entries by `requestId`, ordered by `chunkIndex`, then append the finalized request's inline `samples` fallback. Do not concatenate provisional checkpoint copies a second time. Actual sample timestamps expose delayed/missed timer opportunities; this is not a per-token or every-delta trace.
+
+First-observation checkpoints preserve exact observed latencies before response completion. Response checkpoints preserve frozen timing before tools finish, but are **provisional**: final request entries supersede their usage after `turn_end` transformations. Activity progress uses compact snapshots; `listsComplete: false` means full ID/tool lists are omitted, not empty in reality. Counts remain available, individual tool trace entries persist, and settlement/interruption summaries include full lists. This avoids repeatedly copying growing lists.
+
+Full retention grows the session file and Pi's in-memory history over time. Crashes can lose the current unflushed sample batch, final usage, or final activity summary; prior checkpoints remain available but cannot manufacture missing data. Interrupted or missing boundaries are marked partial. A storage failure stops periodic sampling to avoid unbounded unsaved buffering and marks incomplete capture. Once an SDK runtime is disposed, it cannot save a final summary; SDK callers should `await session.abort()` before `session.dispose()`. Pi 1.1 can itself report a missing assistant-entry boundary on abrupt disposal.
+
+No duplicate prompts, response/thinking text, tool arguments/results, credentials or raw provider payloads are copied into metrics. Pi's normal transcript still contains its usual conversation data. Model IDs, tool names, timestamps, tokens and costs can be sensitive: review sessions before sharing them. "Full" means all captured measurements and provider-supplied normalized accounting, **not unavailable internal model reasoning**.
+
+### History, branches and schema 1
+
+Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive conversational timing records and is not mixed into EFF TPS.
+
+Existing `orbit.pi-metrics.v1` entries are retained unchanged. Readers recompute eligible legacy request throughput from stored **full `responseMs`**, not their old first-delta `outputTps`. Legacy activity grouping/TTFT and samples discarded by the old downsampling cannot be reconstructed. Records from before installation are not backfilled. Resume/navigation never creates duplicate requests; selecting an assistant entry without its later metric entry excludes that finalized measurement.
+
+## Development and tests
+
+From the repository root:
+
+```sh
+npm --prefix Pi/pi-metrics test
+npm --prefix Pi/pi-metrics run typecheck
+npm --prefix Pi/pi-metrics run test:cli
+```
+
+Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
+
+Coverage includes hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
+
+Host tests explicitly skip when Pi is unavailable. Terminal tests also require **tmux on macOS/Linux**. Report skips, not a complete pass. SDK lookup supports managed installs, nested npm dependencies and pnpm-style SDK/dependency symlinks. Synthetic filesystem fixtures cover those layouts; they are not separate installed distributions.
+
+Type checking requires the host SDK and an existing TypeScript compiler; it fails rather than silently skipping. Optional overrides:
+
+```sh
+PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" \
+PI_TSC_PATH="/absolute/path/to/typescript/lib/tsc.js" \
+npm --prefix Pi/pi-metrics run typecheck
+```
+
+`PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
+
+**Local verification:** 48 tests passed with zero skips, plus strict TypeScript checking, on macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c.
+
+**Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
+
+## Uninstall
+
+For the example installation:
+
+```sh
+pi remove "$HOME/.local/share/orbit-tools/pi-metrics"
+```
+
+Use your actual registered path if different, then reload when idle or restart Pi. For a one-run load, exit and omit `-e` next time. Removal unregisters the package but does not delete the copied directory; delete it only after no session uses it. **Session history and metrics are retained**: uninstall does not rewrite sessions or clear usage/cost data. Session deletion is a separate explicit action.
+
+## License
+
+[MIT](../../LICENSE) © 2026 Orbit Labs contributors. The stable-copy example includes the license alongside the tool.
