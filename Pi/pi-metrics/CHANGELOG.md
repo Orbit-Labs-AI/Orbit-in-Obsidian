@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.3 — 2026-10-10
 
 ### Fixed
 
