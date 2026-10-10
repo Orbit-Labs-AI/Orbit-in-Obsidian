@@ -40,7 +40,7 @@ async function fixture(t) {
   for (const name of ["index.ts", "metrics.ts", "footer.ts", "package.json"]) copyFileSync(join(source, name), join(snapshot, name));
   const license = existsSync(join(source, "LICENSE")) ? join(source, "LICENSE") : join(source, "../../LICENSE");
   copyFileSync(license, join(snapshot, "LICENSE"));
-  let slow = false;
+  let slow = false, pause = false;
   server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -58,7 +58,7 @@ async function fixture(t) {
     for (let n = 0; n < (slow ? 80 : 12); n++) {
       if (res.destroyed) return;
       chunk({ content: "Fixture text. " });
-      await delay(100);
+      await delay(pause && n === 2 ? 2800 : 100);
     }
     chunk({}, "stop");
     chunk({}, null, { prompt_tokens: 1000, completion_tokens: 24, total_tokens: 1024, prompt_tokens_details: { cached_tokens: 600 }, completion_tokens_details: { reasoning_tokens: 16 } });
@@ -94,7 +94,8 @@ async function fixture(t) {
   };
   const statusPath = join(root, "status-fixture.ts");
   writeFileSync(statusPath, 'export default function(pi) { pi.on("session_start", (_event, ctx) => { ctx.ui.setStatus("fixture", "Other extension active"); }); }');
-  return { root, agent, workspace, snapshot, env, cliPath, cli, common, requests, terminals, settingsPath, statusPath, slow: value => { slow = value; } };
+  return { root, agent, workspace, snapshot, env, cliPath, cli, common, requests, terminals, settingsPath, statusPath,
+    slow: value => { slow = value; }, pause: value => { pause = value; } };
 }
 
 function terminal(f, mode, sessionFile, noFooter = false) {
@@ -214,7 +215,8 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   await ui.wait(ui.hasFooter, "restore Metrics footer");
 
   ui.send("Stream the synthetic fixture.");
-  await ui.wait(view => /◷ TTFT.*…/.test(view), "waiting TTFT");
+  const waiting = await ui.wait(view => /◷ TTFT.*…/.test(view), "waiting TTFT");
+  assert.doesNotMatch(waiting, /⋯ OBS TPS/, "no live-rate placeholder during the initial wait");
   await ui.wait(view => /TPS ≈[\d.]+ tok\/s/.test(view), "live approximate TPS");
   ui.tmux("resize-window", "-t", "fixture:0", "-x", "60", "-y", "32");
   await ui.wait(view => ui.hasFooter(view) && view.includes("CACHE") && view.includes("COST"), "wrapped footer at 60 columns");
@@ -238,9 +240,19 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   ui.send("/metrics");
   await ui.wait(view => view.includes("1 recorded requests"), "restored summary after reload");
   assert.equal(f.requests.length, 1, "commands and reload do not make completions");
+  const firstRate = records(sessionFile)[0].data.run.effectiveTps.toFixed(1);
+  f.pause(true);
   ui.send("Stream again after reload.");
+  await ui.wait(view => view.includes(`EFF TPS ${firstRate} tok/s · last`) && !view.includes("⋯ OBS TPS"), "hold EFF TPS during the next initial wait");
+  await ui.wait(view => view.includes(`EFF TPS ${firstRate} tok/s · last`) && view.includes("⋯ OBS TPS ≈"), "hold EFF TPS while content arrives");
+  await ui.wait(view => records(sessionFile).length === 1 && !view.includes("⋯ OBS TPS"), "hide OBS TPS when the silent stream window reaches zero");
+  assert.match(ui.screen(), new RegExp(`EFF TPS ${firstRate.replace(".", "\\.")} tok/s · last`));
+  await ui.wait(view => view.includes("⋯ OBS TPS ≈"), "OBS TPS returns when continuous output resumes");
   await ui.wait(view => records(sessionFile).length === 2 && !view.includes("⋯ OBS TPS"), "record after reload");
   assert.equal(records(sessionFile).at(-1).data.sampleIntervalMs, 333, "nested meter source reloaded");
+  const secondRate = records(sessionFile).at(-1).data.run.effectiveTps.toFixed(1);
+  assert.ok(ui.screen().includes(`EFF TPS ${secondRate} tok/s`), "new estimate replaces the held rate");
+  f.pause(false);
 
   f.slow(true);
   ui.send("Abort this synthetic stream.");
@@ -249,11 +261,13 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   await ui.wait(view => records(sessionFile).length === 3 && view.includes("aborted"), "abort record and frozen footer");
   assert.equal(records(sessionFile).at(-1).data.stopReason, "aborted");
   assert.equal(records(sessionFile).at(-1).data.outputTps, null);
+  assert.ok(ui.screen().includes(`EFF TPS ${secondRate} tok/s · last`), "an abort keeps the last estimate without claiming a current rate");
   await ui.exit();
   ui.close();
 
   const resumed = terminal(f, mode, sessionFile);
-  await resumed.wait(view => resumed.hasFooter(view, "FIRST") && view.includes("aborted"), "disk resume restores performance");
+  await resumed.wait(view => resumed.hasFooter(view, "FIRST") && view.includes("aborted")
+    && view.includes(`EFF TPS ${secondRate} tok/s · last`), "disk resume restores the last estimate without treating the aborted activity as eligible");
   resumed.send("/metrics");
   await resumed.wait(view => view.includes("3 recorded requests"), "resumed summary");
   assert.equal(records(sessionFile).length, 3, "resume does not duplicate metrics");

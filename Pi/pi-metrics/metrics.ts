@@ -434,6 +434,29 @@ export function branchRuns(entries: readonly SessionEntry[]): RunRecord[] {
         && coverage.eligibleRequests === run.requestCount ? coverage.effectiveTps : null };
   });
 }
+/** Restore the last display estimate from authoritative branch records, not provisional checkpoints.
+ * Replay completed activity prefixes so a later pending/failed request cannot erase an earlier estimate.
+ * This is display-only: current activity coverage and stored measurements remain unchanged.
+ */
+export function lastEffectiveRate(records: readonly MetricRecord[]): number | null {
+  let last: number | null = null;
+  const runs = new Map<string, { requests: number; eligible: number; output: number; streamMs: number }>();
+  for (const record of records) {
+    const rate = effectiveRate(record);
+    if (record.schemaVersion === 1 || record.runId === null) { last = rate ?? last; continue; }
+    const coverage = runs.get(record.runId) ?? { requests: 0, eligible: 0, output: 0, streamMs: 0 };
+    runs.set(record.runId, coverage);
+    coverage.requests++;
+    if (rate !== null) { coverage.eligible++; coverage.output += record.usage.output; coverage.streamMs += record.streamMs!; }
+    const expected = record.run?.requestCount ?? record.requestIndex;
+    if (coverage.requests === expected && coverage.eligible === expected && record.run?.state !== "interrupted") {
+      const estimate = coverage.output / (coverage.streamMs / 1000);
+      if (finite(estimate)) last = estimate;
+    }
+  }
+  return last;
+}
+
 export function summarize(records: readonly MetricRecord[]) {
   const latencies = records.flatMap(record => record.ttftMs === null ? [] : [record.ttftMs]);
   const coverage = throughputCoverage(records);

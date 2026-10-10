@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatRate, formatTime, renderFooter } from "./footer.ts";
 import {
-  branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, makeRecord, REFRESH_MS,
+  branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, REFRESH_MS,
   RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
   type Measurement, type MetricRecord, type RequestRecord, type RunRecord,
 } from "./metrics.ts";
@@ -17,6 +17,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   let identity: { requestId: string; runId: string; requestIndex: number; requestStartOffsetMs: number | null } | undefined;
   let sampleChunks = 0, samplesSaved = 0, samplingComplete = true;
   let latest: MetricRecord | undefined;
+  let retainedEffectiveTps: number | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let detachAbort: (() => void) | undefined;
   let redraw: (() => void) | undefined;
@@ -59,7 +60,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
           return renderFooter({
             cwd: context.cwd, branch: footerData.getGitBranch(), name: context.sessionManager.getSessionName(),
             model: context.model ? `${context.model.provider}/${context.model.id}` : "no model", thinking: context.thinkingLevel,
-            active: meter?.view(), latest, run: run?.view() ?? latestRun, context: current.context, totals: current.totals,
+            active: meter?.view(), latest, run: run?.view() ?? latestRun, retainedEffectiveTps, context: current.context, totals: current.totals,
             statuses: footerData.getExtensionStatuses(), recordingError,
           }, context.ui.theme, width);
         },
@@ -70,6 +71,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     stopTimer(); context = ctx; meter = undefined; run = undefined; completed = undefined; identity = undefined; stats = undefined; recordingError = false;
     const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
     latest = records.at(-1);
+    retainedEffectiveTps = lastEffectiveRate(records);
     latestRun = branchRuns(branch).at(-1);
     // A saved running checkpoint is history, not a clock that keeps ticking after resume.
     if (latestRun?.state === "running") latestRun = { ...latestRun, state: "interrupted", effectiveTps: null, recordingComplete: false };
@@ -105,6 +107,10 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     record.samplesComplete = samplingComplete && samplesSaved + record.samples.length === record.sampleCount;
     run?.completeRequest(record);
     record.run = run?.view() ?? null;
+    // Retain only authoritative estimates. The running activity itself displays
+    // provisional usage during tools, but a later transformer may invalidate it.
+    // Never put this display fallback into a measurement or current coverage.
+    if (record.messageEntryId) retainedEffectiveTps = record.run?.effectiveTps ?? retainedEffectiveTps;
   }
 
   pi.on("session_start", (_event, ctx) => { restore(ctx); footerEnabled = !pi.getFlag("metrics-no-footer"); installFooter(ctx); });
