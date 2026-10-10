@@ -68,7 +68,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 **Display and records**
 
-- **Both texts on screen, each once.** Your prompt shows the English that was sent and the answer stays in English; Translator adds only the Chinese: your original with each translated prompt and the translation with each answer. Pi shows them in cards rendered as Markdown. Claude Code draws them under the rows, including prompts you send while it is working, and draws them again when you resume the session.
+- **Both texts on screen, each once.** Your prompt shows the English that was sent and the answer stays in English; Translator adds only the Chinese: your original with each translated prompt and the translation with each answer. Pi shows them in cards rendered as Markdown. Claude Code draws them under the rows, in the terminal and in its desktop app, including prompts you send while it is working, and draws them again when you resume the session.
 - **Quiet status.** Claude Code shows a short status at the end of the hint line under the prompt; Pi shows a toggle bar under the editor.
 - **Local records.** Originals, translations and the text actually sent are kept on your machine in plain text, including diagnostics for failed input. Memory-only modes keep nothing on disk.
 
@@ -83,7 +83,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. This release was tested on Pi 1.0.4 and 1.1.0 and on Claude Code 2.1.292 and 2.1.294; see the [verification record](docs/testing.md). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. This release was tested on Pi 1.1.0 and Claude Code 2.1.296, and drawn as the Claude Code desktop app draws on 2.1.293, 2.1.294 and 2.1.296; see the [verification record](docs/testing.md). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -152,9 +152,9 @@ Cancellation uses a shortcut/button, **not a slash command or a `cancel` subcomm
 
 ### What you see
 
-- **Your prompt.** The prompt shows the English that was submitted, and your original Chinese appears with it, labelled `Translator · Input · original · display only`. Pi shows the original in a card as soon as the prompt is submitted, just before it. Claude Code draws it under the prompt row and also keeps a full record as a transcript notice (Ctrl+O).
+- **Your prompt.** The prompt shows the English that was submitted, and your original Chinese appears with it, labelled `Translator · Input · original · display only`. Pi shows the original in a card as soon as the prompt is submitted, just before it. Claude Code draws it under the prompt row, which shows the English in its desktop app too, and also keeps a full record as a transcript notice (Ctrl+O).
 - **Prompts sent while the agent works.** They are translated and shown the same way; in Pi, the card appears at once, and the English waits in Pi's queue until it is delivered. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter), which sends the prompt into the running turn, and Enter, which queues it for the next turn; in Pi, steering and follow-up messages.
-- **Answer translations.** The Chinese appears right under the English answer, labelled `Translator · Output · display only`: drawn under the answer row in Claude Code, and in a card after the answer in Pi. In both, the model never reads it.
+- **Answer translations.** The Chinese appears right under the English answer, labelled `Translator · Output · display only`: drawn under the answer row in Claude Code, in the terminal and in its desktop app, and in a card after the answer in Pi. In both, the model never reads it.
 - **Markdown in Pi's cards.** Links, paths, inline code, code blocks and lists in a card are drawn with Pi's own Markdown renderer and theme. Press Ctrl+O to expand cards with the translator model and trace.
 - **After a restart.** Claude Code draws the originals and Chinese answers again when you resume a session, from links kept in its local journal. Pi keeps both in its own session file.
 - **Failures.** A failed input translation blocks the prompt and says why; in Pi, the card also keeps your original, since no prompt was sent. A failed answer translation shows a short warning and leaves the answer as it is.
@@ -484,6 +484,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Claude Code prints `reload failed, the previous version stays loaded` | The updated files have an error, or the update was caught halfway. The previous version keeps translating; once the files are complete, Claude Code reloads the mod on their next change, or run `/reload-plugins` |
 | Translation stopped working after the clone was switched to another branch | Agents load Translator straight from the linked clone, so the branch's version, or its absence, is live. Switch it back, and run agents from the released npm package rather than a checkout that switches branches; see [Moving or updating your clone](#moving-or-updating-your-clone) |
 | No original under a prompt sent while Claude was working | Update to 0.6.2 or later; earlier versions drew the original only under prompts sent while Claude was idle |
+| In the Claude Code desktop app, a prompt shows the Chinese twice, or an answer or a prompt sent while Claude was working has no Chinese under it | Update to 0.6.6 or later. The app draws rows from its own copy and names them its own way; earlier versions drew only for the terminal's rows. Rows already in a session are drawn again when the app next shows them |
 | Translations are slow or time out | Check `/translator status`, raise the file's `timeoutMs`, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL` |
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |

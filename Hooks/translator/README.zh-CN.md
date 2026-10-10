@@ -68,7 +68,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 
 **显示与记录**
 
-- **原文与译文同屏，各显示一次。** 提示词显示实际发送的英文，回答保持英文；Translator 只补上中文：每条翻译后的提示词配上你的原文，每个回答配上中文译文。Pi 把它们显示在按 Markdown 渲染的卡片中。Claude Code 把它们绘制在对应行下方（包括它工作期间你发送的提示词），恢复会话时会重新绘制。
+- **原文与译文同屏，各显示一次。** 提示词显示实际发送的英文，回答保持英文；Translator 只补上中文：每条翻译后的提示词配上你的原文，每个回答配上中文译文。Pi 把它们显示在按 Markdown 渲染的卡片中。Claude Code 把它们绘制在对应行下方，在终端和它的桌面应用中都一样（包括它工作期间你发送的提示词），恢复会话时会重新绘制。
 - **安静的状态显示。** Claude Code 在输入框下方提示行的末尾显示简短状态；Pi 在编辑器下方显示开关栏。
 - **本地记录。** 原文、译文和实际发送的文本以纯文本保存在本机，输入失败时也会留下诊断信息。仅内存模式不在磁盘上保留任何内容。
 
@@ -83,7 +83,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。本版本已在 Pi 1.0.4 和 1.1.0、Claude Code 2.1.292 和 2.1.294 上测试；详见[验证记录](docs/testing.md)（英文）。Claude Code 集成使用 Mods API。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。本版本已在 Pi 1.1.0 和 Claude Code 2.1.296 上测试，并在 2.1.293、2.1.294 和 2.1.296 上按 Claude Code 桌面应用的方式绘制测试；详见[验证记录](docs/testing.md)（英文）。Claude Code 集成使用 Mods API。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -152,9 +152,9 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 
 ### 你会看到什么
 
-- **你的提示词。** 提示词显示实际提交的英文，你的中文原文与它一起显示，标注 `Translator · Input · original · display only`。Pi 在提示词提交时就把原文显示在卡片中，位于提示词之前。Claude Code 把原文绘制在提示词行下方，并另存一条完整记录作为 transcript 通知（Ctrl+O）。
+- **你的提示词。** 提示词显示实际提交的英文，你的中文原文与它一起显示，标注 `Translator · Input · original · display only`。Pi 在提示词提交时就把原文显示在卡片中，位于提示词之前。Claude Code 把原文绘制在提示词行下方（在它的桌面应用中，这一行同样显示英文），并另存一条完整记录作为 transcript 通知（Ctrl+O）。
 - **agent 工作期间发送的提示词。** 同样会被翻译，并以相同方式显示；在 Pi 中，卡片会立即出现，英文则在 Pi 的队列中等到送达时才进入对话记录。在 Claude Code 中，这包括用 Ctrl+X Ctrl+S（或 Ctrl+Enter）把提示词插入正在运行的轮次，以及按 Enter 将它排队到下一轮；在 Pi 中，包括 steering 和 follow-up 消息。
-- **回答译文。** 中文紧接着显示在英文回答下方，标注 `Translator · Output · display only`：Claude Code 把它绘制在回答行下方，Pi 把它显示在回答之后的卡片中。两种情况下模型都不会读取译文。
+- **回答译文。** 中文紧接着显示在英文回答下方，标注 `Translator · Output · display only`：Claude Code 把它绘制在回答行下方，在终端和它的桌面应用中都一样，Pi 把它显示在回答之后的卡片中。两种情况下模型都不会读取译文。
 - **Pi 卡片中的 Markdown。** 卡片中的链接、路径、行内代码、代码块和列表，用 Pi 自己的 Markdown 渲染器和主题绘制。按 Ctrl+O 展开卡片，可查看翻译模型和追踪信息。
 - **重启之后。** 恢复会话时，Claude Code 会根据本地 journal 中保存的关联重新绘制原文和中文回答。Pi 把两者保存在自己的会话文件中。
 - **失败。** 输入翻译失败时，提示词被拦下并说明原因；在 Pi 中，由于提示词没有发出，卡片还会保留你的原文。回答翻译失败时，会显示一条简短警告，回答本身保持不变。
@@ -484,6 +484,7 @@ node "$HOOK/cli.mjs" --help
 | Claude Code 显示 `reload failed, the previous version stays loaded` | 更新后的文件有错误，或更新进行到一半时被读取。之前的版本会继续翻译；文件完整后，Claude Code 会在它们下次变化时重新加载 mod，也可以执行 `/reload-plugins` |
 | 克隆目录切换到其他分支后翻译停止工作 | agent 直接从被链接的克隆加载 Translator，因此该分支中的版本（或缺少的文件）立即生效。把它切回去，并改用发布的 npm 包运行 agent，而不是会切换分支的 checkout；见[移动或更新仓库副本](#移动或更新仓库副本) |
 | Claude 工作期间发送的提示词下方没有原文 | 更新到 0.6.2 或更高版本；更早的版本只在 Claude 空闲时发送的提示词下方绘制原文 |
+| 在 Claude Code 桌面应用中，提示词显示了两遍中文，或者回答、Claude 工作期间发送的提示词下方没有中文 | 更新到 0.6.6 或更高版本。桌面应用根据自己的副本绘制各行，并按自己的方式命名它们；更早的版本只为终端中的行绘制。会话中已有的行会在桌面应用下次显示它们时重新绘制 |
 | 翻译变慢或超时 | 检查 `/translator status`，调大文件中的 `timeoutMs`，使用 `/translator thinking low`，或通过 `/translator model MODEL` 固定更快的翻译模型 |
 | Claude Code 报告完成标记不完整或缺失 | 回复可能被截断或格式不对。内容没有被提交；请拆分提示词或更换后端 |
 | 默认设置似乎不起作用 | 分支 / 会话设置优先；用 `/translator status` 检查。可用 `/translator model follow` 覆盖文件中的模型固定值 |
