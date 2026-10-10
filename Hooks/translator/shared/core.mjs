@@ -214,15 +214,125 @@ export function reusedTranslation(text, history) {
 }
 
 // Run the prepared call, and one repair pass if its draft fails a local check.
-async function completeChecked(prepared, complete, config, signal) {
+async function completeChecked(prepared, complete, config, signal, finish = finishTranslation) {
   const call = (context) => withDeadline((requestSignal) => complete(context, { signal: requestSignal, config }), config.timeoutMs, signal);
   const response = await call(prepared.context);
-  try { return finishTranslation(prepared, response); }
+  try { return finish(prepared, response); }
   catch (error) {
     if (!(error instanceof TranslationCheckError)) throw error;
     const repaired = await call(repairContext(prepared, error.candidate, error.message));
-    return { ...finishTranslation(prepared, repaired), repaired: true };
+    return { ...finish(prepared, repaired), repaired: true };
   }
+}
+
+// A long answer goes out in parts. A request takes longer the more it has to
+// write and timeoutMs bounds each request, so one request for a long answer
+// cannot finish in time, and Pi waits for the translation before it ends the
+// turn. Parts are cut between blocks, at blank lines, and between lines only
+// inside a block too long for one part. A masked literal holds no line break,
+// so no cut falls inside one. Each cut keeps its whitespace, indentation too.
+export const OUTPUT_PART_LENGTH = 2000;
+const OUTPUT_PARTS_AT_ONCE = 4;
+const BLOCK_BREAK = /[ \t\r]*\n(?:[ \t\r]*\n)+[ \t]*/gu;
+const LINE_BREAK = /[ \t\r]*\n[ \t]*/gu;
+
+// The text between the matches of `pattern`, each piece with the match after it
+// and its start offset.
+function cut(text, pattern, offset = 0) {
+  const pieces = [];
+  let start = 0;
+  for (const match of text.matchAll(pattern)) {
+    pieces.push({ text: text.slice(start, match.index), separator: match[0], start: offset + start });
+    start = match.index + match[0].length;
+  }
+  pieces.push({ text: text.slice(start), separator: "", start: offset + start });
+  return pieces;
+}
+
+// Parts of a trimmed masked answer, of about equal length and no longer than
+// OUTPUT_PART_LENGTH unless a single line is. Joining every part with the
+// separator after it gives the text back.
+export function outputParts(text) {
+  if (text.length <= OUTPUT_PART_LENGTH) return [{ text, separator: "" }];
+  const units = cut(text, BLOCK_BREAK).flatMap((block) => {
+    if (block.text.length <= OUTPUT_PART_LENGTH) return [block];
+    const lines = cut(block.text, LINE_BREAK, block.start);
+    lines.at(-1).separator = block.separator;
+    return lines;
+  });
+  const share = text.length / Math.ceil(text.length / OUTPUT_PART_LENGTH);
+  const parts = [];
+  for (const { text: piece, separator, start } of units) {
+    const last = parts.at(-1);
+    // A unit joins the part when it fits and its middle lies within the part's
+    // equal share of the text, so each cut falls nearest the end of a share.
+    if (last && last.text.length + last.separator.length + piece.length <= OUTPUT_PART_LENGTH &&
+      start + piece.length / 2 <= parts.length * share) {
+      last.text += last.separator + piece;
+      last.separator = separator;
+    } else parts.push({ text: piece, separator });
+  }
+  return parts;
+}
+
+// A part must come back complete with its own markers. Whether the answer holds
+// Chinese is checked once the drafts are joined: a part may be all code or names.
+function finishPart(part, response) {
+  const draft = responseText(response);
+  restoreLiterals(part.literals, draft, { ordered: false });
+  return { draft, usage: response.usage };
+}
+
+// Token counts and costs of several requests, added up field by field.
+function addUsage(total, usage) {
+  const sum = { ...total };
+  for (const [key, value] of Object.entries(usage)) {
+    if (typeof value === "number") sum[key] = (typeof sum[key] === "number" ? sum[key] : 0) + value;
+    else if (value && typeof value === "object") sum[key] = addUsage(typeof sum[key] === "object" ? sum[key] : {}, value);
+  }
+  return sum;
+}
+
+// Translate the parts a few at a time, each request with its own deadline and
+// repair pass, then check and restore the joined draft as one answer. The first
+// failure stops the other parts. A part with no English prose is kept as it is.
+async function completeParts(prepared, parts, complete, config, signal) {
+  const { prefix, literals } = prepared.literals;
+  const stop = new AbortController();
+  const batch = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const drafts = [];
+  let next = 0, usage, repaired = false;
+  const translatePart = async ({ text }) => {
+    const state = { prefix, literals: literals.filter(({ token }) => text.includes(token)), expectedOrder: [] };
+    if (!needsTranslation(restoreLiterals(state, text, { ordered: false }), { output: true })) return text;
+    const part = { status: "prepared", output: true, literals: state, context: {
+      systemPrompt: OUTPUT_SYSTEM_PROMPT, messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] } };
+    const result = await completeChecked(part, complete, config, batch, finishPart);
+    if (result.usage) usage = addUsage(usage, result.usage);
+    repaired ||= result.repaired === true;
+    return result.draft;
+  };
+  const work = async () => {
+    for (let index = next++; index < parts.length; index = next++) {
+      batch.throwIfAborted();
+      try { drafts[index] = await translatePart(parts[index]); }
+      catch (error) {
+        // A cancellation, or a stop after another part failed, names no part.
+        if (batch.aborted) throw error;
+        const message = error instanceof Error ? error.message : "Output translation failed";
+        throw new Error(`${message} (part ${index + 1} of ${parts.length})`, { cause: error });
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(OUTPUT_PARTS_AT_ONCE, parts.length) }, work));
+  } catch (error) {
+    stop.abort(error);
+    throw error;
+  }
+  const draft = drafts.map((text, index) => text + parts[index].separator).join("");
+  const result = finishTranslation(prepared, { stopReason: "stop", content: [{ type: "text", text: draft }], usage });
+  return repaired ? { ...result, repaired } : result;
 }
 
 /** Display-only translation; the caller must NEVER submit the result to its agent. */
@@ -234,7 +344,9 @@ export async function translateOutput(text, { complete, config, signal, onStart 
     const prepared = prepareTranslation(text, { config, output: true });
     if (prepared.status === "skipped") return prepared;
     onStart?.();
-    return await completeChecked(prepared, complete, config, signal);
+    const parts = outputParts(prepared.context.messages[0].content[0].text.trim());
+    return parts.length > 1 ? await completeParts(prepared, parts, complete, config, signal)
+      : await completeChecked(prepared, complete, config, signal);
   } catch (error) {
     return { status: signal?.aborted ? "cancelled" : "failed", error: error instanceof Error ? error.message : "Output translation failed" };
   }
