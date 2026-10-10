@@ -4,6 +4,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.2 — 2026-10-10
+
+### Fixed
+
+- EFF TPS now estimates decode speed using reported output divided by the time from the first observed token to response completion. Every request's initial wait (TTFT) is excluded, including across tool rounds; OBS TPS remains the separate, real-time rolling estimate.
+- Requests without a known positive stream duration show an unavailable EFF TPS instead of falling back to full request time. Reported reasoning is still included once; hidden reasoning and buffering can skew this client-observed estimate.
+- Historical request/activity rates are recomputed from stored stream durations where available, without rewriting session history. New records identify the stream-time throughput basis and retain full request durations separately.
+- Interrupted activities no longer retain a provisional EFF TPS when Pi shuts down during tool execution. Resumed incomplete activities show an unavailable rate, including previously saved interrupted summaries.
+
 ## 0.0.1 — 2026-10-10
 
 ### Added

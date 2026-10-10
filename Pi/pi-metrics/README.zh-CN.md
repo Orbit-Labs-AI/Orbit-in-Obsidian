@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-为 Pi 提供可观测的活动延迟、包含推理用量的**请求有效吞吐量**，以及明确标为近似值的已暴露流速率。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
+为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.1`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.2`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.2)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -76,7 +76,7 @@ Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩�
 |---|---|
 | 标题行 | 目录、Git 分支、会话名、选定 provider／model 及 thinking level；最近的实际响应模型不同时另行标出。 |
 | `TTFT … obs` | 本次活动首次**观测到**内容的时间。跨工具轮次和自动续接循环保持不变，不按每次 API 请求重新开始。 |
-| `EFF TPS` | 活动的已报告输出量／完整已测请求时间，包含已报告推理量及首个 delta 前不可见的等待，排除工具执行及请求间空隙。 |
+| `EFF TPS` | 已报告输出量／从首次观测到 token 至响应完成的时间，按活动内的请求汇总。用于估计解码速度；包含已报告推理 token，但排除每个请求的 TTFT、工具执行及请求间空隙。 |
 | `pending`／`so far` | 请求进行中时用量未知，活动 EFF TPS 不可用。两次请求之间，已完成且符合条件的请求汇总标为 `so far`，而非最终值。 |
 | `OBS TPS ≈` | 仅在流式阶段显示：已暴露文本、思考及工具参数字符的近似到达速率，不是隐藏推理速率。 |
 | `IN`／`OUT` | **整个会话文件**的 Pi 原生输入／输出用量，包括废弃分支。输出已包含标准化后的推理用量。 |
@@ -103,7 +103,7 @@ Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩�
 - 仅被 Pi 界面隐藏的思考仍产生标准化事件，可正常观测。
 - provider 可能只暴露推理摘要，而非完整内部推理；这些摘要仅属于已观测流。
 - 从未流式暴露的推理无法实时计数，也无法由本扩展确定其精确首 token／生成时间。
-- Pi 标准化后的 **`usage.output` 包含 `usage.reasoning`**。推理属于子集，不能再次相加。即使没有暴露思考／文本 delta，也使用最终输出总量。
+- Pi 标准化后的 **`usage.output` 包含 `usage.reasoning`**。推理属于子集，不能再次相加。即使没有暴露 delta，也保存最终输出总量，但 EFF TPS 要求观测到首个 token。
 - 保留 Pi 提供的标准化推理计数，但缺失或零值不能证明没有思考：部分 Pi adapter 会把未提供的细分默认置零。`reasoningBreakdown` 明确区分 `positive` 和 `zero-or-unreported`。
 - 无法将其中专属的**隐藏**推理 token 数和时长从已暴露摘要、prefill、排队等延迟中分离。因此 `hiddenReasoningTokens` 和 `hiddenReasoningMs` 明确为 `null`，不进行猜测。
 
@@ -112,17 +112,20 @@ Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩�
 ### 有效 TPS
 
 ```text
-request effective TPS = normalized output tokens / (full request responseMs / 1000)
-activity effective TPS = sum(output tokens) / (sum(full request responseMs) / 1000)
+streamMs = response completion time - first observed token time
+request effective TPS = normalized output tokens / (streamMs / 1000)
+activity effective TPS = sum(output tokens) / (sum(request streamMs) / 1000)
 ```
 
-分母从 `context_with_system` 开始，**不是从首个可见 delta 开始**。因此首个可见输出前的隐藏思考时间，与认证、prefill、传输及客户端开销一起被计入。工具执行、请求间空隙及独立辅助模型工作不计入。这是**客户端有效吞吐量**，不是纯解码速度或单 token 延迟。
+分母从**首次观测到非空思考、文本或工具参数 delta** 开始，到工具执行前的 `message_end` 结束。**每个请求**的全部初始等待（TTFT）都被排除，而非每次活动只排除一次。工具执行、请求间空隙及独立辅助模型工作也不计入。完整 `responseMs` 仍保存用于延迟分析，但不再作为 EFF TPS 的分母。
 
-例如，20 秒静默期间生成 1,000 个隐藏推理 token，随后 5 秒生成 200 个可见 token，应为 **1,200 / 25 = 48 有效 tok/s**，而非 1,200 / 5 = 240，也不是 (1,200 + 1,000) / 25 = 88。
+例如，初始等待 20 秒，随后在 5 秒流式阶段内报告 200 个输出 token，则为 **200 / 5 = 40 tok/s**，不是 200 / 25 = 8。只延长初始等待，不会改变 EFF TPS。
 
-请求只有在以 `stop`、`length` 或 `toolUse` 结束、输出用量为有效正数、完整时长已知且为正时才符合条件。推理／输出计数矛盾、缺少用量、错误、中止和 deferred 响应均不符合条件。单个缓冲块或仅有用量的响应**可以**计算有效吞吐量，不要求具备有意义的已观测流速率。零输出保守地视为不可用，因为 Pi 也用零表示缺失用量。
+这是**基于客户端观测的解码速度估计**，不是精确的服务端解码速度或单 token 延迟。已报告输出仍包含推理；若 provider 在首次观测到 token 之前生成了隐藏推理，这些 token 仍在分子中，但对应初始时间被排除。例如，在上述 5 秒已观测区间内，用 1,200 个已报告 token（含 1,000 个隐藏推理 token）计算会得到 240 tok/s。因此隐藏推理、缓冲和完成阶段开销可能影响估算；不会推测或补回无法观测的隐藏时长。
 
-任何已开始请求尚未完成或不符合条件时，活动 EFF TPS 都不可用；主指标不会悄悄排除失败请求。`/metrics` 另外报告被覆盖请求的总输出量／总时长（即按时长加权的速率），并明确给出**已覆盖／已记录**数量，不使用各请求速率的简单平均。历史或辅助原生用量不混入分子。Provider `durationMs` 另行保存，不替代该公式的分母。
+请求只有在以 `stop`、`length` 或 `toolUse` 结束、输出用量为有效正数、首 token 至完成的时长已知且为正时才符合条件。推理／输出计数矛盾、缺少用量、错误、中止和 deferred 响应均不符合条件。若单个缓冲块到达后才完成响应，即使没有有意义的滚动 OBS 速率，也可计算 EFF TPS。只有用量而没有已观测 delta 的响应，或零长度流，显示 `—`，不退回使用完整请求时间。零输出保守地视为不可用，因为 Pi 也用零表示缺失用量。
+
+任何已开始请求尚未完成或不符合条件时，活动 EFF TPS 都不可用；主指标不会悄悄排除失败请求。`/metrics` 另外报告被覆盖请求的总输出量／已观测流总时长（即按流时长加权的速率），并明确给出**已覆盖／已记录**数量，不使用各请求速率的简单平均。历史或辅助原生用量不混入分子。Provider `durationMs` 另行保存，不替代该公式的分母。
 
 ### 近似已观测流 TPS
 
@@ -141,6 +144,8 @@ Schema 2 使用三种 entry：
 | `orbit.pi-metrics.v2` | 权威定稿的请求，以 `messageEntryId`、`requestId`、`runId` 和请求序号关联。 |
 | `orbit.pi-metrics.run.v2` | 活动开始／进度／最终汇总，`state` 区分 `running`、`settled`、`interrupted`。 |
 | `orbit.pi-metrics.trace.v2` | `request_start`、`first_observation`、`samples`、临时 `response_checkpoint`、`request_interrupted` 及 `tool_start`／`tool_end` 事件。 |
+
+新的请求／活动记录用 `throughputBasis: "reported_output_tokens/observed_stream_elapsed_seconds"` 标识 EFF TPS 公式。活动的 `coveredStreamMs` 是作为分母的流时长之和。`measuredRequestMs` 和 `coveredRequestMs` 仍保留完整请求时长用于分析，不用于吞吐量计算。采用完整请求时间口径的旧 schema 2 记录仍可读取。
 
 记录保留所有可获得的数值测量：
 
@@ -162,7 +167,7 @@ Schema 2 使用三种 entry：
 
 最近性能及汇总跟随当前分支；token／费用按 Pi 的整个会话口径累计，包括废弃分支、压缩、分支摘要、缓存保温及已报告的嵌套工具用量。这些辅助工作不获得对话请求计时，也不混入 EFF TPS。
 
-现有 `orbit.pi-metrics.v1` entry 原样保留。读取时使用保存的**完整 `responseMs`** 重算符合条件的历史请求速率，不采用旧版基于首 delta 的 `outputTps`。无法重建旧版活动分组／TTFT，或被旧版降采样丢弃的点。不为安装前的请求回填时间。恢复／导航不会重复创建请求记录；选到 assistant 条目但不包含其后的指标 entry 时，不包含该定稿测量。
+现有 schema 1 和 schema 2 entry 原样保留。读取时使用保存的 **`streamMs`** 重算请求速率，不使用旧的缓存 `outputTps` 或完整 `responseMs`。旧 schema 2 活动速率从关联请求的流时长重建；若请求缺失或不符合条件，活动速率保持不可用，不沿用完整请求时间口径的旧速率。无法重建 schema 1 活动分组／TTFT，或被旧版降采样丢弃的点。不为安装前的请求回填时间。恢复／导航不会重复创建请求记录；选到 assistant 条目但不包含其后的指标 entry 时，不包含该定稿测量。
 
 ## 开发与测试
 
@@ -176,7 +181,7 @@ npm --prefix Pi/pi-metrics run test:cli
 
 测试使用合成时钟、隔离的本地 HTTP provider、真实 Pi SDK 及已安装包声明的 `bin.pi` 可执行文件。终端检查使用独立的 tmux server，不加载用户配置，并使用临时 HOME／agent／workspace／session 目录、环境变量白名单及离线模式。不使用付费模型、个人提示词或个人配置。配置隔离不是操作系统沙箱。
 
-覆盖隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
+覆盖不受 TTFT 影响的 EFF TPS、缺失／零长度流、历史完整请求速率转换、隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
 
 Pi 不可用时，宿主测试明确跳过。终端测试还需要 **macOS／Linux 上的 tmux**。应报告跳过，不能宣称完整通过。SDK 查找支持托管安装、npm 嵌套依赖及 pnpm 风格的 SDK／依赖符号链接。这些布局使用合成文件系统 fixture 验证，不代表分别测试了不同安装发行形式。
 
@@ -190,7 +195,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
-**本机验证：** 在 macOS、Pi 1.1.0、Node.js 26.8.2、tmux 3.7c 下，48 项测试通过，无跳过，严格 TypeScript 检查通过。
+**本机验证：** 在 macOS、Pi 1.1.0、Node.js 26.8.2、tmux 3.7c 下，53 项测试通过，无跳过，严格 TypeScript 检查通过。
 
 **验证边界：** 本机检查不是 CI 或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
 

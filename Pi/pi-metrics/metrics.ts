@@ -10,7 +10,9 @@ export const REFRESH_MS = 250;
 export const WINDOW_MS = 2000;
 export const SAMPLE_CHUNK_SIZE = 128;
 const BUCKET_MS = 100;
-export const THROUGHPUT_BASIS = "reported_output_tokens/full_request_elapsed_seconds";
+export const THROUGHPUT_BASIS = "reported_output_tokens/observed_stream_elapsed_seconds";
+const LEGACY_THROUGHPUT_BASIS = "reported_output_tokens/full_request_elapsed_seconds";
+type ThroughputBasis = typeof THROUGHPUT_BASIS | typeof LEGACY_THROUGHPUT_BASIS;
 
 export interface Totals { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
 export type DeltaKind = "text_delta" | "thinking_delta" | "toolcall_delta";
@@ -62,14 +64,14 @@ interface RecordBase extends Timing {
   sessionTotals: Totals;
 }
 export interface LegacyMetricRecord extends RecordBase { schemaVersion: 1; run?: undefined }
-export type RateUnavailable = "incomplete-response" | "invalid-output-usage" | "missing-output-usage" | "unknown-request-duration";
+export type RateUnavailable = "incomplete-response" | "invalid-output-usage" | "missing-output-usage" | "unknown-stream-duration" | "unknown-request-duration";
 export interface RequestRecord extends RecordBase, Measurement {
   schemaVersion: 2;
   requestId: string;
   runId: string | null;
   requestIndex: number;
   requestStartOffsetMs: number | null;
-  throughputBasis: typeof THROUGHPUT_BASIS;
+  throughputBasis: ThroughputBasis;
   rateUnavailable: RateUnavailable | null;
   /** Pi's normalized breakdown; zero may be an adapter default, not evidence of no thinking. */
   reasoningTokens: number | null;
@@ -121,9 +123,11 @@ export interface RunRecord {
   reasoningUnknownOrZeroRequests: number;
   measuredRequestMs: number;
   coveredRequestMs: number;
+  /** First-observed-token to completion time; absent in older full-request summaries. */
+  coveredStreamMs?: number;
   coveredOutputTokens: number;
   effectiveTps: number | null;
-  throughputBasis: typeof THROUGHPUT_BASIS;
+  throughputBasis: ThroughputBasis;
   toolWallMs: number;
   tools: ToolTiming[];
   aborted: boolean;
@@ -247,18 +251,29 @@ export class RequestMeter {
   }
 }
 
-export function rateUnavailable(record: Pick<RecordBase, "stopReason" | "usage" | "responseMs">): RateUnavailable | null {
+type RateRecord = Pick<RecordBase, "stopReason" | "usage" | "streamMs"> & { rateUnavailable?: RateUnavailable | null };
+export function rateUnavailable(record: RateRecord): RateUnavailable | null {
   if (!["stop", "length", "toolUse"].includes(record.stopReason)) return "incomplete-response";
-  if (!finite(record.usage?.output) || (record.usage.reasoning !== undefined && (!finite(record.usage.reasoning) || record.usage.reasoning > record.usage.output))) return "invalid-output-usage";
+  // Saved usage is sanitized; retain evidence that the original provider usage was invalid.
+  if (record.rateUnavailable === "invalid-output-usage" || !finite(record.usage?.output)
+    || (record.usage.reasoning !== undefined && (!finite(record.usage.reasoning) || record.usage.reasoning > record.usage.output))) return "invalid-output-usage";
   if (record.usage.output === 0) return "missing-output-usage"; // Pi also uses zero when usage was not reported.
-  if (!finite(record.responseMs) || record.responseMs === 0) return "unknown-request-duration";
+  if (!finite(record.streamMs) || record.streamMs === 0) return "unknown-stream-duration";
   return null;
 }
-/** Never reuse v1's first-delta denominator, even when displaying a historical record. */
-export function effectiveRate(record: Pick<RecordBase, "stopReason" | "usage" | "responseMs">): number | null {
+/** Decode-speed estimate from the first observed token to completion, excluding TTFT. */
+export function effectiveRate(record: RateRecord): number | null {
   if (rateUnavailable(record)) return null;
-  const value = record.usage.output / (record.responseMs! / 1000);
+  const value = record.usage.output / (record.streamMs! / 1000);
   return finite(value) ? value : null;
+}
+function throughputCoverage(records: readonly MetricRecord[]) {
+  const eligible = records.filter(record => effectiveRate(record) !== null);
+  const coveredOutputTokens = eligible.reduce((sum, record) => sum + record.usage.output, 0);
+  const coveredRequestMs = eligible.reduce((sum, record) => sum + (record.responseMs ?? 0), 0);
+  const coveredStreamMs = eligible.reduce((sum, record) => sum + record.streamMs!, 0);
+  return { eligibleRequests: eligible.length, coveredOutputTokens, coveredRequestMs, coveredStreamMs,
+    effectiveTps: coveredStreamMs > 0 ? coveredOutputTokens / (coveredStreamMs / 1000) : null };
 }
 export function makeRecord(
   measurement: Measurement, message: AssistantMessage, messageEntryId: string, context: ContextUsage | undefined, totals: Totals,
@@ -266,7 +281,7 @@ export function makeRecord(
     { requestId: messageEntryId || randomUUID(), runId: null, requestIndex: 1, requestStartOffsetMs: null },
 ): RequestRecord {
   const usage = snapshotUsage(message.usage);
-  const raw = { stopReason: message.stopReason, usage: message.usage, responseMs: measurement.responseMs };
+  const raw = { stopReason: message.stopReason, usage: message.usage, streamMs: measurement.streamMs };
   return {
     ...measurement, ...identity, schemaVersion: 2, messageEntryId,
     provider: message.provider, api: message.api, model: message.model, stopReason: message.stopReason,
@@ -330,10 +345,8 @@ export class RunMeter {
   }
   view(state: RunRecord["state"] = "running", aborted = false): RunRecord {
     const now = this.now(), records = [...this.records.values()];
-    const eligible = records.filter(record => record.rateUnavailable === null && record.outputTps !== null);
+    const coverage = throughputCoverage(records);
     const offset = (n: number | null) => this.start === null || n === null ? null : n - this.start;
-    const coveredOutputTokens = eligible.reduce((sum, record) => sum + record.usage.output, 0);
-    const coveredRequestMs = eligible.reduce((sum, record) => sum + record.responseMs!, 0);
     const intervals = [...this.tools.values()].map(tool => [tool.start, tool.end ?? now]).sort((a, b) => a[0] - b[0]);
     let toolWallMs = 0, end = -Infinity;
     for (const [start, stop] of intervals) { toolWallMs += Math.max(0, stop - Math.max(start, end)); end = Math.max(end, stop); }
@@ -344,13 +357,13 @@ export class RunMeter {
       firstDeltaKind: this.firstKind, loops: this.loops, listsComplete: state !== "running", requestCount: this.requests.length, toolCount: this.tools.size,
       requestIds: state === "running" ? [] : [...this.requests],
       messageEntryIds: state === "running" ? [] : records.map(record => record.messageEntryId).filter(Boolean), completedRequests: records.length,
-      pendingRequests: this.requests.length - records.length, eligibleRequests: eligible.length,
+      pendingRequests: this.requests.length - records.length, ...coverage,
       reportedOutputTokens: records.reduce((sum, record) => sum + record.usage.output, 0),
       knownReasoningTokens: records.reduce((sum, record) => sum + (record.reasoningTokens ?? 0), 0),
       positiveReasoningBreakdowns: records.filter(record => record.reasoningBreakdown === "positive").length,
       reasoningUnknownOrZeroRequests: records.filter(record => record.reasoningBreakdown !== "positive").length,
-      measuredRequestMs: records.reduce((sum, record) => sum + (record.responseMs ?? 0), 0), coveredRequestMs, coveredOutputTokens,
-      effectiveTps: eligible.length === this.requests.length && coveredRequestMs > 0 ? coveredOutputTokens / (coveredRequestMs / 1000) : null,
+      measuredRequestMs: records.reduce((sum, record) => sum + (record.responseMs ?? 0), 0),
+      effectiveTps: state !== "interrupted" && coverage.eligibleRequests === this.requests.length ? coverage.effectiveTps : null,
       throughputBasis: THROUGHPUT_BASIS, toolWallMs,
       tools: state === "running" ? [] : [...this.tools.values()].map(tool => this.toolTiming(tool.toolCallId, tool.requestId, now)!),
       aborted, recordingComplete: this.recordingComplete && (state === "running" ||
@@ -369,7 +382,8 @@ export function isRunRecord(data: unknown): data is RunRecord {
       d.measuredRequestMs, d.knownReasoningTokens, d.positiveReasoningBreakdowns, d.reasoningUnknownOrZeroRequests, d.toolWallMs].every(finite)
     && Array.isArray(d.requestIds) && d.requestIds.every(id => typeof id === "string")
     && Array.isArray(d.messageEntryIds) && d.messageEntryIds.every(id => typeof id === "string")
-    && typeof d.listsComplete === "boolean" && typeof d.recordingComplete === "boolean" && d.throughputBasis === THROUGHPUT_BASIS;
+    && typeof d.listsComplete === "boolean" && typeof d.recordingComplete === "boolean"
+    && (d.throughputBasis === LEGACY_THROUGHPUT_BASIS || (d.throughputBasis === THROUGHPUT_BASIS && finite(d.coveredStreamMs)));
 }
 export function isMetricRecord(data: unknown): data is MetricRecord {
   if (!data || typeof data !== "object") return false;
@@ -380,7 +394,7 @@ export function isMetricRecord(data: unknown): data is MetricRecord {
     && [d.usage?.output, d.usage?.input, d.usage?.cacheRead, d.usage?.cacheWrite].every(finite);
   return common && (d.schemaVersion === 1 || (d.schemaVersion === 2 && typeof d.requestId === "string"
     && (d.runId === null || typeof d.runId === "string") && (d.run === null || isRunRecord(d.run))
-    && d.throughputBasis === THROUGHPUT_BASIS));
+    && [THROUGHPUT_BASIS, LEGACY_THROUGHPUT_BASIS].includes(d.throughputBasis)));
 }
 export function branchRecords(entries: readonly SessionEntry[]): MetricRecord[] {
   const records = new Map<string, MetricRecord>();
@@ -404,13 +418,26 @@ export function branchRuns(entries: readonly SessionEntry[]): RunRecord[] {
           : trace?.kind === "response_checkpoint" && isMetricRecord(trace.record) ? trace.record.run : null;
     if (isRunRecord(candidate) && candidate.messageEntryIds.every(id => messages.has(id))) runs.set(candidate.runId, candidate);
   }
-  return [...runs.values()];
+  const records = branchRecords(entries);
+  return [...runs.values()].map(run => {
+    if (run.throughputBasis === THROUGHPUT_BASIS) {
+      // Older snapshots may have persisted provisional usage when tools were interrupted.
+      return run.state === "interrupted" ? { ...run, effectiveTps: null } : run;
+    }
+    // Old activity summaries contain full request time, so rebuild from the linked
+    // request stream spans. Never relabel an old rate or rewrite session history.
+    const requests = records.filter(record => record.schemaVersion === 2 && record.runId === run.runId
+      && (!run.listsComplete || run.messageEntryIds.includes(record.messageEntryId)));
+    const coverage = throughputCoverage(requests);
+    return { ...run, ...coverage, throughputBasis: THROUGHPUT_BASIS,
+      effectiveTps: run.state !== "interrupted" && run.pendingRequests === 0 && requests.length === run.completedRequests
+        && coverage.eligibleRequests === run.requestCount ? coverage.effectiveTps : null };
+  });
 }
 export function summarize(records: readonly MetricRecord[]) {
   const latencies = records.flatMap(record => record.ttftMs === null ? [] : [record.ttftMs]);
-  const measured = records.filter(record => record.schemaVersion === 2 ? record.rateUnavailable === null && record.outputTps !== null : effectiveRate(record) !== null);
-  const seconds = measured.reduce((sum, record) => sum + record.responseMs! / 1000, 0);
-  return { requests: records.length, measuredRequests: measured.length,
+  const coverage = throughputCoverage(records);
+  return { requests: records.length, measuredRequests: coverage.eligibleRequests,
     meanTtftMs: latencies.length ? latencies.reduce((sum, n) => sum + n, 0) / latencies.length : null,
-    outputTps: seconds ? measured.reduce((sum, record) => sum + record.usage.output, 0) / seconds : null };
+    outputTps: coverage.effectiveTps };
 }

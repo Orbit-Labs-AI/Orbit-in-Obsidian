@@ -19,7 +19,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences, opt-in hourly feedback, scoped reviews, conversational reminders and paragraph-based replies | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
-| [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, reasoning-inclusive effective TPS, approximate observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
+| [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 
 ### Translator
 
@@ -69,9 +69,9 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 ### Pi Metrics
 
-A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS using reported output (including reasoning) over full request time, and a separate approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are not server TTFT or decode-speed measurements.
+A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.1`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
+Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.2`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.2) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts

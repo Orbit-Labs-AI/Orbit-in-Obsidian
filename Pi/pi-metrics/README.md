@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Observed activity latency, reasoning-inclusive **effective request throughput**, and an explicitly approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
+Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.1` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.2` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.2)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -76,7 +76,7 @@ The footer uses the active theme, wraps groups, truncates over-wide groups, and 
 |---|---|
 | Header | Directory, Git branch, session name, selected provider/model and thinking level. Identifies the latest concrete responder when it differs. |
 | `TTFT … obs` | Time to first **observed** content in the activity. Fixed across tool rounds and automatic continuation loops, not restarted with each API request. |
-| `EFF TPS` | Reported output / full measured request time for the activity. Includes reported reasoning and the otherwise invisible wait before the first delta; excludes tool execution and gaps between requests. |
+| `EFF TPS` | Reported output / time from the first observed token to response completion, aggregated across the activity's requests. Estimates decode speed; includes reported reasoning tokens but excludes every request's TTFT, tool execution and gaps between requests. |
 | `pending` / `so far` | While a request is in flight its token usage is unknown, so activity EFF TPS is unavailable. Between requests, an eligible completed-request aggregate is marked `so far`, not final. |
 | `OBS TPS ≈` | Only during streaming: approximate arrival rate of exposed text, thinking and tool-argument characters. Not a rate for hidden reasoning. |
 | `IN` / `OUT` | Pi-native input/output totals for the **whole session file**, including abandoned branches. Output already includes normalized reasoning usage. |
@@ -103,7 +103,7 @@ These are **client-observed boundaries**, not pressing-Enter latency, first HTTP
 - Thinking hidden only by Pi's UI still generates normalized events and is observed normally.
 - A provider may expose reasoning summaries, not its full internal reasoning. Those summaries are just the observed stream.
 - Reasoning never streamed cannot be counted live or assigned an exact first-token/generation timestamp by this extension.
-- Pi's normalized **`usage.output` includes `usage.reasoning`**. Reasoning is a subset: never add it again. The final output total is used even if no thinking/text deltas were exposed.
+- Pi's normalized **`usage.output` includes `usage.reasoning`**. Reasoning is a subset: never add it again. The final output total is stored even if no deltas were exposed, but EFF TPS requires an observed first token.
 - Preserve Pi's normalized reasoning count when available, but do not interpret absent or zero breakdown as proof of no thinking: some Pi adapters default an omitted breakdown to zero. `reasoningBreakdown` explicitly distinguishes `positive` from `zero-or-unreported`.
 - The number of specifically **hidden** reasoning tokens and their duration cannot be separated from exposed summaries, prefill, queues or other delays. `hiddenReasoningTokens` and `hiddenReasoningMs` are explicitly `null`, not guessed.
 
@@ -112,17 +112,20 @@ Accounting depends on what the provider reports and Pi/other extensions normaliz
 ### Effective TPS
 
 ```text
-request effective TPS = normalized output tokens / (full request responseMs / 1000)
-activity effective TPS = sum(output tokens) / (sum(full request responseMs) / 1000)
+streamMs = response completion time - first observed token time
+request effective TPS = normalized output tokens / (streamMs / 1000)
+activity effective TPS = sum(output tokens) / (sum(request streamMs) / 1000)
 ```
 
-The denominator begins at `context_with_system`, **not at the first visible delta**. Thus hidden-thinking time before the first visible output is included along with authentication, prefill, transport and client overhead. Tool time, between-request gaps, and separate auxiliary model work are not included. This is **effective client throughput**, not pure decode speed or per-token latency.
+The denominator begins at the **first nonempty observed thinking, text or tool-argument delta** and ends at `message_end`, before tools execute. The entire initial wait (TTFT) is excluded for **each request**, not just once per activity. Tool time, between-request gaps, and separate auxiliary model work are also excluded. Full `responseMs` is still recorded for latency analysis but is never the EFF TPS divisor.
 
-For example, 1,000 hidden reasoning tokens over a 20-second silent period followed by 200 visible tokens over 5 seconds produce **1,200 / 25 = 48 effective tok/s**, not 1,200 / 5 = 240 and not (1,200 + 1,000) / 25 = 88.
+For example, a 20-second initial wait followed by 200 reported output tokens over a 5-second stream gives **200 / 5 = 40 tok/s**, not 200 / 25 = 8. Increasing only the initial wait does not change EFF TPS.
 
-A request is eligible only when it ends with `stop`, `length` or `toolUse`, has positive valid output usage, and has a known positive full duration. Inconsistent reasoning/output counts, missing usage, errors, aborts and deferred responses are ineligible. A single buffered chunk or a usage-only response **can** have effective throughput; it does not require a meaningful observed-stream rate. Zero output is treated conservatively as unavailable because Pi also uses zero for missing usage.
+This is a **client-observed estimate of decode speed**, not exact server decode speed or per-token latency. Reported output still includes reasoning; if a provider generated hidden reasoning before the first observed token, those tokens remain in the numerator even though that initial time is excluded. For example, 1,200 reported tokens (including 1,000 hidden reasoning tokens) over that 5-second observed span give 240 tok/s. Hidden reasoning, buffering and completion overhead can therefore skew the estimate; no unavailable hidden duration is inferred or added back.
 
-Activity EFF TPS is unavailable if any started request is pending or ineligible; failures are not silently excluded from the headline. `/metrics` separately reports aggregate output / aggregate duration for covered requests (a duration-weighted rate), with an explicit **covered/recorded** count, never an unweighted mean of individual rates. Historical or auxiliary native usage is not mixed into its numerator. Provider `durationMs` is stored separately, not substituted into the formula.
+A request is eligible only when it ends with `stop`, `length` or `toolUse`, has positive valid output usage, and has a known positive first-token-to-completion duration. Inconsistent reasoning/output counts, missing usage, errors, aborts and deferred responses are ineligible. A single buffered chunk can have EFF TPS if completion is later than its arrival, without a meaningful rolling OBS rate. A usage-only response with no observed delta, or a zero-length stream, shows `—`; there is no fallback to full request time. Zero output is treated conservatively as unavailable because Pi also uses zero for missing usage.
+
+Activity EFF TPS is unavailable if any started request is pending or ineligible; failures are not silently excluded from the headline. `/metrics` separately reports aggregate output / aggregate observed stream duration for covered requests (a stream-duration-weighted rate), with an explicit **covered/recorded** count, never an unweighted mean of individual rates. Historical or auxiliary native usage is not mixed into its numerator. Provider `durationMs` is stored separately, not substituted into the formula.
 
 ### Approximate observed-stream TPS
 
@@ -141,6 +144,8 @@ Schema 2 uses three entry types:
 | `orbit.pi-metrics.v2` | Authoritative finalized request, linked by `messageEntryId`, `requestId`, `runId` and request index. |
 | `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
 | `orbit.pi-metrics.trace.v2` | `request_start`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
+
+New request/activity records identify the EFF TPS formula with `throughputBasis: "reported_output_tokens/observed_stream_elapsed_seconds"`. Activity `coveredStreamMs` is the denominator's summed stream time. `measuredRequestMs` and `coveredRequestMs` retain full request durations for analysis, not throughput calculation. Older schema 2 records with the full-request basis are still readable.
 
 Records preserve all available numerical measurements:
 
@@ -162,7 +167,7 @@ No duplicate prompts, response/thinking text, tool arguments/results, credential
 
 Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive conversational timing records and is not mixed into EFF TPS.
 
-Existing `orbit.pi-metrics.v1` entries are retained unchanged. Readers recompute eligible legacy request throughput from stored **full `responseMs`**, not their old first-delta `outputTps`. Legacy activity grouping/TTFT and samples discarded by the old downsampling cannot be reconstructed. Records from before installation are not backfilled. Resume/navigation never creates duplicate requests; selecting an assistant entry without its later metric entry excludes that finalized measurement.
+Existing schema 1 and schema 2 entries are retained unchanged. Request rates are recomputed from stored **`streamMs`**, never an old cached `outputTps` or full `responseMs`. Older schema 2 activity rates are rebuilt from their linked requests' stream durations; missing or ineligible requests leave the activity rate unavailable, not a reused full-request rate. Schema 1 activity grouping/TTFT and samples discarded by the old downsampling cannot be reconstructed. Records from before installation are not backfilled. Resume/navigation never creates duplicate requests; selecting an assistant entry without its later metric entry excludes that finalized measurement.
 
 ## Development and tests
 
@@ -176,7 +181,7 @@ npm --prefix Pi/pi-metrics run test:cli
 
 Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
 
-Coverage includes hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
+Coverage includes TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
 
 Host tests explicitly skip when Pi is unavailable. Terminal tests also require **tmux on macOS/Linux**. Report skips, not a complete pass. SDK lookup supports managed installs, nested npm dependencies and pnpm-style SDK/dependency symlinks. Synthetic filesystem fixtures cover those layouts; they are not separate installed distributions.
 
@@ -190,7 +195,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
-**Local verification:** 48 tests passed with zero skips, plus strict TypeScript checking, on macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c.
+**Local verification:** 53 tests passed with zero skips, plus strict TypeScript checking, on macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c.
 
 **Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 

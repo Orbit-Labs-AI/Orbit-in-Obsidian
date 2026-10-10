@@ -112,7 +112,7 @@ test("real Pi loader + local SSE: tool turns, reported usage, JSONL, resume, and
       assert.equal(chunks.length, data.sampleChunks);
       assert.equal(data.samplesComplete, true);
       assert.equal(data.reasoningTokens, 4);
-      assert.equal(data.outputTps, 24 / (data.responseMs / 1000));
+      assert.equal(data.outputTps, 24 / (data.streamMs / 1000));
       assert.equal(data.timingBasis, "context_with_system");
       assert.ok(data.context.contextWindow > 0);
       assert.ok(!JSON.stringify(data).includes("Fixture thought"));
@@ -122,13 +122,13 @@ test("real Pi loader + local SSE: tool turns, reported usage, JSONL, resume, and
     assert.equal(records[1].data.stopReason, "stop");
     assert.equal(records[1].data.firstThinkingMs, null, "hidden reasoning has no invented first-thinking time");
     assert.ok(records[1].data.ttftMs >= 200);
-    assert.ok(records[1].data.outputTps < 24 / (records[1].data.streamMs / 1000), "do not use the short visible stream as denominator");
+    assert.ok(records[1].data.outputTps > 24 / (records[1].data.responseMs / 1000), "TTFT must not dilute the decode-speed estimate");
     const activity = branchRuns(manager.getBranch()).at(-1);
     assert.equal(activity.state, "settled");
     assert.equal(activity.requestIds.length, 2);
     assert.equal(activity.ttftMs, records[0].data.run.ttftMs, "TTFT must not reset after the tool result");
     assert.equal(records[0].data.runId, records[1].data.runId);
-    assert.equal(activity.effectiveTps, 48 / ((records[0].data.responseMs + records[1].data.responseMs) / 1000));
+    assert.equal(activity.effectiveTps, 48 / ((records[0].data.streamMs + records[1].data.streamMs) / 1000));
     assert.equal(activity.knownReasoningTokens, 8);
     assert.equal(activity.tools.length, 1);
     assert.equal(activity.tools[0].toolName, "read");
