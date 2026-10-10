@@ -2,9 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-User-visible changes to Pi Metrics. The package remains private, unreleased `0.0.1`; measurement schema versions are not package release versions.
+User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.1 — 2026-10-10
 
 ### Added
 
@@ -31,8 +31,12 @@ User-visible changes to Pi Metrics. The package remains private, unreleased `0.0
 - Preserve partial measurements on a superseded request and reset sample counters after setup failures.
 - Clip the approximate arrival-rate window at request start rather than first arrival, avoiding startup inflation from counting the first chunk over only the time after it arrived.
 
+### Notes
+
+- First GitHub release. The package remains private and is not published to npm. This release does not change existing personal installations.
+
 ### Verification and limitations
 
 - On macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c: **48 tests passed with no skips**, and strict TypeScript checking passed. Tests cover both API-unstreamed reasoning and UI-hidden thinking, activity/tool boundaries, full sample persistence and v1 compatibility.
 - These are client-observed metrics, not server first-token/decode timing. Provider-reported usage can be incomplete; hidden internal reasoning cannot be reconstructed. Native whole-session accounting includes auxiliary work, but conversational throughput does not.
-- Host-dependent checks explicitly skip without their prerequisites. Desktop visual acceptance, arbitrary footer combinations, other host versions/platforms and live-provider benchmarks remain separate checks. No CI or publication is claimed.
+- Host-dependent checks explicitly skip without their prerequisites. Desktop visual acceptance, arbitrary footer combinations, other host versions/platforms and live-provider benchmarks remain separate checks. These are local checks, not CI.

@@ -69,15 +69,15 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 ### Pi Metrics
 
-An unreleased local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS using reported output (including reasoning) over full request time, and a separate approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are not server TTFT or decode-speed measurements.
+A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS using reported output (including reasoning) over full request time, and a separate approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are not server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. The package is private, unreleased `0.0.1`. Try it for one invocation from the repository root:
+Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.1`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
 ```
 
-For persistent use, manually copy it to a fresh stable directory outside the branch-switching checkout. See the [Pi Metrics guide](Pi/pi-metrics/README.md) for installation, metric definitions, footer conflicts, privacy and validation limits, and the [changelog](Pi/pi-metrics/CHANGELOG.md) for unreleased changes.
+For persistent use, manually copy it to a fresh stable directory outside the branch-switching checkout. See the [Pi Metrics guide](Pi/pi-metrics/README.md) for installation, metric definitions, footer conflicts, privacy and validation limits, and the [changelog](Pi/pi-metrics/CHANGELOG.md) for version history.
 
 ## Repository layout
 

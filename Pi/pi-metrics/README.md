@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, reasoning-inclusive **effective request throughput**, and an explicitly approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Status:** unreleased `0.0.1`, private package; measurement schema **2**. No npm package or release has been published. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.1` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -192,7 +192,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 **Local verification:** 48 tests passed with zero skips, plus strict TypeScript checking, on macOS with Pi 1.1.0, Node.js 26.8.2 and tmux 3.7c.
 
-**Validation limits:** local checks are not CI, a publication claim or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
+**Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 
 ## Uninstall
 

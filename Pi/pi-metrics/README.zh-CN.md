@@ -4,7 +4,7 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量的**请求有效吞吐量**，以及明确标为近似值的已暴露流速率。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**状态：** 未发布的 `0.0.1`，包保持 private；测量 schema 为 **2**。没有已发布的 npm 包或 Release。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.1`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -192,7 +192,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 **本机验证：** 在 macOS、Pi 1.1.0、Node.js 26.8.2、tmux 3.7c 下，48 项测试通过，无跳过，严格 TypeScript 检查通过。
 
-**验证边界：** 本机检查不是 CI、发布声明或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
+**验证边界：** 本机检查不是 CI 或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
 
 ## 卸载
 

@@ -69,15 +69,15 @@ cd orbit-tools/Obsidian/tweet-card
 
 ### Pi Metrics
 
-尚未发布的本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 以报告的输出量（包含推理）除以完整请求时间，另行显示近似已观测流速率。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些不是服务端 TTFT 或解码速度测量。
+本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 以报告的输出量（包含推理）除以完整请求时间，另行显示近似已观测流速率。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些不是服务端 TTFT 或解码速度测量。
 
-需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。包保持私有，版本为尚未发布的 `0.0.1`。在仓库根目录试用一次：
+需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.1`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.1) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
 ```
 
-持久使用时，请手动复制到切分支工作目录之外一个全新、稳定的目录。安装、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，尚未发布的变化见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
+持久使用时，请手动复制到切分支工作目录之外一个全新、稳定的目录。安装、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，版本历史见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
 
 ## 仓库结构
 
