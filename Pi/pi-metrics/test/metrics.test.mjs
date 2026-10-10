@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   branchRecords, branchRuns, effectiveRate, ENTRY_TYPE, LEGACY_ENTRY_TYPE, RUN_ENTRY_TYPE, isMetricRecord, isRunRecord,
-  makeRecord, SAMPLE_CHUNK_SIZE, RequestMeter, RunMeter, sessionTotals, snapshotContext, snapshotUsage, summarize,
+  makeRecord, SAMPLE_CHUNK_SIZE, RequestMeter, RunMeter, sessionTotals, snapshotContext, snapshotUsage, summarize, THROUGHPUT_BASIS, TRACE_ENTRY_TYPE,
 } from "../metrics.ts";
 
 const usage = (output = 100, reasoning = 40) => ({
@@ -25,13 +25,12 @@ function completed() {
   f.at(1800); f.meter.finish();
   return f.meter.view(true);
 }
-function record(id = "a", output = 100, responseMs = 1800) {
-  return makeRecord({ ...completed(), responseMs }, { ...message(), usage: usage(output) }, id,
+function record(id = "a", output = 100, responseMs = 1800, ttftMs = 800) {
+  return makeRecord({ ...completed(), responseMs, ttftMs, streamMs: responseMs === null ? null : responseMs - ttftMs }, { ...message(), usage: usage(output) }, id,
     { tokens: 750, contextWindow: 2000, percent: 37.5 }, sessionTotals([]));
 }
 
-// Request throughput is NOT N/(end-first visible delta), which drops hidden-thinking time.
-test("hidden thinking is included in the full-request TPS denominator, not just its numerator", () => {
+test("effective TPS excludes the entire initial wait, even when reported output includes hidden reasoning", () => {
   const f = meterFixture();
   f.at(20000); f.meter.observe("text_delta", "a".repeat(400));
   f.at(22000); f.meter.observe("text_delta", "b".repeat(400));
@@ -40,7 +39,8 @@ test("hidden thinking is included in the full-request TPS denominator, not just 
   assert.equal(r.ttftMs, 20000);
   assert.equal(r.streamMs, 5000);
   assert.equal(r.responseMs, 25000);
-  assert.equal(r.outputTps, 48); // NOT 240 (old denominator), and NOT 88 (double-counted reasoning).
+  assert.equal(r.outputTps, 240); // 1,200 / 5, not 1,200 / 25; reasoning is not added twice.
+  assert.equal(r.throughputBasis, "reported_output_tokens/observed_stream_elapsed_seconds");
   assert.equal(r.reasoningTokens, 1000);
   assert.equal(r.hiddenReasoningTokens, null, "cannot distinguish hidden tokens from summaries by character counts");
   assert.equal(r.hiddenReasoningMs, null, "prefill and hidden reasoning cannot be separated from silence");
@@ -68,15 +68,29 @@ test("observed TTFT includes thinking/tool arguments; first text is separate and
   assert.equal(f.meter.view().deltaCount, 3);
 });
 
-test("effective throughput supports buffered/short responses without fabricating first-token timing", () => {
+test("changing only TTFT cannot change effective TPS", () => {
+  const rates = [0, 20000, 300000].map(wait => {
+    const f = meterFixture();
+    f.at(wait); f.meter.observe("text_delta", "first");
+    f.at(wait + 5000); f.meter.observe("text_delta", "last"); f.meter.finish();
+    return makeRecord(f.meter.view(), message(), "id", undefined, sessionTotals([])).outputTps;
+  });
+  assert.deepEqual(rates, [20, 20, 20]);
+});
+
+test("buffered responses require a positive first-token-to-completion duration; usage alone is insufficient", () => {
   const f = meterFixture();
   f.at(100); f.meter.observe("text_delta", "all output buffered");
   f.at(200); f.meter.finish();
-  assert.equal(makeRecord(f.meter.view(), message(), "buffered", undefined, sessionTotals([])).outputTps, 500);
+  assert.equal(makeRecord(f.meter.view(), message(), "buffered", undefined, sessionTotals([])).outputTps, 1000);
+  assert.equal(f.meter.rate(), null, "EFF does not require a rolling OBS estimate");
   const empty = meterFixture(); empty.at(1000); empty.meter.finish();
   const r = makeRecord(empty.meter.view(), message(), "usage-only", undefined, sessionTotals([]));
-  assert.equal(r.outputTps, 100, "provider-reported output is usable even without exposed deltas");
+  assert.equal(r.outputTps, null, "do not fall back to full request time when no first token was observed");
+  assert.equal(r.rateUnavailable, "unknown-stream-duration");
   assert.equal(r.ttftMs, null); assert.equal(r.streamMs, null); assert.equal(r.firstTextMs, null);
+  const instant = meterFixture(); instant.at(1000); instant.meter.observe("text_delta", "buffered"); instant.meter.finish();
+  assert.equal(makeRecord(instant.meter.view(), message(), "instant", undefined, sessionTotals([])).outputTps, null);
 });
 
 test("failed, invalid, missing and unknown-duration usage is explicitly ineligible", () => {
@@ -89,19 +103,25 @@ test("failed, invalid, missing and unknown-duration usage is explicitly ineligib
     assert.equal(r.outputTps, null); assert.ok(r.rateUnavailable);
   }
   assert.equal(makeRecord(completed(), { ...message(), usage: usage(10, 40) }, "bad-split", undefined, sessionTotals([])).outputTps, null);
-  for (const responseMs of [null, 0]) assert.equal(record("id", 100, responseMs).outputTps, null);
+  for (const streamMs of [null, 0, -1, Infinity, NaN]) {
+    const r = makeRecord({ ...completed(), streamMs }, message(), "id", undefined, sessionTotals([]));
+    assert.equal(r.outputTps, null); assert.equal(r.rateUnavailable, "unknown-stream-duration");
+  }
+  const invalid = makeRecord(completed(), { ...message(), usage: usage(100, -1) }, "bad-usage", undefined, sessionTotals([]));
+  assert.equal(effectiveRate(invalid), null, "sanitized usage must not make an invalid record eligible on reload");
+  assert.equal(summarize([invalid]).measuredRequests, 0);
 });
 
 test("reasoning totals are not added twice; zero/absent breakdown never proves no hidden thinking", () => {
   const r = record();
-  assert.equal(r.outputTps, 100 / 1.8);
+  assert.equal(r.outputTps, 100);
   assert.equal(r.reasoningTokens, 40); assert.equal(r.reasoningBreakdown, "positive");
   assert.equal(r.providerDurationMs, 1500, "separate opaque provider duration is not the divisor");
   for (const reasoning of [null, 0]) {
     const x = makeRecord(completed(), { ...message(), usage: usage(100, reasoning) }, "id", undefined, sessionTotals([]));
     assert.equal(x.reasoningTokens, reasoning);
     assert.equal(x.reasoningBreakdown, "zero-or-unreported");
-    assert.equal(x.outputTps, 100 / 1.8);
+    assert.equal(x.outputTps, 100);
   }
   assert.ok(!JSON.stringify(r).includes("private text"));
 });
@@ -153,7 +173,7 @@ test("activity TTFT remains fixed across tools and continuation loops; parallel/
   const run = new RunMeter(true, () => now, () => 100000);
   run.startRequest("a");
   now = 1000; run.observe("thinking_delta", "first");
-  now = 2000; const a = record("a", 100, 2000); a.requestId = "a"; run.completeRequest(a);
+  now = 2000; const a = record("a", 100, 2000, 1000); a.requestId = "a"; run.completeRequest(a);
   run.startTool("one", "read");
   now = 3000; run.startTool("two", "bash");
   now = 4000; run.startTool("two/1", "read", "two");
@@ -165,12 +185,13 @@ test("activity TTFT remains fixed across tools and continuation loops; parallel/
   assert.equal(run.view().effectiveTps, null, "do not mix completed usage with an unreported in-flight request");
   now = 11000; run.observe("thinking_delta", "second");
   now = 12000; run.observe("text_delta", "answer");
-  now = 13000; const b = record("b", 50, 3000); b.requestId = "b"; run.completeRequest(b);
+  now = 13000; const b = record("b", 50, 3000, 1000); b.requestId = "b"; run.completeRequest(b);
   const final = run.view("settled");
   assert.equal(final.ttftMs, 1000); assert.equal(final.firstTextMs, 12000);
   assert.equal(final.measuredRequestMs, 5000); assert.equal(final.elapsedMs, 13000);
   assert.equal(final.toolWallMs, 5000); assert.equal(final.tools.length, 3);
-  assert.equal(final.effectiveTps, 30); assert.equal(final.reportedOutputTokens, 150);
+  assert.equal(final.effectiveTps, 50); assert.equal(final.reportedOutputTokens, 150);
+  assert.equal(final.coveredStreamMs, 3000); assert.equal(final.coveredRequestMs, 5000);
   assert.equal(final.loops, 2); assert.equal(final.pendingRequests, 0);
   assert.equal(final.knownReasoningTokens, 80);
   assert.ok(isRunRecord(final));
@@ -201,6 +222,22 @@ test("incomplete coverage is explicit rather than silently dropping failed reque
   assert.equal(view.effectiveTps, null); assert.equal(view.eligibleRequests, 1);
   assert.equal(view.coveredOutputTokens, 100); assert.equal(view.reportedOutputTokens, 200);
   assert.equal(view.aborted, true);
+});
+
+test("interrupted activities never retain a provisional effective rate, including previously saved summaries", () => {
+  const run = new RunMeter(true, () => 1000, () => 0);
+  const provisional = record(); provisional.messageEntryId = ""; provisional.runId = run.id;
+  run.startRequest(provisional.requestId); run.completeRequest(provisional);
+  run.startTool("unfinished-tool", "read");
+  assert.equal(run.view().effectiveTps, 100, "running progress may expose a so-far rate");
+  const interrupted = run.view("interrupted");
+  assert.equal(interrupted.recordingComplete, false);
+  assert.equal(interrupted.effectiveTps, null);
+  const oldSaved = { ...interrupted, effectiveTps: 100 };
+  const entries = [{ type: "custom", customType: RUN_ENTRY_TYPE, data: oldSaved }];
+  const before = JSON.stringify(entries);
+  assert.equal(branchRuns(entries).at(-1).effectiveTps, null, "previously saved interrupted rates are also suppressed");
+  assert.equal(JSON.stringify(entries), before, "restoration must not rewrite saved measurements");
 });
 
 test("context and usage snapshots preserve unknown values and discard arbitrary fields", () => {
@@ -235,18 +272,58 @@ test("branch restoration deduplicates assistant IDs, rejects malformed data and 
   assert.deepEqual(branchRuns([a, entry]), [state]); assert.deepEqual(branchRuns([b, entry]), []);
 });
 
-test("v1 history is preserved, but rates are recomputed with request duration and no fabricated activity", () => {
-  const legacy = { ...record(), schemaVersion: 1, outputTps: 100, run: undefined };
+test("v1 history is preserved, but rates are recomputed with stream duration and no fabricated activity", () => {
+  const legacy = { ...record(), schemaVersion: 1, outputTps: 999, run: undefined };
   const before = JSON.stringify(legacy);
   const entries = [{ type: "message", id: "a", message: message() }, { type: "custom", customType: LEGACY_ENTRY_TYPE, data: legacy }];
   const records = branchRecords(entries);
-  assert.equal(records.length, 1); assert.equal(effectiveRate(records[0]), 100 / 1.8);
+  assert.equal(records.length, 1); assert.equal(effectiveRate(records[0]), 100);
+  assert.equal(summarize(records).outputTps, 100);
   assert.deepEqual(branchRuns(entries), []); assert.equal(JSON.stringify(legacy), before);
 });
 
-test("summary uses aggregate output/duration with explicit coverage, not an unweighted mean of request TPS", () => {
+test("v2 full-request history is recomputed for requests and activities without rewriting stored entries", () => {
+  const run = new RunMeter(true, () => 0, () => 0);
+  const a = record("a", 100, 21000, 20000), b = record("b", 200, 63000, 60000);
+  const oldBasis = "reported_output_tokens/full_request_elapsed_seconds";
+  for (const r of [a, b]) {
+    r.runId = run.id; run.startRequest(r.requestId); run.completeRequest(r);
+    r.throughputBasis = oldBasis; r.outputTps = r.usage.output / (r.responseMs / 1000);
+  }
+  const saved = { ...run.view("settled"), throughputBasis: oldBasis, effectiveTps: 300 / 84 };
+  delete saved.coveredStreamMs;
+  a.run = saved;
+  const entries = [a, b].flatMap(r => [
+    { type: "message", id: r.messageEntryId, message: message() },
+    { type: "custom", customType: ENTRY_TYPE, data: r },
+  ]);
+  // All historical activity sources, including provisional trace checkpoints, use the new definition.
+  for (const entry of [
+    { type: "custom", customType: RUN_ENTRY_TYPE, data: saved },
+    { type: "custom", customType: ENTRY_TYPE, data: a },
+    { type: "custom", customType: TRACE_ENTRY_TYPE, data: { kind: "response_checkpoint", record: a } },
+  ]) {
+    const branch = [...entries, entry], before = JSON.stringify(branch);
+    assert.ok(isMetricRecord(a)); assert.ok(isRunRecord(saved));
+    const restored = branchRuns(branch).at(-1);
+    assert.equal(restored.effectiveTps, 75);
+    assert.equal(restored.coveredStreamMs, 4000); assert.equal(restored.coveredRequestMs, 84000);
+    assert.equal(restored.throughputBasis, THROUGHPUT_BASIS);
+    assert.equal(summarize(branchRecords(branch)).outputTps, 75);
+    assert.equal(JSON.stringify(branch), before, "reading history must not mutate saved records");
+  }
+  const missing = [...entries.filter(e => e.data !== b), { type: "custom", customType: RUN_ENTRY_TYPE, data: saved }];
+  assert.equal(branchRuns(missing).at(-1).effectiveTps, null, "do not reuse the old rate when request timing is missing");
+  const usageOnly = { ...b, streamMs: null, ttftMs: null };
+  const incomplete = [...entries.filter(e => e.data !== b), { type: "custom", customType: ENTRY_TYPE, data: usageOnly },
+    { type: "custom", customType: RUN_ENTRY_TYPE, data: saved }];
+  assert.equal(branchRuns(incomplete).at(-1).effectiveTps, null);
+  assert.equal(summarize(branchRecords(incomplete)).measuredRequests, 1);
+});
+
+test("summary uses aggregate output/stream duration with explicit coverage, not an unweighted mean of request TPS", () => {
   const a = record("a", 100, 1000), b = record("b", 200, 3000);
   const failed = { ...record("c"), ttftMs: null, outputTps: null, rateUnavailable: "incomplete-response", stopReason: "error" };
-  assert.deepEqual(summarize([a, b, failed]), { requests: 3, measuredRequests: 2, meanTtftMs: 800, outputTps: 75 });
+  assert.deepEqual(summarize([a, b, failed]), { requests: 3, measuredRequests: 2, meanTtftMs: 800, outputTps: 125 });
   assert.deepEqual(summarize([]), { requests: 0, measuredRequests: 0, meanTtftMs: null, outputTps: null });
 });

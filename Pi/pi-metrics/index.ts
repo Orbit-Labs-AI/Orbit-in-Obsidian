@@ -254,10 +254,11 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities\n`
         + `Mean activity TTFT(obs) ${formatTime(meanRunTtft)} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}\n`
         + `Effective TPS ${formatRate(summary.outputTps)} · usage/duration coverage ${summary.measuredRequests}/${summary.requests} requests\n`
-        + "Effective TPS includes reported reasoning and the full request wait; tool time is excluded. Not server decode speed.\n"
+        + "Effective TPS estimates decode speed: reported output / first-observed-token-to-completion time; TTFT and tool time are excluded.\n"
+        + "Output includes reported reasoning; hidden reasoning and buffering can skew this estimate. Not exact server decode speed.\n"
         + "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.\n"
         + "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.\n"
-        + "Legacy request rates are recomputed with full request time; legacy activity TTFT is unavailable. Session token/cost totals include all branches.", "info",
+        + "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.", "info",
       );
     },
   });

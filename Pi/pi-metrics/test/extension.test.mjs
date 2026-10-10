@@ -103,7 +103,7 @@ test("adapter tracks each assistant request once; raw hooks and tools cannot con
   assert.equal(a.responseMs, 1400);
   assert.equal(a.streamMs, 700);
   assert.equal(a.messageEntryId, "a");
-  assert.equal(a.outputTps, 40 / 1.4);
+  assert.equal(a.outputTps, 40 / .7);
   assert.equal(a.sessionTotals.input, 120);
   assert.equal(a.context.tokens, 500);
   assert.ok(a.sampleCount > 0);
@@ -131,7 +131,7 @@ test("later message_end transformations supply authoritative final usage at turn
   h.entries.push({ type: "message", id: "changed", message: authoritative });
   await h.emit("turn_end", { message: authoritative, messageEntryId: "changed" });
   assert.equal(h.lastRecord.usage.output, 80);
-  assert.equal(h.lastRecord.outputTps, 80);
+  assert.equal(h.lastRecord.outputTps, 160);
 });
 
 test("theme-aware footer preserves status text, sanitizes controls and fits narrow/Unicode widths", { skip: hostSkip }, async t => {
@@ -281,10 +281,33 @@ test("activity TTFT is fixed through tools and continuation loops while request 
   const b = h.lastRecord, activity = h.entries.at(-1).data;
   assert.equal(a.runId, b.runId); assert.equal(b.requestIndex, 2);
   assert.equal(b.ttftMs, 5000); assert.equal(activity.ttftMs, 700);
-  assert.equal(activity.effectiveTps, 80 / 8.4);
+  assert.equal(activity.effectiveTps, 80 / 2.7);
+  assert.equal(activity.coveredStreamMs, 2700);
   assert.equal(activity.measuredRequestMs, 8400); assert.equal(activity.elapsedMs, 47000);
   assert.equal(activity.loops, 2); assert.equal(activity.state, "settled");
   assert.match(h.footer.render(180).join("\n"), /TTFT.*700ms obs/);
+});
+
+test("long TTFT is excluded from the completed footer and summary but OBS remains a live rolling estimate", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.tick(20000); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+  h.tick(20500); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "efgh" } });
+  assert.match(h.footer.render(180).join("\n"), /OBS TPS.*≈1.0 tok\/s/);
+  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*pending/);
+  h.tick(23000);
+  assert.match(h.footer.render(180).join("\n"), /OBS TPS.*≈0.0 tok\/s/);
+  h.tick(25000); const final = message(); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "slow-start", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "slow-start" });
+  await h.emit("agent_settled", { aborted: false });
+  assert.equal(h.lastRecord.outputTps, 8); // 40 output tokens / 5 seconds, not / 25 seconds.
+  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*8.0 tok\/s/);
+  assert.doesNotMatch(h.footer.render(180).join("\n"), /OBS TPS/);
+  await h.command();
+  assert.match(h.notifications.at(-1).text, /Effective TPS 8.0 tok\/s/);
+  assert.match(h.notifications.at(-1).text, /TTFT and tool time are excluded/);
+  await h.emit("session_start");
+  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*8.0 tok\/s/);
 });
 
 test("all numeric samples are persisted in ordered chunks and a response checkpoint exists before tools finish", { skip: hostSkip }, async t => {
@@ -348,6 +371,28 @@ test("early timing checkpoint restores as incomplete history rather than a live 
   await h.emit("session_start"); h.tick(90000);
   assert.equal(h.intervals.size, 0);
   assert.match(h.footer.render(180).join("\n"), /TTFT.*500ms obs.*incomplete/);
+});
+
+test("shutdown during tools restores incomplete timing without a provisional final EFF TPS", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.tick(500); await h.emit("message_update", { assistantMessageEvent: { type: "toolcall_delta", delta: '{"path":"fixture"}' } });
+  h.tick(1000); const final = message("toolUse"); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "unfinished", message: final });
+  await h.emit("tool_execution_start", { toolCallId: "pending-tool", toolName: "read" });
+  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*80.0 tok\/s.*so far/);
+  h.tick(2000); await h.emit("session_shutdown");
+  const interrupted = h.entries.at(-1).data;
+  assert.equal(interrupted.state, "interrupted"); assert.equal(interrupted.recordingComplete, false);
+  assert.equal(interrupted.effectiveTps, null);
+  assert.equal(h.records.length, 0, "no authoritative turn_end record was captured");
+  const before = JSON.stringify(h.entries);
+  await h.emit("session_start");
+  const restored = h.footer.render(180).join("\n");
+  assert.match(restored, /TTFT.*500ms obs.*incomplete/);
+  assert.match(restored, /EFF TPS.*—/);
+  assert.doesNotMatch(restored, /80.0 tok\/s|OBS TPS|so far|pending/);
+  assert.equal(JSON.stringify(h.entries), before);
+  await h.command(); assert.match(h.notifications.at(-1).text, /Effective TPS —/);
 });
 
 test("setup failure after an earlier request does not inherit its sample counters", { skip: hostSkip }, async t => {
