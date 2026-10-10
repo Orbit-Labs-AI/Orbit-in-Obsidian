@@ -1,0 +1,370 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { hostImports, hostSkip } from "./host.mjs";
+import { ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, SAMPLE_CHUNK_SIZE } from "../metrics.ts";
+
+const usage = { input: 120, output: 40, cacheRead: 80, cacheWrite: 5, totalTokens: 245,
+  cost: { input: .001, output: .002, cacheRead: .001, cacheWrite: .001, total: .005 } };
+const message = (stopReason = "stop") => ({ role: "assistant", content: [], provider: "fixture", model: "model",
+  api: "openai-completions", usage: structuredClone(usage), stopReason, timestamp: 1 });
+
+async function harness(t, options = {}) {
+  const hooks = hostImports(); t.after(() => hooks.deregister());
+  const { default: extension } = await import("../index.ts");
+  const { visibleWidth } = await import("@earendil-works/pi-tui");
+  let now = 0, nextId = 0, branch, footer;
+  let failSaving = false;
+  const entries = [], notifications = [], intervals = new Set(), listeners = new Set(), commands = new Map(), handlers = new Map();
+  let renders = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setInterval", (callback) => {
+    const timer = { callback, unref() {} }; intervals.add(timer); return timer;
+  });
+  t.mock.method(globalThis, "clearInterval", timer => { intervals.delete(timer); });
+  const pi = {
+    on(name, fn) { assert.ok(!handlers.has(name)); handlers.set(name, fn); },
+    registerFlag() {}, getFlag() { return options.noFooter ?? false; },
+    registerCommand(name, command) { commands.set(name, command); },
+    appendEntry(customType, data) {
+      if (failSaving) throw new Error("synthetic storage failure");
+      entries.push({ type: "custom", customType, data, id: `custom-${++nextId}` });
+    },
+  };
+  const theme = { fg(color, text) { return `\x1b[${color === "error" ? 31 : color === "warning" ? 33 : 36}m${text}\x1b[0m`; } };
+  const ctx = {
+    mode: options.mode ?? "tui", hasUI: !["json", "print"].includes(options.mode), cwd: "/tmp/工作 space", signal: options.signal,
+    model: { provider: "fixture", id: "model", contextWindow: 1000 }, thinkingLevel: "high",
+    getContextUsage: () => options.unknownContext ? { tokens: null, percent: null, contextWindow: 1000 } : { tokens: 500, percent: 50, contextWindow: 1000 },
+    sessionManager: {
+      getSessionId: () => "synthetic-session", getLeafId: () => (branch ?? entries).at(-1)?.id ?? null,
+      getEntries: () => entries, getBranch: () => branch ?? entries,
+      getSessionName: () => "session\nname\x1b]2;hostile title\x07",
+    },
+    ui: {
+      theme,
+      notify(text, level) { notifications.push({ text, level }); },
+      setFooter(factory) {
+        footer?.dispose?.();
+        footer = factory?.({ requestRender() { renders++; } }, theme, {
+          onBranchChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          getGitBranch: () => "feature/test", getExtensionStatuses: () => new Map([["translator", "Translator on\nready"]]),
+        });
+      },
+    },
+  };
+  extension(pi);
+  assert.equal(intervals.size, 0, "extension factory must not start timers");
+  assert.equal(footer, undefined);
+  const emit = async (name, data = {}) => {
+    const result = await handlers.get(name)?.({ type: name, ...data }, ctx);
+    assert.equal(result, undefined, `observer ${name} must not transform the host event`);
+  };
+  const tick = time => { now = time; for (const timer of intervals) timer.callback(); };
+  t.after(async () => { failSaving = false; await emit("session_shutdown"); footer?.dispose?.(); });
+  const records = () => entries.filter(e => e.customType === ENTRY_TYPE);
+  return { ctx, entries, notifications, intervals, listeners, visibleWidth, handlers, emit, tick,
+    get records() { return records(); }, get lastRecord() { return records().at(-1)?.data; },
+    get footer() { return footer; }, get renders() { return renders; },
+    branch(value) { branch = value; }, failSaving(value) { failSaving = value; },
+    command(args = "") { return commands.get("metrics").handler(args, ctx); },
+    async response(id = "a", stopReason = "stop") {
+      const start = now;
+      await emit("agent_start");
+      await emit("context_with_system", { messages: [{ role: "user", content: "not copied" }] });
+      tick(start + 700);
+      await emit("message_start", { message: message() });
+      await emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "abcd" } });
+      tick(start + 1000);
+      await emit("message_update", { assistantMessageEvent: { type: "toolcall_delta", delta: '{"x":1}' } });
+      tick(start + 1400);
+      const final = message(stopReason);
+      await emit("message_end", { message: final });
+      entries.push({ type: "message", id, message: final });
+      tick(start + 30000); // Tools run after message_end.
+      await emit("turn_end", { message: final, messageEntryId: id });
+      if (stopReason !== "toolUse") {
+        await emit("agent_end");
+        await emit("agent_settled", { aborted: stopReason === "aborted" });
+      }
+      return records().at(-1).data;
+    },
+  };
+}
+
+test("adapter tracks each assistant request once; raw hooks and tools cannot contaminate latency", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  assert.ok(h.footer);
+  assert.equal(h.listeners.size, 1);
+  assert.equal(h.handlers.has("provider_stream_event"), false, "warming streams are deliberately not used");
+  assert.equal(h.handlers.has("before_provider_request"), false);
+  const a = await h.response();
+  assert.equal(a.ttftMs, 700);
+  assert.equal(a.responseMs, 1400);
+  assert.equal(a.streamMs, 700);
+  assert.equal(a.messageEntryId, "a");
+  assert.equal(a.outputTps, 40 / 1.4);
+  assert.equal(a.sessionTotals.input, 120);
+  assert.equal(a.context.tokens, 500);
+  assert.ok(a.sampleCount > 0);
+  assert.equal(a.sampleChunks, 1);
+  assert.ok(a.samplesComplete);
+  const samples = h.entries.filter(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "samples").flatMap(e => e.data.samples);
+  assert.equal(samples.length, a.sampleCount);
+  assert.equal(h.intervals.size, 0);
+  assert.ok(!JSON.stringify(a).includes("not copied"));
+  await h.emit("turn_end", { message: message(), messageEntryId: "a" });
+  assert.equal(h.entries.filter(e => e.customType === ENTRY_TYPE).length, 1);
+  await h.response("b");
+  assert.equal(h.entries.filter(e => e.customType === ENTRY_TYPE).length, 2);
+  assert.equal(h.lastRecord.sessionTotals.output, 80);
+});
+
+test("later message_end transformations supply authoritative final usage at turn_end", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  await h.emit("context_with_system");
+  h.tick(500); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+  h.tick(800); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "efgh" } });
+  h.tick(1000); await h.emit("message_end", { message: message() });
+  const authoritative = message(); authoritative.usage.output = 80;
+  h.entries.push({ type: "message", id: "changed", message: authoritative });
+  await h.emit("turn_end", { message: authoritative, messageEntryId: "changed" });
+  assert.equal(h.lastRecord.usage.output, 80);
+  assert.equal(h.lastRecord.outputTps, 80);
+});
+
+test("theme-aware footer preserves status text, sanitizes controls and fits narrow/Unicode widths", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  await h.response();
+  for (const width of [1, 2, 8, 20, 40, 60, 80, 100, 180]) {
+    const lines = h.footer.render(width);
+    assert.ok(lines.length > 0);
+    assert.ok(lines.every(line => h.visibleWidth(line) <= width), `overflow at ${width}`);
+    assert.ok(lines.every(line => !line.includes("\n") && !line.includes("\x1b]")));
+  }
+  const view = h.footer.render(180).join("\n");
+  for (const label of ["◷", "TTFT", "↯", "TPS", "↗", "IN", "↙", "OUT", "◫", "CTX", "◈", "CACHE", "◇", "COST", "Translator on ready"]) {
+    assert.ok(view.includes(label), label);
+  }
+  h.lastRecord.responseModel = "resolved-model";
+  assert.ok(h.footer.render(180).join("\n").includes("last: fixture/resolved-model"));
+  delete h.lastRecord.responseModel;
+  h.ctx.model = { provider: "other", id: "new" };
+  await h.emit("model_select");
+  assert.ok(h.footer.render(180).join("\n").includes("last: fixture/model"));
+  h.ctx.getContextUsage = () => ({ tokens: 950, percent: 95, contextWindow: 1000 });
+  await h.emit("session_compact");
+  assert.ok(h.footer.render(180).some(line => line.includes("\x1b[31m◫")));
+  h.ctx.ui.theme = { fg(_color, text) { return `<${text}>`; } };
+  assert.ok(h.footer.render(180).some(line => line.includes("<TTFT>")), "uses current theme, not cached ANSI");
+});
+
+test("new request shows waiting latency and approximate live TPS, then freezes during tools", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  await h.emit("agent_start");
+  await h.emit("context_with_system");
+  h.tick(500);
+  assert.ok(h.footer.render(180).join("\n").includes("… 500ms"));
+  await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+  h.tick(900);
+  await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "efgh" } });
+  assert.ok(h.footer.render(180).join("\n").includes("≈2.2 tok/s"));
+  h.tick(4000);
+  assert.ok(h.footer.render(180).join("\n").includes("≈0.0 tok/s"));
+  await h.emit("message_end", { message: message("aborted") });
+  assert.equal(h.intervals.size, 0);
+  assert.ok(h.footer.render(180).join("\n").includes("aborted"));
+});
+
+test("resume/tree/new-session state is branch-correct and historical native usage still counts", { skip: hostSkip }, async t => {
+  const h = await harness(t, { unknownContext: true });
+  await h.emit("session_start");
+  assert.ok(h.footer.render(180).join("\n").includes("?% · ?/1k"));
+  await h.response("a");
+  const branchA = [...h.entries];
+  await h.response("b");
+  h.branch(branchA);
+  await h.emit("session_tree");
+  await h.command();
+  assert.ok(h.notifications.at(-1).text.includes("1 recorded requests"));
+  assert.ok(h.footer.render(180).join("\n").includes("240"), "tokens still cover the whole session");
+  h.branch([h.entries.find(e => e.type === "message")]); // The assistant alone excludes later metric entries.
+  await h.emit("session_tree");
+  await h.command();
+  assert.ok(h.notifications.at(-1).text.includes("0 recorded requests"));
+  h.branch([]);
+  await h.emit("session_start", { reason: "new" });
+  await h.command();
+  assert.ok(h.notifications.at(-1).text.includes("0 recorded requests"));
+  assert.ok(!h.footer.render(180).join("\n").includes("700ms"));
+});
+
+test("print/JSON/RPC paths record without a custom terminal component", { skip: hostSkip }, async t => {
+  for (const mode of ["print", "json", "rpc"]) await t.test(mode, async t => {
+    const h = await harness(t, { mode });
+    await h.emit("session_start");
+    assert.equal(h.footer, undefined);
+    await h.response();
+    assert.equal(h.records.at(-1).customType, ENTRY_TYPE);
+    assert.equal(h.entries.at(-1).customType, RUN_ENTRY_TYPE);
+    await h.command();
+    assert.equal(h.notifications.length, mode === "rpc" ? 1 : 0);
+  });
+});
+
+test("footer opt-out, command toggles, replacement disposal, and shutdown clean up resources", { skip: hostSkip }, async t => {
+  const h = await harness(t, { noFooter: true });
+  await h.emit("session_start");
+  assert.equal(h.footer, undefined);
+  await h.command("footer on");
+  assert.ok(h.footer);
+  await h.command("footer off");
+  assert.equal(h.footer, undefined);
+  assert.equal(h.listeners.size, 0);
+  await h.emit("context_with_system");
+  assert.equal(h.intervals.size, 1);
+  await h.command("footer on");
+  // Another extension replaces our component; disabling ours must not clear theirs.
+  h.ctx.ui.setFooter(() => ({ render: () => ["other footer"] }));
+  await h.command("footer on");
+  assert.ok(h.footer.render(180).join("\n").includes("TTFT"), "explicit on reclaims a displaced footer");
+  h.ctx.ui.setFooter(() => ({ render: () => ["other footer"] }));
+  await h.command("footer off");
+  assert.deepEqual(h.footer.render(80), ["other footer"]);
+  await h.emit("session_shutdown");
+  await h.emit("session_shutdown");
+  assert.equal(h.intervals.size, 0);
+  assert.equal(h.listeners.size, 0);
+});
+
+test("active abort signal stops sampling even without lifecycle shutdown events", { skip: hostSkip }, async t => {
+  const controller = new AbortController();
+  const h = await harness(t, { signal: controller.signal });
+  await h.emit("session_start");
+  await h.emit("context_with_system");
+  h.tick(600); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "abcd" } });
+  assert.equal(h.intervals.size, 1);
+  controller.abort();
+  assert.equal(h.intervals.size, 0);
+  await h.emit("message_end", { message: message("aborted") });
+  await h.emit("context_with_system");
+  assert.equal(h.intervals.size, 0, "an already-aborted request must not start a timer");
+});
+
+test("setup failure without a context event is recorded with unknown timing", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  const error = message("error");
+  await h.emit("message_end", { message: error });
+  h.entries.push({ type: "message", id: "failed", message: error });
+  await h.emit("turn_end", { message: error, messageEntryId: "failed" });
+  assert.equal(h.lastRecord.ttftMs, null);
+  assert.equal(h.lastRecord.timingBasis, "unavailable");
+});
+
+test("activity TTFT is fixed through tools and continuation loops while request latency stays separate", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  const a = await h.response("a", "toolUse");
+  h.tick(40000); await h.emit("agent_end"); await h.emit("agent_start");
+  await h.emit("context_with_system");
+  assert.match(h.footer.render(180).join("\n"), /TTFT.*700ms obs/);
+  assert.match(h.footer.render(180).join("\n"), /EFF TPS.*pending/);
+  h.tick(45000); await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "more thinking" } });
+  h.tick(47000); const final = message(); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "b", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "b" });
+  await h.emit("agent_end"); await h.emit("agent_settled", { aborted: false });
+  const b = h.lastRecord, activity = h.entries.at(-1).data;
+  assert.equal(a.runId, b.runId); assert.equal(b.requestIndex, 2);
+  assert.equal(b.ttftMs, 5000); assert.equal(activity.ttftMs, 700);
+  assert.equal(activity.effectiveTps, 80 / 8.4);
+  assert.equal(activity.measuredRequestMs, 8400); assert.equal(activity.elapsedMs, 47000);
+  assert.equal(activity.loops, 2); assert.equal(activity.state, "settled");
+  assert.match(h.footer.render(180).join("\n"), /TTFT.*700ms obs/);
+});
+
+test("all numeric samples are persisted in ordered chunks and a response checkpoint exists before tools finish", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  for (let i = 1; i <= 1500; i++) {
+    h.tick(i * 250);
+    if (i > 80) await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "abcd" } });
+  }
+  const final = message("toolUse"); await h.emit("message_end", { message: final });
+  assert.equal(h.records.length, 0, "assistant ID is not yet durable");
+  const checkpoint = h.entries.find(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "response_checkpoint").data.record;
+  assert.equal(checkpoint.messageEntryId, ""); assert.equal(checkpoint.responseMs, 375000);
+  const chunks = h.entries.filter(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "samples").map(e => e.data);
+  const samples = chunks.flatMap(c => c.samples);
+  assert.equal(samples.length, 1501); assert.equal(checkpoint.sampleCount, 1501);
+  assert.ok(chunks.every((c, i) => c.chunkIndex === i && c.firstSampleIndex === i * SAMPLE_CHUNK_SIZE));
+  assert.ok(samples.every((s, i) => s.elapsedMs === i * 250));
+  assert.ok(samples.slice(0, 81).every(s => s.tps === null));
+  h.tick(900000); h.entries.push({ type: "message", id: "long", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "long" });
+  assert.equal(h.lastRecord.sampleChunks, chunks.length); assert.ok(h.lastRecord.samplesComplete);
+  assert.equal(h.lastRecord.responseMs, 375000, "slow tools do not inflate request time");
+  assert.equal(h.lastRecord.samples.length, 0, "no duplication of samples already in trace entries");
+});
+
+test("sample storage failure is visible, does not crash a timer, and marks incomplete capture", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.failSaving(true);
+  for (let i = 1; i <= SAMPLE_CHUNK_SIZE; i++) h.tick(i * 250);
+  assert.equal(h.intervals.size, 0); assert.equal(h.notifications.length, 1);
+  h.failSaving(false);
+  const final = message(); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "partial", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "partial" });
+  assert.equal(h.lastRecord.samplesComplete, false); assert.equal(h.lastRecord.run.recordingComplete, false);
+  assert.match(h.footer.render(180).join("\n"), /could not be saved/);
+});
+
+test("superseded requests keep their partial timing/samples and make activity coverage incomplete", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.tick(500); await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "thinking" } });
+  h.tick(1000); await h.emit("context_with_system");
+  const partial = h.entries.find(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "request_interrupted").data;
+  assert.equal(partial.reason, "superseded-context"); assert.equal(partial.measurement.ttftMs, 500);
+  assert.equal(partial.measurement.responseMs, 1000);
+  h.tick(2000); const final = message(); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "next", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "next" });
+  await h.emit("agent_settled", { aborted: false });
+  const activity = h.entries.at(-1).data;
+  assert.equal(activity.pendingRequests, 1); assert.equal(activity.effectiveTps, null);
+  assert.equal(activity.recordingComplete, false); assert.equal(activity.ttftMs, 500);
+});
+
+test("early timing checkpoint restores as incomplete history rather than a live clock", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.tick(500); await h.emit("message_update", { assistantMessageEvent: { type: "thinking_delta", delta: "not stored" } });
+  const checkpoint = h.entries.find(e => e.customType === TRACE_ENTRY_TYPE && e.data.kind === "first_observation").data;
+  assert.equal(checkpoint.measurement.ttftMs, 500); assert.equal(checkpoint.run.ttftMs, 500);
+  assert.ok(!JSON.stringify(checkpoint).includes("not stored"));
+  await h.emit("session_start"); h.tick(90000);
+  assert.equal(h.intervals.size, 0);
+  assert.match(h.footer.render(180).join("\n"), /TTFT.*500ms obs.*incomplete/);
+});
+
+test("setup failure after an earlier request does not inherit its sample counters", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.response("first");
+  await h.emit("agent_start"); const final = message("error");
+  await h.emit("message_end", { message: final }); h.entries.push({ type: "message", id: "error", message: final });
+  await h.emit("turn_end", { message: final, messageEntryId: "error" });
+  assert.equal(h.lastRecord.sampleCount, 0); assert.equal(h.lastRecord.sampleChunks, 0);
+  assert.equal(h.lastRecord.samplesComplete, true); assert.equal(h.lastRecord.responseMs, null);
+});
+
+test("recording failure is visible instead of pretending the measurement was saved", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  h.failSaving(true);
+  await assert.rejects(h.response(), /could not save/);
+  assert.ok(h.notifications.at(-1).text.includes("could not save"));
+  assert.ok(h.footer.render(180).join("\n").includes("could not be saved"));
+  assert.equal(h.entries.filter(e => e.customType === ENTRY_TYPE).length, 0);
+});

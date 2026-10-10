@@ -1,0 +1,31 @@
+{
+  "name": "@orbit-labs-ai/pi-metrics",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Observed activity latency, reasoning-inclusive effective throughput, and full numerical session measurements for Pi.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Pi/pi-metrics"
+  },
+  "keywords": ["pi-package", "pi-extension", "ttft", "tps", "metrics"],
+  "engines": { "node": ">=22.19.0" },
+  "pi": { "extensions": ["./index.ts"] },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": { "optional": true },
+    "@earendil-works/pi-ai": { "optional": true },
+    "@earendil-works/pi-tui": { "optional": true }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:cli": "node --test test/pi-cli.test.mjs",
+    "typecheck": "node scripts/typecheck.mjs"
+  }
+}

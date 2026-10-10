@@ -53,6 +53,18 @@ test('initial Tweet Card release remains independent', t => {
   const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
   assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
 });
+test('initial Pi Metrics release uses its own branch and zero baseline', t => {
+  const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
+  const result = f.check({ branch: 'pi-metrics', tag: 'pi-metrics-v0.0.1' });
+  assert.equal(result.before, '0.0.0');
+  assert.equal(result.version, '0.0.1');
+  assert.throws(() => f.check({ branch: 'translator' }), /pi-metrics releases/);
+});
+test('Pi Metrics remains unreleasable until bilingual Unreleased notes are dated', t => {
+  const f = fixture(t); f.tool('pi-metrics', '0.0.1');
+  f.write('Pi/pi-metrics/CHANGELOG.md', '## Unreleased\n\n- New extension.\n'); f.commit();
+  assert.throws(() => f.check({ branch: 'pi-metrics' }), /Missing dated/);
+});
 test('rejects unrelated tools and governance-only main PRs', t => {
   const f = fixture(t); f.write('AGENTS.md', 'Policy'); f.commit();
   assert.throws(() => f.check(), /exactly one tool/);

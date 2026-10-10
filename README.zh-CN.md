@@ -19,6 +19,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、跨任务记忆、对话式提醒及分段回复 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
+| [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、包含推理的有效 TPS、近似已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 
 ### Translator
 
@@ -66,6 +67,18 @@ cd orbit-tools/Obsidian/tweet-card
 
 独立的本机腾讯 iLink 网关：使用 Pi 当前完整工具配置，支持持久并行任务、图片／视频／音频／文件收发、引用续聊、可控跨任务记忆，以及自然语言重复／单次提醒。新任务简单提示开启，结果保留轻量编号，不加分割线。列表明确分段、表格纵向展示，并保护代码块，改善电脑和手机界面的可读性；实际客户端渲染仍需绑定者验收。需要 Node.js 24+、已配置的 Pi 1.1.0+，音视频处理还需 FFmpeg/FFprobe；无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
 
+### Pi Metrics
+
+尚未发布的本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 以报告的输出量（包含推理）除以完整请求时间，另行显示近似已观测流速率。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些不是服务端 TTFT 或解码速度测量。
+
+需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。包保持私有，版本为尚未发布的 `0.0.1`。在仓库根目录试用一次：
+
+```sh
+pi -e ./Pi/pi-metrics/index.ts
+```
+
+持久使用时，请手动复制到切分支工作目录之外一个全新、稳定的目录。安装、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，尚未发布的变化见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
+
 ## 仓库结构
 
 ```text
@@ -80,6 +93,8 @@ orbit-tools/
 │   └── tweet-card/              # Tweet Card：Obsidian 插件、安装器、文档与测试
 ├── Gateways/
 │   └── wechat-gateway/          # 独立微信网关、测试与指南
+├── Pi/
+│   └── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
 ├── scripts/                     # 发布规则检查与离线测试
 └── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
 ```
@@ -112,11 +127,20 @@ npm ci --ignore-scripts
 npm test
 ```
 
+Pi Metrics 使用离线核心、真实 SDK 本地 provider，以及渲染器／生命周期 fixture，不产生付费调用。在仓库根目录执行：
+
+```sh
+npm --prefix Pi/pi-metrics test
+npm --prefix Pi/pi-metrics run typecheck
+```
+
+缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
+
 仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`tweet-card`、`wechat-gateway`、`pi-metrics`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

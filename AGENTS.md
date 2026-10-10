@@ -29,8 +29,8 @@ working-tree changes.
 
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
-- Use independent long-lived branches: `translator`, `tweet-card`, and
-  `wechat-gateway`. Commit focused improvements frequently; never mix unpublished
+- Use independent long-lived branches: `translator`, `tweet-card`,
+  `wechat-gateway`, and `pi-metrics`. Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
   Keep merge commits and the long-lived branches; merge released main back after
   publication. Read [the release workflow](docs/releases.md).
@@ -57,7 +57,10 @@ working-tree changes.
 
 - Run the affected tool's documented tests. For Translator:
   `cd Hooks/translator && npm run test:all`. For Tweet Card:
-  `cd Obsidian/tweet-card && npm test`.
+  `cd Obsidian/tweet-card && npm test`. For Pi Metrics:
+  `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
+  TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
+  README for path overrides and explicit host-test skips).
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.
 - Host-dependent tests may explicitly skip when the host is unavailable; report

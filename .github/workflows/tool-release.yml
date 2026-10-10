@@ -7,7 +7,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, translator, tweet-card, wechat-gateway]
+    branches: [main, translator, tweet-card, wechat-gateway, pi-metrics]
 
 permissions:
   contents: read
@@ -38,7 +38,8 @@ jobs:
             const branches = {
               translator: 'Hooks/translator',
               'tweet-card': 'Obsidian/tweet-card',
-              'wechat-gateway': 'Gateways/wechat-gateway'
+              'wechat-gateway': 'Gateways/wechat-gateway',
+              'pi-metrics': 'Pi/pi-metrics'
             };
             let pr = context.payload.pull_request;
             const publishing = context.eventName === 'push' && context.ref === 'refs/heads/main';
