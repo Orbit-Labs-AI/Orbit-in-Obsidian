@@ -4,12 +4,16 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 // 2.1.292's test kit does not implement $.session.append. Native transcript
 // appends, prompt replacement and resume isolation are tested with the real
 // binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean } = {}) {
+// `rows` is the journal's linked rows; `surfaceIds` the transcript's ids for rows
+// (absent: not stored yet), `storedAfter` how many asks miss them first.
+type SurfaceIds = Record<string, { ids: string[]; text?: string }>
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[] } = {}) {
   const clock = mock.clock(on)
   const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
-  let configFailed = false, storeFailed = false
+  let configFailed = false, storeFailed = false, idAsks = 0
   on('session.id', () => ({ value: id }))
+  on('session.surfaces', () => ({ value: options.surfaces ?? [] }))
   on('session.model', () => { reads.push('model'); return options.noModel ? { deny: 'model unavailable' } : { value: model } })
   on('env.get', (_, e) => { reads.push('env'); return { value: e.name === 'HOME' ? '/test-home' : options.noPersist ? '1' : '0' } })
   on('store.get', (_, e) => { reads.push('store'); return { value: store.get(e.key) } })
@@ -25,7 +29,11 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
   on('ui.close', () => ({ value: undefined }))
   on('session.start', () => ({ cwd: '/work' }))
   on('classic.SessionStart', () => ({}))
-  on('ui.render', (_, e) => ({ type: 'Text', props: {}, children: [e.component === 'PromptHint' ? `${e.props.hint}${e.props.tail ?? ''}` : 'Existing band'] }))
+  const prompts = [] // the text each prompt row was drawn with, beneath the mod
+  on('ui.render', (_, e) => {
+    if (e.component === 'UserMessage') prompts.push(e.props.text)
+    return { type: 'Text', props: {}, children: [e.component === 'PromptHint' ? `${e.props.hint}${e.props.tail ?? ''}` : 'Existing band'] }
+  })
   const processRequest = async (_, e) => {
     const req = JSON.parse(e.init.stdin)
     calls.push(req)
@@ -42,6 +50,11 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
       : options.translated && req.operation === 'output' ? { status: 'translated', text: TRANSLATED, data: { direction: 'output', sessionId: req.sessionId, turnId: req.turnId, original: req.text, translated: TRANSLATED, requestId: 'trace-1' } }
       : options.inputTranslated && req.operation === 'input' ? { status: 'translated', text: ENGLISH, data: { direction: 'input', sessionId: req.sessionId, original: req.text, translated: ENGLISH, requestId: INPUT_TRACE } }
       : req.operation === 'link' ? { status: 'linked', persisted: true }
+      : req.operation === 'rows' ? { status: 'rows', rows: options.rows ?? [] }
+      : req.operation === 'ids' ? (() => {
+        const stored = ++idAsks > (options.storedAfter ?? 0) ? options.surfaceIds ?? {} : {}
+        return { status: 'ids', rows: req.rows.filter((row) => stored[row]).map((row) => ({ row, ...stored[row] })), missing: req.rows.filter((row) => !stored[row]) }
+      })()
       : { status: 'skipped', text: req.text }
     return { value: { exitCode: options.failure || options.nonzero ? 1 : 0, stdout: options.malformed ? '{broken' : JSON.stringify(result), stderr: '', isStdoutTruncated: !!options.truncated, isStderrTruncated: false } }
   }
@@ -55,7 +68,7 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
   })
   on('prompt.submit', (_, e) => { entered.push(e); return { text: e.text } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { clock, calls, entered, reads, registered, opened, statuses, store, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
+  return { clock, calls, entered, reads, registered, opened, statuses, store, prompts, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 const TRANSLATED = '保留这个回答。'
@@ -64,6 +77,11 @@ const INPUT_TRACE = '7d4f8f8e-2f0c-4a3e-9d7a-0d6f7c1b2a90'
 const finish = { turnId: 'final-turn', reason: 'answer', answer: 'Keep this answer.', durationMs: 1, isAborted: false } as const
 const reply = ($, text: string, extra: { requestId?: string; isSummary?: true } = {}) => $.ui.mount({ plugin: 'translator', surface: 'terminal',
   component: 'AssistantMessage', requestId: extra.requestId, props: { text, isFirstOfReply: true, ...(extra.isSummary && { isSummary: true }) }, viewport: { columns: 100, rows: 30 } })
+// The desktop app draws rows from its own copy, under ids of its own (see register.js).
+const appReply = ($, requestId: string, text: string) => $.ui.mount({ plugin: 'translator', surface: 'desktop',
+  component: 'AssistantMessage', requestId, props: { text, isFirstOfReply: true }, viewport: { columns: 100, rows: 30 } })
+const appPrompt = ($, requestId: string, text: string) => $.ui.mount({ plugin: 'translator', surface: 'desktop',
+  component: 'UserMessage', requestId, props: { text, origin: { kind: 'sdk' }, isExpanded: true }, viewport: { columns: 100, rows: 30 } })
 
 for (const options of [{ workerThrows: true }, { failure: true }, { truncated: true }, { malformed: true }, { nonzero: true }, { unknown: true }]) {
   test('failure blocks before next: ' + JSON.stringify(options), async ($, on) => {
@@ -470,6 +488,59 @@ const userRow = ($, requestId: string, text: string, kind = 'composer') => $.ui.
 const folded = (text: string) => ({ type: 'attachment' as const, name: 'queued_command', role: 'user' as const, content: [{ type: 'text' as const,
   text: `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>` }] })
 
+test('a remote row showing the original prompt is handed the English the model read, with the original under it', async ($, on) => {
+  const { prompts: shown } = setup(on)
+  const SENT = `${ENGLISH}\n\nAnswer in English.`
+  on('state.get', (_, e) => ({ value: { value: e.id === 'row:prompt-row' ? { original: '请检查', translated: ENGLISH, submitted: SENT } : undefined, version: 1 } }))
+  const app = await appPrompt($, 'prompt-row', '请检查')
+  expect(shown.at(-1)).toBe(SENT)
+  expect(await app.find({ text: '请检查' })).toBeDefined()
+  expect(await app.find({ text: 'Translator · Input · original · display only' })).toBeDefined()
+  await app.unmount()
+  // What surrounds the original stays where it is. A row showing the English
+  // already (the terminal's stored row, a resumed app session) is left alone, and
+  // so is a longer prompt that starts the same way.
+  for (const [draw, text, drawn] of [[appPrompt, '[Image #1]\n请检查', `[Image #1]\n${SENT}`], [userRow, SENT, SENT],
+    [appPrompt, SENT, SENT], [appPrompt, '请检查一下', '请检查一下']] as const) {
+    const row = await draw($, 'prompt-row', text)
+    expect(shown.at(-1)).toBe(drawn)
+    expect(await row.find({ text: '请检查' })).toBeDefined()
+    await row.unmount()
+  }
+})
+
+test("an answer under a remote surface's own id is drawn only under the block showing the reply row's text", async ($, on) => {
+  setup(on)
+  const reads = []
+  on('state.get', (_, e) => {
+    reads.push(e.id)
+    return { value: { value: ['row:msg_a-t0', 'row:msg_a-t1'].includes(e.id) ? { translated: TRANSLATED, text: 'Keep this answer.' } : undefined, version: 1 } }
+  })
+  expect((await (await appReply($, 'msg_a-t1', 'Keep this answer.')).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  // The other way of counting names another block of the same message.
+  expect(await (await appReply($, 'msg_a-t0', 'Let me check first.')).find({ type: 'Markdown' })).toBeUndefined()
+  expect(reads.every((id) => id.startsWith('row:'))).toBe(true)
+})
+
+test('the first row a remote surface draws gives the rows linked so far the ids it draws them under', async ($, on) => {
+  const h = setup(on, {
+    rows: [{ row: 'reply-row', direction: 'output', original: 'Keep this answer.', translated: TRANSLATED },
+      { row: 'folded-row', direction: 'input', original: '请检查', translated: ENGLISH, submitted: ENGLISH }],
+    surfaceIds: { 'reply-row': { ids: ['msg_a-t0', 'msg_a-t1'], text: 'Keep this answer.' }, 'folded-row': { ids: ['sent-id'] } },
+  })
+  // The terminal draws rows under their own ids: nothing to ask.
+  await reply($, 'Keep this answer.', { requestId: 'reply-row' })
+  await h.clock.settle()
+  expect(h.calls.some((r) => r.operation === 'ids')).toBe(false)
+  const answer = await appReply($, 'msg_a-t0', 'Keep this answer.')
+  await h.clock.settle()
+  await answer.redraw()
+  expect((await answer.find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(await (await appPrompt($, 'sent-id', ENGLISH)).find({ text: '请检查' })).toBeDefined()
+  await h.clock.settle()
+  expect(h.calls.filter((r) => r.operation === 'ids').map((r) => r.rows)).toEqual([['reply-row', 'folded-row']])
+})
+
 for (const door of ['delivery', 'attachment'] as const) kitTest(`a prompt typed mid-turn shows its original under its queued_command row (door ${door})`, async ($, on) => {
   const h = setup(on, { inputTranslated: true })
   mock.session(on)
@@ -518,4 +589,37 @@ kitTest("an answer is drawn under this turn's last reply row when no step of thi
   await $.turn.complete({ ...finish, turnId: 'next-turn' })
   expect((await (await reply($, 'Keep this answer.', { requestId: 'reply-row' })).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
   expect(h.calls.filter(r => r.operation === 'output').length).toBe(2)
+})
+
+kitTest('with a remote surface attached, a prompt folded mid-turn and an answer get its ids once the transcript holds them', async ($, on) => {
+  const h = setup(on, { inputTranslated: true, translated: true, surfaces: ['desktop'], storedAfter: 1,
+    surfaceIds: { 'queued-row': { ids: ['sent-id'] }, 'reply-row': { ids: ['msg_a-t0'], text: 'Keep this answer.' } } })
+  mock.session(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  await $.command.run({ command: 'translator', args: 'output on' })
+  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe(ENGLISH)
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  await h.clock.settle()
+  // The first ask comes before the engine has written the row; the next finds it.
+  const queued = await appPrompt($, 'sent-id', ENGLISH)
+  expect(await queued.find({ text: '请检查' })).toBeUndefined()
+  await h.clock.advance(500)
+  await queued.redraw()
+  expect(await queued.find({ text: '请检查' })).toBeDefined()
+  await $.turn.start({ turnId: 'next-turn', text: '' })
+  await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'reply-row',
+    message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
+  await $.turn.complete({ ...finish, turnId: 'next-turn' })
+  await h.clock.settle()
+  expect((await (await appReply($, 'msg_a-t0', 'Keep this answer.')).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
+  expect(h.calls.filter((r) => r.operation === 'ids').map((r) => r.rows)).toEqual([['queued-row'], ['queued-row'], ['reply-row']])
+})
+
+kitTest('a prompt stored as its own row, or with no remote surface attached, asks the transcript for nothing', async ($, on) => {
+  const h = setup(on, { inputTranslated: true, surfaces: ['terminal'], surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
+  mock.session(on)
+  await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  await h.clock.settle()
+  expect(h.calls.some((r) => r.operation === 'ids')).toBe(false)
 })

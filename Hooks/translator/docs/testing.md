@@ -360,6 +360,23 @@ for a translated prompt matches the transcript's stored prompt row, and that
 `--resume` in a new process draws both the original prompts and the Chinese
 answers again.
 
+The desktop app's drawing is tested at three levels. Worker tests read a fixture
+transcript under a temporary `CLAUDE_CONFIG_DIR`: an answer's text row gets both
+`<message id>-t<n>` counts (its message's text blocks and all its blocks, a row
+written twice counted once), a `queued_command` row its `source_uuid`, a prompt
+row and any other attachment no id, and a row the transcript does not hold yet is
+reported missing. Native kit cases mount rows on the `desktop` surface: a row
+showing the original is handed the prompt as sent, while a terminal row, a row
+already showing the English and a longer prompt are left alone; an answer under
+the app's id is drawn only under the block showing the linked row's text; the
+first remote draw asks for the journal's rows once, and the terminal never asks;
+with a remote surface attached, a folded prompt and an answer are asked for as
+soon as they are linked, and again after 500 ms while the transcript does not
+hold the row. `claude-desktop.test.mjs` runs the real binary in the SDK's
+stream-json form, attaches as `desktop` and asks for rows with the props and ids
+the app uses, live and after `--resume`. On 0.6.5 it fails at its first check:
+the app's prompt row comes back as the Chinese.
+
 Prompts sent mid-turn and reloads of the mod are tested at three levels. Node
 regressions load two copies of the module against one fake host, the way Claude
 Code reloads it: a step in the old copy and `turn.complete` in the new one
@@ -443,6 +460,12 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
 - Claude's special synthetic no-provider-step transcript flush edge case. The
   normal `turn.step` output path is verified; the fallback sidecar is durable but
   native-notice persistence there remains host-dependent.
+- The Claude Code desktop app's own painting and its exact naming of rows. The
+  tests send the asks the app sends, with the props and ids seen in its logs and
+  transcripts on 2.1.293, and check what the session answers. How the app paints
+  that answer, which of the two counts of `n` in `<message id>-t<n>` it uses (both
+  are covered), and the Claude mobile app and VS Code extension, which also draw
+  remotely, are not tested.
 
 These boundaries matter: broad offline coverage and real host loading are useful
 regression evidence, not a promise that every external environment is identical.

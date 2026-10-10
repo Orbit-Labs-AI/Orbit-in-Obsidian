@@ -4,6 +4,26 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+In the Claude Code desktop app, Translator now shows what the terminal shows: your prompt as the English that was sent, your Chinese once under it, and the Chinese under each answer, also for prompts you send while Claude is working.
+
+### Fixed
+
+- **Desktop app: the prompt row showed the Chinese twice.** The app draws a prompt from its own copy of what you sent, so the row showed your Chinese, the original drawn under it repeated it, and the English the model read appeared nowhere. A row that shows the original now gets the prompt as it was sent, as the terminal's row shows it, and the original stays under it.
+- **Desktop app: no Chinese under answers.** The app names an answer's text block after the API message (`<message id>-t<n>`), while Translator linked the translation to the transcript row. It now reads the app's id from the session's transcript and draws the Chinese under that block too, and only under a block that shows the linked row's text.
+- **Desktop app: no original under prompts sent mid-turn.** A prompt folded into a running turn is stored as a row with a new ID, while the app keeps the id it sent the prompt with, which the row records as `source_uuid`. The original is now drawn under that id as well.
+
+### Changed
+
+- Rows translated before the update are drawn again in the app the first time it shows a row of the session, and after a resume or a reload of the mod. The terminal is unchanged, and so is everything the model reads.
+- The worker gained a read-only `ids` operation, which finds the session's transcript by its session ID, and the journal's display rows now include the prompt as it was sent.
+
+### Upgrading from 0.6.5
+
+- **Clone:** run `git pull` on `main`. Running Claude Code sessions, the desktop app's included, load the new version by themselves. Pi is unchanged.
+- **npm:** run `npm install -g @orbit-labs-ai/translator@latest`. If a Claude Code session still runs the old version, run `/reload-plugins` once.
+
 ## 0.6.5 — 2026-10-10
 
 ### Added
