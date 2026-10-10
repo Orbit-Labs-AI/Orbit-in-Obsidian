@@ -1,34 +1,26 @@
 # Test plan, coverage and verification record
 
-## Verification record for 0.6.6
+## Verification record for 0.6.7
 
 Local run: **2026-10-10**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** and Claude
-Code **2.1.296**; the whole suite again on **2.1.293**, the version the Claude Code
-desktop app runs, and the desktop test on **2.1.294** too.
+Code **2.1.296**.
 
 | Check | Result |
 |---|---|
-| `npm run test:all` (Pi 1.1.0, Claude Code 2.1.296) | **797 Node tests + 47 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration and the real `claude` binary with both backends |
-| `npm run test:all` with the desktop app's Claude Code 2.1.293 first on `PATH` | **797 Node tests + 47 native Claude tests passed, 0 failed, 0 skipped**; plugin validation passed |
-| `claude-desktop.test.mjs` on 2.1.294 | Passed |
-| `npm run test:coverage` | 797 passed; raw V8 report: **85.3% lines, 89.8% branches, 93.2% functions**; `claude-code/bridge.mjs`, with the new transcript lookup, 99.3% of lines and 97.9% of branches. A run before the review's fixes reported 94.7% lines on nearly the same tree: the difference is in unchanged Pi files, `pi/settings.mjs` and `pi/widget.mjs` falling from 99–100% to 5–8% as V8 counted their jiti-loaded copies apart. The mod itself runs inside Claude Code and is covered by the native kit tests, not by this report |
-| Regression evidence | On 0.6.5, `claude-desktop.test.mjs` fails at its first check: the app's prompt row comes back as `请检查`, not `Please check.`. A probe of 0.6.5 on 2.1.293, asking as the app asks, also found nothing drawn under `<message id>-t0` or under a folded prompt's `source_uuid`; 0.6.6 draws both |
-| Desktop app evidence | The ids are the app's: its log names rows `AssistantMessage msg_…-t0` and `UserMessage <uuid>`, the latter a `queued_command`'s `source_uuid` in the session's transcript; its prompt rows hold the Chinese it sent, as the reported screenshots show |
-| Review | An independent reviewer agent found no P1 or P2 issue and six P3 findings, all addressed: a failed pass for the app's ids is now tried again 30 seconds later rather than not at all; an answer is matched to a block by exact text, not containment; the worker streams the transcript, parses only assistant rows and lines naming a wanted row, reads the newest copy through linked workspaces, and no longer fails on an assistant line without a message; the second pass at the app's first draw is gone; the tests now draw a folded prompt from the app's Chinese copy and cover a prompt row with the app attached; the docs say the app's sessions need `/reload-plugins` or a new session after an update |
+| `npm run test:all` | **809 Node tests + 47 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration, now with a long answer whose parts reach the local model at the same time, and the real `claude` binary with both backends |
+| `npm run test:coverage` | 809 passed; raw V8 report: **96.58% lines, 89.91% branches, 93.26% functions** |
+| Regression evidence | On 0.6.6 a local model whose response time grows with its text cannot translate a 6,669-character answer within a 400 ms `timeoutMs` (`Translation timed out`, one request); 0.6.7 translates it in four parts at once. Both Pi status checks in `pi-output.test.mjs` fail on 0.6.6: the status line stayed on |
+| Real answers | The two answers that timed out in local Pi journals (7,035 and 21,543 characters) cut into 4 and 11 parts of at most 2,000 characters, and each joins back byte for byte |
+| `node --test scripts/release-policy.test.mjs` | 24 passed |
 | `bash -n install.sh`, `git diff --check` | Passed |
-| Packed npm installation | The 0.6.6 tarball (44 files: runtime, docs and changelogs; no tests or personal data) installed into a temporary prefix; its installer linked it for Claude Code in a temporary home, and `claude plugin validate` passed on the installed mod |
-| Documentation | Local links and anchors in the Translator documents (131 links) and the repository's root documents (70 links) checked |
+| Packed npm tarball | `npm pack --dry-run`: 44 files with matching 0.6.7 manifests; no tests, config or history |
+| Documentation | Local links and anchors in the Translator documents (141 links) and the repository's root documents (70 links) checked |
 
-Only the Claude Code adapter, its tests and the documents changed. The Pi tests ran
-in the suite on Pi 1.1.0 but were not repeated on Pi 1.0.4, and the Claude host
-tests were not repeated on the installer's minimum version (Claude Code 2.1.292).
-
-How the desktop app paints the rows it is given was not checked by an automated
-test. `npm run eval:live`, the corpus against a real model, was **not** run because
-it makes paid calls, so hosted translation quality on the corpus is not claimed.
-Physical keyboard routing on every terminal and full static type checking are
-not claimed either; the terminal test sends keys through tmux. No personal
-configuration or installation links were changed.
+Only the shared core, the Pi output handler, their tests and the documents changed;
+Claude Code's native backend still translates an answer in one request. The Pi
+tests were not repeated on Pi 1.0.4, nor the Claude host tests on Claude Code
+2.1.292. How fast a hosted model translates parts was not measured, and
+`npm run eval:live` was **not** run because it makes paid calls.
 
 All model responses in automated tests are **local fixtures**, not hosted model
 calls. The real installed host binaries/SDK are used, but their model requests go
@@ -39,6 +31,7 @@ credential files.
 
 | Date | State | Hosts | Result |
 |---|---|---|---|
+| 2026-10-10 | 0.6.6 release (drawing in the Claude Code desktop app) | Pi 1.1.0, Claude Code 2.1.296 (whole suite also on 2.1.293, desktop test on 2.1.294) | 797 Node + 47 native tests passed, none skipped; raw coverage 85.3% lines, 89.8% branches, 93.2% functions; the packed tarball held 44 files and installed into a temporary prefix and home |
 | 2026-10-10 | 0.6.5 release (the `pi-package` npm keyword only) | Recorded in [PR #21](https://github.com/Orbit-Labs-AI/orbit-tools/pull/21) | 795 Node + 39 native tests passed, none skipped; the packed tarball held 44 files with matching 0.6.5 manifests |
 | 2026-10-09 | 0.6.4 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.295 | 795 Node + 39 native tests passed; raw coverage 90.6% lines, 89.6% branches, 93.0% functions; a real Pi 1.1.0 terminal showed single-language Markdown cards; the packed npm tarball installed into a temporary prefix and home |
 | 2026-10-09 | 0.6.3 release | Pi 1.1.0, Claude Code 2.1.295 | 788 Node + 39 native tests passed; raw coverage 84.3% lines (V8 jiti attribution), 89.8% branches, 92.7% functions; 45 of the 788 updated tests failed on 0.6.2; both language checks stayed under about 80 ms on 100,000-character inputs; the packed npm tarball installed into a temporary prefix and home |

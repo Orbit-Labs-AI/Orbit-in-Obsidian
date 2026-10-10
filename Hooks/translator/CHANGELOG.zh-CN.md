@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.7 — 2026-10-10
 
 在 Pi 中，长回答现在也能译成中文：几千个字符的回答不会再以 `Translation timed out` 失败。
 
