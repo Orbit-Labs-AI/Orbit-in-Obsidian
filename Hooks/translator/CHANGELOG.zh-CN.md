@@ -4,6 +4,24 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+在 Pi 中，长回答现在也能译成中文：几千个字符的回答不会再以 `Translation timed out` 失败。
+
+### 修复
+
+- **Pi：长回答翻译超时。** Translator 用一个请求发送整个回答，而 `timeoutMs`（默认 30 秒）限制的是每个请求，因此几千个字符的回答会以 `Output translation unavailable: Translation timed out` 失败，短回答则正常。现在，超过 2,000 个字符的回答会分成长度大致相等的几部分翻译，最多同时进行四部分，每部分是一个有自己时限的请求，中文再按原顺序拼接。切分点位于段落之间，或很长的块内的行与行之间，从不在代码内部。7,000 个字符的回答现在所需时间与 2,000 个字符的回答相当，这也缩短了 Pi 结束本轮之前的等待。某一部分失败时，警告会指明是哪一部分（`part 2 of 4`），回答保持不变。
+- **Pi：状态栏可能一直显示。** 需要修复一次的回答翻译完成后，`Translator · Output: translating to Chinese…` 仍留在状态栏中。现在回答处理完毕时它会清除。
+
+### 变更
+
+- Claude Code 的 Pi 后端（`claudeBackend: "pi"`）同样分部分翻译长回答。Claude Code 原生后端仍用一个请求翻译整个回答。
+
+### 从 0.6.6 升级
+
+- **克隆**：在 `main` 上执行 `git pull`，然后在正在运行的 Pi 会话中执行 `/reload`。
+- **npm**：执行 `npm install -g @orbit-labs-ai/translator@latest`，然后在正在运行的 Pi 会话中执行 `/reload`。
+
 ## 0.6.6 — 2026-10-10
 
 在 Claude Code 桌面应用中，Translator 现在显示与终端相同的内容：提示词显示实际发送的英文，下方显示一次你的中文，每个回答下方显示中文译文；Claude 工作期间你发送的提示词也是如此。

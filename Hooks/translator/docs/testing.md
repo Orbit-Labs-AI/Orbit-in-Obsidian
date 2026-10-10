@@ -147,7 +147,8 @@ exhaustively testing all external API / operating-system failures.
 | Exact code, fences, inline code, CRLF, URLs and paths; same-line triple-backtick spans do not consume later prose | `core.test.mjs`, `cli.test.mjs`, `bridge.test.mjs`, `audit-regressions.test.mjs` |
 | Missing, duplicated or damaged literal markers, reordered code blocks, identical repeated literals, Unicode/escape mutations and fabricated markers; inline literals may move for English word order | `core.test.mjs`, `literals.test.mjs`, `bridge.test.mjs` |
 | Empty, truncated, tool-only, residual-Chinese or failed input replies | `core.test.mjs`, `bridge.test.mjs` |
-| Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs` |
+| Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `output-parts.test.mjs`, `backend.test.mjs` |
+| Long answers go out in parts: an answer that one request cannot finish within `timeoutMs` (a local model whose time grows with its text) is translated, with four requests at once; a short answer keeps its single untrimmed request; cuts fall between blocks, then lines, never in masked code, and join back exactly with spacing and indentation; the first failure stops the other parts and names its part; each part has its own deadline; cancellation stops every part; a part that loses a placeholder is repaired alone; Chinese is required of the joined translation only; a part with no English prose is kept without a request; usage adds up | `output-parts.test.mjs` |
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
 | Translator follows the current session or a branch/session/file pin; independent thinking applies to both directions; explicit follow clears file pins; a missing model blocks uncached input | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
@@ -246,6 +247,12 @@ instead of being silently accepted.
   steers input during a running turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
+- A long answer is translated in parts, each an isolated request, and recorded
+  as one entry; the status line clears when the answer is done, also after a
+  repair pass. On 0.6.6 both status checks fail: the line stayed on
+  (`pi-output.test.mjs`). Through the real SDK, a long answer's parts reach the
+  local model at the same time, cut between paragraphs, and Pi records one
+  translated entry (`pi-integration.test.mjs`).
 - The local scanner excludes literals before classifying visible prose. An
   entirely Chinese answer skips before translation config, branch history, model,
   trace or UI work, and one English prose word makes an answer mixed; Chinese
@@ -446,6 +453,11 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   strings. The language gates are stricter in the other direction: they read an
   uncertain name as prose, so a doubtful prompt or answer costs a translation
   call rather than being skipped.
+- How fast a hosted model translates a part of a long answer, how many requests
+  a provider serves at once before limiting them, and whether two parts word a
+  term the same way. The parts are tested with a local model whose response time
+  grows with its text; the timings that motivated them come from local journals
+  of real translations, not from a measured benchmark.
 - Production provider credentials, billing, real network outages, organizational
   policies, or every future Pi/Claude release. No paid calls were made here.
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,

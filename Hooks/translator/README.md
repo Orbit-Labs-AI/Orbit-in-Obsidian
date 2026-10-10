@@ -251,6 +251,16 @@ The URL is masked; the translator sees `请阅读__PT_…_0__，然后告诉我m
 
 Pi and the shared worker use `shared/literals.mjs`. Claude's sandbox uses a generated, byte-identical mirror in `claude-code/hooks/literals.js`; it cannot import outside the plugin. Run `npm run sync:shared` after scanner changes, and `npm run check:shared` to check without writing. Do not maintain two algorithms.
 
+### Long answers
+
+A translation request takes longer the more it has to write, and `timeoutMs` bounds each request. In Pi, and with Claude Code's Pi backend, an answer longer than 2,000 characters once literals are masked is therefore translated in parts of about equal length, up to four at a time: a 7,000-character answer takes about as long as a 2,000-character one. Pi ends the turn only after its `turn_end` handlers, this translation included, so this also keeps that wait short.
+
+- Parts are cut between paragraphs, or between lines inside a block too long for one part, never inside masked code. A single line longer than 2,000 characters stays whole. The Chinese is joined back in order, with the original spacing and indentation.
+- Each part is a request of its own, with its own deadline and the checks above: every placeholder of the part comes back, and a failed check gets one repair pass for that part alone. The joined translation must contain Chinese; a part that is only code or names may come back as it is. A part with no English prose, such as one already in Chinese, is kept without a request.
+- If a part fails, the others stop, a warning names the part, for example `Translation timed out (part 2 of 4)`, and the answer stays as it is. Cancelling stops every part.
+- Each part is translated without the others, so a term may be worded differently in two parts.
+- Claude Code's native backend translates an answer in one request, so a very long answer can still time out there; raise `timeoutMs` or use the Pi backend.
+
 ### Translation reuse
 
 - A cached translation is reused only for **exactly** the same original text under the same translation rules. Whitespace, line breaks and punctuation count; there is no fuzzy matching.
@@ -289,7 +299,7 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
 | `claudeBackend` | `"native"` or `"pi"`, `"native"` | Claude Code translates with its own completion API, or with an installed Pi |
 | `claudeModel` | non-empty string or `null`, `null` | Claude Code translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins that model, subject to Claude's model allowlist |
 | `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`, `"medium"` | Thinking level for translations, independent of the session's own: effort in Claude Code, reasoning level in Pi |
-| `timeoutMs` | integer from `1` to `120000`, `30000` | Deadline for each translation request, including start-up time for the Pi subprocess backend |
+| `timeoutMs` | integer from `1` to `120000`, `30000` | Deadline for each translation request, including start-up time for the Pi subprocess backend. Each part of a [long answer](#long-answers) is a request of its own |
 
 Settings are applied in this order, later ones winning: built-in defaults, the configuration file, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart. Code updates reach Claude Code by themselves and Pi at `/reload` (see [Moving or updating your clone](#moving-or-updating-your-clone)); **registration changes need a restart**.
 
@@ -485,7 +495,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Translation stopped working after the clone was switched to another branch | Agents load Translator straight from the linked clone, so the branch's version, or its absence, is live. Switch it back, and run agents from the released npm package rather than a checkout that switches branches; see [Moving or updating your clone](#moving-or-updating-your-clone) |
 | No original under a prompt sent while Claude was working | Update to 0.6.2 or later; earlier versions drew the original only under prompts sent while Claude was idle |
 | In the Claude Code desktop app, a prompt shows the Chinese twice, or an answer or a prompt sent while Claude was working has no Chinese under it | Update to 0.6.6 or later, then run `/reload-plugins` in the session or start a new one: the app's sessions do not reload mods by themselves. The app draws rows from its own copy and names them its own way; earlier versions drew only for the terminal's rows. Rows already in a session are drawn again when the app next shows them |
-| Translations are slow or time out | Check `/translator status`, raise the file's `timeoutMs`, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL` |
+| Translations are slow or time out | Check `/translator status`, raise the file's `timeoutMs`, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL`. A warning that names a part (`part 2 of 4`) comes from one part of a [long answer](#long-answers) |
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |
 | Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty composer or a focused button row. Use `/translator` for settings; cancellation uses the controls below, not a slash command |
@@ -505,6 +515,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 - Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. A new installation should check `/translator status` before relying on it.
 - In Claude Code, the originals and Chinese answers drawn in the transcript come back after a restart only from the session journal, so memory-only mode (`TRANSLATOR_NO_PERSIST=1`) shows them only until Claude Code exits. Their notices remain in the transcript view.
 - A running Pi picks up a code update only at `/reload` or a restart: Pi lets only commands reload extensions.
+- Claude Code's native backend translates each answer in one request, so a very long answer can exceed `timeoutMs` there; Pi and the Pi backend translate it in [parts](#long-answers).
 - A few rare Claude Code turns finish without a regular model step. Their answers are translated through a de-duplicated fallback, and whether its transcript notice is saved depends on the host; see the [Claude Code adapter guide](claude-code/README.md).
 
 ## Uninstalling
