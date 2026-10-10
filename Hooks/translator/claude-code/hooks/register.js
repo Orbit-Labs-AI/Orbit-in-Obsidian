@@ -2,8 +2,9 @@ import { needsTranslation } from './literals.js';
 import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
-// Tested on Claude Code 2.1.292 and 2.1.294. Of the rows this mod appends, only
-// a system notice is guaranteed absent from model context.
+// Tested on Claude Code 2.1.292 and later, in the terminal and as the desktop app
+// draws; docs/testing.md records the versions of each release. Of the rows this
+// mod appends, only a system notice is guaranteed absent from model context.
 const SETTINGS_PANE = 'translation-settings';
 // Pane presses step to the next value inside the serialized queue, so quick
 // repeated presses advance from the committed value. A typed command cannot pass it.
@@ -33,6 +34,8 @@ const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSL
 const member = (sessionId) => `session:${sessionId}`;
 // This copy's own list of translated prompts waiting for their stored row.
 const waitingPrompts = new Map();
+// Sessions a remote surface (the desktop app) has drawn rows of in this copy.
+const remoteSessions = new Set();
 const WAITING_LIMIT = 20;
 // Prompts the person typed: the only ones translated, and the only rows drawn.
 const PEOPLE = ['composer', 'sdk', 'bridge'];
@@ -297,6 +300,9 @@ async function showAnswer($, task, rows, data) {
   if (!last?.uuid) return;
   await $.state.set({ ...ANSWERS, id: `row:${last.uuid}` }, { translated: data.translated });
   await linkRow($, task.sessionId, data.requestId, last.uuid);
+  if (await drawnElsewhere($, task.sessionId)) {
+    void shareRows($, task.sessionId, [{ row: last.uuid, direction: 'output', translated: data.translated }], 8).catch(() => {});
+  }
 }
 // One translation per answer, also when a reload mid-turn leaves two copies of
 // this module: the old one finishing the step, the new one at turn.complete.
@@ -320,23 +326,80 @@ async function claimAnswer($, sessionId, turnId, answer, fallback) {
 async function linkRow($, sessionId, requestId, row) {
   try { await invoke($, { operation: 'link', sessionId, requestId, row }, undefined, 10000); } catch { /* Display only. */ }
 }
+// A remote surface draws some rows under ids of its own: the desktop app draws a
+// text block of a reply as `<API message id>-t<n>`, and a prompt typed mid-turn
+// under the id it sent the prompt with. The worker reads them from the session's
+// transcript, and each one gets its row's display record; an answer's keeps the
+// row's text, since a block of the same message may answer to one of them. A row
+// the transcript does not hold yet is asked for again, up to `tries` asks in all.
+// False when the worker could not answer.
+async function shareRows($, sessionId, entries, tries = 1) {
+  for (let attempt = 1; entries.length; attempt++) {
+    const result = await invoke($, { operation: 'ids', sessionId, rows: entries.map((entry) => entry.row) }, undefined, 10000);
+    if (await $.session.id() !== sessionId) return true;
+    if (result.status !== 'ids') return false;
+    for (const { row, ids, text } of result.rows) {
+      const entry = entries.findLast((candidate) => candidate.row === row);
+      for (const id of entry ? ids : []) {
+        if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${id}` }, { translated: entry.translated, text });
+        else await $.state.set({ ...PROMPTS, id: `row:${id}` }, promptRecord(entry));
+      }
+    }
+    const missing = new Set(result.missing);
+    entries = entries.filter((entry) => missing.has(entry.row));
+    if (!entries.length || attempt >= tries) break;
+    await $.clock.sleep(500);
+  }
+  return true;
+}
+const promptRecord = ({ original, translated, submitted }) => ({ original, translated, ...(typeof submitted === 'string' && { submitted }) });
+async function drawnElsewhere($, sessionId) {
+  try { return (await $.session.surfaces()).some((surface) => surface !== 'terminal'); }
+  catch { return remoteSessions.has(sessionId); } // A host without $.session.surfaces.
+}
+// Once per session in this copy, the rows linked so far get a remote surface's
+// ids: as they are restored with one attached, or when one first draws a row. A
+// pass that fails is tried again by a later draw, 30 seconds on.
+const sharedSessions = new Map(); // session -> true, or when to try again
+async function shareJournal($, sessionId, rows) {
+  const state = sharedSessions.get(sessionId);
+  if (state === true || (state !== undefined && await $.clock.now() < state)) return;
+  sharedSessions.set(sessionId, true);
+  let shared = false;
+  try {
+    if (!rows) {
+      const result = await worker($, { operation: 'rows', sessionId });
+      if (result.status === 'rows') rows = result.rows;
+    }
+    shared = !!rows && (!rows.length || await shareRows($, sessionId, rows));
+  } finally {
+    if (!shared) sharedSessions.set(sessionId, await $.clock.now() + 30000);
+  }
+}
+async function noteSurface($, e) {
+  if (e.surface === 'terminal') return;
+  const sessionId = await $.session.id();
+  remoteSessions.add(sessionId);
+  void shareJournal($, sessionId).catch(() => {});
+}
 
 const textOf = (content) => (Array.isArray(content) ? content : [])
   .filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n');
 // A stored row holds a translated prompt when the English fills whole lines of
 // its text: a prompt row is the prompt (context blocks follow on lines of their
 // own), and a queued_command frames it with lines of the engine's own. Part of
-// a longer prompt never matches.
-function holdsPrompt(text, prompt) {
+// a longer prompt never matches. Returns where the prompt starts, or -1.
+function promptAt(text, prompt) {
   const needle = prompt.trim();
-  if (!needle) return false;
+  if (!needle) return -1;
   for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
     const end = at + needle.length, lineEnd = text.indexOf('\n', end);
     if (/^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', at - 1) + 1, at)) &&
-      /^[ \t]*$/.test(text.slice(end, lineEnd < 0 ? undefined : lineEnd))) return true;
+      /^[ \t]*$/.test(text.slice(end, lineEnd < 0 ? undefined : lineEnd))) return at;
   }
-  return false;
+  return -1;
 }
+const holdsPrompt = (text, prompt) => promptAt(text, prompt) >= 0;
 // Translated prompts waiting for their stored row, oldest first. A prompt typed
 // while a turn runs is stored after prompt.submit has returned: folded into that
 // turn, or as the next one. Each copy of this module changes its own list and
@@ -383,18 +446,25 @@ async function placeOriginal($, e, stored) {
   const sessionId = await $.session.id();
   const entry = await takeWaiting($, sessionId, text);
   if (!entry) return;
-  await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, { original: entry.original, translated: entry.translated });
+  const record = { original: entry.original, translated: entry.translated, submitted: entry.text };
+  await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, record);
   await linkRow($, sessionId, entry.requestId, uuid);
+  // Folded into a running turn, the prompt is drawn elsewhere under the id it was
+  // sent with, which the worker reads once the engine has written this row.
+  if ((stored?.message?.type ?? e.message?.type) === 'attachment' && await drawnElsewhere($, sessionId)) {
+    void shareRows($, sessionId, [{ row: uuid, direction: 'input', ...record }], 8).catch(() => {});
+  }
 }
 // Draw a resumed session's display rows again from its journal.
 async function restoreRows($) {
   const sessionId = await $.session.id();
   const result = await worker($, { operation: 'rows', sessionId });
   if (result.status !== 'rows' || await $.session.id() !== sessionId) return;
-  for (const { row, direction, original, translated } of result.rows) {
-    if (direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${row}` }, { translated });
-    else await $.state.set({ ...PROMPTS, id: `row:${row}` }, { original, translated });
+  for (const entry of result.rows) {
+    if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
+    else await $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
   }
+  if (await drawnElsewhere($, sessionId)) await shareJournal($, sessionId, result.rows);
 }
 async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
   sessionId ??= await $.session.id();
@@ -535,9 +605,13 @@ export function register(on, options) {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const drawn = await next(e);
+    await noteSurface($, e);
     if (e.props.isSummary || !e.props.text.trim() || !e.requestId) return drawn;
     const { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
     if (typeof value?.translated !== 'string') return drawn;
+    // Under a surface's own id (see shareRows), only the block showing exactly the
+    // reply row's text draws the answer, never another block of the same message.
+    if (typeof value.text === 'string' && value.text.trim() !== e.props.text.trim()) return drawn;
     const { Box, Text, Markdown } = $.ui.resolve(e);
     return Box({ flexDirection: 'column', children: [
       drawn,
@@ -549,10 +623,12 @@ export function register(on, options) {
   });
 
   // The English row is what the model read; the Chinese original is drawn under
-  // it for comparison, display only, like a translated answer.
+  // it for comparison, display only, like a translated answer. A surface that
+  // draws a prompt from its own copy of what was sent (the desktop app) shows the
+  // original in the row: the row gets the English, as the transcript holds it.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
-    const drawn = await next(e);
-    if (!e.requestId) return drawn;
+    if (!e.requestId) return next(e);
+    await noteSurface($, e);
     let { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });
     if (typeof value?.original !== 'string' && PEOPLE.includes(e.props.origin?.kind) && typeof e.props.text === 'string') {
       // A safety net for a row stored in a shape not recognized above: a prompt
@@ -560,7 +636,12 @@ export function register(on, options) {
       const { value: waiting } = await $.state.get({ ...WAITING, id: member(await $.session.id()) });
       value = Array.isArray(waiting) ? waiting.findLast((entry) => entry?.text?.trim() === e.props.text.trim()) : undefined;
     }
-    if (typeof value?.original !== 'string') return drawn;
+    if (typeof value?.original !== 'string') return next(e);
+    const sent = value.submitted ?? value.text ?? value.translated;
+    const at = typeof e.props.text === 'string' && typeof sent === 'string' && !holdsPrompt(e.props.text, sent)
+      ? promptAt(e.props.text, value.original) : -1;
+    const drawn = await next(at < 0 ? e : { ...e, props: { ...e.props,
+      text: e.props.text.slice(0, at) + sent + e.props.text.slice(at + value.original.trim().length) } });
     const { Box, Text } = $.ui.resolve(e);
     return Box({ flexDirection: 'column', children: [
       drawn,

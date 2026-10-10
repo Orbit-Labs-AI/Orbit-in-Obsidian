@@ -2,7 +2,8 @@
 // Node-only persistence/literal worker. Native Claude completions run in the mod,
 // never in a recursive Claude process. The optional Pi backend remains available.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
 import { finishTranslation, loadConfig, prepareTranslation, repairContext, reusedTranslation, submittedPrompt, TranslationCheckError, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
@@ -107,10 +108,11 @@ function finishNative(input) {
 // Display records: which transcript row shows a finished translation, so a
 // resumed session draws the original prompt or the Chinese answer again. They
 // are saved with the session's journal and never sent to a model.
+const ROW = /^[A-Za-z0-9_-]{1,128}$/u;
 function link(input) {
   journalPath(input.sessionId);
   if (typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/u.test(input.requestId) ||
-    typeof input.row !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(input.row)) throw new Error("Invalid display link");
+    typeof input.row !== "string" || !ROW.test(input.row)) throw new Error("Invalid display link");
   if (process.env.TRANSLATOR_NO_PERSIST === "1") return { status: "linked", persisted: false };
   appendRecord(journalPath(input.sessionId), { schemaVersion: 2, host: "claude-code", sessionId: input.sessionId,
     requestId: input.requestId, linkedRow: input.row, linkedAt: new Date().toISOString() });
@@ -121,16 +123,95 @@ function displayRows(input) {
   const records = process.env.TRANSLATOR_NO_PERSIST === "1" ? [] : readRecords(path);
   const done = new Map(records.filter((r) => r.status === "translated" && typeof r.translated === "string").map((r) => [r.requestId, r]));
   const rows = records.filter((r) => typeof r.linkedRow === "string" && done.has(r.requestId)).map((r) => {
-    const { direction, original, translated } = done.get(r.requestId);
-    return { row: r.linkedRow, direction, original, translated };
+    const { direction, original, translated, submitted } = done.get(r.requestId);
+    return { row: r.linkedRow, direction, original, translated, ...(typeof submitted === "string" && { submitted }) };
   });
   return { status: "rows", rows: rows.slice(-500) };
+}
+
+// The session's transcript, where Claude Code keeps it: found by the session ID
+// alone, never by a path received from the mod, and only ever read. Of several
+// copies (a workspace moved or linked), the one written last.
+function transcriptPath(sessionId) {
+  checkSession(sessionId);
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+  let workspaces, newest;
+  try { workspaces = readdirSync(projects); } catch { return undefined; }
+  for (const workspace of workspaces) {
+    const path = join(projects, workspace, `${sessionId}.jsonl`);
+    try {
+      const { mtimeMs } = statSync(path);
+      if (!newest || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs };
+    } catch { /* Not in this workspace. */ }
+  }
+  return newest?.path;
+}
+// A transcript's lines, read a chunk at a time: transcripts grow past what one
+// string can hold, and most of their bytes are tool results this never parses.
+function* transcriptLines(path) {
+  const fd = openSync(path, "r"), chunk = Buffer.alloc(1 << 20);
+  try {
+    let rest = Buffer.alloc(0);
+    for (let read; (read = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+      const data = Buffer.concat([rest, chunk.subarray(0, read)]);
+      let start = 0;
+      for (let end; (end = data.indexOf(10, start)) >= 0; start = end + 1) yield data.toString("utf8", start, end);
+      rest = data.subarray(start);
+    }
+    if (rest.length) yield rest.toString("utf8");
+  } finally { closeSync(fd); }
+}
+// Whether a line can be a row of `wanted`: some `"uuid":"…"` in it names one.
+function names(line, wanted) {
+  for (let at = line.indexOf('"uuid":"'); at >= 0; at = line.indexOf('"uuid":"', at + 8)) {
+    if (wanted.has(line.slice(at + 8, line.indexOf('"', at + 8)))) return true;
+  }
+  return false;
+}
+const textOf = (content) => content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
+// The ids another surface draws linked rows under, read from the transcript. The
+// desktop app draws an answer's text block as `<API message id>-t<n>`; the
+// transcript stores a message as rows of one block each. Both ways of counting n
+// (its text blocks, all its blocks) are given, with the row's text to tell them
+// apart. A prompt typed mid-turn it draws under the id it sent the prompt with,
+// the queued_command's source_uuid; any other prompt under the row's own id.
+// Rows the transcript does not hold yet are reported missing. Only assistant
+// rows, which the counts need, and lines naming a wanted row are parsed.
+function surfaceIds(input) {
+  if (!Array.isArray(input.rows) || input.rows.length > 500 || !input.rows.every((row) => typeof row === "string" && ROW.test(row))) {
+    throw new Error("Invalid display rows");
+  }
+  const wanted = new Set(input.rows), found = new Map(), counts = new Map(), seen = new Set();
+  const path = transcriptPath(input.sessionId);
+  for (const line of path ? transcriptLines(path) : []) {
+    if (!line.includes('"type":"assistant"') && !names(line, wanted)) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; } // A torn append.
+    if (typeof record?.uuid !== "string" || seen.has(record.uuid)) continue;
+    seen.add(record.uuid);
+    const content = Array.isArray(record.message?.content) ? record.message.content : [];
+    let last;
+    if (record.type === "assistant" && typeof record.message?.id === "string") {
+      const count = counts.get(record.message.id) || { blocks: 0, texts: 0 };
+      counts.set(record.message.id, count);
+      for (const block of content) {
+        if (block?.type === "text") last = [count.texts++, count.blocks];
+        count.blocks++;
+      }
+    }
+    if (!wanted.has(record.uuid)) continue;
+    const source = record.type === "attachment" && record.attachment?.type === "queued_command" ? record.attachment.source_uuid : undefined;
+    const ids = last ? last.map((n) => `${record.message.id}-t${n}`) : typeof source === "string" ? [source] : [];
+    found.set(record.uuid, { row: record.uuid, ids: [...new Set(ids)].filter((id) => ROW.test(id)), ...(last && { text: textOf(content) }) });
+  }
+  return { status: "ids", rows: [...found.values()], missing: input.rows.filter((row) => !found.has(row)) };
 }
 
 export async function runBridge(input, { complete, signal } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid translation operation");
   if (input.operation === "link") return link(input);
   if (input.operation === "rows") return displayRows(input);
+  if (input.operation === "ids") return surfaceIds(input);
   if (input.operation === "finish") return finishNative(input);
   const config = validateConfig(applySettings(loadConfig(), input.modes));
   const inputLocked = process.env.TRANSLATOR_DISABLE === "1";

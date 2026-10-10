@@ -9,8 +9,8 @@
 ## 功能
 
 - **改写提示词。** `prompt.submit` hook 翻译来自输入框、SDK、print 模式和远程控制的中文提示词，并把英文传下去。来自其他插件、子 agent、通知和定时任务的提示词直接放行。翻译失败时，提示词会被丢弃并显示 `Prompt NOT sent: …`。
-- **提示词下方显示原文。** 你的提示词行显示模型收到的英文，中文原文绘制在其下方；Claude 工作期间你发送的提示词也是如此。这只是绘制内容，从不进入任何请求。
-- **中文回答。** 开启 Output 后，每个最终回答的中文译文绘制在回答下方。保存的回复仍是英文。
+- **提示词下方显示原文。** 你的提示词行显示模型收到的英文，中文原文绘制在其下方；Claude 工作期间你发送的提示词也是如此，在终端和 Claude Code 桌面应用中都一样。这只是绘制内容，从不进入任何请求。
+- **中文回答。** 开启 Output 后，每个最终回答的中文译文绘制在回答下方，在终端和桌面应用中都一样。保存的回复仍是英文。
 - **恢复后重新绘制。** 每处绘制都在会话的本地 journal 中关联到对应的 transcript 行，因此重启或恢复的会话会重新绘制。
 - **会话运行期间的更新。** mod 的文件变化时，Claude Code 会重新加载它，即使在轮次进行中。翻译不会中断：轮次跨越重新加载的回答也只翻译一次并完成绘制。
 - **设置面板。** `/translator` 打开一个每行都有热键的面板：`1` `2` `3` 切换 Input、Instruction 和 Output，`m` 和 `t` 切换模型和思考档位，`i` 编辑模型 ID，Esc 关闭。
@@ -21,7 +21,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。本版本已在 **2.1.292** 和 **2.1.294** 上测试；详见[验证记录](../docs/testing.md)（英文）。
+- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。本版本已在 **2.1.296** 上测试，并在 **2.1.293**（桌面应用运行的版本）、**2.1.294** 和 **2.1.296** 上按桌面应用的方式绘制测试；详见[验证记录](../docs/testing.md)（英文）。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -197,7 +197,19 @@ await $.session.append({
 
 原文从不进入存储的行、transcript 中面向模型的文本或任何请求。
 
-**随会话保存。** `$.state` 只在 Claude Code 运行期间存在，因此每个已绘制的行还会在会话日志（`claude-sessions/<session-id>.jsonl`，在双语记录旁的 `linkedRow` 记录）中与译文关联。会话启动或恢复时，mod 向 worker 读取这些关联，重新绘制原始提示词和中文回答。仅内存模式（`TRANSLATOR_NO_PERSIST=1`）不保存关联，重启后不会重新绘制。
+**随会话保存。** `$.state` 只在 Claude Code 运行期间存在，因此每个已绘制的行还会在会话日志（`claude-sessions/<session-id>.jsonl`，在双语记录旁的 `linkedRow` 记录）中与译文关联。会话启动或恢复时，mod 向 worker 读取这些关联，重新绘制原始提示词和中文回答，在桌面应用中也是如此（见下一节）。仅内存模式（`TRANSLATOR_NO_PERSIST=1`）不保存关联，重启后不会重新绘制。
+
+### 在桌面应用中
+
+Claude 桌面应用的 Code 标签页以无界面方式运行会话，并作为 `desktop` 界面请求会话绘制它显示的每一行。桌面应用根据自己保存的对话副本绘制各行，并用自己的 ID 命名它们，因此上面的绘制在那里需要三处补充：
+
+- **提示词行显示英文。** 桌面应用根据你发送的内容绘制提示词，因此它的行会显示你的中文，下方又绘制同样的原文。当某一行显示的是原文时，mod 改为交给它实际发送的提示词，即模型读到的英文（连同其中的说明），与终端中这一行显示的一致。已经显示英文的行（例如桌面应用从 transcript 重新打开的会话）保持不变。
+- **在桌面应用的 ID 下找到回答。** 桌面应用把回答的文本块命名为 `<API message id>-t<n>`，而 mod 看不到这个 ID：它以行的 UUID 作为译文的键。worker 从会话自己的 transcript 中读取消息 ID（按会话 ID 在 Claude Code 的 `projects/` 目录下查找，只读取），译文也会绘制在桌面应用的 ID 下。桌面应用如何计算 `n` 没有文档说明，因此两种计数都会使用：消息中的文本块，以及消息中的所有块；译文只绘制在文本与其关联行完全相同的那个块下方。
+- **在发送时的 ID 下找到轮次进行中发送的提示词。** 并入正在运行轮次的提示词会保存为一行有自己 ID 的 `queued_command`，而桌面应用保留的是它发送该提示词时使用的 ID；这一行把它记录为 `source_uuid`。worker 从 transcript 中读取它，原文也会绘制在这个 ID 下。等到下一轮才运行的提示词以桌面应用的 ID 保存，无需其他处理。
+
+桌面应用已连接时，worker 会在一行刚关联后立即查找这些 ID，在引擎写入该行之前最多查八次，每次间隔半秒。此外，它还会为所有已关联的行查找一次：在桌面应用已连接时恢复这些行，或者桌面应用第一次在某个会话中绘制行时，这也覆盖了恢复的会话和 mod 的重新加载；查找失败时，30 秒后的某次绘制会再试一次。它只读取 assistant 行和提到所查行的行，因此很长的 transcript 也花费不多。它们和其他显示记录一样，以显示它们的行的 ID 为键，从不以文本为键。桌面应用自身对这些行的绘制、Claude 移动应用和 VS Code 扩展均未测试。
+
+**桌面应用运行期间的更新。** 根据 Claude Code 的 mod 参考文档，只有为桌面应用运行的会话设置了 `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` 时，它们才会监视 mod 的文件夹。更新之后，请在正在运行的会话中执行 `/reload-plugins`，或者新建一个会话。
 
 ### 会话运行期间的更新
 
@@ -227,7 +239,7 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 - [测试 mod](https://code.claude.com/docs/en/plugins/mods/test)
 - [Classic hooks](https://code.claude.com/docs/en/hooks#userpromptsubmit)
 
-公开的声明可能落后于已安装的二进制版本。本 mod 依据 Claude Code 在本地生成的声明 `.claude-plugin/types/claude-code/index.d.ts` 编写，并在 **2.1.292** 和 **2.1.294** 上通过对本地 fixture 的真实请求核验。这些自动生成的声明被 Git 忽略，不属于源码；Claude Code 会重新生成它们。
+公开的声明可能落后于已安装的二进制版本。本 mod 依据 Claude Code 在本地生成的声明 `.claude-plugin/types/claude-code/index.d.ts` 编写，并通过对本地 fixture 的真实请求核验；每个版本测试过的 Claude Code 版本见[验证记录](../docs/testing.md)（英文）。这些自动生成的声明被 Git 忽略，不属于源码；Claude Code 会重新生成它们。
 
 ## 验证与移除
 
@@ -237,12 +249,14 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/corpus-hosts.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/claude-desktop.test.mjs test/corpus-hosts.test.mjs
 ```
 
 这些命令都不调用托管模型。最后一条命令让真实的 Claude Code 二进制在两种后端下访问 HTTP fixture：Pi 后端连接一个假 Pi 进程，原生后端使用 Claude Code 真实的 completion API，并刻意让 Pi 不可用。它检查通知、模型收到的英文、缓存复用、失败阻止以及恢复会话后的隔离。原生模式通过安装器在临时 home 中创建的 skills 链接发现插件，因此测试的始终是本克隆，而不是另一份已安装的副本。mod test kit 覆盖统一命令、原生五项设置面板、同步按钮行、仅待处理时显示的按键 4、提示行状态，以及译文回答的绘制。语料测试会把最难的中英混合提示词送入真实二进制。test kit 对 `$.session.append` 的限制由真实二进制的通知 / 恢复测试覆盖，而不是伪造 stub。详见[测试矩阵](../docs/testing.md)（英文）。
 
 另有两项真实二进制测试覆盖更新和轮次进行中发送的提示词。`claude-live-session.test.mjs` 在一份 mod 副本上保持一个无界面会话（`--input-format stream-json`，并设置 `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`），且不创建任何 `~/.agents` 链接。它检查轮次进行中发送的提示词关联到保存它们的行，以及修改 mod 会在两轮之间重新加载它，同时翻译继续进行。`claude-tui.test.mjs` 通过 tmux 驱动真实的终端界面：轮次进行中的 Ctrl+X Ctrl+S 和 Enter、由 `/translator` 在轮次中途触发的重新加载，以及在新进程中 `--resume`。未安装 tmux 时会跳过并说明原因。
+
+`claude-desktop.test.mjs` 以桌面应用的方式驱动一个无界面会话：它作为 `desktop` 界面连接，并用桌面应用使用的 props 和 ID 请求绘制各行。它检查显示中文的提示词行会被交给英文，下方只绘制一次原文；中文回答绘制在 `<message id>-t<n>` 下，先思考再回答的消息也是如此，且不会绘制在其他块下；轮次进行中发送的提示词在它发送时的 ID 下绘制原文，桌面应用按自己的中文副本绘制它时也会得到英文；以及这些在 `--resume` 后都会重新出现。要测试其他 Claude Code 二进制（例如桌面应用自带的版本），把一个运行它的 `claude` 放在 `PATH` 最前面。
 
 真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。不调用付费模型。本版本记录的测试结果见测试矩阵。
 

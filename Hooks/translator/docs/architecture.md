@@ -474,7 +474,7 @@ a turn is folded into it as a `queued_command` row (door `delivery` on 2.1.294),
 or stored as the next turn's prompt row (door `prompt`). A `session.append` hook on
 door `prompt`, and one on any row named `queued_command`, matches a waiting
 translation whose English fills whole lines of the row's text, writes
-`{ original, translated }` to the `$.state` family `prompts` under `row:<uuid>`, and
+`{ original, translated, submitted }` to the `$.state` family `prompts` under `row:<uuid>`, and
 relays the row unchanged; `ui.render` on `UserMessage` draws the engine's row and
 then the original, dimly labelled, display only. A person's prompt row showing
 exactly the English of a still-waiting translation is drawn too, as a safety net
@@ -485,6 +485,48 @@ to its translation in the session journal (worker op `link`, awaited: a `linkedR
 record beside the bilingual record), and `session.start` / `classic.SessionStart`
 call worker op `rows`, which pairs links with translated records and returns up
 to 500 display rows to redraw. Memory-only mode writes and reads no links.
+
+Claude Code Desktop is a remote surface (`e.surface` `desktop`): it runs the
+session headless, attaches over the SDK stream (`ui_attach`) and asks the session
+to draw each row it shows (`ui_render`). It sends the props it holds and draws the
+engine's node with the props the hook chain hands core. Two things differ from the
+terminal, both seen on the app's engine (2.1.293) and in its logs:
+
+- **It draws a prompt from its own copy of what was sent.** Its `UserMessage` props
+  carry the Chinese, so without a rewrite the row and the drawn original are the
+  same text. When a row's text holds the original on whole lines and not the English,
+  the hook replaces that span with the prompt as sent (`submitted` in the record;
+  `rows` returns it from the journal) before calling `next`. A row that holds the
+  English (every terminal row, a resumed app session) is left alone.
+- **It names rows by ids of its own.** A prompt row keeps the uuid the app sent the
+  prompt with, so it matches. An answer's text block is
+  `<API message id>-t<n>`, and a prompt folded into a running turn keeps the app's
+  uuid while its `queued_command` row gets a new one, recorded as the attachment's
+  `source_uuid`. Neither the API message id nor `source_uuid` reaches a hook, so the
+  worker reads them from the session's transcript (op `ids`): found by session ID
+  under `$CLAUDE_CONFIG_DIR/projects/*/` (the newest copy, links followed), read
+  only, never a path from the mod. It streams the file and parses only assistant
+  rows, which the counts need, and lines naming a row it was asked about. For each
+  linked row it returns those ids, or reports the row missing while the transcript
+  does not hold it. The app's way of counting `n` is not documented, so an answer
+  gets both counts, its message's text blocks and all its blocks, each with the
+  row's text; the `AssistantMessage` hook draws a record that has a `text` only
+  under a block whose trimmed text equals it, so the other count cannot name
+  another block of the same message.
+
+The mod writes the row's display record under each such id (`row:<id>`, still an
+id of the row that shows it, never a text key) right after linking an answer or a
+folded prompt while a remote surface is attached (`$.session.surfaces()`, or one
+has drawn in this copy), asking up to eight times, 500 ms apart, while the row is
+missing. Once per session in this copy it does the same for all linked rows,
+prompt rows included: as `rows` restores them with a remote surface attached, or
+when one first draws, which also covers a resume and a reload. A pass that fails is
+tried again by a later draw 30 seconds on. Memory-only mode has no journal, so
+only rows linked live get the app's ids. The desktop app's sessions are headless
+and, per Claude Code's mod reference, watch a mod's folder only under
+`CLAUDE_CODE_PLUGIN_DIR_WATCH=1`, so an update reaches them through
+`/reload-plugins` or a new session. How the app paints the result, and the mobile
+app and VS Code, are not verified.
 
 Claude Code reloads the module when its files change: when the turn ends, or
 sooner when a command or tool the plugin registered is about to run. The old copy

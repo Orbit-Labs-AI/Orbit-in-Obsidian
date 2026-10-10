@@ -1,9 +1,13 @@
-// The mod's $.state contract. Display-only translations are keyed only by the
-// stored message id of the row that shows them (`row:<uuid>`), never by shared text.
-// A Chinese answer drawn under a reply row:
-export type TranslatorAnswer = { translated: string }
-// The Chinese original drawn under the English prompt the model received:
-export type TranslatorPrompt = { original: string; translated: string }
+// The mod's $.state contract. Display-only translations are keyed only by the id
+// of the row that shows them, never by shared text: the stored message id
+// (`row:<uuid>`), or the id a remote surface draws that row under, as the
+// session's transcript gives it (`row:<message id>-t<n>`, `row:<source uuid>`).
+// A Chinese answer drawn under a reply row; under a surface's id it keeps the
+// row's text, which tells the row's block from another block of its message:
+export type TranslatorAnswer = { translated: string; text?: string }
+// The Chinese original drawn under the English prompt the model received, which
+// is what a row showing the original on a remote surface is given instead:
+export type TranslatorPrompt = { original: string; translated: string; submitted?: string }
 // Per session (`session:<id>`), so that a copy of the module reloaded mid-session
 // picks up where the old copy left off:
 // a translated prompt whose stored row has not appeared yet (typed mid-turn),
