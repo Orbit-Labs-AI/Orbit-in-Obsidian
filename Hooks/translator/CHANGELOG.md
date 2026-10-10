@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.5 — 2026-10-10
+
+### Added
+
+- Added the `pi-package` npm keyword so the published package is eligible for discovery in Pi's official package catalog. Translation behavior is unchanged.
+
 ## 0.6.4 — 2026-10-09
 
 In Pi, Translator's cards now show only the Chinese, rendered as Markdown, so nothing on screen is repeated.

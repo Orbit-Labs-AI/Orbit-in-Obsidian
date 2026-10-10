@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## 0.6.5 — 2026-10-10
+
+### 新增
+
+- 新增 `pi-package` npm 关键词，使发布后的软件包符合 Pi 官方软件包目录的发现条件。翻译行为不变。
+
 ## 0.6.4 — 2026-10-09
 
 在 Pi 中，Translator 的卡片现在只显示中文，并按 Markdown 渲染，屏幕上不再重复显示同样的内容。
