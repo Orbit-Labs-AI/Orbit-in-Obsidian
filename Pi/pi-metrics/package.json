@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/pi-metrics",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Observed latency, TTFT-excluded decode-speed estimates, live stream rates, and full numerical session measurements for Pi.",
   "type": "module",
