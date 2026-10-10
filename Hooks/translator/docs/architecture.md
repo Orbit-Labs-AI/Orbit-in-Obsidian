@@ -28,7 +28,8 @@ translator/
 │
 ├── shared/                           # No host lifecycle or UI registrations
 │   ├── core.mjs                      # Rules, config validation, masking, translation
-│   │                                 # preparation/finalization, deadlines, failures
+│   │                                 # preparation/finalization, deadlines, failures,
+│   │                                 # long answers in parts
 │   ├── literals.mjs                  # Canonical pure literal scanner and prose gates
 │   ├── features.mjs                  # Names, wording, defaults, thinking levels, on/off parsing
 │   ├── history.mjs                   # Versioned input cache and durable JSONL helpers
@@ -100,6 +101,7 @@ translator/
 │   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
+│   ├── output-parts.test.mjs         # Long answers: cuts, parts at once, deadlines, stops
 │   ├── pi-card.test.mjs              # Card content, details, sanitizing; real Pi Markdown
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
 │   ├── pi-controls.test.mjs          # Toggle bar, mode sync, lifecycle, failure boundaries
@@ -304,6 +306,36 @@ mod completes like the first. A second failure fails closed: input is blocked
 with the stray Chinese named, output keeps the original answer. Only validated
 results are restored, recorded as translated and cached.
 
+### Long answers
+
+A request takes longer the more it has to write, and `timeoutMs` bounds each
+request; Pi also awaits its `turn_end` handlers before it ends the turn. So
+`translateOutput` sends an answer whose masked text is longer than
+`OUTPUT_PART_LENGTH` (2,000 characters) in parts:
+
+- `outputParts` cuts the trimmed masked text between blocks (blank lines) and,
+  inside a block longer than the limit, between lines. A placeholder holds no
+  line break, so no cut falls inside a masked literal. Each cut keeps its
+  whitespace, the next line's indentation included: no part starts or ends with
+  whitespace, so trimming a draft loses nothing. Cuts fall nearest equal shares
+  of the text, and no part is longer than the limit unless a single line is.
+- Each part carries the placeholders it holds and goes out with the output
+  system prompt, at most four at a time. Its request has its own deadline; its
+  draft must be complete and return exactly the part's placeholders, and a
+  failed check gets one repair pass for that part. A part whose restored text
+  needs no translation (`needsTranslation`) is kept without a request.
+- The drafts, joined with the original cuts, go through `finishTranslation` as
+  one answer: the joined draft must hold Chinese, with no repair pass at this
+  level, and literals are restored once. Usage is added up field by field; a
+  repaired part reports its repair's usage, as a single request does.
+- The first failure aborts the parts still running, starts no other, and names
+  its part (`… (part 2 of 4)`). A caller's cancellation aborts them all and is
+  reported as `cancelled`.
+
+An answer within the limit, or one that cannot be cut, keeps its single
+request. Claude Code's native path prepares one request per answer and does
+not split it.
+
 ### Input cache contract
 
 `shared/history.mjs` hashes `LITERAL_RULES_VERSION` and the input `SYSTEM_PROMPT`
@@ -361,7 +393,9 @@ No setting operation makes a model call.
    An entirely Chinese answer skips before config/history reads or trace
    creation; one English prose word outside literals, links and identifiers makes
    it mixed, and it is translated. It never replaces the answer, submits another
-   turn, or forwards thinking/tools.
+   turn, or forwards thinking/tools. A long answer goes out in
+   [parts](#long-answers); the handler counts the answer once, however many
+   calls its parts and repair passes make, so its status clears when it ends.
 
 Input and output each own AbortControllers, combined with `ctx.signal` when
 available. Ctrl+Alt+C cancels all pending controllers in both directions, including
@@ -584,7 +618,9 @@ model. Pi runs with tools, extensions, MCP, skills, context files, prompts, them
 session persistence disabled. An explicit `--append-system-prompt ""` replaces
 Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
 that. The source is stdin, never shell interpolation or process arguments. Only
-this explicitly chosen mode requires Pi on a Claude host.
+this explicitly chosen mode requires Pi on a Claude host. A long answer runs one
+Pi process per [part](#long-answers), at most four at a time, within that one
+worker call, which the mod stops after 125 seconds.
 
 ## 5. Installer transaction
 

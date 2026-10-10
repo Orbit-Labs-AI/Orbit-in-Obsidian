@@ -104,6 +104,40 @@ test("Pi output override/usage/preview does not leak thinking or replace the ans
   assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
 });
 
+test("Pi output translates a long answer in parts, records it once and clears its status", async () => {
+  const h = harness();
+  const text = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} explains the reason and the result.`).join("\n\n");
+  h.event.message.content = [{ type: "text", text }];
+  h.ctx.modelRegistry.streamSimple = (model, context, options) => {
+    h.calls.push({ model, context, options });
+    const translated = context.messages[0].content[0].text.replaceAll("Paragraph", "段落");
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: translated }] }) };
+  };
+  await h.handle(h.event, h.ctx);
+  assert.ok(h.calls.length > 1);
+  assert.equal(new Set(h.calls.map((call) => call.options.sessionId)).size, h.calls.length, "Each part is an isolated request");
+  assert.deepEqual(h.entries.map((entry) => entry.data.status), ["translated"]);
+  assert.equal(h.entries[0].data.translated, text.replaceAll("Paragraph", "段落"));
+  assert.equal(h.entries[0].data.model, "host/main");
+  assert.deepEqual(h.event.message.content, [{ type: "text", text }]);
+  assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
+});
+
+test("Pi output clears its status after a repaired translation", async () => {
+  const h = harness();
+  let calls = 0;
+  h.ctx.modelRegistry.streamSimple = () => {
+    const text = ++calls === 1 ? "Still English." : "公开回答译文。";
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text }] }) };
+  };
+  await h.handle(h.event, h.ctx);
+  assert.equal(calls, 2);
+  assert.equal(h.entries[0].data.status, "translated");
+  assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
+  await h.handle({ ...h.event, messageEntryId: "message-2" }, h.ctx);
+  assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
+});
+
 test("Pi output deduplicates per message on the active branch, not other messages or abandoned branches", async () => {
   const h = harness();
   await h.handle(h.event, h.ctx);

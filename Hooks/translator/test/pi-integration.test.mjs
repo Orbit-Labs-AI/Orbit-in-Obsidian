@@ -32,6 +32,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
   let failTranslation = false;
   let mainAnswer = "OK";
   let activeJournal;
+  let outputDelay = 0, outputsAtOnce = 0, mostOutputsAtOnce = 0;
   const messageText = (message) => typeof message.content === "string"
     ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
   const server = createServer(async (req, res) => {
@@ -49,6 +50,11 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       ? (failTranslation ? "尚未翻译" : source.startsWith("请检查") ? source.replace("请检查", "Please check") : "Please reply only with OK.")
       : isOutputTranslation ? source === "OK" ? "好的，这是显示专用译文。"
         : source.replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南") : mainAnswer;
+    if (isOutputTranslation && outputDelay) {
+      mostOutputsAtOnce = Math.max(mostOutputsAtOnce, ++outputsAtOnce);
+      await new Promise((resolve) => setTimeout(resolve, outputDelay));
+      outputsAtOnce--;
+    }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const chunk = (delta, finish_reason) => JSON.stringify({
       id: "test", object: "chat.completion.chunk", created: 1, model: "test",
@@ -256,6 +262,27 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       assert.equal(requests.length, before + 2, "One English prose word makes it mixed: the main request plus a display translation");
       assert.equal(messageText(session.messages.at(-1)), mainAnswer, "The original answer is retained");
       assert.equal(outputEntries().at(-1).data.original, mainAnswer);
+      mainAnswer = "OK";
+    });
+
+    await t.test("a long answer is translated in parts at once, then recorded once", async () => {
+      const paragraphs = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} explains the reason and the result in plain words.`);
+      mainAnswer = paragraphs.join("\n\n");
+      outputDelay = 50;
+      const before = requests.length;
+      await session.prompt("Write the long report.");
+      outputDelay = 0;
+      const parts = requests.slice(before + 1);
+      assert.ok(parts.length > 1, "The answer goes out in parts");
+      assert.ok(parts.every((request) => JSON.stringify(request.messages[0]).includes("response translator")));
+      assert.ok(mostOutputsAtOnce > 1, "The parts run at the same time");
+      const sent = parts.flatMap((request) => messageText(request.messages.at(-1)).split("\n\n"));
+      assert.deepEqual(sent.toSorted(), paragraphs.toSorted(), "Cuts fall between paragraphs, and every paragraph is sent once");
+      const output = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
+      assert.equal(output.filter((e) => e.data.original === mainAnswer).length, 1);
+      assert.equal(output.at(-1).data.status, "translated");
+      assert.equal(output.at(-1).data.translated, mainAnswer.replaceAll(" and ", " 和 "));
+      assert.equal(messageText(session.messages.at(-1)), mainAnswer, "The original answer is retained");
       mainAnswer = "OK";
     });
 

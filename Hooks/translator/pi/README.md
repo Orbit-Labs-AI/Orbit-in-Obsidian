@@ -11,12 +11,12 @@ All Pi-specific code lives here; the shared translation rules live in `../shared
 ## Features
 
 - **Input hook.** The `input` handler translates Chinese prompts and returns the English together with your images. Any failure, including a storage or UI error, blocks the prompt instead of sending the original.
-- **Answer translation.** With Output on, the `turn_end` handler translates each complete final answer and adds the Chinese as a separate entry after it. The answer itself is never replaced or resubmitted.
+- **Answer translation.** With Output on, the `turn_end` handler translates each complete final answer and adds the Chinese as a separate entry after it. The answer itself is never replaced or resubmitted. Pi ends the turn only after this handler, so a long answer is translated in parts at the same time.
 - **Translation cards.** Each translation is a session entry drawn as a card with only what the transcript lacks: your original before a translated prompt, the Chinese translation after an answer. A card renders Markdown with Pi's own renderer and theme; expanding it (Ctrl+O) adds the translator model, history reuse and trace. A blocked prompt's card shows the reason and the original. The model never reads these entries.
 - **Settings panel.** `/translator` opens a compact native panel with Input, Instruction, Output, Model (with search) and Thinking; `?` explains the selected row.
 - **Toggle bar and shortcuts.** A bar under the editor shows Input, Instruction and Output; click them in fullscreen mode, or press Ctrl+Alt+T, L or Y. Ctrl+Alt+C cancels pending translations in both directions.
 - **Branch settings.** Settings are saved per conversation branch and follow tree navigation, reload and resume.
-- **Isolated requests.** Each translation is a separate `streamSimple` request with no history, tools or retries, on the session model or a pinned one, at the translator's own thinking level.
+- **Isolated requests.** Each translation, and each part of a long answer, is a separate `streamSimple` request with no history, tools or retries, on the session model or a pinned one, at the translator's own thinking level.
 - **Journals.** Each translation is journaled beside the session file before any model call, so even a failed first prompt leaves a record.
 
 ## Installing and loading
@@ -68,7 +68,7 @@ The three switch subcommands toggle when no value is given; `model` and `thinkin
 - **Scope.** All five settings are branch-relative overrides over file defaults, restored on tree navigation, reload and resume; a new session starts with file defaults. `--no-session` keeps them in memory. Neither the shared config nor main-model settings are edited. Branch/session changes close the panel and invalidate its old callbacks. Changes apply to subsequent translations, not an in-flight request's snapshot.
 - **Cancel input and output translation.** **Ctrl+Alt+C** cancels both directions, including simultaneous requests and while the panel has focus. Cancelled input submits neither original nor translation; cancelled output keeps the completed original answer. The shortcut does not change settings or disable later translations. There is no cancellation slash command or subcommand.
 - **Your prompts.** Each translated prompt is recorded as a conversation entry that shows the full original and English text, whether collapsed or expanded. Steering and follow-up messages sent while Pi is working get the same entry. The model does not read these entries.
-- **Answers.** With answer translation on, the status line shows `Translator · Output: translating to Chinese…` while it works, and the Chinese then appears as a separate entry after the answer.
+- **Answers.** With answer translation on, the status line shows `Translator · Output: translating to Chinese…` while it works, and the Chinese then appears as a separate entry after the answer. A warning that names a part (`part 2 of 4`) means that one part of a long answer failed; the answer stays as it is.
 - **Failures and other modes.** Failures appear as warnings. In RPC mode, records arrive as notifications; without a UI, previews go to standard error, never to the protocol's standard output.
 
 The handlers combine their own cancellation signals with `ctx.signal` when the
@@ -104,7 +104,7 @@ shortcut against real SDK requests; physical Escape/key delivery is not claimed.
 
 **Backend isolation.** The optional CLI subprocess explicitly passes `--append-system-prompt ""` to replace APPEND_SYSTEM discovery, in addition to disabling context files, tools, extensions, MCP and persistence.
 
-**Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation.
+**Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation. An answer longer than 2,000 characters once literals are masked is cut into parts of about equal length, between paragraphs or lines and never inside masked code, and up to four parts are translated at once, each with its own deadline; see [Long answers](../README.md#long-answers).
 
 **Storage.** With `--no-session`, everything stays in memory. Settings use non-context `translation-mode` entries as field patches, not snapshots of file defaults: old boolean entries remain valid, model changes save an atomic `provider`/`model` pair, and `follow` saves `null`/`null`. Malformed patches are ignored atomically. Persistent sessions get write-ahead translation journals even before Pi has written its first native conversation row. The extension never edits the input editor or its history, and never changes messages the model can see.
 
@@ -113,7 +113,7 @@ shortcut against real SDK requests; physical Escape/key delivery is not claimed.
 From the `translator` directory:
 
 ```sh
-node --test test/pi-*.test.mjs test/backend.test.mjs
+node --test test/pi-*.test.mjs test/output-parts.test.mjs test/backend.test.mjs
 ```
 
 The integration test uses the real Pi SDK, a settings entry generated by the installer, an isolated agent directory and a local HTTP model fixture. It checks the requests actually sent, the renderers, cache reuse, resuming from disk, restoring branch settings, translator-only model/thinking overrides in both directions, the isolation of answers, and the journal written when the first input fails. If the SDK is missing, the test is skipped and says so, which is not a pass. Set `PI_SDK_PATH` when Pi is not installed in its usual managed layout.
