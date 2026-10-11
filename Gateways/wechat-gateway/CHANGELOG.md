@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.7 — 2026-10-11
 
 ### Fixed
 
@@ -10,7 +10,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Notes
 
-- Requires a Translator build supporting `TRANSLATOR_PI_BYPASS`; released Translator 0.6.7 and earlier ignore it. Update Translator before safely deploying the gateway change. Existing tasks are not interrupted or replayed. Add runner environment regressions and an optional real-Pi combined check via `TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host`, using temporary configuration and localhost fixtures only.
+- Requires Translator 0.6.8 or later, which supports `TRANSLATOR_PI_BYPASS`; released Translator 0.6.7 and earlier ignore it. Update Translator before safely deploying Gateway 0.2.7. Existing tasks are not interrupted or replayed. Add runner environment regressions and an optional real-Pi combined check via `TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host`, using temporary configuration and localhost fixtures only.
 
 ## 0.2.6 — 2026-10-09
 
