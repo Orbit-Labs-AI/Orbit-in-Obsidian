@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { DEFAULTS, LANGUAGE_INSTRUCTION, canReuseTranslation, protectLiterals, translateOutput, translatePrompt } from "../shared/core.mjs";
-import { needsTranslation, splitLiterals, strayHan } from "../shared/literals.mjs";
+import { needsTranslation, splitLiterals } from "../shared/literals.mjs";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { createInputHandler } from "../pi/input.mjs";
 import { createOutputHandler } from "../pi/output.mjs";
 import { INPUT_CASES, OUTPUT_CASES, OUTPUT_SKIPS } from "./fixtures/hard-prompts.mjs";
-import { maskedSource, referenceTranslator } from "./fixtures/reference-translator.mjs";
+import { referenceTranslator } from "./fixtures/reference-translator.mjs";
 
 // The corpus runs through every path a prompt takes: the whitelist, the shared
 // core, Pi's input/output handlers, the Claude worker's native protocol, and the
@@ -27,8 +27,6 @@ const toEnglish = referenceTranslator(INPUT_CASES, "english");
 const toChinese = referenceTranslator(OUTPUT_CASES, "chinese");
 const answer = (text) => ({ stopReason: "stop", content: [{ type: "text", text }] });
 const messageText = (context) => context.messages[0].content[0].text;
-const isRepair = (context) => context.systemPrompt.includes("fixing a draft");
-const EXPLICIT = /^(?:`|~~~|```|\$|\\[([]|\[|\(|<(?:pre|code|script|style)|["'“‘])/u;
 
 test("the corpus is large and varied enough to mean something", () => {
   assert.ok(INPUT_CASES.length >= 40);
@@ -37,55 +35,60 @@ test("the corpus is large and varied enough to mean something", () => {
   assert.ok(INPUT_CASES.filter((item) => item.literals.length > 1).length >= 6, "Many cases mask several literals");
 });
 
+test("the reference translator preserves repeated and overlapping filenames and rejects changed literal bytes", () => {
+  const source = "请检查 报告.md 和 src/报告.md，再比较 报告.md 与 配置-e\u0301.json";
+  const english = "Inspect 报告.md and src/报告.md, then compare 报告.md with 配置-e\u0301.json.";
+  const prepared = protectLiterals(source);
+  const item = { id: "overlapping-literal-fixture", source, english };
+  assert.equal(prepared.restore(referenceTranslator([item], "english")(prepared.text)), english);
+  for (const invalid of [
+    english.replace("报告.md", "report.md"),
+    english.replace("src/报告.md", "src/report.md"),
+    english.replace("配置-e\u0301.json", "配置-é.json"),
+    `${english} 报告.md`,
+  ]) {
+    assert.throws(() => referenceTranslator([{ ...item, english: invalid }], "english")(prepared.text),
+      /Reference (?:changes or omits|duplicates) a protected literal/u);
+  }
+});
+
 for (const item of INPUT_CASES) {
   test(`corpus whitelist and gates: ${item.id}`, () => {
     const literals = splitLiterals(item.source).filter((part) => part.literal).map((part) => part.text);
     assert.deepEqual(literals, item.literals, "Exactly the listed spans are masked");
-    for (const value of literals) assert.ok(EXPLICIT.test(value) || !/\p{Script=Han}/u.test(value), `A masked span never swallows prose: ${value}`);
     assert.equal(needsTranslation(item.source), true);
     assert.equal(needsTranslation(item.english), Boolean(item.uncertainChinese),
       "The reference reads as English, unless it keeps Chinese the gate reads as prose");
-    assert.deepEqual(strayHan(item.english, { kept: item.source }), [], "The reference keeps Chinese only as copied literals");
     assert.equal(canReuseTranslation(item.source, item.english), true);
     const { text, restore } = protectLiterals(item.source);
     assert.equal(restore(text), item.source);
     for (const value of literals) assert.equal(text.includes(value), false, "No masked byte reaches the translator");
   });
 
-  test(`corpus core: perfect, flawed-then-repaired, and echoed translations: ${item.id}`, async () => {
-    const perfect = await translatePrompt(item.source, { config, complete: (context) => answer(toEnglish(messageText(context))) });
-    assert.equal(perfect.status, "translated", perfect.error);
-    assert.equal(perfect.text, item.english);
-    assert.notEqual(perfect.repaired, true);
-
-    // A draft that leaves one Chinese phrase behind gets exactly one repair pass.
-    const [leftover] = strayHan(item.source);
-    const contexts = [];
-    const repaired = await translatePrompt(item.source, { config, complete: (context) => {
-      contexts.push(context);
-      const reference = toEnglish(messageText(context));
-      return answer(isRepair(context) ? reference : `${leftover} ${reference}`);
-    } });
-    assert.equal(repaired.status, "translated", repaired.error);
-    assert.equal(repaired.text, item.english);
-    assert.equal(repaired.repaired, true);
-    assert.equal(contexts.length, 2);
-    assert.match(messageText(contexts[1]), /^Note: Chinese left untranslated: /u);
-
-    // An untranslated echo is never accepted, not even after the repair pass.
-    let echoes = 0;
-    const echoed = await translatePrompt(item.source, { config, complete: (context) => { echoes++; return answer(maskedSource(messageText(context))); } });
-    assert.equal(echoes, 2);
-    assert.equal(echoed.status, "failed");
-    assert.match(echoed.error, /^Chinese left untranslated: /u);
-    assert.equal(Object.hasOwn(echoed, "text"), false);
+  test(`corpus core: reference, residual Chinese and echoed replies each finish in one call: ${item.id}`, async () => {
+    for (const [reply, expected] of [
+      [(text) => toEnglish(text), item.english],
+      [(text) => `请注意 ${toEnglish(text)}`, `请注意 ${item.english}`],
+      [(text) => text, item.source],
+    ]) {
+      let calls = 0;
+      const result = await translatePrompt(item.source, { config, complete: (context) => {
+        calls++;
+        assert.equal(context.messages.length, 1, "Only the masked source is sent, never a semantic review");
+        return answer(reply(messageText(context)));
+      } });
+      assert.equal(result.status, "translated", result.error);
+      assert.equal(result.text, expected);
+      assert.equal(calls, 1);
+      assert.equal(Object.hasOwn(result, "repaired"), false);
+    }
   });
 
   test(`corpus on Pi: the input handler submits the reference: ${item.id}`, async () => {
-    const entries = [];
+    const entries = [], branch = [];
     const ctx = {
       model: { provider: "test", id: "translator", reasoning: true }, mode: "rpc", hasUI: false,
-      sessionManager: { getSessionFile: () => undefined, getSessionId: () => "corpus", getLeafId: () => null, getBranch: () => [] },
+      sessionManager: { getSessionFile: () => undefined, getSessionId: () => "corpus", getLeafId: () => null, getBranch: () => branch },
       ui: { notify() {}, setStatus() {} },
       modelRegistry: {
         find: (provider, id) => ({ provider, id }),
@@ -95,6 +98,12 @@ for (const item of INPUT_CASES) {
     const handle = createInputHandler({ appendEntry: (...args) => entries.push(args) }, { getConfig: () => ({ ...config, appendLanguageInstruction: true }) });
     const result = await handle({ text: item.source, source: "interactive", images: [] }, ctx);
     assert.deepEqual(result, { action: "transform", text: `${item.english}\n\n${LANGUAGE_INSTRUCTION}`, images: [] });
+    assert.equal(entries.length, 0, "No card before the transformed input is delivered");
+    const message = { role: "user", content: result.text, timestamp: Date.now() };
+    handle.messageStart({ message }, ctx);
+    handle.messageEnd({ message }, ctx);
+    branch.push({ type: "message", id: "corpus-user", message });
+    handle.flush(ctx);
     assert.equal(entries.at(-1)[1].original, item.source, "The original stays on the display-only card");
     assert.equal(entries.at(-1)[1].translated, item.english);
   });
@@ -179,19 +188,21 @@ test("corpus on the Claude mod: every prompt reaches the main model as the refer
   assert.ok(h.completions.every((request) => request.model === "claude-corpus"));
 });
 
-test("corpus on the Claude mod: a flawed first draft is repaired, an echo is dropped", async () => {
-  const flawed = await claudeMod({ model: (prompt) => prompt.startsWith("Note: ") ? toEnglish(prompt) : `请注意 ${toEnglish(prompt)}` });
+test("corpus on the Claude mod: residual Chinese and echoes are accepted once, corrupt markers are dropped once", async () => {
   const item = INPUT_CASES.find((entry) => entry.id === "screenshot-url-glued");
-  const repaired = await flawed.submit(item.source);
-  assert.equal(repaired.sent?.text, item.english);
-  assert.equal(flawed.completions.length, 2);
-  assert.match(flawed.completions[1].prompt, /^Note: Chinese left untranslated: 请注意/u);
+  const residual = await claudeMod({ model: (prompt) => `请注意 ${toEnglish(prompt)}` });
+  assert.equal((await residual.submit(item.source)).sent?.text, `请注意 ${item.english}`);
+  assert.equal(residual.completions.length, 1);
 
-  const echo = await claudeMod({ model: (prompt) => maskedSource(prompt) });
-  const dropped = await echo.submit(item.source);
-  assert.equal(dropped.sent, undefined, "Nothing reaches the main model");
-  assert.match(dropped.result.drop, /Prompt NOT sent: Chinese left untranslated: 请阅读/u);
-  assert.equal(echo.completions.length, 2);
+  const echo = await claudeMod({ model: (prompt) => prompt });
+  assert.equal((await echo.submit(item.source)).sent?.text, item.source);
+  assert.equal(echo.completions.length, 1);
+
+  const corrupt = await claudeMod({ model: (prompt) => toEnglish(prompt).replace(/__PT_[a-f0-9]{8}_\d+__/u, "") });
+  const dropped = await corrupt.submit(item.source);
+  assert.equal(dropped.sent, undefined, "A missing literal still blocks the main model");
+  assert.match(dropped.result.drop, /Prompt NOT sent: .*protected literals/u);
+  assert.equal(corrupt.completions.length, 1, "No repair call after literal corruption");
 });
 
 test("corpus on the Claude mod: the Instruction line follows the reference", async (t) => {

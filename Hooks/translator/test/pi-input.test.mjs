@@ -13,15 +13,18 @@ delete process.env.TRANSLATOR_DISABLE;
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function harness({ failure = false, mode = "tui" } = {}) {
-  const entries = [], notifications = [], statuses = [], calls = [];
+  const entries = [], notifications = [], statuses = [], calls = [], branch = [], timeline = [];
+  const h = { queued: true };
   const ctx = {
     model: { provider: "test", id: "translator", reasoning: true },
     mode, hasUI: true,
     sessionManager: {
       getSessionFile: () => undefined,
       getSessionId: () => "unit-test-session",
-      getLeafId: () => null,
+      getLeafId: () => branch.at(-1)?.id ?? null,
+      getBranch: () => branch,
     },
+    hasPendingMessages: () => h.queued,
     ui: {
       notify: (...args) => notifications.push(args),
       setStatus: (...args) => statuses.push(args),
@@ -37,24 +40,44 @@ function harness({ failure = false, mode = "tui" } = {}) {
       },
     },
   };
-  const handler = createInputHandler({ appendEntry: (...args) => entries.push(args) });
-  return { ctx, handler, entries, notifications, statuses, calls };
+  const pi = { appendEntry: (...args) => {
+    entries.push(args);
+    branch.push({ type: "custom", id: `card-${entries.length}`, customType: args[0], data: args[1] });
+    timeline.push("card");
+  } };
+  Object.assign(h, { ctx, pi, handler: createInputHandler(pi), entries, notifications, statuses, calls, branch, timeline });
+  h.deliver = (result, { message = { role: "user", content: [{ type: "text", text: result.text }, ...(result.images || [])], timestamp: Date.now() }, flush = true } = {}) => {
+    h.handler.messageStart({ message }, ctx);
+    timeline.push("user"); // Pi draws the user row after the extension's start hook.
+    h.handler.messageEnd({ message }, ctx);
+    branch.push({ type: "message", id: `user-${branch.length}`, message }); // Then persists after message_end.
+    if (flush) h.handler.flush(ctx);
+    return message;
+  };
+  return h;
 }
 
 test("Pi literal-only Han bypasses before config, history, trace and model work", async () => {
   const never = () => assert.fail("A literal-only input must not read config or write a trace");
   const handle = createInputHandler({ appendEntry: never }, { getConfig: never });
-  for (const text of ["Read 报告.md", "Read src/组件.ts", "Read [guide](./资料/说明.md)", '`echo 中文`', '```js\nconst label = "中文";\n```', ENGLISH_ARTIFACT_PROMPT]) {
-    assert.deepEqual(await handle({ text, source: "interactive" }, {}), { action: "continue" });
+  for (const text of ["Read 报告.md", "Read src/组件.ts", "Read [guide](./资料/说明.md)", '`echo 中文`', '```js\nconst label = "中文";\n```', ENGLISH_ARTIFACT_PROMPT,
+    "报告.md", "src/组件.ts", String.raw`C:\资料\报告.docx`, "用户表_v2 LABEL=中文"]) {
+    assert.deepEqual(await handle({ text, source: "interactive" }, {}), { action: "continue" }, text);
   }
 });
 
-test("Pi replaces the prompt, preserves images, and appends a display-only card", async () => {
+test("Pi replaces the prompt, preserves images, and appends its card only after the delivered user row", async () => {
   const h = harness();
   const images = [{ type: "image", data: "test", mimeType: "image/png" }];
   const result = await h.handler({ text: "请检查", source: "interactive", images }, h.ctx);
   assert.deepEqual(result, { action: "transform", text: "Please check.", images });
+  assert.equal(h.entries.length, 0);
+  assert.equal(h.notifications.length, 0);
+  h.deliver(result);
+  assert.deepEqual(h.timeline, ["user", "card"]);
   assert.equal(h.entries.length, 1);
+  assert.equal(h.entries[0][1].userMessageId, h.branch[0].id);
+  assert.ok(h.entries[0][1].deliveredAt);
   assert.equal(h.entries[0][0], ENTRY_TYPE);
   assert.equal(h.entries[0][1].original, "请检查");
   assert.equal(h.entries[0][1].translated, "Please check.");
@@ -71,6 +94,24 @@ test("Pi replaces the prompt, preserves images, and appends a display-only card"
   assert.equal(h.entries[0][1].model, "test/translator");
   assert.equal(h.entries[0][1].thinkingLevel, "medium");
   assert.deepEqual(h.statuses.at(-1), [ENTRY_TYPE, undefined]);
+});
+
+test("Pi input masks bare filenames and paths in one call without rechecking residual Chinese", async () => {
+  const h = harness();
+  const literals = ["报告.md", "src/组件.ts", String.raw`C:\资料\说明.md`, "用户表_v2", "LABEL=中文"];
+  const text = `请检查 ${literals.join(" ")} 报告.md`;
+  h.ctx.modelRegistry.streamSimple = (_model, context) => {
+    h.calls.push(context);
+    const masked = context.messages[0].content[0].text;
+    for (const literal of literals) assert.equal(masked.includes(literal), false);
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: masked.replace("请检查", "Please 检查") }] }) };
+  };
+  const result = await h.handler({ text, source: "interactive" }, h.ctx);
+  assert.equal(result.action, "transform");
+  assert.equal(result.text, text.replace("请检查", "Please 检查"));
+  h.deliver(result);
+  assert.equal(h.entries[0][1].translated, result.text);
+  assert.equal(h.calls.length, 1, "The finished reply is not sent for repair");
 });
 
 test("no model call or UI card for English, commands, or extension messages", async () => {
@@ -96,7 +137,9 @@ test("provider failures warn and BLOCK the prompt; original is only UI metadata"
 
 test("RPC users see both the original and translation without expanding anything", async () => {
   const h = harness({ mode: "rpc" });
-  await h.handler({ text: "请检查", source: "rpc" }, h.ctx);
+  const result = await h.handler({ text: "请检查", source: "rpc" }, h.ctx);
+  assert.equal(h.notifications.length, 0, "No success notification at translation completion");
+  h.deliver(result);
   assert.match(h.notifications[0][0], /Original prompt:\n请检查/);
   assert.match(h.notifications[0][0], /English translation:\nPlease check/);
 });
@@ -106,7 +149,10 @@ test("steering and follow-up input are translated, not bypassed, and keep their 
     const h = harness();
     const result = await h.handler({ text: "请检查", source: "interactive", streamingBehavior }, h.ctx);
     assert.equal(result.action, "transform");
-    // A prompt typed while the agent works gets its card at once; its English follows on delivery.
+    assert.equal(h.entries.length, 0, "No original while translated input waits in either queue");
+    h.handler.messageStart({ message: { role: "toolResult", content: [] } }, h.ctx);
+    assert.equal(h.entries.length, 0, "Tool chatter cannot publish queued originals");
+    h.deliver(result);
     assert.equal(h.entries.length, 1);
     assert.equal(h.entries[0][0], ENTRY_TYPE);
     assert.equal(h.entries[0][1].original, "请检查");
@@ -131,11 +177,11 @@ test("translation follows the current session model, including after a model swi
   writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ cacheEnabled: false, thinkingLevel: "high" }));
   try {
     const h = harness();
-    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    h.deliver(await h.handler({ text: "请检查", source: "interactive" }, h.ctx));
     h.ctx.model = { provider: "openai", id: "gpt-6-astra", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } };
-    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    h.deliver(await h.handler({ text: "请检查", source: "interactive" }, h.ctx));
     h.ctx.model = { provider: "local", id: "plain" };
-    await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+    h.deliver(await h.handler({ text: "请检查", source: "interactive" }, h.ctx));
     assert.deepEqual(h.calls.map((c) => [`${c.model.provider}/${c.model.id}`, c.options.reasoning]),
       [["test/translator", "high"], ["openai/gpt-6-astra", "high"], ["local/plain", undefined]]);
     assert.deepEqual(h.entries.map(([, data]) => data.thinkingLevel), ["high", "high", "off"]);
@@ -228,11 +274,14 @@ test("UI and runtime exceptions cannot trigger Pi's default fail-open behavior",
   assert.equal(result.action, "handled");
 });
 
-test("preview persistence failure blocks rather than leaking the original", async () => {
+test("display persistence failure after delivery cannot undo submission or claim the prompt was not sent", async () => {
   const h = harness();
-  const handler = createInputHandler({ appendEntry: () => { throw new Error("Session closed"); } });
-  const result = await handler({ text: "请检查", source: "interactive" }, h.ctx);
-  assert.equal(result.action, "handled");
+  h.handler = createInputHandler({ appendEntry: () => { throw new Error("Session closed"); } });
+  const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  assert.equal(result.action, "transform");
+  h.deliver(result);
+  assert.match(h.notifications.at(-1)[0], /Prompt sent; original display unavailable/);
+  assert.equal(h.entries.length, 0);
 });
 
 test("trace storage failure blocks before making a translation or main request", async () => {
@@ -262,7 +311,124 @@ test("tree navigation invalidates pending input without late entries and leaves 
   assert.deepEqual(await pending, { action: "handled" });
   response.resolve({ stopReason: "stop", content: [{ type: "text", text: "Please check." }] });
   assert.deepEqual(h.entries, []);
-  assert.deepEqual(await h.handler({ text: "请检查", source: "interactive" }, h.ctx),
-    { action: "transform", text: "Please check.", images: undefined });
+  const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  assert.deepEqual(result, { action: "transform", text: "Please check.", images: undefined });
+  assert.equal(h.entries.length, 0);
+  h.deliver(result);
   assert.equal(h.entries.length, 1);
+});
+
+test("delivery is staged at message_end and published before the next row, never inside either user hook", async () => {
+  const h = harness();
+  const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  const message = { role: "user", content: result.text, timestamp: Date.now() };
+  h.handler.messageStart({ message }, h.ctx);
+  assert.equal(h.entries.length, 0);
+  h.timeline.push("user");
+  h.handler.messageEnd({ message }, h.ctx);
+  assert.equal(h.entries.length, 0, "The host has not persisted message_end yet");
+  h.branch.push({ type: "message", id: "actual-user", message });
+  h.handler.messageStart({ message: { role: "assistant" } }, h.ctx);
+  h.timeline.push("assistant");
+  assert.deepEqual(h.timeline, ["user", "card", "assistant"]);
+  assert.equal(h.entries[0][1].userMessageId, "actual-user");
+  h.handler.messageEnd({ message }, h.ctx);
+  h.handler.flush(h.ctx);
+  assert.equal(h.entries.length, 1, "A repeated end event cannot publish twice");
+});
+
+test("identical retransmitted prompts get one card per delivered occurrence, including cache hits and duplicate events", async () => {
+  const h = harness();
+  const first = await h.handler({ text: "请检查", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  const second = await h.handler({ text: "请检查", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  assert.equal(h.entries.length, 0);
+  assert.equal(h.calls.length, 1, "Cache is ready before either queued prompt is delivered");
+  const message = h.deliver(first);
+  h.handler.messageStart({ message }, h.ctx);
+  h.handler.messageEnd({ message }, h.ctx);
+  h.handler.flush(h.ctx);
+  assert.equal(h.entries.length, 1);
+  h.deliver(second);
+  assert.equal(h.entries.length, 2);
+  assert.notEqual(h.entries[0][1].requestId, h.entries[1][1].requestId);
+  assert.notEqual(h.entries[0][1].userMessageId, h.entries[1][1].userMessageId);
+  assert.equal(h.entries[1][1].reused, true);
+});
+
+test("different originals with indistinguishable queued translations are omitted rather than guessed", async () => {
+  const h = harness();
+  const first = await h.handler({ text: "请检查甲", source: "interactive", streamingBehavior: "followUp" }, h.ctx);
+  const second = await h.handler({ text: "请检查乙", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  h.deliver(second); // Steering may overtake a follow-up; FIFO text matching is unsafe.
+  h.deliver(first);
+  assert.equal(h.entries.length, 0);
+  assert.equal(h.notifications.length, 0);
+});
+
+test("image bytes distinguish identical translated text; changed images or text never steal a card", async () => {
+  const h = harness();
+  const image = (data) => [{ type: "image", mimeType: "image/png", data }];
+  const first = await h.handler({ text: "请检查甲", source: "interactive", images: image("A") }, h.ctx);
+  const second = await h.handler({ text: "请检查乙", source: "interactive", images: image("B") }, h.ctx);
+  h.deliver({ ...first, text: `${first.text} Extra` });
+  h.deliver({ ...first, images: image("normalized") });
+  assert.equal(h.entries.length, 0);
+  h.deliver(second);
+  h.deliver(first);
+  assert.deepEqual(h.entries.map(([, data]) => data.original), ["请检查乙", "请检查甲"]);
+});
+
+for (const order of ["before", "after"]) test(`extension bypass ${order} a matching translation cannot inherit its original`, async () => {
+  const h = harness();
+  const bypass = () => h.handler({ text: "Please check.", source: "extension" }, h.ctx);
+  if (order === "before") await bypass();
+  const result = await h.handler({ text: "请检查", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  if (order === "after") await bypass();
+  h.deliver(result);
+  h.deliver(result);
+  assert.equal(h.entries.length, 0);
+});
+
+test("input disabled cannot attach an earlier original to a bypassed Chinese echo", async () => {
+  const h = harness();
+  h.ctx.modelRegistry.streamSimple = () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "请检查" }] }) });
+  const result = await h.handler({ text: "请检查一下", source: "interactive" }, h.ctx);
+  writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ enabled: false }));
+  try {
+    assert.deepEqual(await h.handler({ text: "请检查", source: "interactive" }, h.ctx), { action: "continue" });
+    h.deliver(result);
+    assert.equal(h.entries.length, 0);
+  } finally { rmSync(process.env.TRANSLATOR_CONFIG); }
+});
+
+for (const boundary of ["invalidate", "dispose", "session", "branch", "settled", "cleared queue"]) {
+  test(`${boundary} discards completed but undelivered input displays`, async () => {
+    const h = harness();
+    const result = await h.handler({ text: "请检查", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+    if (["invalidate", "dispose"].includes(boundary)) h.handler[boundary]();
+    if (boundary === "session") h.ctx.sessionManager = { ...h.ctx.sessionManager };
+    if (boundary === "branch") {
+      h.deliver(result, { flush: false });
+      h.branch.length = 0;
+      h.handler.flush(h.ctx);
+    } else {
+      if (boundary === "settled") { h.queued = false; h.handler.settled({}, h.ctx); }
+      if (boundary === "cleared queue") {
+        h.queued = false;
+        await h.handler({ text: "Please check.", source: "interactive" }, h.ctx);
+      }
+      h.deliver(result);
+    }
+    assert.equal(h.entries.length, 0);
+    assert.equal(h.notifications.length, 0);
+  });
+}
+
+test("a delayed flush never publishes an original out of transcript sequence", async () => {
+  const h = harness();
+  const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
+  h.deliver(result, { flush: false });
+  h.branch.push({ type: "message", id: "later", message: { role: "assistant", content: [] } });
+  h.handler.flush(h.ctx);
+  assert.equal(h.entries.length, 0);
 });

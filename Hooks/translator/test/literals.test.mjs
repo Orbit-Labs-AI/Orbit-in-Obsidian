@@ -12,7 +12,6 @@ import {
 const config = Object.freeze({ ...DEFAULTS, enabled: true, outputEnabled: true, cacheEnabled: false });
 const answer = (text) => ({ stopReason: "stop", content: [{ type: "text", text }] });
 const messageText = (context) => context.messages[0].content[0].text;
-const isRepair = (context) => context.systemPrompt.includes("fixing a draft");
 const markersIn = (text) => [...text.matchAll(/__PT_[a-f\d]{8}_\d+__/gu)].map(([token]) => token);
 const prose = (zh, en) => ({ zh, en, literal: false });
 // Masked locally: the translator never sees these bytes.
@@ -115,10 +114,9 @@ const whitelisted = [
   ["HTML style element", '<style>.中文::after { content: "说明"; }</style>'],
 ];
 
-// Left to the translator, which keeps them verbatim here; the stray check accepts
-// them because they are copied, literal-like or quoted. The gates set these names
-// aside: they are certainly not prose.
-const leftToTranslator = [
+// Bounded names are masked before either translator sees the source, not
+// classified after translation. Their exact bytes are part of cache integrity.
+const boundedLiterals = [
   ["Chinese basename", "中文说明.md"],
   ["multiple filename extensions", "数据备份.tar.gz"],
   ["supplementary Han filename", "\u{20000}说明.ts"],
@@ -135,13 +133,28 @@ const leftToTranslator = [
   ["unquoted environment assignment", "LABEL=中文"],
   ["ASCII basename", "README.md"],
   ["bare ASCII relative path", "src/app.ts"],
+  ["bare Windows relative path", String.raw`src\app.ts`],
+  ["relative directories with a closing separator", "src/components/"],
+  ["Han relative directories with a closing separator", "资料/归档/"],
+  ["Han identifier", "用户表_v2"],
+  ["ASCII snake case", "user_name"],
+  ["camelCase identifier", "loadConfig"],
+  ["PascalCase identifier", "TeamHub"],
+  ["setting", "MODE=production"],
+  ["flag with a value", "--mode=production"],
+  ["flag with a path", "--base=/app/"],
+  ["flag", "--verbose"],
+  ["dotfile", ".gitignore"],
+  ["version", "v0.6.3"],
+  ["ASCII mention", "@yhyfhgs"],
+  ["short Han mention", "@张三"],
 ];
 
 // Uncertain for the input gate: their Chinese may be prose, so an English prompt
 // holding one is translated. A link or path that ends in Chinese may have prose
 // running into it. Their ASCII part (a domain, a flag, a path prefix) is never
 // English prose, so a Chinese answer holding one stays Chinese. The translator
-// keeps them here, and the stray check still accepts the copied Chinese.
+// keeps them here; returned text is not semantically reviewed.
 const uncertainForGates = [
   ["Han email", "作者@example.test"],
   ["quoted option assignment", '--title="中文 标题"'],
@@ -156,8 +169,8 @@ const fixtures = [
   ...whitelisted.map(([name, value]) => ({ name: `whitelisted ${name}`, parts: [
     prose("请检查 ", "Please inspect "), literal(value), prose(" 并解释。", " and explain."),
   ] })),
-  ...leftToTranslator.map(([name, value]) => ({ name: `left to the translator: ${name}`, parts: [
-    prose("请检查 ", "Please inspect "), kept(value), prose(" 并解释。", " and explain."),
+  ...boundedLiterals.map(([name, value]) => ({ name: `bounded literal: ${name}`, parts: [
+    prose("请检查 ", "Please inspect "), literal(value), prose(" 并解释。", " and explain."),
   ] })),
   ...uncertainForGates.map(([name, value]) => ({ name: `left to the translator, prose for the input gate: ${name}`, gates: chineseInEnglish, parts: [
     prose("请检查 ", "Please inspect "), kept(value), prose(" 并解释。", " and explain."),
@@ -217,7 +230,7 @@ fixtures.push(
   ] },
   { name: "footnote identifiers remain literal but footnote bodies are prose", parts: [
     prose("请看注释", "See the note"), literal("[^备注]"), prose("。\n\n", ".\n\n"), literal("[^备注]"),
-    prose(": 请先阅读 ", ": First read "), kept("中文说明.md"), prose("，然后继续。", ", then continue."),
+    prose(": 请先阅读 ", ": First read "), literal("中文说明.md"), prose("，然后继续。", ", then continue."),
   ] },
   { name: "display math", parts: [
     prose("请解释：\n", "Explain:\n"), literal("$$\n\\text{中文} = x + y\n$$"), prose("\n不要改公式。", "\nDo not change the formula."),
@@ -277,9 +290,8 @@ const plainFixtures = [
   ["ordinary indented continuation", "请检查\n    然后解释。", "Please inspect\n    Then explain."],
 ].map(([name, zh, en]) => ({ name, parts: [prose(zh, en)] }));
 
-test("literal rules expose a nonempty cache-version identifier", () => {
-  assert.equal(typeof LITERAL_RULES_VERSION, "string");
-  assert.ok(LITERAL_RULES_VERSION.trim());
+test("literal rules invalidate the previous masking contract", () => {
+  assert.equal(LITERAL_RULES_VERSION, "literal-whitelist-v6");
 });
 
 test("empty input has no artificial segments or protected markers", () => {
@@ -324,7 +336,7 @@ for (const { name, parts, gates } of [...fixtures, ...plainFixtures]) {
   });
 }
 
-test("a masked span never swallows prose: only explicit syntax may hold Han", () => {
+test("ambiguous glued text is not promoted to a bounded Han literal", () => {
   const explicit = /^(?:`|~~~|```|> ```|\$|\\[([]|\[\[|\[|\(|<(?:pre|code|script|style)|["'“‘])/u;
   const glued = [
     "请阅读https://claude.dev/blog/x/，然后告诉我", "看https://a.com/b然后", "打开README.md然后", "抄送李四<lisi@example.com>吧",
@@ -353,7 +365,7 @@ test("placeholders are short, unique per occurrence, and absent from the source"
   assert.equal(text.includes(state.prefix), false);
 });
 
-test("stray Chinese: quoted or literal-like Chinese copied from the source is kept, prose is not", () => {
+test("offline strayHan compatibility: copied quoted or literal-like Chinese is kept, prose is not", () => {
   const source = "把“确认删除？”和用户表_v2、LABEL=中文、中文说明.md 都保留，然后告诉我原因";
   assert.deepEqual(strayHan('Keep "确认删除？", 用户表_v2, LABEL=中文 and 中文说明.md, then tell me why.', { kept: source }), []);
   assert.deepEqual(strayHan("Keep “确认删除？” then 告诉我 why.", { kept: source }), ["告诉我"]);
@@ -364,7 +376,7 @@ test("stray Chinese: quoted or literal-like Chinese copied from the source is ke
     "A kept name may come back in backticks or ASCII quotes");
 });
 
-test("gates: only an entirely English prompt or an entirely Chinese answer is left as is", () => {
+test("gates inspect source prose only; literal-only text bypasses in either direction", () => {
   assert.equal(needsTranslation("Rename 中文说明.md to guide.md and keep `中文` and LABEL=中文"), false, "Chinese only in names and code");
   assert.equal(needsTranslation("Change the title to “你好”"), true, "Quoted Chinese is still Chinese prose");
   assert.equal(needsTranslation("Change the title to 你好"), true, "Bare Chinese prose is translated");
@@ -378,6 +390,17 @@ test("gates: only an entirely English prompt or an entirely Chinese answer is le
     false, "Identifiers, code, paths, links and mentions keep an answer Chinese");
   assert.equal(needsTranslation("看看https://example.com/docs然后总结", { output: true }), false, "A link glued to Chinese is still a link");
   assert.equal(needsTranslation("OK", { output: true }), true, "An answer with no Chinese at all is English");
+});
+
+test("named output exemptions remain contextual and do not become masked literals", () => {
+  for (const name of ["Markdown", "Mermaid", "Downloads", "Token", "Tokens"]) {
+    const text = `已保存 ${name} 文档。`;
+    assert.equal(proseText(text), text, name);
+    assert.equal(needsTranslation(text), true, name);
+    assert.equal(needsTranslation(text, { output: true }), false, name);
+    assert.equal(needsTranslation(name, { output: true }), true, "A bare name is still an English answer");
+    assert.equal(needsTranslation(`${text} Please review.`, { output: true }), true, name);
+  }
 });
 
 test("gates set aside only certain names: anything Chinese prose may run into stays prose", () => {
@@ -408,7 +431,7 @@ test("the gates stay fast on long unspaced runs that look like addresses or path
   }
 });
 
-test("the stray check stays lenient: a translation may keep an uncertain name it copied", () => {
+test("offline strayHan stays lenient; cache integrity only requires certain source literals", () => {
   const source = "给作者@example.test发邮件，说明中文/English都支持";
   assert.deepEqual(strayHan("Email 作者@example.test that both 中文/English are supported.", { kept: source }), []);
   assert.deepEqual(strayHan("Email 作者@example.test that both 中文 are supported.", { kept: source }), ["中文"], "A fragment the source never had alone is prose");
@@ -418,26 +441,29 @@ test("the stray check stays lenient: a translation may keep an uncertain name it
 });
 
 const literalOnlyCases = [
-  ...whitelisted.filter(([, value]) => /\p{Script=Han}/u.test(value)),
+  ...whitelisted,
+  ...boundedLiterals,
   ["fenced code", "```ts\r\nconst 标题 = '中文';\r\n```"],
   ["unclosed fence", "~~~text\n中文\n"],
   ["Markdown reference definition", "[手册]: <./中文 说明.md>"],
 ];
 for (const [name, value] of literalOnlyCases) {
-  test(`literal Han bypasses input but not English output: ${name}`, async () => {
+  test(`literal-only preflight skips both directions without runtime work: ${name}`, async () => {
     let starts = 0, calls = 0;
+    const untouched = new Proxy({}, { get: () => assert.fail("A literal bypass touched runtime state") });
     const options = {
       config,
       onStart: () => { starts++; },
       complete: (context) => { calls++; return answer(messageText(context).replace("Read:\n", "请阅读：\n")); },
     };
+    const bypass = { ...options, config: untouched, history: untouched, signal: untouched };
     for (const text of [value, `Read:\n${value}`]) {
       assert.equal(needsTranslation(text), false);
-      assert.deepEqual(await translatePrompt(text, options), { status: "skipped", text });
+      assert.deepEqual(await translatePrompt(text, bypass), { status: "skipped", text });
     }
-    assert.equal(needsTranslation(value, { output: true }), false, "Latin code is not English prose either");
-    assert.deepEqual(await translateOutput(value, options), { status: "skipped", text: value });
-    assert.equal(starts, 0, "Bypasses must not start trace/model work");
+    assert.equal(needsTranslation(value, { output: true }), false, "Literal letters are not English prose");
+    assert.deepEqual(await translateOutput(value, bypass), { status: "skipped", text: value });
+    assert.equal(starts, 0, "Bypasses must not start trace/record work");
     assert.equal(calls, 0);
 
     const result = await translateOutput(`Read:\n${value}`, options);
@@ -503,7 +529,7 @@ for (const [name, text] of [
 }
 
 // Two whitelisted literals in each direction; every mutation of their markers
-// must fail closed, also after the one repair pass repeats it.
+// must fail closed immediately, without a review or repair call.
 const mutationSources = {
   input: "请检查 `中文说明.md` 和 ~/backup/data.json。",
   output: "Inspect `中文说明.md` and ~/backup/data.json.",
@@ -534,19 +560,19 @@ const mutations = [
 
 for (const [direction, translate] of [["input", translatePrompt], ["output", translateOutput]]) {
   for (const [name, mutate] of mutations) {
-    test(`${direction} rejects literal mutation, also after a repair pass: ${name}`, async () => {
-      let calls = 0, markers;
+    test(`${direction} rejects literal mutation after one call: ${name}`, async () => {
+      let calls = 0;
       const result = await translate(mutationSources[direction], {
         config,
         complete: (context) => {
           calls++;
-          if (!isRepair(context)) markers = markersIn(messageText(context));
+          const markers = markersIn(messageText(context));
           assert.equal(markers.length, 2);
           const changed = mutate(markers);
           return answer(direction === "input" ? `Please inspect ${changed}.` : `请检查 ${changed}。`);
         },
       });
-      assert.equal(calls, 2, "One repair pass, then fail closed");
+      assert.equal(calls, 1, "Broken placeholders fail immediately; there is no repair call");
       assert.equal(result.status, "failed");
       assert.equal(Object.hasOwn(result, "text"), false, "A corrupted translation must not be submit-able");
       assert.match(result.error, /protected literal|translation marker/iu);
@@ -555,11 +581,12 @@ for (const [direction, translate] of [["input", translatePrompt], ["output", tra
 
   test(`${direction} rejects duplicate markers for identical literal values`, async () => {
     const original = direction === "input" ? "请比较 `中文说明.md` 和 `中文说明.md`" : "Compare `中文说明.md` and `中文说明.md`";
-    let markers;
+    let calls = 0;
     const result = await translate(original, {
       config,
       complete: (context) => {
-        if (!isRepair(context)) markers = markersIn(messageText(context));
+        calls++;
+        const markers = markersIn(messageText(context));
         assert.equal(markers.length, 2);
         assert.notEqual(markers[0], markers[1]);
         return answer(direction === "input" ? `Compare ${markers[0]} and ${markers[0]}.` : `比较 ${markers[0]} 和 ${markers[0]}。`);
@@ -568,10 +595,11 @@ for (const [direction, translate] of [["input", translatePrompt], ["output", tra
     assert.equal(result.status, "failed");
     assert.equal(Object.hasOwn(result, "text"), false);
     assert.match(result.error, /protected literal/iu);
+    assert.equal(calls, 1);
   });
 }
 
-test("a repair pass fixes a draft that left Chinese untranslated, and sees the source and draft", async () => {
+test("residual Chinese is accepted after one input call without semantic review", async () => {
   const source = "请阅读https://claude.dev/blog/getting-started-with-claude-code-mods/，然后告诉我mods的工作原理";
   const contexts = [];
   const result = await translatePrompt(source, {
@@ -579,28 +607,25 @@ test("a repair pass fixes a draft that left Chinese untranslated, and sees the s
     complete: (context) => {
       contexts.push(context);
       const [url] = markersIn(messageText(context));
-      return answer(isRepair(context) ? `Please read ${url}, then tell me how mods work.` : `请阅读${url}, then tell me how mods work.`);
+      return answer(`请阅读${url}, then tell me how mods work.`);
     },
   });
   assert.equal(result.status, "translated", result.error);
-  assert.equal(result.text, "Please read https://claude.dev/blog/getting-started-with-claude-code-mods/, then tell me how mods work.");
-  assert.equal(result.repaired, true);
-  assert.equal(contexts.length, 2);
-  assert.match(messageText(contexts[1]), /^Note: Chinese left untranslated: 请阅读\n\nSource:\n请阅读__PT_/u);
-  assert.match(messageText(contexts[1]), /\n\nDraft:\n请阅读__PT_/u);
-  assert.equal(messageText(contexts[1]).includes("https://claude.dev"), false, "The repair pass sees masked text only");
+  assert.equal(result.text, "请阅读https://claude.dev/blog/getting-started-with-claude-code-mods/, then tell me how mods work.");
+  assert.equal(Object.hasOwn(result, "repaired"), false);
+  assert.equal(contexts.length, 1);
+  assert.equal(messageText(contexts[0]).includes("https://claude.dev"), false, "The only request sees masked text");
 });
 
-test("a draft that still leaves Chinese after the repair pass fails closed and names it", async () => {
+test("an echoed input is accepted when completion and placeholders are intact", async () => {
   let calls = 0;
   const result = await translatePrompt("请阅读 ~/notes/a.md，然后总结", {
     config,
-    complete: (context) => { calls++; const [path] = markersIn(messageText(context)); return answer(`请阅读 ${path}, then summarize.`); },
+    complete: (context) => { calls++; return answer(messageText(context)); },
   });
-  assert.equal(calls, 2);
-  assert.equal(result.status, "failed");
-  assert.equal(Object.hasOwn(result, "text"), false);
-  assert.equal(result.error, "Chinese left untranslated: 请阅读");
+  assert.equal(calls, 1);
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, "请阅读 ~/notes/a.md，然后总结");
 });
 
 test("input may move inline literals for English word order, but not code blocks", async () => {
@@ -623,7 +648,7 @@ test("input may move inline literals for English word order, but not code blocks
       return answer(`First:\n${second}\nThen:\n${first}`);
     },
   });
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   assert.equal(blocks.status, "failed");
   assert.match(blocks.error, /reordered protected code blocks/u);
 });
@@ -640,36 +665,62 @@ test("output may reorder markers for natural Chinese word order without changing
   assert.equal(result.text, "先检查 ~/backup/data.json，再检查 `中文说明.md`。");
 });
 
-test("restored Han literals alone cannot satisfy the output Chinese-prose requirement", async () => {
+test("output without Han prose is accepted after one call with exact literals", async () => {
   let calls = 0;
   const result = await translateOutput(mutationSources.output, {
-    config, complete: (context) => { calls++; return answer(isRepair(context) ? messageText(context).split("Draft:\n")[1] : messageText(context)); },
+    config, complete: (context) => { calls++; return answer(messageText(context)); },
   });
-  assert.equal(calls, 2);
-  assert.equal(result.status, "failed");
-  assert.equal(Object.hasOwn(result, "text"), false);
-  assert.match(result.error, /no Chinese prose/iu);
+  assert.equal(calls, 1);
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, mutationSources.output);
+  assert.equal(Object.hasOwn(result, "repaired"), false);
+});
+
+test("plain OK output still makes exactly one translation call, even if it returns no Han", async () => {
+  let calls = 0;
+  const result = await translateOutput("OK", { config, complete: (context) => {
+    calls++;
+    assert.equal(messageText(context), "OK");
+    return answer("OK");
+  } });
+  assert.equal(calls, 1);
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, "OK");
 });
 
 const cacheOriginal = "请阅读 中文说明.md 并检查 ./资料/设置.json。";
 const cacheCorrect = "Read 中文说明.md and inspect ./资料/设置.json.";
 const cacheLegacy = "Read manual.md and inspect ./documents/settings.json.";
 
-test("cache validation accepts retained Chinese literals, not legacy translated filenames or paths", () => {
+test("cache validation checks source literal counts, not the returned language", () => {
   assert.equal(canReuseTranslation(cacheOriginal, cacheCorrect), true);
   assert.equal(canReuseTranslation(cacheOriginal, "Inspect ./资料/设置.json and read 中文说明.md."), true, "Order may change");
   assert.equal(canReuseTranslation("请检查 中文说明.md", "Inspect 中文说明.md"), true);
   assert.equal(canReuseTranslation("请检查 ./资料/归档", "Inspect ./资料/归档"), true);
   assert.equal(canReuseTranslation("请解释", "Please explain"), true);
+  assert.equal(canReuseTranslation("请解释", "完全没有翻译"), true);
+  assert.equal(canReuseTranslation("请解释", "新中文文件.md 与 新的说明"), true, "Do not rescan returned text semantically");
+  assert.equal(canReuseTranslation(cacheOriginal, "请阅读 中文说明.md and inspect ./资料/设置.json."), true);
   for (const translated of [
     cacheLegacy,
     "Read manual.md and inspect ./资料/设置.json.",
     "Read 中文说明.md and inspect ./documents/设置.json.",
     "Read 中文说明.md.",
     "Read 中文说明.md and inspect ./资料/设置.json and 中文说明.md.",
-    "请阅读 中文说明.md and inspect ./资料/设置.json.",
     "", "  \r\n", null, undefined, 123, [], {},
   ]) assert.equal(canReuseTranslation(cacheOriginal, translated), false, JSON.stringify(translated));
+});
+
+test("cache reuse requires every occurrence of bounded source names without reviewing prose", () => {
+  const source = "请检查 README.md、LABEL=中文、@张三，然后再检查 README.md";
+  const retained = "仍然是中文 README.md LABEL=中文 @张三 README.md";
+  assert.equal(canReuseTranslation(source, retained), true);
+  for (const translated of [
+    retained.replace("README.md ", ""),
+    `${retained} README.md`,
+    retained.replace("LABEL=中文", "LABEL=English"),
+    retained.replace("@张三", "@someone"),
+  ]) assert.equal(canReuseTranslation(source, translated), false, translated);
 });
 
 test("cache validation compares literal bytes, not normalized Unicode or path separators", () => {
@@ -727,7 +778,7 @@ test("failed retranslation never falls back to a stale renamed-file cache entry"
     history: { get: () => ({ translated: cacheLegacy, requestId: "legacy" }) },
     complete: () => { calls++; throw new Error("Local completion unavailable"); },
   });
-  assert.equal(calls, 1, "A failed call is not a failed check: no repair pass");
+  assert.equal(calls, 1, "Failures do not trigger any repair call");
   assert.equal(result.status, "failed");
   assert.equal(Object.hasOwn(result, "text"), false);
   assert.match(result.error, /Local completion unavailable/u);

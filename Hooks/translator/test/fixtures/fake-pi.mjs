@@ -14,7 +14,7 @@ const input = readFileSync(0, "utf8");
 assert.ok(!flags.includes(input), "Prompt must be sent on stdin, not argv");
 const text = flags.some((flag) => flag.includes("response translator"))
   ? input.replaceAll("Result ready.", "测试结果已准备好（仅供显示）。").replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南")
-  : input.replaceAll("请检查", "Please check");
+  : input.includes("这个输入不能") ? "Literal omitted." : input.replaceAll("请检查", "Please check");
 console.log(JSON.stringify({ type: "session", id: "fixture" }));
 console.log(JSON.stringify({
   type: "message_end",

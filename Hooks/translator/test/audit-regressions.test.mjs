@@ -7,7 +7,7 @@ import test from "node:test";
 import { CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
 import { needsTranslation, proseText } from "../shared/literals.mjs";
 import { needsTranslation as claudeNeedsTranslation } from "../claude-code/hooks/literals.js";
-import { protectLiterals } from "../shared/core.mjs";
+import { canReuseTranslation, protectLiterals } from "../shared/core.mjs";
 
 for (const newline of ["\n", "\r\n"]) {
   test(`same-line triple-backtick code must not swallow following prose (${JSON.stringify(newline)})`, () => {
@@ -27,6 +27,25 @@ for (const newline of ["\n", "\r\n"]) {
     assert.equal(needsTranslation(`~~~lang\`tag${newline}请检查代码`), false, "Tilde fences may contain backticks in the info string");
   });
 }
+
+test("cache reuse checks exact source literal bytes and counts, not the translated language", () => {
+  const original = "请检查 报告.md 和 ./资料/说明.md，再比较 报告.md 与 用户表_v2。";
+  const translated = "Please 检查 报告.md and ./资料/说明.md, then compare 报告.md with 用户表_v2。";
+  assert.equal(canReuseTranslation(original, translated), true, "Residual Han must not invalidate a finished result");
+  assert.equal(canReuseTranslation(original, original), true, "Literal validation is not a semantic translation check");
+  assert.equal(canReuseTranslation("请检查", "仍未翻译的新正文"), true);
+  for (const invalid of [
+    "", "   ", undefined,
+    translated.replace("报告.md", "report.md"),
+    translated.replace("./资料/说明.md", "./资料/说明.txt"),
+    translated.replace("用户表_v2", "用户表_v3"),
+    translated.replace("报告.md", ""),
+    `${translated} 报告.md`,
+  ]) assert.equal(canReuseTranslation(original, invalid), false, String(invalid));
+  const decomposed = "配置-e\u0301.json";
+  assert.equal(canReuseTranslation(`请检查 ${decomposed}`, `检查 ${decomposed}`), true);
+  assert.equal(canReuseTranslation(`请检查 ${decomposed}`, "检查 配置-é.json"), false, "Unicode normalization changes literal bytes");
+});
 
 test("cache ignores non-record JSON values without discarding valid neighboring entries", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "translation-cache-shapes-"));

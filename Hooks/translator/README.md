@@ -41,22 +41,22 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 **Translation**
 
-- **Chinese in, English out (Input).** A prompt with Chinese prose is translated by a separate request that sees only that prompt, and the English is sent instead. A prompt that is entirely English once code, math, links, paths and names are set aside passes through without a model call; quoted Chinese counts as prose and is translated.
-- **Answers in Chinese (Output).** Optionally, each final answer is also translated into Chinese for you to read; only an answer that is already entirely Chinese is skipped. The model never sees that translation.
+- **Chinese in, English out (Input).** A prompt with Chinese prose is translated by a separate request that sees only that prompt, and the translation is sent instead. Preflight sets aside certain literals and names; if no Chinese prose remains, including literal-only input, the prompt passes through without a translation call or record. Quoted Chinese prose remains translatable.
+- **Answers in Chinese (Output).** Optionally, each final answer is also translated into Chinese for you to read. Preflight skips answers with no English prose to translate, including literal-only answers; plain `OK` still translates. The model never sees that translation.
 - **A language instruction (Instruction).** Optionally, translated prompts ask the model to reason in English and answer in Simplified Chinese.
 - **Faithful, minimal edits.** The translator fixes only obvious typos and grammar slips; it does not rephrase, answer, summarize or expand.
 - **Reuse.** Submitting an identical prompt again reuses its earlier translation instead of calling a model.
 
 **Precision**
 
-- **Whitelist masking.** Code, math, URLs, emails, explicit paths and Markdown link targets are masked before translation and restored byte for byte. A masked span never swallows prose, and anything uncertain goes to the translator.
-- **Checked results.** Every masked literal must come back exactly once, and no Chinese prose may be left. A failing draft gets one repair pass; if it fails again, the prompt is blocked and the error names the leftover Chinese.
+- **Shared preflight masking.** In both directions, one scanner identifies certain code, math, URLs, emails, filenames (including bare Chinese filenames), paths, literal-like identifiers/settings/mentions and Markdown link targets before translation. These spans are masked and restored byte for byte; ambiguous prose stays visible to the translator.
+- **Structural safety, not a language audit.** A response must be completed and nonempty, and every placeholder must return exactly once with protected input blocks in order. Each fresh input translation or output part needing translation gets one completion, with no AI audit or repair call. Translation results are not checked again for language or semantic quality.
 - **Small requests.** Short placeholders, and code that never reaches the translator, keep translation requests cheap.
 
 **Safety**
 
 - **Fails safe.** A prompt that cannot be translated is not sent: neither the original nor a partial translation. A failed answer translation leaves the answer as it is.
-- **Separate contexts.** Your original prompts and the Chinese answers are display-only. The model's context holds only the English it worked with.
+- **Separate contexts.** Your original prompts and answer translations are display-only copies. The model's context holds the submitted prompt and original answer, not those display records.
 - **Cancel at any time.** Pi: Ctrl+Alt+C. Claude Code: key 4 while a translation runs. Cancelling sends nothing and changes no setting.
 
 **Settings**
@@ -83,7 +83,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. This release was tested on Pi 1.1.0 and Claude Code 2.1.296, and drawn as the Claude Code desktop app draws on 2.1.293, 2.1.294 and 2.1.296; see the [verification record](docs/testing.md). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.10 was tested on Pi 1.1.0 and Claude Code 2.1.296. Earlier desktop-surface records also cover Claude Code 2.1.293 and 2.1.294; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0610). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -152,12 +152,20 @@ Cancellation uses a shortcut/button, **not a slash command or a `cancel` subcomm
 
 ### What you see
 
-- **Your prompt.** The prompt shows the English that was submitted, and your original Chinese appears with it, labelled `Translator · Input · original · display only`. Pi shows the original in a card as soon as the prompt is submitted, just before it. Claude Code draws it under the prompt row, which shows the English in its desktop app too, and also keeps a full record as a transcript notice (Ctrl+O).
-- **Prompts sent while the agent works.** They are translated and shown the same way; in Pi, the card appears at once, and the English waits in Pi's queue until it is delivered. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter), which sends the prompt into the running turn, and Enter, which queues it for the next turn; in Pi, steering and follow-up messages.
+- **Your prompt.** The English prompt and your Chinese original, labelled `Translator · Input · original · display only`, appear together. Pi appends the original's card only after the translated user row is delivered, not when translation finishes or enters a queue. Claude Code keeps its existing synchronized original under the English row, plus its display-only transcript notice (Ctrl+O).
+- **Prompts sent while the agent works.** The original stays hidden while translated input waits in a steer/follow-up queue, so intervening tools cannot bury an early card. In Claude Code this covers Ctrl+X Ctrl+S (or Ctrl+Enter) into the running turn and Enter for the next turn; in Pi, both steering and follow-up. Journals and enabled input caches are still written before submission, not deferred with the display.
 - **Answer translations.** The Chinese appears right under the English answer, labelled `Translator · Output · display only`: drawn under the answer row in Claude Code, in the terminal and in its desktop app, and in a card after the answer in Pi. In both, the model never reads it.
 - **Markdown in Pi's cards.** Links, paths, inline code, code blocks and lists in a card are drawn with Pi's own Markdown renderer and theme. Press Ctrl+O to expand cards with the translator model and trace.
 - **After a restart.** Claude Code draws the originals and Chinese answers again when you resume a session, from links kept in its local journal. Pi keeps both in its own session file.
-- **Failures.** A failed input translation blocks the prompt and says why; in Pi, the card also keeps your original, since no prompt was sent. A failed answer translation shows a short warning and leaves the answer as it is.
+- **Failures.** A failed input translation blocks the prompt and immediately shows why and the original; it does not wait for a user row that will never arrive. A display failure after successful delivery cannot undo submission; Pi reports `Prompt sent; original display unavailable` instead. A failed answer translation shows a short warning and leaves the answer as it is.
+
+### Recalling original prompts
+
+In Claude Code's terminal, **Up/Down recall the original Chinese for known translated prompts**, while the sent transcript row stays English. Translator restores a matching history draft through the public composer API; it does not rewrite Claude's history file or take over the arrow keys. Existing records can be recovered from recent shared input history and the resumed session journal. Ordinary typing/pasting and unrelated or ambiguous history entries are left alone.
+
+Sending that restored original **unchanged replays its saved translation**, with the current language-instruction setting, without a new translation call. This explicit replay also works with automatic caching off and with an older cache contract, provided the saved result still preserves the source's literals. Editing the recalled source returns to the normal translation path. Turning Input off still sends the source as typed. For a fresh model comparison, turn automatic caching off and type/paste the source instead of selecting its saved replay.
+
+Claude 2.1.296 provides no history-navigation event, so restoration uses a 150 ms local composer check only while the terminal holds a draft and known originals. It neither calls a model nor runs in headless/desktop mode. Only recent, unambiguous matches can be restored; missing original records cannot be reconstructed. Memory-only mode keeps recall pairs in session state across a plugin reload, not across process exit.
 
 ### Default settings for new sessions
 
@@ -178,34 +186,40 @@ It changes only the field you name. Concurrent invocations serialize read/modify
 
 ```text
 Your prompt
-  |-- input off / entirely English once literals and names are set aside --> sent unchanged
-  `-- Chinese prose
-       |-- same text translated before (same rules) --> reuse that translation
-       `-- mask whitelisted literals --> isolated translation request
-              --> checks: every placeholder back, no Chinese prose left
-                    |-- a check fails --> one repair pass --> fails again: prompt blocked
-                    `-- restore literals --> record for you + optional language instruction
-                                                  |
-                                    English sent to the model; your original
-                                    Chinese is shown beside it, display only
+  |-- input off --> sent unchanged
+  `-- shared preflight scanner: identify certain literals and inspect remaining prose
+       |-- no Chinese prose / literal-only --> unchanged, no translation call or record
+       `-- Chinese prose
+            |-- exact source + current scanner/prompt contract cached --> literal-integrity reuse
+            `-- mask identified literals --> one isolated completion
+                   --> completed/nonempty response + placeholder count/block-order safety
+                         |-- failure --> prompt blocked (no repair call)
+                         `-- restore literals --> record + optional language instruction
+                                                   |
+                                     Translation sent to the model; your original
+                                     is shown beside it, display only
 
 The model's final answer ----------------------------------> left unchanged
-  |-- entirely Chinese once literals, links and names are set aside --> no translation
-  `-- any English prose + answer translation on --> isolated request --> Chinese shown/stored only
+  |-- output off --> no translation
+  `-- shared preflight scanner
+       |-- no English prose / literal-only --> no translation call or record
+       `-- English prose --> mask literals --> one completion per part + response/literal safety
+                                                --> restored translation shown/stored only
 ```
 
 **A failed input translation blocks the prompt**: the tool never falls back to sending the Chinese original. To send the original on purpose, run `/translator input off` first. **A failed answer translation keeps the original answer**: nothing is rewritten and the model is not asked again.
 
 ### Local language detection
 
-Both directions decide locally, before any model call or record. They set aside the masked literals and the names that are certainly not prose (file names, explicit paths, URLs, mentions, `用户表_v2`, `LABEL=中文`), then skip only when what is left is entirely in the other language:
+Language decisions happen **only before translation**, locally and before a translation call or record. Both directions use the same preflight scanner to identify certain literal spans and inspect the remaining prose. If translation is needed, those same spans are masked before the request; filenames and literal-like names are not merely ignored by detection and then exposed to the model.
 
-- **Input** is sent as typed only when no Chinese remains, so `Read 报告.md` costs no model call. Quoted Chinese is prose: `Change the title to “你好”` is translated, and the translator may keep the quoted value. A prompt whose Chinese is all in names, with no English words either, is translated too.
-- **Output** is skipped only when no English prose remains. Acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths, even glued to Chinese, are not English prose, so `已合并 PR #3，见 docs/config.md` stays as it is, while `已完成 API checks` is translated. The exact, case-sensitive technical names and labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens` are also set aside in Chinese answers: `已保存 Markdown 文档和 Mermaid 图源` and `已保存到 iCloud Downloads；Token 用量未增加` make no translation request. This is a small explicit list, not a rule that ignores arbitrary capitalized words or uses the proportion of Chinese characters. Other plain English words, including unrecognized names such as `Orbit`, still count as prose. Adding `Please review the diagram` still triggers translation. An answer with no Chinese prose at all, such as `OK` or `Mermaid`, is still translated. These output-only exceptions do not mask text, change input detection, or invalidate existing input caches.
+- **Input** is sent as typed when no Chinese prose remains. `Read 报告.md` costs no translation call, and `报告.md` alone now skips too. Quoted Chinese prose is still translatable: `Change the title to “你好”` takes the translation path, and the model may keep an exact quoted value. Quotes alone do not make arbitrary prose a protected literal.
+- **Output** is skipped when no English prose needs translating. Acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths do not make an otherwise Chinese answer English, so `已合并 PR #3，见 docs/config.md` stays as it is, while `已完成 API checks` is translated. The exact, case-sensitive technical names and labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens` are also set aside in Chinese answers: `已保存 Markdown 文档和 Mermaid 图源` and `已保存到 iCloud Downloads；Token 用量未增加` make no translation request. This small output-classification list does not mask those plain words or exempt arbitrary capitalized words, and does not use the proportion of Chinese characters. Other plain English words, including unrecognized names such as `Orbit`, still count as prose. Adding `Please review the diagram` still triggers translation. A plain answer such as `OK` or `Mermaid` still translates; it is not a scanner-recognized literal-only answer.
+- **Literal-only text skips in both directions**, even without any prose in the other language. Examples include `报告.md`, `./文档/报告.md`, `用户表_v2`, `LABEL=中文` and `@张三`. Skipping makes no translation call or translation log and adds no language instruction.
 
-An uncertain name counts as prose: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`, `配置、README.md`), a link or path that ends in Chinese without a file extension (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence (`@李四麻烦今天合并一下`), an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). A doubtful case costs one translation rather than a missed one. A name the translator keeps, even in backticks or quotes, never blocks a prompt.
+Ambiguous prose remains visible to the model rather than being treated as one protected name: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`, `配置、README.md`), a link or path that ends in Chinese without a file extension (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence (`@李四麻烦今天合并一下`), an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). A doubtful case costs a translation rather than a missed one. Exact strings outside the recognized syntax can be wrapped in backticks for protection.
 
-`请检查 报告.md` is translated; the translator keeps the file name.
+`请检查 报告.md` is translated with the filename masked and then restored. Neither the draft nor the restored text is passed through a language gate afterward; literal content cannot trigger a language rejection.
 
 ### Which model translates
 
@@ -223,23 +237,26 @@ It must not rewrite, polish, expand or guess. Meaning, tone, detail, negation, c
 
 ### What is protected locally
 
-Translator masks only what is **certainly not prose**, and a masked span can never swallow prose. This is a whitelist: everything else, including anything uncertain, goes to the translator, which keeps it or translates it.
+The shared preflight scanner masks only syntax and names identified as **certain literals**, for both input and output. Its boundaries are conservative so that prose is not hidden inside a guessed name. Everything uncertain goes to the translator, which keeps it or translates it; this is not a complete parser for arbitrary source text.
 
 | Masked locally | Examples and boundaries |
 |---|---|
 | Code | Backtick and tilde fences (also blockquoted and unclosed ones), inline code with an exact backtick run, `<pre>`, `<code>`, `<script>` and `<style>` blocks. Chinese inside code stays as written |
 | Math | `$…$` (one line, not `$5 to $10`), `$$…$$`, `\(…\)`, `\[…\]` |
 | URLs and emails | ASCII URLs (`https://…`, `www.…`, `mailto:`) and ASCII email addresses. `请阅读https://…，然后` masks the URL alone; a URL that runs straight into Chinese, as in `看看https://a.com/docs然后`, is left whole to the translator |
-| Paths | ASCII paths with an explicit start (`/`, `~/`, `./`, `../`, `C:\`, `\\server`, `@src/…`), and any path or file name inside quotes, spaces and Chinese included. A path that runs straight into Chinese is masked only when it ends in a file extension. A `/` right after Chinese starts a path only when another `/` follows, so `项目/Orbit` stays prose |
+| Filenames and paths | Certain bare filenames and relative paths (`README.md`, `报告.md`, `docs/报告.md`), explicit paths (`/`, `~/`, `./`, `../`, `C:\`, `\\server`, `@src/…`), and quoted paths or filenames with spaces or Chinese. Ambiguous trailing Chinese remains prose; a file extension or closing path separator provides a clear boundary. A `/` right after Chinese starts an ASCII path only when another `/` follows, so `项目/Orbit` stays prose |
+| Literal-like identifiers, settings and mentions | Certain names such as `用户表_v2`, `LABEL=中文` and short mentions such as `@张三`; not arbitrary mixed prose, slash-separated phrases or a mention followed by a whole sentence |
 | Markdown links | Link and image destinations, reference definitions and identifiers, footnote identifiers and wikilinks; link labels and titles are prose |
 
-**Left to the translator:** Chinese file names and paths in running text, JSON, HTML tags and attributes, command-line values, quoted strings, indented text and formulas without delimiters. The translator is told to keep code, names, paths, URLs, formulas and quoted values exactly, and to put any Chinese it keeps in quotes or backticks.
+**Not protected as a whole:** ambiguous names and paths, JSON, ordinary HTML tags and attributes, arbitrary command-line values, quoted prose, indented text and formulas without delimiters. Recognized literals inside them may still be masked. The translator is instructed to keep exact values and translate prose, but those instructions are not a byte-integrity guarantee for unmasked text.
 
-Then the result is checked locally:
+After the single completion, only response and restoration safety is checked locally:
 
-- **Every placeholder comes back exactly once.** Placeholders are short (`__PT_` and 8 random hex digits, never present in your text) to keep token use low. English word order may move an inline literal; code blocks on their own lines keep their order. A display-only answer translation may move any literal.
-- **No Chinese prose is left.** Chinese may remain only where it is copied from your prompt, inside quotes or backticks or as part of a file name, path or code-like name. `请阅读https://…` coming back as `请阅读https://…` fails this check.
-- **One repair pass.** A draft that fails a check goes back to the translator once, with the problem named. If it fails again, the prompt is not sent and the error names the Chinese that was left.
+- **Completed, nonempty response.** Incomplete, empty or failed responses are rejected. Native Claude also requires its unique terminal marker before accepting a response.
+- **Every placeholder comes back exactly once.** Placeholders are short (`__PT_` and 8 random hex digits, never present in your text) to keep token use low. Input word order may move an inline literal; protected fenced code blocks keep their relative order. A display-only answer translation may move any literal. Exact source bytes are restored only after these checks.
+- **No AI audit or repair call.** Each fresh input translation or output part needing translation gets one completion. A response or placeholder failure blocks input or leaves the original answer unchanged, without a second model call.
+
+There is **no post-translation language or semantic check**: input is not rejected for remaining Chinese, and output is not required to contain Han characters. This also applies to restored literals and joined long-answer parts. Literal content cannot cause language rejection. A structurally accepted result may still be untranslated, inaccurate or otherwise poor; Translator makes no semantic quality guarantee.
 
 For example:
 
@@ -256,19 +273,19 @@ Pi and the shared worker use `shared/literals.mjs`. Claude's sandbox uses a gene
 A translation request takes longer the more it has to write, and `timeoutMs` bounds each request. In Pi, and with Claude Code's Pi backend, an answer longer than 2,000 characters once literals are masked is therefore translated in parts of about equal length, up to four at a time: a 7,000-character answer takes about as long as a 2,000-character one. Pi ends the turn only after its `turn_end` handlers, this translation included, so this also keeps that wait short.
 
 - Parts are cut between paragraphs, or between lines inside a block too long for one part, never inside masked code. A single line longer than 2,000 characters stays whole. The Chinese is joined back in order, with the original spacing and indentation.
-- Each part is a request of its own, with its own deadline and the checks above: every placeholder of the part comes back, and a failed check gets one repair pass for that part alone. The joined translation must contain Chinese; a part that is only code or names may come back as it is. A part with no English prose, such as one already in Chinese, is kept without a request.
+- Each part needing translation gets exactly one completion with its own deadline, a completed/nonempty response requirement and exact placeholder restoration checks. Preflight keeps parts with no English prose, including literal-only parts, without a request. Neither a part nor the joined answer is rechecked for language, and there is no audit or repair call.
 - If a part fails, the others stop, a warning names the part, for example `Translation timed out (part 2 of 4)`, and the answer stays as it is. Cancelling stops every part.
 - Each part is translated without the others, so a term may be worded differently in two parts.
 - Claude Code's native backend translates an answer in one request, so a very long answer can still time out there; raise `timeoutMs` or use the Pi backend.
 
 ### Translation reuse
 
-- A cached translation is reused only for **exactly** the same original text under the same translation rules. Whitespace, line breaks and punctuation count; there is no fuzzy matching.
-- Only successful translations are cached, never truncated, cancelled or failed ones. Changing the translation rules automatically sets older entries aside.
+- A cached translation is reused only for **exactly** the same original text under the same scanner/prompt contract. Whitespace, line breaks and punctuation count; there is no fuzzy matching.
+- Only results accepted by response and literal-restoration checks are cached, never incomplete, cancelled or failed ones. The 0.6.10 contract bump isolates older versioned entries without deleting their history. A cache entry is not a semantic quality endorsement.
 - Pi and Claude Code share the cache stored next to the configuration file. Changing the main model, translator model, translator thinking or backend does not clear or bypass it: the same valid cached input can still be reused. To compare models with fresh translations, turn the cache off.
 - The language instruction is added after a cache hit, never twice. Reused records are marked `reused` and do not count usage again.
-- Your editor contents and prompt history are never changed. Pi reuses records from the active branch only, not abandoned branches.
-- Older, unversioned Pi records can still be imported or considered from the active branch, but every candidate must leave no Chinese prose and must keep each masked literal and each stand-alone Chinese file name of the original, as often as it occurs. Unsafe results trigger a fresh translation; its safe result replaces the cached value without erasing old journal records. The cache contract versions both the scanner and input prompt. To force a fresh translation, turn the cache off.
+- Pi does not change editor contents or prompt history, and reuses records from the active branch only, not abandoned branches. Claude's terminal restores known history drafts to their originals as described in [Recalling original prompts](#recalling-original-prompts), without rewriting its history file.
+- Older, unversioned Pi records can still be imported or considered from the active branch. Every nonempty candidate must retain the exact bytes and occurrence counts of source literals identified by the scanner; this is source-literal integrity only, not an order, language or semantic recheck of the cached text. A literal-changing candidate triggers a fresh translation, whose accepted result can replace it without erasing old journal records. To force a fresh translation, turn the cache off.
 
 ## Configuration
 
@@ -292,7 +309,7 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
 | Field | Type and default | Effect |
 |---|---|---|
 | `enabled` | boolean, `true` | Input translation. When off, the original is sent unchanged, without the language instruction |
-| `cacheEnabled` | boolean, `true` | Reuse successful input translations. Turning it off does not delete the history |
+| `cacheEnabled` | boolean, `true` | Automatic input-translation reuse. Off does not delete history or prevent explicit replay of an unchanged recalled Claude prompt |
 | `appendLanguageInstruction` | boolean, `false` | Add the language instruction to translated or reused input |
 | `outputEnabled` | boolean, `false` | Translate final answers into Chinese for display |
 | `provider`, `model` | non-empty string or `null`, both `null` | Model override for the **Pi backend**; set both, or leave both `null` |
@@ -315,7 +332,7 @@ The instruction is fixed:
 Use English for intermediate reasoning. Write your final response in Simplified Chinese.
 ```
 
-It is added only to translated or reused input, never to prompts sent as typed (entirely English once literals and names are set aside) or input with translation turned off. In the records, `translated` holds the translation alone and `submitted` holds what was actually sent, including the instruction. The instruction does not change the thinking level or ask the model to reveal hidden reasoning.
+It is added only to translated or reused input, never to prompts skipped by preflight (no Chinese prose, including literal-only text) or input with translation turned off. In the records, `translated` holds the translation alone and `submitted` holds what was actually sent, including the instruction. The instruction does not change the thinking level or ask the model to reveal hidden reasoning.
 
 ### Environment variables and plugin options
 
@@ -370,7 +387,7 @@ To keep nothing on disk:
 - **Pi:** `--no-session` keeps records and the cache in memory only.
 - **Claude Code:** use `--no-session-persistence` **and** `TRANSLATOR_NO_PERSIST=1`; a mod cannot see the former command-line flag. Claude Code's translation requests travel between the plugin and its worker only in memory and through standard input, never as extra files.
 
-A `started` record with no result means the translation was interrupted. `translated` describes the translation only, not whether the model's whole turn succeeded. Deleting a session in your agent does not delete these records or the cache, and neither upgrading nor uninstalling removes them; delete them yourself using the table above.
+A `started` record with no result means the translation was interrupted. `translated` marks a result accepted by response and literal-restoration checks, not proof of its language or semantic quality or of the main model's whole turn succeeding. Deleting a session in your agent does not delete these records or the cache, and neither upgrading nor uninstalling removes them; delete them yourself using the table above.
 
 Keeping translations out of the model's context does not sandbox the files: if you ask an agent to read the local logs, their contents enter that request like any other file.
 
@@ -513,15 +530,16 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | A mostly Chinese answer is still translated | Update to 0.6.9 and reload if only `Markdown`, `Mermaid`, `Downloads` or `Token`/`Tokens` caused it. Other English prose or an unrecognized plain-word name still triggers translation; the gate does not skip merely because most characters are Chinese. Wrap exact literal names in backticks when appropriate |
 | An English answer containing Chinese names or phrases is translated | Expected: Chinese in an answer does not stop the translation while English prose remains, and the translator keeps names and paths |
 | An English prompt quoting Chinese is translated | Expected: quoted Chinese counts as prose. The translator keeps a quoted literal value; wrap it in backticks to keep the prompt out of translation |
-| A prompt is blocked with `Chinese left untranslated: …` | The translator left Chinese prose twice, including the repair pass. Rephrase, wrap literal Chinese you want kept in backticks or quotes, or try another translator model |
+| A translation leaves prose untranslated or uses an unexpected language | There is no post-translation language audit or repair call. Review the result, try another translator model, and disable the input cache to force a fresh translation; wrap exact literal strings in backticks when appropriate |
 | Need to cancel a translation | Pi: Ctrl+Alt+C. Claude: pending-only **Cancel translation**, key 4 with an empty composer or Ctrl+X, Tab, 4. Both cancel input/output without changing settings; do not rely on ordinary Pi abort during idle input preprocessing |
 | File lock timeout / incomplete rollback | Stop concurrent settings changes and inspect the reported lock and retained backup; never remove active locks or overwrite newer settings blindly |
 | Claude Code lists "Hooks (0)" for the plugin | That count covers classic settings hooks only. Run `claude plugin validate` to see the mod's events |
 
 ## Limitations
 
-- Chinese detection looks for Han characters, so Japanese kanji also count.
+- Preflight Chinese detection looks for Han characters, so Japanese kanji also count. It runs only before translation. Completed/nonempty responses and literal integrity do not guarantee meaning, completeness of the translation or the requested language; preserved literal content never triggers language rejection.
 - Hidden reasoning, tool calls and unfinished answers are never translated. Text that other templates or plugins add after this tool runs is outside its guarantees.
+- Successful originals require delivery evidence. Pi's public API has no input-to-queue ID: exact text and image matching is conservative, and different originals with indistinguishable pending translations, conflicting bypassed inputs, or host-normalized images/text can cause the card to be omitted. Persistent journals and enabled caches remain available. Queue discard, navigation, reload or session replacement never reconstruct pending cards from history; previously delivered cards remain.
 - A classic `UserPromptSubmit` hook cannot safely replace the original prompt (its `additionalContext` only adds text), so this tool offers no such fallback and no Codex hook.
 - Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. A new installation should check `/translator status` before relying on it.
 - In Claude Code, the originals and Chinese answers drawn in the transcript come back after a restart only from the session journal, so memory-only mode (`TRANSLATOR_NO_PERSIST=1`) shows them only until Claude Code exits. Their notices remain in the transcript view.
@@ -561,7 +579,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
-The [testing guide](docs/testing.md) lists the full test matrix, the results recorded for this release and what remains unverified.
+The [testing guide](docs/testing.md#verification-record-for-0610) records the 1,013 passing Node tests, 48 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.10.
 
 ## Further reading
 

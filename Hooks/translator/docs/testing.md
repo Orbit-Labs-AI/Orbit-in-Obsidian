@@ -1,5 +1,81 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.10
+
+Local run: **2026-10-12**, macOS, Node **26.8.2**, Pi **1.1.0**, Claude Code
+**2.1.296**, with tmux available. `npm run test:all`: **1,013 Node tests passed,
+0 failed, 0 skipped**, followed by **48 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+Verified offline regression coverage:
+
+- Both input and output use the same preflight literal spans for language
+  decisions and request masking. Certain bare Chinese filenames, paths and
+  literal-like identifiers/settings/mentions must reach the translator as
+  placeholders and restore with exact source bytes and occurrence counts.
+- Literal-only input/output skips before translation calls and logs, including
+  bare `报告.md`, `./文档/报告.md`, `用户表_v2`, `LABEL=中文` and `@张三`.
+  Ambiguous prose remains model-visible, quoted Chinese prose takes the input
+  translation path, plain `OK` output translates, and the existing Chinese
+  technical-label skips remain intact. Verify this through Pi, both Claude
+  backends and the generated in-plugin scanner.
+- Each fresh input translation or output part needing translation gets one
+  completion, without an AI audit or repair call. Completed/nonempty fixture responses with remaining
+  Chinese input or no Han in output must not be rejected for language, including
+  native Claude and joined long answers. Literal content must never cause a
+  language rejection. This acceptance is not evidence of semantic quality.
+- Structural failures still block input and leave original answers intact:
+  incomplete/empty responses, missing/duplicate native terminal markers,
+  missing/damaged/duplicate placeholders and reordered protected input blocks.
+  Long-part failure stops sibling work; cancellation prevents late publication.
+- Cache keys remain exact source plus scanner/prompt contract; the bumped
+  contract isolates old versioned entries. Nonempty current and unversioned
+  candidates receive source-literal byte/count checks only, not order, language
+  or semantic checks. Literal-changing entries cause a fresh translation.
+- Successful Pi originals remain journal/cache-only until real user-message
+  delivery, then appear once after the user row. Exercise delayed-tool steer and
+  follow-up queues, duplicate prompts/events, exact images, ambiguous originals,
+  bypassed input, discard, navigation/reload, immediate failures and persistent
+  ordering. No display entry may inject context or request another turn.
+- Claude's real TUI is driven through tmux: Up/Down restore Chinese across
+  multiple history entries, plugin reload, resume and a new session. Unchanged
+  recall replays the saved English with no translation call even with automatic
+  cache off; editing the source makes one fresh call. Typed English that happens
+  to match a translation is untouched. Main requests contain no display originals.
+  Pure matching tests cover ambiguity, intervening edits, bounds and replay
+  selection; bridge tests cover older contracts, no-persistence mode, Input off,
+  cancellation, current language suffixes and source-literal integrity.
+- Generated shared-copy parity and both adapters' failure/cancellation and
+  display/context boundaries pass. Claude's already synchronized prompt-row
+  display remains unchanged; only Pi's early original-card timing changed.
+
+The [documented reproduction commands](#reproduce) remain the release check.
+`node --test scripts/release-policy.test.mjs` passed **24 tests**; `bash -n
+Hooks/translator/install.sh` and `git diff --check` passed. Candidate/merged
+release-policy validation and archive integrity are recorded in the release PR.
+
+### Evidence boundaries
+
+The Pi queue fixture uses a real SDK delayed tool while steer/follow-up prompts
+wait, checking event and persisted row/card ordering, images, duplicate events,
+discard, reload and ambiguous originals. Pi exposes no queue-item correlation
+ID: conflicting sources/bypasses or host-normalized content omit a card rather
+than guessing. Older cards are not retroactively moved.
+
+The Claude terminal fixture exercises native arrow navigation, source editing,
+replay, typing, mid-turn messages and reload/resume against the real 2.1.296 TUI.
+The composer API has no history-navigation event: restoration uses a short local
+poll only while a terminal draft and known originals exist, without replacing
+arrow bindings. Missing/ambiguous original records remain unchanged. The test
+verifies programmatically delivered tmux keys, not a person's terminal setup.
+
+LSP diagnostics were **tree-sitter syntax only**, not TypeScript type checking.
+The Node and native plugin suites provide runtime/host evidence. No live-model
+quality evaluation, fresh coverage run, minimum-host-version retest, or manual
+mobile/desktop visual acceptance is claimed for this release.
+
 ## Verification record for 0.6.9
 
 Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
@@ -167,27 +243,32 @@ exhaustively testing all external API / operating-system failures.
 
 ## Functional test matrix
 
+For 0.6.10 this matrix is a **behavior contract and test-location map**, not a new
+verification result. Changed preflight, completion, long-part and cache checks
+remain pending as listed above; earlier passing runs do not prove the new
+expectations. Unchanged host scenarios below describe the existing fixture scope.
+
 ### Shared translation and data protection
 
-| Behavior / failure | Evidence |
+| Behavior / failure | Test locations (0.6.10 results pending) |
 |---|---|
 | Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
-| Pure literals containing Chinese bypass the input translator; English that only names Chinese files or paths is sent as typed, while quoted Chinese is translated and may be kept in its quotes | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs` |
+| Literal-only input and output, including certain bare Chinese filenames, paths, identifiers/settings/mentions, skip without translation calls or logs; English input that only names Chinese resources passes through; quoted Chinese prose remains translatable | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs`, adapter/native tests and real-host fixtures |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
-| Stray-Chinese check after the call, one repair pass, fail closed naming the leftover; an untranslated echo never passes | `literals.test.mjs`, `bridge.test.mjs`, `hard-prompts.test.mjs`, `corpus-hosts.test.mjs`, both real-host integrations |
+| One completion per input/output part; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, native Claude tests and both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
-| Entirely Chinese output skips unchanged; one English prose word makes an answer mixed and translated, including words joined by slashes and `_emphasis_`, while acronyms, camelCase names, flags, versions, dotfiles, mentions, ASCII links/paths and exact technical names/labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not; an answer with no Chinese prose (`OK`, `Mermaid`, `Token`) is translated; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| Preflight skips output with no English prose to translate, including literal-only output; English prose, including slash-joined words and `_emphasis_`, still translates; acronyms, camelCase names, flags, versions, dotfiles, mentions, links/paths and exact technical labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not make an otherwise Chinese answer English; plain `OK`, `Mermaid` or `Token` output still translates; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
 | Synthetic Chinese artifact deliveries and storage summaries, including Markdown links/tables, labels, CRLF, long text and punctuation, skip with no completion/config/history/trace/UI work; exact spelling only, no arbitrary Titlecase or Chinese-ratio shortcut; appended English still translates; both modes enabled in real Pi and both Claude backend fixtures, with unchanged English input, unchanged Chinese output and byte-identical journals; Claude's last-row fallback does not retry a skipped answer whose last row alone reads as English | `language-gates.test.mjs`, `fixtures/language-gates.mjs`, adapter tests, native Claude tests and both real-host integrations |
-| The gates set aside only certain names: Chinese glued to Latin letters or tied by `：` or `、`, a link or path ending in Chinese, a mention that runs into a sentence, an address with a Chinese local part and a join by slashes or `#` alone read as prose; the stray check stays lenient, so a kept uncertain name, even in backticks or quotes, never blocks a prompt, and a cached translation must keep only certain names; both gates stay linear on 100,000-character inputs built to backtrack | `literals.test.mjs`, `hard-prompts.test.mjs` |
-| Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments, whitelisted or left to the translator | `literals.test.mjs` |
+| Shared preflight leaves ambiguous prose visible: Han glued to Latin letters or tied to names by `：` or `、`, ambiguous Han-ending links/paths, sentence-length mentions, Chinese email local parts and slash/`#`-joined prose are not swallowed as one literal; conservative matching and long-input performance remain regression requirements | `literals.test.mjs`, `hard-prompts.test.mjs`, `language-gates.test.mjs` |
+| Exact non-overlapping preflight spans shared by both directions' gates and masking; byte-for-byte restoration of certain code, filenames (including bare Chinese), paths, Markdown targets, math and literal-like identifiers/settings/mentions; uncertain content stays model-visible | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `bridge.test.mjs`, adapter and real-host fixtures |
 | Fullwidth path brackets, apostrophes/angle destinations, next-line reference titles, deeper indented code, quoted prose and custom/self-closing HTML tags | `literal-edge-cases.test.mjs` |
 | Claude uses the same scanner without forbidden cross-plugin imports; stale generated mirrors fail tests | `layout.test.mjs`, `npm run check:shared`, native Claude tests |
 | Spelling/grammar/typo and unambiguous-fragment correction policy; no rephrasing/guessing | Prompt-contract assertions in `core.test.mjs` |
 | Exact code, fences, inline code, CRLF, URLs and paths; same-line triple-backtick spans do not consume later prose | `core.test.mjs`, `cli.test.mjs`, `bridge.test.mjs`, `audit-regressions.test.mjs` |
 | Missing, duplicated or damaged literal markers, reordered code blocks, identical repeated literals, Unicode/escape mutations and fabricated markers; inline literals may move for English word order | `core.test.mjs`, `literals.test.mjs`, `bridge.test.mjs` |
-| Empty, truncated, tool-only, residual-Chinese or failed input replies | `core.test.mjs`, `bridge.test.mjs` |
+| Empty, incomplete, tool-only or failed responses are rejected; remaining Chinese in input or missing Han in output alone is not a failure | `core.test.mjs`, `bridge.test.mjs` |
 | Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `output-parts.test.mjs`, `backend.test.mjs` |
-| Long answers go out in parts: an answer that one request cannot finish within `timeoutMs` (a local model whose time grows with its text) is translated, with four requests at once; a short answer keeps its single untrimmed request; cuts fall between blocks, then lines, never in masked code, and join back exactly with spacing and indentation; the first failure stops the other parts and names its part; each part has its own deadline; cancellation stops every part; a part that loses a placeholder is repaired alone; Chinese is required of the joined translation only; a part with no English prose is kept without a request; usage adds up | `output-parts.test.mjs` |
+| Long answers use up to four concurrent parts, each needing translation gets one completion/deadline; short answers keep one untrimmed request; cuts preserve blocks, lines, masked literals, spacing and indentation; preflight skips source parts with no English prose, including literal-only parts; response/placeholder failure stops siblings and names the part without repair; cancellation stops all parts; joined output has restoration safety but no language/semantic requirement or audit call; usage adds up | `output-parts.test.mjs`, `pi-output.test.mjs`, real Pi SDK and Claude Pi-backend fixtures |
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
 | Translator follows the current session or a branch/session/file pin; independent thinking applies to both directions; explicit follow clears file pins; a missing model blocks uncached input | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
@@ -199,13 +280,13 @@ model's ability to detect every linguistic mistake.
 
 ### Cache, controls, persistence and CLI
 
-| Behavior / failure | Evidence |
+| Behavior / failure | Test locations (0.6.10 results pending) |
 |---|---|
 | Exact whitespace-sensitive matching and rule-version isolation; model/thinking/backend choice remains outside the cache key | `features.test.mjs`, `shared/history.mjs` cache contract |
 | Cross-store refresh, no double-counted usage, suffix applied after reuse | `features.test.mjs`, `bridge.test.mjs` |
-| Failed/empty/unchanged/obsolete entries rejected; torn and non-record JSON recovery | `control.test.mjs`, `audit-regressions.test.mjs` |
+| Failed/empty/obsolete entries rejected; equality to source alone is not a rejection reason; torn and non-record JSON recovery | `control.test.mjs`, `audit-regressions.test.mjs`, `features.test.mjs` |
 | Legacy import idempotence and original session bytes unchanged | `features.test.mjs`, `entrypoints.test.mjs` |
-| Current and unversioned cached translations must retain exact literal bytes/count/order; unsafe results trigger fresh translation and safe replacements are reusable | `literals.test.mjs`, `literal-edge-cases.test.mjs` |
+| Nonempty current and unversioned cache candidates receive only source-literal byte/count integrity checks, not order, language or semantic rechecks; a literal-changing result triggers fresh translation and an accepted replacement is reusable; the bumped scanner/prompt contract isolates old versioned entries | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `features.test.mjs`, `bridge.test.mjs` |
 | Pi active branch, abandoned branch exclusion, no-session memory | `features.test.mjs`, Pi integration |
 | Every global mode: on/off/toggle/default/status, unknown fields/permissions | `control.test.mjs` |
 | Concurrent control processes retain independent changes and toggle order, including config symlink aliases | `control.test.mjs`, `file-update.test.mjs` |
@@ -237,7 +318,7 @@ instead of being silently accepted.
 - Input replaces only submitted text, preserves images and queue behavior, and
   leaves original text exclusively in non-context records/previews.
 - TUI cards show only what the transcript lacks, collapsed or expanded: the
-  original before a translated prompt (never the English sent), the Chinese
+  original after a delivered translated user row (never the English sent), the Chinese
   after an answer (never the English answer), and the reason plus the original
   for a blocked prompt. Rendered with Pi's own components and Markdown theme,
   links, code and lists are drawn as Markdown and every line keeps the card
@@ -289,25 +370,31 @@ instead of being silently accepted.
   the session at `max`: translation requests carry `reasoning_effort: "medium"`
   while main requests keep the session's own level (`max`, clamped to `high` for
   that model). Unit tests cover clamping and models without reasoning.
-- Steering and follow-up input sent while Pi works is translated and gets the
-  same card (`pi-input.test.mjs`); a real SDK cancellation regression
-  steers input during a running turn.
+- Steering and follow-up input sent while Pi works is translated but has no
+  successful display entry or notification while queued. `pi-queue-regression.test.mjs`
+  uses a real SDK delayed tool to check both queue modes, once-per-user-row event
+  and persistent ordering, cache reuse, discard, reload and ambiguous originals.
+  `pi-input.test.mjs` covers exact image bytes, duplicate events, Input off and
+  extension bypasses, session/branch invalidation, immediate failures and
+  post-delivery display errors. Another real SDK regression steers input during
+  a running turn to check cancellation.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
-- A long answer is translated in parts, each an isolated request, and recorded
-  as one entry; the status line clears when the answer is done, also after a
-  repair pass. On 0.6.6 both status checks fail: the line stayed on
-  (`pi-output.test.mjs`). Through the real SDK, a long answer's parts reach the
-  local model at the same time, cut between paragraphs, and Pi records one
-  translated entry (`pi-integration.test.mjs`).
-- The local scanner excludes literals before classifying visible prose. An
-  entirely Chinese answer skips before translation config, branch history, model,
-  trace or UI work, and one English prose word makes an answer mixed; Chinese
-  hidden thinking or Chinese resources alone do not suppress translation of
-  English prose. Real SDK fixtures verify literal-only input bypass, masked
-  output requests, exact filename/link/code restoration in both directions, no
-  translation request/trace for entirely Chinese answers even with output
-  enabled, and one display translation for a mixed answer.
+- 0.6.10 long-answer checks: each part needing translation gets one
+  isolated completion, with one record for the answer and a cleared status when
+  it ends (`pi-output.test.mjs`, `pi-integration.test.mjs`). Parts reach the local
+  fixture concurrently, cut between paragraphs/lines and preserve masked
+  literals. Placeholder failure stops siblings without a repair call; neither
+  parts nor joined output receive a language or semantic check.
+- 0.6.10 preflight checks: the shared scanner excludes the same certain
+  literal spans from language decisions and masks them in both directions'
+  requests. Literal-only input/output and answers with no English prose to
+  translate skip before config, branch history, model, trace or UI work. Real
+  SDK fixtures must cover bare Chinese filenames, paths, identifiers/settings/
+  mentions, quoted Chinese prose, ambiguous prose and plain `OK` output, plus
+  exact filename/link/code restoration. Chinese resources or hidden thinking
+  must not suppress translation of English prose. Accepted literal content must
+  never trigger a post-translation language rejection.
 - Output failure, missing model, cancellation, session switch or UI/storage loss
   retains the already-completed main answer.
 - Actual provider requests are inspected before and **after reopening the native
@@ -332,7 +419,7 @@ instead of being silently accepted.
 
 Files: `pi-input.test.mjs`, `pi-output.test.mjs`, `pi-integration.test.mjs`,
 `pi-controls.test.mjs`, `pi-settings.test.mjs`, `pi-widget-integration.test.mjs`, `features.test.mjs`,
-`trace.test.mjs`, `pi-lifecycle-regression.test.mjs`.
+`trace.test.mjs`, `pi-lifecycle-regression.test.mjs`, `pi-queue-regression.test.mjs`.
 
 ### Claude-specific functionality
 
@@ -363,7 +450,10 @@ a restart message for a mod loaded before the update, the original translator
 recorded on cache reuse, preparation/finalization, JSON-round-tripped literal
 state, per-request terminal markers, missing/duplicate markers, native
 API failure/cancellation, expiry, obsolete contracts, wrong sessions, no-persist,
-cache-off and global-disable precedence.
+cache-off and global-disable precedence. The 0.6.10 cases additionally
+assert one native completion followed by a final `finish` result or failure,
+with no second prepared request, language audit or repair call; literal-only
+cache integrity must accept nonempty candidates regardless of language.
 
 Claude-native test-kit cases cover malformed/truncated/nonzero worker output,
 unknown statuses, six fail-closed input paths, session-model forwarding (including
@@ -377,18 +467,20 @@ key 4 is tested on native input and output completions, rejecting late replies
 without invoking finish or publishing a translation. Output warnings are
 best-effort: even a failed toast cannot break or retry the completed answer.
 
-An entirely Chinese answer skips before model/mode reads or worker startup, with
-output explicitly enabled; a mixed answer is translated, and Chinese resources
-alone do not stop it. The native test kit verifies local literal-only input bypass
-and that a skipped Chinese `turn.step` answer is marked handled even if
-`turn.complete` carries only a last row that alone reads as English (`OK`). Both
-real backend integrations verify unchanged entirely Chinese answers with no
-translation request/trace, one display translation for a mixed answer, as well
-as English output containing Chinese
-filenames, Markdown destinations/titles and code. Their isolated translator sees
-markers instead of those literal bytes; the restored output and translated input
-retain the original filenames. Real HTTP fixtures also return multiple text
-blocks: their stored message UUIDs are checked against display-state keys. Native
+The 0.6.10 checks exercise preflight with output explicitly enabled:
+answers without English prose to translate, including literal-only answers, skip
+before model/mode reads or worker startup; mixed prose and plain `OK` translate.
+Both backends and the native test kit must cover literal-only input/output with
+no translation call/log, quoted Chinese input, ambiguous prose and skipped
+`turn.step` answers marked handled even if `turn.complete` carries only a last
+row that alone reads as English (`OK`). Both real backend fixtures must inspect
+masked requests and exact restoration for certain bare Chinese filenames,
+paths, identifiers/settings/mentions, Markdown targets and code in both
+directions. Completed/nonempty replies are not language-checked after restoring
+those bytes; structural failures still block input or leave the answer intact.
+
+Real HTTP fixtures also return multiple text blocks: their stored message UUIDs
+are checked against display-state keys. Native
 and Node regression fixtures prove that repeated last rows cannot associate one
 answer's whole translation with another, and synthetic fallback uses no text key.
 
@@ -449,8 +541,10 @@ Code reloads it: a step in the old copy and `turn.complete` in the new one
 translate an answer once and draw it under the reply row the new copy stored; a
 copy replaced before it translated still gets its answer drawn; a reply row of an
 earlier turn is never used; waiting originals and memory-only settings survive.
-They also cover a waiting translation matched only on whole lines, the safety net
-for a row shape not recognized, and a dropped prompt being forgotten. Native kit
+They also cover a waiting translation matched only on whole lines, suppression
+of an unlinked/queued UI row even when its text matches, and a dropped prompt
+being forgotten. Success notices wait for the stored row too; failure notices
+remain immediate. Native kit
 cases raise the real `queued_command` row by doors `delivery` and `attachment`,
 and a prompt row stored after its turn began. `claude-live-session.test.mjs` and
 `claude-tui.test.mjs` run the real binary, as described in the verification
@@ -492,14 +586,16 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   evaluations and may incur model charges. Latency and cost of particular session
   models at a given `thinkingLevel` are likewise not measured.
 - A complete Markdown/HTML/shell parser or infallible classification of arbitrary
-  unwrapped strings. The whitelist masks only documented, certain syntax; the
-  rest is the translator's, and model instructions for it are not a
-  byte-integrity proof. The stray-Chinese check accepts Chinese copied verbatim
-  inside quotes, backticks or literal-like tokens, so a translator that keeps a
-  glued token such as `打开中文说明.md` whole is accepted. Use backticks for exact
-  strings. The language gates are stricter in the other direction: they read an
-  uncertain name as prose, so a doubtful prompt or answer costs a translation
-  call rather than being skipped.
+  unwrapped strings. Shared preflight masks only documented, certain syntax and
+  names; ambiguous prose stays model-visible, and instructions for unmasked text
+  are not a byte-integrity proof. Use backticks for exact strings. Language
+  decisions run only before translation: a doubtful source costs a translation
+  call rather than being skipped. There is no post-translation language/semantic
+  gate or AI audit/repair, including for native Claude, long parts and joined
+  output. Completed/nonempty responses with valid literal restoration may still
+  contain untranslated or inaccurate prose. Literal content cannot trigger
+  language rejection, and cached text receives source-literal byte/count checks
+  only, not a language or semantic recheck.
 - How fast a hosted model translates a part of a long answer, how many requests
   a provider serves at once before limiting them, and whether two parts word a
   term the same way. The parts are tested with a local model whose response time

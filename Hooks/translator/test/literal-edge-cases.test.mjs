@@ -25,9 +25,8 @@ for (const [name, text] of [
   });
 }
 
-// Quoted Chinese in English is prose for the gates: the prompt goes to the
-// translator, which may keep a literal value verbatim inside its quotes, and the
-// stray check accepts that copy instead of blocking the prompt.
+// Quoted Chinese in English is prose for the preflight gates. The only model
+// call may return it unchanged; there is no post-translation language review.
 for (const [name, text] of [
   ["reference title on the next line", 'Read [guide][g].\n\n[g]: ./报告.md\n  "中文标题"'],
   ["a quoted Chinese UI string", "Change the dialog title to “确认删除？”."],
@@ -40,7 +39,7 @@ for (const [name, text] of [
     const result = await translatePrompt(text, { config, complete: (context) => { calls++; return answer(context.messages[0].content[0].text); } });
     assert.equal(result.status, "translated", result.error);
     assert.equal(result.text, text, "Kept quotes and every literal byte come back");
-    assert.equal(calls, 1, "No repair pass: copied quotes are not stray Chinese");
+    assert.equal(calls, 1, "There is no language review or repair call");
   });
 }
 
@@ -60,7 +59,55 @@ test("quoted instructions containing a resource remain prose, not one opaque pat
   assert.equal(needsTranslation(en, { output: true }), true);
   assert.match(proseText(zh), /请阅读/);
   assert.match(proseText(en), /and explain/);
-  assert.deepEqual(protectLiterals(zh).state.literals, [], "A Chinese path in running text is the translator's to keep");
+  assert.deepEqual(protectLiterals(zh).state.literals.map(({ value }) => value), ["./报告.md"], "Only the bounded path is masked");
+});
+
+for (const [text, values] of [
+  ['"请阅读 中文说明.md"', ["中文说明.md"]],
+  ['"Read README.md"', ["README.md"]],
+  ['"Please inspect ./报告.md"', ["./报告.md"]],
+  ["“请检查报告.md”", []],
+  ["打开中文说明.md，把第二节翻译成英文", []],
+  ["Read 第一章intro.md and explain.", []],
+  ["请查看data_北京.csv", []],
+  ["把LABEL=中文设好", []],
+  ["Ping @李四麻烦今天合并一下", []],
+  ["Support English/中文 input", []],
+  ["Open src/组件/按钮 now", []],
+  ["LABEL=\"请先检查\"", []],
+]) {
+  test(`ambiguous names or quoted requests keep their prose visible: ${text}`, () => {
+    assert.deepEqual(splitLiterals(text).filter((part) => part.literal).map((part) => part.text), values);
+    if (/\p{Script=Han}/u.test(text.replace(/中文说明\.md|\.\/报告\.md/gu, ""))) assert.equal(needsTranslation(text), true);
+    else assert.equal(needsTranslation(text, { output: true }), true);
+  });
+}
+
+for (const path of [
+  '"./资料/年度 报告.md"', "'C:\\资料\\年度 报告.md'", "“中文 文件.md”",
+  "「资料/年度 报告.md」", "『./中文说明.md』", "《中文说明.md》",
+]) {
+  test(`quoted paths have explicit edges and skip both gates: ${path}`, async () => {
+    assert.deepEqual(splitLiterals(path).map((part) => ({ text: part.text, literal: part.literal })), [{ text: path, literal: true }]);
+    assert.equal(needsTranslation(path), false);
+    assert.equal(needsTranslation(path, { output: true }), false);
+    const untouched = new Proxy({}, { get: () => assert.fail("A quoted-path bypass read runtime state") });
+    const options = { config: untouched, history: untouched, signal: untouched, onStart: () => assert.fail("A bypass started records"),
+      complete: () => assert.fail("A bypass called a model") };
+    assert.deepEqual(await translatePrompt(path, options), { status: "skipped", text: path });
+    assert.deepEqual(await translateOutput(path, options), { status: "skipped", text: path });
+  });
+}
+
+test("bounded literals keep surrounding sentence punctuation and prose outside markers", () => {
+  const text = "检查：中文说明.md，组件.ts:12:3；（用户表_v2）、LABEL=中文 和 @张三。";
+  const values = ["中文说明.md", "组件.ts:12:3", "用户表_v2", "LABEL=中文", "@张三"];
+  const protectedText = protectLiterals(text);
+  assert.deepEqual(protectedText.state.literals.map(({ value }) => value), values);
+  assert.equal(proseText(text), "检查： ， ；（ ）、  和  。");
+  assert.equal(protectedText.restore(protectedText.text), text);
+  assert.equal(needsTranslation(text), true);
+  assert.equal(needsTranslation(text, { output: true }), false);
 });
 
 for (const tag of ["code-example", "pre-config", "script-data", "style-guide", "code:example"]) {

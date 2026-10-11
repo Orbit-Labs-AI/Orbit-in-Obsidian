@@ -16,14 +16,15 @@ import { referenceTranslator } from "./fixtures/reference-translator.mjs";
 // with the corpus references. No paid model is ever called.
 const SAMPLE = ["screenshot-url-glued", "inline-code-with-chinese", "fence-with-chinese-comments", "inline-math",
   "quoted-path-and-home-path", "json-values", "reference-links", "fake-placeholder-injection", "two-fences-in-order",
-  "emoji-symbols-mention"].map((id) => INPUT_CASES.find((item) => item.id === id));
-const FLAWED = INPUT_CASES.find((item) => item.id === "ui-strings-kept");
+  "emoji-symbols-mention", "chinese-filenames-spaced", "windows-paths-with-han"].map((id) => INPUT_CASES.find((item) => item.id === id));
+const RESIDUAL = INPUT_CASES.find((item) => item.id === "ui-strings-kept");
 const toEnglish = referenceTranslator(INPUT_CASES, "english");
-// One case answers with a flawed first draft, so the real host runs the repair pass.
-const translatorReply = (system, source) => {
+// A finished reply with residual Chinese is accepted without a semantic recheck.
+const translatorReply = (source) => {
   const reference = toEnglish(source);
-  return toEnglish(source) === FLAWED.english && !system.includes("fixing a draft") ? `请注意 ${reference}` : reference;
+  return reference === RESIDUAL.english ? `请注意 ${reference}` : reference;
 };
+const expected = (item) => item === RESIDUAL ? `请注意 ${item.english}` : item.english;
 const messageText = (message) => typeof message.content === "string" ? message.content
   : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 
@@ -53,7 +54,7 @@ test("real Pi: hard corpus prompts reach the main model as the reference English
     const source = messageText(request.messages.at(-1));
     const translating = system.includes("prompt translator");
     (translating ? translations : mains).push(source);
-    const text = translating ? translatorReply(system, source) : "OK";
+    const text = translating ? translatorReply(source) : "OK";
     const chunk = (delta, finish_reason) => JSON.stringify({ id: "corpus", object: "chat.completion.chunk", created: 1, model: "test", choices: [{ index: 0, delta, finish_reason }] });
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(`data: ${chunk({ role: "assistant", content: text }, null)}\n\ndata: ${chunk({}, "stop")}\n\ndata: [DONE]\n\n`);
@@ -80,11 +81,11 @@ test("real Pi: hard corpus prompts reach the main model as the reference English
     ({ session } = await createAgentSession({ cwd: dir, agentDir, modelRuntime: runtime, model: runtime.getModel("corpus", "test"),
       noTools: "all", resourceLoader: loader, sessionManager: SessionManager.inMemory(dir), settingsManager: settings }));
     await session.bindExtensions({ mode: "print", onError: (error) => assert.fail(error.message) });
-    for (const item of [...SAMPLE, FLAWED]) {
+    for (const item of [...SAMPLE, RESIDUAL]) {
       const before = translations.length;
       await session.prompt(item.source);
-      assert.equal(mains.at(-1), item.english, item.id);
-      assert.equal(translations.length - before, item === FLAWED ? 2 : 1, `${item.id}: one call, or one repair pass`);
+      assert.equal(mains.at(-1), expected(item), item.id);
+      assert.equal(translations.length - before, 1, `${item.id}: exactly one translation call`);
       for (const value of item.literals) assert.ok(translations.slice(before).every((sent) => !sent.includes(value)), `${item.id}: ${value} stays masked`);
     }
     assert.equal(mains.length, SAMPLE.length + 1, "Every prompt reached the main model exactly once");
@@ -117,7 +118,7 @@ test("real Claude Code: hard corpus prompts reach the main model as the referenc
     const last = input.messages.at(-1);
     const source = translating || typeof last.content === "string" ? messageText(last) : last.content.filter((part) => part.type === "text").at(-1).text;
     (translating ? translations : mains).push(source);
-    const text = translating ? `${translatorReply(system, source)}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/u)[0]}` : "OK";
+    const text = translating ? `${translatorReply(source)}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/u)[0]}` : "OK";
     const usage = { input_tokens: 20, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     const message = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: input.model, content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage };
     if (!input.stream) {
@@ -161,11 +162,11 @@ test("real Claude Code: hard corpus prompts reach the main model as the referenc
       child.on("error", reject);
       child.on("close", (code) => code === 0 ? resolve(out) : reject(new Error(`Claude exited ${code}: ${err}\n${out}`)));
     });
-    for (const item of [...SAMPLE, FLAWED]) {
+    for (const item of [...SAMPLE, RESIDUAL]) {
       const before = translations.length;
       await run(item.source);
-      assert.equal(mains.at(-1), item.english, item.id);
-      assert.equal(translations.length - before, item === FLAWED ? 2 : 1, `${item.id}: one call, or one repair pass`);
+      assert.equal(mains.at(-1), expected(item), item.id);
+      assert.equal(translations.length - before, 1, `${item.id}: exactly one translation call`);
       for (const value of item.literals) assert.ok(translations.slice(before).every((sent) => !sent.includes(value)), `${item.id}: ${value} stays masked`);
     }
     assert.equal(mains.length, SAMPLE.length + 1, "Every prompt reached the main model exactly once");

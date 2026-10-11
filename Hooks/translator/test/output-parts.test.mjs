@@ -130,33 +130,42 @@ test("cancellation stops every part and names none", async () => {
   assert.ok(signals.every((signal) => signal.aborted));
 });
 
-test("a part that drops a marker is repaired alone, and usage adds up", async () => {
+test("a part that drops a marker fails once, stops peers and never requests a repair", async () => {
+  const requests = [], signals = [];
+  const result = await translateOutput(paragraphs(40), { config, complete: (context, { signal }) => {
+    const text = source(context);
+    requests.push(text);
+    signals.push(signal);
+    if (text.includes("Paragraph 1 ")) return answer(toChinese(text).replace(markers(text)[0], ""));
+    return hang(signal);
+  } });
+  assert.equal(result.status, "failed");
+  assert.equal(result.text, undefined);
+  assert.match(result.error, /protected literals \(part 1 of 8\)$/u);
+  assert.equal(requests.length, 4, "Only the initial concurrent batch starts");
+  assert.equal(requests.filter((text) => text.includes("Paragraph 1 ")).length, 1, "The damaged part is not sent again");
+  assert.ok(signals.every((signal) => signal.aborted));
+  assert.equal(Object.hasOwn(result, "repaired"), false);
+});
+
+test("successful parts each run once and add up their usage", async () => {
   const requests = [];
   const usage = { input: 10, output: 20, cost: { input: 0.25, total: 0.5 } };
-  const result = await translateOutput(paragraphs(12), { config, complete: (context) => {
-    const text = source(context);
-    requests.push(context);
-    if (/fixing a draft/u.test(context.systemPrompt)) {
-      const [, , draftSource] = text.match(/^Note: (.*)\n\nSource:\n([\s\S]*)\n\nDraft:\n/u);
-      return answer(toChinese(draftSource), usage);
-    }
-    // The first part's first draft loses its first marker.
-    if (text.includes("Paragraph 1 ")) return answer(toChinese(text).replace(markers(text)[0], ""), usage);
-    return answer(toChinese(text), usage);
+  const text = paragraphs(12);
+  const result = await translateOutput(text, { config, complete: (context) => {
+    requests.push(source(context));
+    return answer(toChinese(source(context)), usage);
   } });
+  const parts = outputParts(protectLiterals(text).text.trim()).length;
   assert.equal(result.status, "translated", result.error);
-  assert.equal(result.text, toChinese(paragraphs(12)));
-  assert.equal(result.repaired, true);
-  const repairs = requests.filter((context) => /fixing a draft/u.test(context.systemPrompt));
-  assert.equal(repairs.length, 1);
-  assert.match(source(repairs[0]), /^Note: Translator changed, omitted, or duplicated protected literals/u);
-  assert.ok(source(repairs[0]).includes("Paragraph 1 ") && !source(repairs[0]).includes("Paragraph 12 "), "Only that part is sent again");
-  const parts = requests.length - 1;
-  // As with a single request, a repaired part reports the usage of its repair.
+  assert.equal(result.text, toChinese(text));
+  assert.equal(requests.length, parts);
+  assert.equal(new Set(requests).size, parts);
+  assert.equal(Object.hasOwn(result, "repaired"), false);
   assert.deepEqual(result.usage, { input: 10 * parts, output: 20 * parts, cost: { input: 0.25 * parts, total: 0.5 * parts } });
 });
 
-test("a part may come back without Chinese, but the joined translation may not", async () => {
+test("neither completed parts nor their joined output are rechecked for Chinese", async () => {
   const log = Array.from({ length: 40 }, (_, i) => `ERROR at worker.run (src/worker.js:${i + 1}) after retry ${i}`).join("\n");
   const text = `${paragraphs(6)}\n\n${log}`;
   // The translator rightly keeps an unfenced log as it is.
@@ -169,9 +178,27 @@ test("a part may come back without Chinese, but the joined translation may not",
     calls++;
     return answer(source(context));
   } });
-  assert.equal(english.status, "failed");
-  assert.equal(english.error, "Output translation contains no Chinese prose");
-  assert.equal(calls, outputParts(protectLiterals(text).text.trim()).length, "The joined check makes no repair call");
+  assert.equal(english.status, "translated", english.error);
+  assert.equal(english.text, text, "A finished nonempty joined answer is accepted even without Han");
+  assert.equal(calls, outputParts(protectLiterals(text).text.trim()).length, "Each part has exactly one call; the joined answer triggers no semantic retry");
+  assert.equal(Object.hasOwn(english, "repaired"), false);
+});
+
+test("literal-only filename parts are kept byte for byte without a call", async () => {
+  const literals = Array.from({ length: 160 }, (_, i) => `./资料/报告-${i}.md`).join("\n\n");
+  const text = `${paragraphs(6)}\n\n${literals}`;
+  const requests = [];
+  const result = await translateOutput(text, { config, complete: (context) => {
+    const masked = source(context);
+    requests.push(masked);
+    assert.equal(masked.includes("资料"), false);
+    return answer(toChinese(masked));
+  } });
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, `${toChinese(paragraphs(6))}\n\n${literals}`);
+  assert.ok(requests.length > 0);
+  assert.ok(requests.length < outputParts(protectLiterals(text).text.trim()).length);
+  assert.ok(requests.every((request) => request.includes("Paragraph")), "A part containing only filename markers is never translated");
 });
 
 test("a part with no English prose is kept without a request", async () => {

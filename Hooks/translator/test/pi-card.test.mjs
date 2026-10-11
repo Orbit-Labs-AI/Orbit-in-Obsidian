@@ -53,7 +53,7 @@ test("a translated prompt's card holds only the Chinese original, as a prompt is
     assert.deepEqual(box.children[1].options, PROMPT, "Ordered list markers and backslashes stay as typed");
     assert.equal(box.children[1].theme, markdownTheme, "Pi's own Markdown theme");
     const text = drawn(box);
-    assert.ok(!text.includes("Read [the guide]"), "The English sent is the user message after the card");
+    assert.ok(!text.includes("Read [the guide]"), "The English sent is the user message before the card");
     assert.ok(!text.includes("Use English for intermediate reasoning"), "So is the appended instruction");
     assert.ok(!/Original prompt|English translation|Appended instruction/u.test(text));
   }
@@ -69,10 +69,10 @@ test("an answer's card holds only the Chinese translation, as an answer is drawn
 });
 
 test("a blocked prompt shows why and the original, which no transcript row holds", () => {
-  const box = card({ original: "这个输入绝不能进入主对话。", error: "Prompt NOT sent: Chinese left untranslated: 尚未翻译" }, {});
+  const box = card({ original: "这个输入绝不能进入主对话。", error: "Prompt NOT sent: Translator changed, omitted, or duplicated protected literals" }, {});
   assert.deepEqual(box.children.map((child) => child.kind), ["text", "text", "spacer", "markdown"]);
   assert.equal(box.children[0].text, "<warning>Translator · Input · prompt not sent");
-  assert.equal(box.children[1].text, "<warning>Prompt NOT sent: Chinese left untranslated: 尚未翻译");
+  assert.equal(box.children[1].text, "<warning>Prompt NOT sent: Translator changed, omitted, or duplicated protected literals");
   assert.equal(box.children[3].text, "这个输入绝不能进入主对话。");
   assert.deepEqual(box.children[3].options, PROMPT);
 });
