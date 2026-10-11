@@ -292,6 +292,7 @@ test('live pipeline finishes a fast task before a slow task and accepts targeted
   const until = async check => { for (let n = 0; n < 240; n++) { if (check()) return; await sleep(25); } throw new Error('pipeline test timed out'); };
   try {
     await until(() => sent.some(text => text.includes('FAST_FINISHED')));
+    assert.deepEqual(sent, ['T2\n\nFAST_FINISHED']);
     assert.equal(pool.activeJobs.length, 1); const slow = pool.active.job;
     incoming.push(message(`/task say ${slow.task_id} | later`), message('/status'));
     await until(() => sent.some(text => text.includes('并行：1/3')));

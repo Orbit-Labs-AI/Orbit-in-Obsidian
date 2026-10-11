@@ -171,9 +171,9 @@ test('coalesced message receipt timestamps remain available after queue delays f
   assert.ok(store.memory.snapshot(job).timestamp > base);
 });
 
-test('lightweight task receipts and multipart result identities have no dividers', t => {
+test('tasks wait silently for lightweight results and multipart identities have no dividers', t => {
   const store = memory(t), job = start(store, '测试新任务');
-  assert.equal(store.nextReply().text, '任务 T1 已开启。'); store.finish(job, 'done', '完成');
+  assert.equal(store.nextReply(), null); store.finish(job, 'done', '完成');
   assert.equal(store.db.prepare('SELECT text FROM outbox ORDER BY seq DESC LIMIT 1').get().text, 'T1\n\n完成');
   const parts = replyChunks('中文🙂'.repeat(1000), { heading: 'T3', maxBytes: 300 });
   assert.ok(parts.length > 1); assert.ok(parts.every(text => text.startsWith('T3 · ') && !text.includes('────') && Buffer.byteLength(text) <= 300));

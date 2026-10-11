@@ -206,12 +206,12 @@ test('permanent attachment failures notify once without silently dropping text o
   assert.equal(store.nextReply('media'), null); assert.equal(store.pendingReplies(), 1);
   assert.match(store.nextReply('text').text, /^T1\n\n有一个附件未能发送/);
 });
-test('cancelled rounds never enqueue prepared media; receipts and results omit dividers', t => {
+test('cancelled rounds never enqueue prepared media or start receipts; results omit dividers', t => {
   const store = memory(t); receive(store, message('任务')); const job = store.nextJob();
   store.finish(job, 'cancelled', '已停止。', [{ kind: 'file', path: '/not-sent' }]);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE media_json IS NOT NULL').get().n, 0);
   const replies = store.db.prepare('SELECT text FROM outbox').all().map(row => row.text);
-  assert.deepEqual(replies, ['任务 T1 已开启。', 'T1\n\n已停止。']);
+  assert.deepEqual(replies, ['T1\n\n已停止。']);
 });
 test('runner captures staged attachment entries but keeps audio/video out of Pi image-only @file parsing', async t => {
   const dir = temp(t), source = path.join(dir, 'source.txt'); fs.writeFileSync(source, 'result');

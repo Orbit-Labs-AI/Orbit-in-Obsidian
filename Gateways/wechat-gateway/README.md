@@ -15,7 +15,7 @@ Gateway tasks no longer depend on prompt or answer translation. Each Pi child op
 - **Cross-task memory** learns explicitly stated long-term preferences and project context, with bounded relevant recall, provenance, expiry and owner-controlled deletion/pause. No history mining, embeddings service or background model call.
 - **Opt-in hourly feedback memory:** immediately save explicitly marked activity reports with receipt timestamps, independently of model success. Authorized hourly/daily reviews receive only the saved time window, not other conversations. Memory pause/off still applies.
 - **Manage reminders and memory in ordinary conversation.** Ask for recurring or one-time reminders, inspect/change/pause/delete them, or ask what the assistant remembers. Commands remain optional fallbacks.
-- New tasks receive a simple **“任务 T1 已开启。”** receipt. Results use a lightweight task number and body, **without divider lines**, recurring capability explanations or command footers. Replies are warm and considerate without forced intimacy or guesses about feelings.
+- **Wait for the result instead of sending a task-start receipt.** Accepted tasks, follow-ups and collaboration requests stay quiet while queued/running; results retain the task number and body, **without divider lines**, recurring capability explanations or command footers. Errors, explicit management confirmations and durable feedback-save receipts remain visible. Replies are considerate without forced intimacy or guesses about feelings.
 - Receive native video, raw audio and arbitrary files; send native images, video, voice messages and file attachments.
 - A separate durable media-delivery queue prevents slow uploads from blocking other tasks' text/control messages. Completed uploads are reused when message delivery retries.
 - Quotes resolve through message IDs first, or hashed saved CDN references when only media metadata is supplied; ambiguous references are rejected.
@@ -50,7 +50,7 @@ Examples:
 - Ask for a short generated video (generation depends on Pi's available tools/models).
 - Ask for a CSV export delivered as a file.
 
-New-task receipt: `任务 T12 已开启。` (“Task T12 started.”). Normal result:
+No separate “task started” or follow-up acknowledgement is sent. Wait for the generated result, which includes its task number:
 
 ```text
 T12
@@ -60,7 +60,7 @@ Here is the reply body.
 
 For attachments, Pi calls `wechat_send_media` to prepare files; after a successful turn the gateway sends the body and native attachments. A path mentioned in ordinary text is not automatically uploaded, and unrelated tool images are not automatically sent.
 
-**Quote your original message, a task receipt, result or attachment, then add new text to continue that task.** Without a quote or selected task, each ordinary message starts an independent task. WeChat sessions remain separate from desktop Pi history.
+**Quote your original message, result, task details or attachment, then add new text to continue that task.** Originals remain quotable even before a result arrives; old task receipts still work. Without a quote or selected task, each ordinary message starts an independent task. Use `/task list`, `/task show T1` or `/status` when you want progress. WeChat sessions remain separate from desktop Pi history.
 
 | Command | Purpose |
 |---|---|

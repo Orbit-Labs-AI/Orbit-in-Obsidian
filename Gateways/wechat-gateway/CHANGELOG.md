@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- Keep accepted tasks, follow-ups and collaboration requests quiet until a generated result or failure is available, then reply with the task number. Remove task-start and routine queue/merge acknowledgements without suppressing errors, explicit management confirmations or durable feedback-save receipts. Original messages remain quotable before completion, and historical receipts keep their quote identities; no stored messages are deleted or replayed.
+
 ## 0.2.7 — 2026-10-11
 
 ### Fixed

@@ -54,7 +54,10 @@ test('explicit feedback saves immediately, before model success, with original t
   const { row } = receive(store, text);
   assert.equal(saved(store).length, 1); assert.equal(saved(store)[0].text, text);
   assert.equal(saved(store)[0].received_at, base); assert.equal(saved(store)[0].source_job, row.id);
-  assert.ok(store.db.prepare('SELECT text FROM outbox').all().some(item => /已保存小时反馈 F1/.test(item.text)));
+  const receipts = store.db.prepare('SELECT text FROM outbox').all();
+  assert.equal(receipts.length, 1);
+  assert.match(receipts[0].text, /^T1\n\n已保存小时反馈 F1/);
+  assert.doesNotMatch(receipts[0].text, /已开启|收到，继续|已补充/);
   const job = store.nextJob();
   const snapshot = store.memory.snapshot(job);
   assert.deepEqual(snapshot.feedbackCapture.saved, ['F1']);

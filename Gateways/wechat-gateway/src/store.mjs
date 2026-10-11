@@ -158,11 +158,13 @@ export class Store {
         else if (/^\/task(?:\s|$)/i.test(job.text) || !job.text.startsWith('/')) {
           const feedbackReceipt = this.memory.feedback.capture(job);
           reply = this.tasks.handle(job, { maxQueue, mergeWindowMs });
-          if (feedbackReceipt) reply += `\n\n${feedbackReceipt}`;
+          reply = [reply, feedbackReceipt].filter(Boolean).join('\n\n');
           const status = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id).status;
           if (status === 'queued' || status === 'merged') {
+            // Keep originals quotable while work is pending, without a start receipt.
             this.links.inbound(job, job.replyTaskId);
-            this.enqueueReply(job.sender, reply, { taskId: job.replyTaskId, jobId: job.id }); continue;
+            if (reply) this.enqueueReply(job.sender, reply, { taskId: job.replyTaskId, jobId: job.id });
+            continue;
           }
         } else reply = '未知命令，发送 /help 查看帮助。自然语言任务请直接发送。';
         this.db.prepare("UPDATE jobs SET status='control',finished=? WHERE id=?").run(Date.now(), job.id);
