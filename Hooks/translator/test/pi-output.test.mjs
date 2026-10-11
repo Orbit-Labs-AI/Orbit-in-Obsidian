@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULTS, translateOutput } from "../shared/core.mjs";
 import { createOutputHandler } from "../pi/output.mjs";
+import { CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER } from "./fixtures/language-gates.mjs";
 
 const answer = { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "SECRET 中文思考" }, { type: "text", text: "Public final answer." }] };
 function harness(config = {}) {
@@ -44,7 +45,7 @@ test("entirely Chinese Pi output skips before config, history, model, trace and 
   const never = () => assert.fail("A language bypass must not read config or session history");
   h.handle = createOutputHandler(h.pi, { getConfig: never });
   h.ctx.sessionManager.getBranch = never;
-  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}"]) {
+  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}", CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER]) {
     const event = { ...h.event, message: { ...answer, content: [
       { type: "text", text }, { type: "text", text: "最后一行也是中文，见 `README.md`。" },
     ] } };

@@ -88,10 +88,16 @@ const LINK_RUN = new RegExp([
 // A Latin word that names something rather than saying something: an acronym
 // (PR, APIs), camelCase or PascalCase (TeamHub, macOS), a flag or setting
 // (--mode=production), a dotfile (.gitignore), or a word joined with digits, an
-// inner underscore or an inner dot (v2, snake_case, Node.js). Plain words, including
-// hyphenated ones and _emphasis_, are English prose. Every test here is linear.
+// inner underscore or an inner dot (v2, snake_case, Node.js), or an exact technical
+// name or label (Markdown, Mermaid, Downloads, Token/Tokens). This small,
+// case-sensitive exception is not a rule for arbitrary Titlecase words:
+// Thanks, Done and unknown names remain prose. It only classifies output,
+// never masks text or changes input/cache validation. Other plain words,
+// including hyphenated ones and _emphasis_, remain prose. Every test here is
+// anchored or scans once, including punctuation-wrapped names.
 function identifierWord(word) {
-  return /^-{1,2}\p{Script=Latin}/u.test(word) || /^\.\p{Script=Latin}/u.test(word) || /[\d=]/u.test(word) ||
+  return /^[.'’_-]*(?:Markdown|Mermaid|Downloads|Tokens?)[.'’_-]*$/u.test(word) ||
+    /^-{1,2}\p{Script=Latin}/u.test(word) || /^\.\p{Script=Latin}/u.test(word) || /[\d=]/u.test(word) ||
     /[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(word) || /\p{Script=Latin}\.\p{Script=Latin}/u.test(word) ||
     /\p{Ll}\p{Lu}/u.test(word) || /^[.'’_-]*\p{Lu}{2,}s?[.'’_-]*$/u.test(word);
 }

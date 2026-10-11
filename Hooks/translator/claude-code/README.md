@@ -146,7 +146,12 @@ set aside masked literals and the names that are certainly not prose, then
 translate unless what is left is entirely in the other language: input is sent
 as typed only when no Chinese remains (quoted Chinese counts as prose), and an
 answer is skipped only when no English prose remains (identifiers, links and
-paths do not count). The worker masks only the whitelist, checks that every
+paths do not count). The exact, case-sensitive technical names/labels `Markdown`,
+`Mermaid`, `Downloads`, `Token` and `Tokens` also do not trigger translation of an
+otherwise Chinese answer. Real English prose, arbitrary capitalized words and
+answers with no Chinese prose still translate. This output-only exception changes
+neither input detection nor the input cache; it adds no language-classifier call.
+The worker masks only the whitelist, checks that every
 placeholder returns and no Chinese prose is left, and answers a failed check once
 with a repair request that the mod completes like the first. Unsafe legacy cache
 values are rejected. See [local language detection](../README.md#local-language-detection)
