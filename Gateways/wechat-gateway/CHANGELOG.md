@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.8 — 2026-10-11
 
 ### Added
 
@@ -18,6 +18,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - Additive SQLite migrations preserve existing task/session identity and memory. Receipt-time epochs exclude old-schema jobs, disabled-period input and stale in-flight writes; pause/off and owner isolation remain effective. Scoped feedback stays separately authorized and cannot spread through task summaries, continuations or collaboration. Opt-outs skip saving; conservative secret/sensitive checks use metadata only. No history mining, new dependency, live-state change or automatic reminder creation.
 - Add offline summary/goal/daily/privacy/deletion/transaction regressions and extend the real-Pi localhost fixture to execute the summary tool, save goals/daily records and verify personalized reminder context. No external model calls, WeChat test messages or claim of live phone acceptance.
+
+### Upgrading from 0.2.7
+
+- Deploy a tested tagged snapshot outside the branch-switching checkout, only after idle checks and a private-state backup. Publication does not restart the service or change settings, bindings, feedback consent or reminders. Translator 0.6.8 or later remains required; no npm registry publication.
+- New summaries begin with eligible post-upgrade work while memory is on; old-schema jobs are not backfilled. Pause/off continues to control recording and recall. Align both root overviews and tool guides with the quiet-result and unified-memory behavior. Real client rendering and model interpretation remain separate acceptance checks.
 
 ## 0.2.7 — 2026-10-11
 
