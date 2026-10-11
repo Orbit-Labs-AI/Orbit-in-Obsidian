@@ -11,6 +11,7 @@ Combine broader cross-task preference learning and foundational recall with 0.2.
 ## Features
 
 - **Use Pi's complete configured tool set by default.** Every turn reloads the current model, thinking, extensions, MCP, skills and authentication, without a gateway allowlist, shell/file exclusion or mode switch. Pi's own configuration, project trust and extension constraints still apply.
+- **Gateway tasks do not depend on Translator.** Pi child processes opt out of input and answer translation, including follow-ups, collaboration and unattended schedules; normal desktop Pi translation settings stay unchanged. Requires a Translator build supporting the bypass described below.
 - **Cross-task memory** learns explicitly stated long-term preferences and project context, with bounded relevant recall, provenance, expiry and owner-controlled deletion/pause. No history mining, embeddings service or background model call.
 - **Opt-in hourly feedback memory:** immediately save explicitly marked activity reports with receipt timestamps, independently of model success. Authorized hourly/daily reviews receive only the saved time window, not other conversations. Memory pause/off still applies.
 - **Manage reminders and memory in ordinary conversation.** Ask for recurring or one-time reminders, inspect/change/pause/delete them, or ask what the assistant remembers. Commands remain optional fallbacks.
@@ -281,6 +282,10 @@ Pi settings/extensions update naturally on the next turn. Gateway timeout, concu
 
 Pi configuration environment variables are retained while inherited session/model identity is removed. Interactive TUI tools may not work in JSON mode; the gateway never auto-approves dialogs and is not Pi TUI command forwarding. Asynchronous MCP tools may be absent from the startup snapshot; successful actual invocation is stronger evidence of availability.
 
+**Translator compatibility:** each `PiRunner` child receives `TRANSLATOR_PI_BYPASS=1`, including ordinary owner tasks, resumed/follow-up turns, peer replies and cron executions. With a supporting Translator installed, its entire Pi extension skips registration before reading config or saved branch switches. Gateway prompts and answers are not translated or given a translation language suffix; no translation call, repair or journal can block or delay the task. This is not a fallback after a failed translation. The parent environment and shared Pi/Translator settings are not modified, and other extensions, tools, MCP, authentication and project trust remain enabled. Child subprocesses inherit this process-local environment normally.
+
+Update **both** components: released Translator 0.6.7 and earlier ignore this marker, so deploy a Translator release documenting `TRANSLATOR_PI_BYPASS` before deploying this gateway change. Updating only Translator does not make an older gateway send the marker. No user setting or global shell export is needed; `TRANSLATOR_DISABLE=1` alone is not equivalent because it only disables input translation. Do not turn off all Pi extensions to work around this conflict. Already running tasks are unchanged, and previously failed tasks are never automatically replayed.
+
 `PI_WECHAT_CONFIG` and `PI_WECHAT_STATE_DIR` override locations. Treat all state/history as sensitive. Logs do not print bodies, tool arguments, media references or raw transport error text. History and successful caches have no automatic retention cleanup.
 
 ## Upgrades, reliability and safety
@@ -304,6 +309,14 @@ Feedback regressions cover opt-in and consent epochs, raw-input boundaries, befo
 Layout regressions additionally cover physical newline normalization, literal backslash escapes, all control-list/help entry points, narrow table records, protected inline/fenced code, balanced multipart fences, UTF-8 byte limits, copy warnings and truncation. Synthetic SQLite/restart/retry/iLink JSON tests assert that the sent text and durable quote index agree; no real WeChat message is sent.
 
 With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory from quoted continuations, recall into independent task sessions, memory-off behavior, request-local recall and normal process shutdown. The same fixture also exercises schedule feedback scopes, verifies scoped feedback and shared preferences coexist without leaking activity reports to unrelated tasks or saved Pi transcripts, and rejects background memory writes. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. There is no active CI: GitHub Actions is disabled. Local release checks require FFmpeg/FFprobe; the retained checks-only workflow prepares them if Actions is re-enabled.
+
+To check the two components together, point the host checks at a Translator build that supports the process-local bypass:
+
+```sh
+TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host
+```
+
+This first checks real Pi loading, then runs the conversation/schedule/memory fixture with input, output and language instruction enabled in a temporary Translator config. It asserts the existing main-request counts and absence of translation journals/cache; it never changes your installed registrations or configuration. Without `TRANSLATOR_EXTENSION`, `test:host` tests the gateway alone. Offline runner regressions verify the marker for owner/follow-up/peer/cron jobs, unchanged prompts and parent environment, including when the parent supplies `0`.
 
 General real-model tool execution/session continuation and natural-language interpretation quality still need separate local acceptance checks. Actual desktop/mobile text layout, media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
 

@@ -2,6 +2,16 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Fixed
+
+- Isolate every gateway Pi subprocess from Translator with the child-only `TRANSLATOR_PI_BYPASS=1` marker. Owner tasks, follow-ups, peer replies and scheduled work keep their original prompts and answers instead of depending on input/output translation. Other Pi extensions, tools, trust and authentication remain unchanged; desktop translation defaults and shared settings are not edited.
+
+### Notes
+
+- Requires a Translator build supporting `TRANSLATOR_PI_BYPASS`; released Translator 0.6.7 and earlier ignore it. Update Translator before safely deploying the gateway change. Existing tasks are not interrupted or replayed. Add runner environment regressions and an optional real-Pi combined check via `TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host`, using temporary configuration and localhost fixtures only.
+
 ## 0.2.6 — 2026-10-09
 
 ### Changed
