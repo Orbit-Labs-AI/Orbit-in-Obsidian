@@ -6,6 +6,7 @@ import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
 import { Tasks } from './tasks.mjs';
+import { redundantCourtesy } from './reply-context.mjs';
 import { Memories } from './memory.mjs';
 import { feedbackInput } from './feedback-policy.mjs';
 import { GatewayControl } from './control.mjs';
@@ -58,6 +59,7 @@ export class Store {
     if (!this.get('session')) this.set('session', randomUUID());
     this.tasks = new Tasks(this);
     this.links = new MessageLinks(this);
+    this.db.exec('CREATE INDEX IF NOT EXISTS outbox_job ON outbox(job_id,seq)');
     this.memory = new Memories(this);
     this.control = new GatewayControl(this);
   }
@@ -178,9 +180,23 @@ export class Store {
   nextJob(options) { return this.tx(() => this.tasks.claim(options)); }
   setPid(id, pid) { this.db.prepare('UPDATE jobs SET pid=? WHERE id=?').run(pid, id); }
   running() { return this.db.prepare("SELECT * FROM jobs WHERE status IN ('running','cancel_requested')").all(); }
+  absorbCourtesy(job, now = Date.now()) {
+    return this.tx(() => {
+      const kind = redundantCourtesy(this, job, now);
+      if (!kind) return false;
+      // Retain the inbox/quote identity, but no new model round, result or summary.
+      // In particular, do not bury the last substantive S report under small talk.
+      this.db.prepare("UPDATE jobs SET status='done',reply_suppressed=?,finished=?,pid=NULL WHERE id=?").run(kind, now, job.id);
+      this.tasks.finished(job, 'done', '', false);
+      return true;
+    });
+  }
   finish(job, status, text, media = [], proposals = [], summary = null) {
     const now = Date.now();
-    this.tx(() => {
+    return this.tx(() => {
+      const current = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id);
+      // A repeated completion must not rewrite history or enqueue another reply.
+      if (!current || !['running', 'cancel_requested'].includes(current.status)) return false;
       // Give each scheduled execution a resumable task, never the whole plan.
       if (!job.task_id && job.cron_id) {
         const task = this.tasks.create(job.sender, `定时：${job.text.slice(0, 60)}`);
@@ -188,7 +204,7 @@ export class Store {
         this.db.prepare('UPDATE jobs SET task_id=? WHERE id=?').run(task.id, job.id);
         job = { ...job, task_id: task.id };
       }
-      const wasCancelled = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id)?.status === 'cancel_requested';
+      const wasCancelled = current.status === 'cancel_requested';
       if (wasCancelled && job.task_id) status = 'cancelled';
       if (status !== 'done' || wasCancelled) media = [];
       const memoryText = text;
@@ -200,6 +216,7 @@ export class Store {
       const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';
       this.enqueueReply(job.sender, text, { taskId: job.task_id, jobId: job.id, heading: label });
       this.enqueueMedia(job.sender, media, { taskId: job.task_id, jobId: job.id });
+      return true;
     });
   }
   nextReply(kind = 'all') {

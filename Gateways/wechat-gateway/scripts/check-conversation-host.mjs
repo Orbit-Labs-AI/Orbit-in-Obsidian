@@ -9,7 +9,7 @@ import { PiRunner } from '../src/runner.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-conversation-host-'));
 const store = new Store(':memory:');
-let job, phase = 'conversation', failure;
+let job, phase = 'conversation', failure, expectedThinking = 'high';
 const calls = { conversation: 0, quote: 0, goal: 0, recall: 0, reminder: 0, feedback: 0, off: 0 };
 const text = '我喜欢简短回复。\n每天九点根据当天已保存的小时反馈做复盘。';
 const updatedPreference = '以后回复请先说明重点，再给两个可执行步骤。';
@@ -20,6 +20,7 @@ const server = createServer(async (req, res) => {
     assert.equal(req.url, '/v1/chat/completions');
     let body = ''; for await (const chunk of req) body += chunk;
     const request = JSON.parse(body), context = JSON.stringify(request.messages);
+    assert.equal(request.reasoning_effort, expectedThinking, 'Gateway-local reasoning must override both desktop max and restored session thinking');
     if (translationExtension) assert.doesNotMatch(JSON.stringify(request.messages[0]), /prompt translator|response translator/,
       'Gateway made a translation request; use a Translator build supporting TRANSLATOR_PI_BYPASS');
     assert.equal(context.includes(marker), phase !== 'off', 'Recall must reach the provider only while enabled');
@@ -73,6 +74,8 @@ const server = createServer(async (req, res) => {
       assert.equal(job.memory_snapshot.sources.length, 1);
       assert.equal(job.memory_snapshot.sources[0].text, updatedPreference);
       assert.ok(context.includes(updatedPreference));
+      assert.match(context, /本任务近期回复/); assert.match(context, /HOST_CONVERSATION_OK/);
+      assert.match(context, /只回应新增/); assert.equal(job.task_recent_replies[0].delivery, 'pending');
       if (count === 1) {
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'host-quoted-memory', type: 'function', function: {
           name: 'wechat_remember', arguments: JSON.stringify({ key: 'preference.style', text: updatedPreference, source: job.id }),
@@ -100,7 +103,7 @@ const server = createServer(async (req, res) => {
       else {
         assert.equal(count, 4, 'Fixture must settle without an agent loop');
         assert.ok(request.messages.some(message => message.role === 'tool' && JSON.stringify(message).includes('记忆候选')));
-        delta = { role: 'assistant', content: 'HOST_CONVERSATION_OK' }; finish = 'stop';
+        delta = { role: 'assistant', content: 'HOST_CONVERSATION_OK\n\n晚安。' }; finish = 'stop';
       }
     }
     const chunk = (delta, finish_reason) => JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta, finish_reason }] });
@@ -125,10 +128,11 @@ try {
   }
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false }, defaultTools: [],
+    defaultThinkingLevel: 'max', modelThinkingLevels: { 'gateway-fixture/fixture': 'max' },
     extensions: translationExtension ? [translationExtension] : [] }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ providers: { 'gateway-fixture': {
     api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'local-fixture-only',
-    models: [{ id: 'fixture', name: 'Offline fixture', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    models: [{ id: 'fixture', name: 'Offline fixture', reasoning: true, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
   } } }), { mode: 0o600 });
   store.bind({ userId: 'fixture-owner', botId: 'fixture-bot' });
   store.memory.put('profile.fixture', marker);
@@ -137,17 +141,23 @@ try {
   store.finish(store.nextJob(), 'failed', 'Synthetic model failure after durable feedback capture.');
   assert.equal(store.memory.feedback.status().count, 1);
   const sessionDir = path.join(dir, 'sessions'); fs.mkdirSync(sessionDir, { mode: 0o700 });
-  const runner = new PiRunner({ piExecutable: process.env.PI_EXECUTABLE || 'pi', cwd: dir, piAgentDir: dir, modelSource: 'gateway', provider: 'gateway-fixture', model: 'fixture', thinking: 'off', taskTimeoutMs: 20000 }, sessionDir);
+  const runner = new PiRunner({ piExecutable: process.env.PI_EXECUTABLE || 'pi', cwd: dir, piAgentDir: dir, modelSource: 'gateway', provider: 'gateway-fixture', model: 'fixture', thinking: 'high', taskTimeoutMs: 20000 }, sessionDir);
   const run = async (expected, memories) => {
     const result = await runner.run(job, () => {}, request => store.control.execute(job, request));
     if (failure) throw failure;
     assert.equal(result.status, 'done', `Real Pi failed in ${phase}: ${result.text}`);
     assert.equal(result.text, expected); assert.equal(result.memories.length, memories);
+    assert.equal(result.runtime.thinking, expectedThinking); assert.equal(result.runtime.model, 'gateway-fixture/fixture');
     if (['conversation', 'quote', 'goal'].includes(phase)) assert.equal(result.summary?.summary, `${summaryMarker}_${phase}`);
     store.finish(job, result.status, result.text, [], result.memories, result.summary);
   };
   receive('fixture-message', text); claim(); const firstJob = job;
-  await run('HOST_CONVERSATION_OK', 1);
+  await run('HOST_CONVERSATION_OK\n\n晚安。', 1);
+  const beforeCourtesy = store.pendingReplies(), beforeReports = store.memory.journal.rows().length;
+  receive('fixture-courtesy', '晚安', { svr_id: 'fixture-message' }); claim();
+  assert.equal(store.absorbCourtesy(job), true); assert.equal(store.pendingReplies(), beforeCourtesy);
+  assert.equal(store.memory.journal.rows().length, beforeReports); assert.equal(calls.conversation, 4);
+  runner.config.thinking = expectedThinking = 'low'; // Resume a high-thinking session at Light, despite max desktop preferences.
   assert.equal(store.memory.list().find(row => row.key === 'preference.style')?.text, '我喜欢简短回复。');
   for (const next of ['quote', 'goal', 'recall', 'reminder', 'feedback', 'off']) {
     phase = next;
@@ -182,7 +192,9 @@ try {
     assert.equal(fs.existsSync(path.join(dir, 'history')), false);
     console.log('Translator loaded with input/output enabled; gateway turns completed without translation requests or journals.');
   }
-  console.log('Real Pi verified durable scheduling, quoted preferences, goals, internal task summaries, daily memory and personalized reminder context, scoped feedback, memory off and background-write denial with ephemeral context. Localhost fixture only; no external model, WeChat or user configuration access.');
+  const finalSettings = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+  assert.equal(finalSettings.defaultThinkingLevel, 'max'); assert.equal(finalSettings.modelThinkingLevels['gateway-fixture/fixture'], 'max');
+  console.log('Real Pi verified gateway-local Light reasoning on fresh and resumed turns without changing desktop max, same-task continuity and silent repeated courtesy, durable scheduling, quoted preferences, goals, internal task summaries, daily memory and personalized reminder context, scoped feedback, memory off and background-write denial with ephemeral context. Localhost fixture only; no external model, WeChat or user configuration access.');
 } catch (error) { console.error(error.message); process.exitCode = 1; }
 finally {
   for (const [key, value] of Object.entries(previousEnvironment)) if (value === undefined) delete process.env[key]; else process.env[key] = value;

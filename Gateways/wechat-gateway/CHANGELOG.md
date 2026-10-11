@@ -2,6 +2,27 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- Continue each Task as one conversation: supply its two latest reply excerpts (at most 1,200 Unicode characters each), including pending/sent state, and ask Pi to address new information rather than repeat conclusions, saved plans or closings. Queued message batches remain ordered; other Tasks and desktop sessions are not scanned.
+- Document the Gateway-only Astra Light preset: `modelSource: "gateway"`, `provider: "openai"`, `model: "gpt-6-astra"`, `thinking: "low"`. This avoids inheriting desktop `max` reasoning while retaining Pi tools, extensions, MCP, trust and authentication. Existing installations and `init` still follow Pi unless explicitly configured; publication never rewrites personal settings.
+
+### Fixed
+
+- Quietly absorb narrowly recognized, text-only repeated thanks/farewells when the same Task's latest successful reply already acknowledges them and is sent or pending within 15 minutes. Keep the original input and quote identity, but make no extra Pi call, reply or work summary. Substantive requests, ambiguous consent, explicit repetition, questions, media, feedback, scheduled/collaboration work and failures are not suppressed. The last real result/summary remains available for recall, sharing and explicit resends.
+- Make terminal completion idempotent: a repeated callback cannot replace a saved outcome, repeat memory learning or add duplicate result/attachment delivery rows. Explicit `/last` and `/task result` resends still work; uncertain network delivery is not an exactly-once guarantee.
+
+### Notes
+
+- Add the nullable `jobs.reply_suppressed` marker and a job-scoped outbox lookup index without changing old rows, session identities, binding, memory consent or schedules. No history import, new runtime dependency, global Pi setting change or automatic reminder creation.
+- Add offline coherence, persistence, rollback, binding, bounded-context and non-suppression regressions. Real Pi localhost checks verify Light reasoning on fresh and resumed sessions despite desktop `max`, same-task reply context and existing memory/control behavior. No paid model calls or WeChat test messages; semantic reply quality, real-client presentation and latency remain owner acceptance checks.
+
+### Upgrading from 0.2.8
+
+- Use a tested tagged snapshot outside Git after idle checks and a private backup; retain Translator 0.6.8 or later. To use the Astra preset, change only the four Gateway model fields in the existing configuration and restart safely. Do not replace the whole configuration or edit desktop Pi defaults. No npm registry publication.
+
 ## 0.2.8 — 2026-10-11
 
 ### Added
