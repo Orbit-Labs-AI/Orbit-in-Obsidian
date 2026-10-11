@@ -51,6 +51,16 @@ test('legacy permission flags are inert and pinned gateway models remain support
   assert.equal(write.handlers.tool_call({ toolName: 'bash' }), undefined);
 });
 
+test('gateway-local Astra light reasoning is not replaced by desktop max settings', async () => {
+  const h = harness({ 'wechat-model-source': 'gateway' });
+  h.ctx.model = { provider: 'openai', id: 'gpt-6-astra' }; h.pi.thinking = 'low';
+  h.settings.modelThinkingLevels = { 'openai/gpt-6-astra': 'max' };
+  const before = structuredClone(h.settings);
+  await h.handlers.session_start({}, h.ctx); h.handlers.before_agent_start({}, h.ctx);
+  assert.equal(h.entries[0].data.model, 'openai/gpt-6-astra'); assert.equal(h.entries[0].data.thinking, 'low');
+  assert.deepEqual(h.settings, before); assert.deepEqual(h.pi.getActiveTools(), h.tools.map(tool => tool.name));
+});
+
 test('runtime initialization fails closed on unavailable model or authentication', async () => {
   for (const error of ['model', 'auth']) {
     const h = harness();
@@ -121,7 +131,12 @@ let input=''; process.stdin.on('data', c => input += c); process.stdin.on('end',
   assert.ok(data.args.includes('--extension')); assert.ok(data.args.includes('--wechat-media-dir')); assert.ok(data.args.some(arg => arg.endsWith('pi-media-extension.ts'))); assert.ok(data.args.includes('任务 T1｜测试配置'));
   assert.equal(data.args[data.args.indexOf('--session-id') + 1], 'isolated-session');
   assert.equal(data.input, 'literal --flag');
-  const pinned = new PiRunner({ ...runner.config, modelSource: 'gateway' }, dir);
-  const next = JSON.parse((await pinned.run({ id: 'pinned', session_id: 'pinned-session', task_mode: 'write', text: 'test' })).text);
-  assert.equal(next.args[next.args.indexOf('--model') + 1], 'stale-model'); assert.ok(!next.args.includes('--tools'));
+  const pinned = new PiRunner({ ...runner.config, modelSource: 'gateway', provider: 'openai', model: 'gpt-6-astra', thinking: 'low' }, dir);
+  for (const fields of [{}, { task_id: 'task', task_round: 2 }, { task_id: 'peer', task_kind: 'peer' }, { cron_id: 'plan', created: 1 }]) {
+    const next = JSON.parse((await pinned.run({ id: 'pinned', session_id: 'pinned-session', text: 'test', ...fields })).text);
+    assert.equal(next.args[next.args.indexOf('--provider') + 1], 'openai');
+    assert.equal(next.args[next.args.indexOf('--model') + 1], 'gpt-6-astra');
+    assert.equal(next.args[next.args.indexOf('--thinking') + 1], 'low');
+    assert.ok(!next.args.includes('--tools')); assert.ok(!next.args.includes('--no-extensions')); assert.ok(!next.args.includes('--no-mcp'));
+  }
 });

@@ -127,6 +127,10 @@ export class Gateway {
     }
   }
   async executeJob(job) {
+    if (this.store.absorbCourtesy(job)) {
+      log('task_courtesy_absorbed', { task: job.task_code, round: job.task_round });
+      return;
+    }
     log('task_started', { task: job.task_code || job.cron_code || 'legacy', round: job.task_round || 1 });
     let result;
     const controller = new AbortController();
