@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { MAX_MEDIA_COUNT } from './media.mjs';
 import { taskCode, taskLabel, taskTitle, statusName } from './presentation.mjs';
+import { recentTaskReplies } from './reply-context.mjs';
 
 export const TASK_HELP = `并行任务与协作
 直接发消息创建任务；引用原消息或结果继续聊天。
@@ -54,7 +55,7 @@ export class Tasks {
     this.db.exec('UPDATE tasks SET display_no=rowid WHERE display_no IS NULL; CREATE UNIQUE INDEX IF NOT EXISTS tasks_number ON tasks(display_no)');
     const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
     for (const [name, type] of Object.entries({ task_id: 'TEXT', task_mode: "TEXT NOT NULL DEFAULT 'write'", task_input: 'TEXT',
-      task_kind: "TEXT NOT NULL DEFAULT 'user'", merged_into: 'TEXT', not_before: 'INTEGER NOT NULL DEFAULT 0', reply_task_id: 'TEXT' })) {
+      task_kind: "TEXT NOT NULL DEFAULT 'user'", merged_into: 'TEXT', not_before: 'INTEGER NOT NULL DEFAULT 0', reply_task_id: 'TEXT', reply_suppressed: 'TEXT' })) {
       if (!columns.has(name)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS jobs_task ON jobs(task_id, status); CREATE INDEX IF NOT EXISTS jobs_merged ON jobs(merged_into);');
@@ -103,14 +104,14 @@ export class Tasks {
     return row;
   }
   latest(task) {
-    return this.db.prepare('SELECT * FROM jobs WHERE task_id=? AND merged_into IS NULL ORDER BY rowid DESC LIMIT 1').get(task.id);
+    return this.db.prepare('SELECT * FROM jobs WHERE task_id=? AND merged_into IS NULL AND reply_suppressed IS NULL ORDER BY rowid DESC LIMIT 1').get(task.id);
   }
   assertRoom(maxQueue) {
     if ((this.store.counts().queued || 0) >= maxQueue) throw invalid('等待队列已满，请稍后再试。');
   }
   requireOpen(task) { if (task.state !== 'open') throw invalid(`${taskLabel(task)} 已暂停，请先发 /task resume ${taskCode(task)}。`); }
   round(job) {
-    return this.db.prepare('SELECT COUNT(*) n FROM jobs WHERE task_id=? AND merged_into IS NULL AND rowid<=(SELECT rowid FROM jobs WHERE id=?)').get(job.task_id, job.merged_into || job.id).n;
+    return this.db.prepare('SELECT COUNT(*) n FROM jobs WHERE task_id=? AND merged_into IS NULL AND reply_suppressed IS NULL AND rowid<=(SELECT rowid FROM jobs WHERE id=?)').get(job.task_id, job.merged_into || job.id).n;
   }
   route(job, task, input, { maxQueue, mergeWindowMs = 0, now = Date.now(), kind = 'user', mode = 'full', replyTask = null, dependencies = [] }) {
     this.requireOpen(task);
@@ -265,6 +266,7 @@ export class Tasks {
     const task = this.resolve(job.task_id);
     return { ...job, task_title: task.title, task_code: taskCode(task), task_label: taskLabel(task), task_round: this.round(job),
       task_messages: inputs.map((row, index) => ({ message: index + 1, text: row.task_input || '', receivedAt: new Date(row.created).toISOString() })),
+      task_recent_replies: recentTaskReplies(this.store, job),
       media_sources: inputs.map(row => ({ id: row.id, media: JSON.parse(row.media_json || '[]') })),
       task_references: references.map(row => ({ task: taskLabel(row), status: row.status, result: row.result?.slice(0, 6000) || '', truncated: (row.result?.length || 0) > 6000 })) };
   }
