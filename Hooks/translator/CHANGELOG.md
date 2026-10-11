@@ -4,6 +4,17 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.8 — 2026-10-11
+
+### Fixed
+
+- **Pi gateway/automation isolation.** Launchers can now set `TRANSLATOR_PI_BYPASS=1` only in their Pi child's environment to skip the entire Translator extension before hooks, controls or configuration are read. Both task input and final answers remain unchanged, without translation requests, language suffixes or new translation records. Translation outages, invalid config and saved branch switches cannot block these opted-out tasks. Normal Pi chat and Claude Code remain unchanged; `TRANSLATOR_DISABLE=1` keeps its input-only meaning. Both the launcher and installed Translator must support the new marker; no global settings change is needed.
+
+### Upgrading from 0.6.7
+
+- This release is distributed on GitHub. Download its `orbit-labs-ai-translator-0.6.8.tgz` asset and install with `npm install -g --ignore-scripts /path/to/orbit-labs-ai-translator-0.6.8.tgz`, or update a stable release checkout. Existing links, configuration and history remain intact; reload running Pi sessions afterward. This GitHub release does not imply publication to the npm registry.
+- Install Translator 0.6.8 before deploying WeChat Gateway 0.2.7. Gateway 0.2.7 supplies the process-local marker automatically; an older gateway does not. No global environment export or settings change is needed.
+
 ## 0.6.7 — 2026-10-10
 
 In Pi, long answers are now translated into Chinese too: an answer of several thousand characters no longer fails with `Translation timed out`.
