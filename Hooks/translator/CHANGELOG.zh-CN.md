@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+### 修复
+
+- **Pi 网关 / 自动执行隔离。** 启动器现在可仅在 Pi 子进程环境中设置 `TRANSLATOR_PI_BYPASS=1`，在注册 hook、控制项或读取配置前跳过整个 Translator 扩展。任务输入和最终回答都保持不变，不产生翻译请求、语言附加要求或新翻译记录。翻译服务故障、无效配置及已保存的分支开关，不会阻塞这些明确退出翻译的任务。普通 Pi 聊天和 Claude Code 保持不变；`TRANSLATOR_DISABLE=1` 仍只关闭输入翻译。启动器和已安装的 Translator 都必须支持新标记，无需修改全局设置。
+
 ## 0.6.7 — 2026-10-10
 
 在 Pi 中，长回答现在也能译成中文：几千个字符的回答不会再以 `Translation timed out` 失败。

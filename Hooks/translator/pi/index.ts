@@ -24,6 +24,10 @@ interface TranslationEntry {
 }
 
 export default function (pi: ExtensionAPI) {
+  // Machine-owned runs opt out before controls, config, history or hooks can
+  // interfere. This process-local switch never changes interactive defaults.
+  if (process.env.TRANSLATOR_PI_BYPASS === "1") return;
+
   // The prompt card holds only the Chinese original and the answer card only the
   // Chinese translation: the English of each is already in the transcript.
   for (const type of [ENTRY_TYPE, OUTPUT_ENTRY_TYPE]) pi.registerEntryRenderer<TranslationEntry>(type, (entry, { expanded }, theme) =>

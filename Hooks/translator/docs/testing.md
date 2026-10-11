@@ -1,5 +1,17 @@
 # Test plan, coverage and verification record
 
+## Unreleased gateway compatibility verification
+
+Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
+**2.1.296**. `npm run test:all`: **809 Node tests passed, 0 failed, 1 skipped**
+(the tmux-dependent Claude terminal test), plus **47 native Claude tests passed**;
+plugin validation and shared-copy parity passed. The new real-Pi gateway bypass
+regression fails on the previous entry point (`Prompt NOT sent`) and passes with
+the process opt-out. Release-policy unit tests: **24 passed**. `bash -n install.sh`,
+`git diff --check` and `npm pack --dry-run` passed (44 files, no runtime data).
+These are development checks, not a published version or live service deployment.
+No paid calls or real WeChat messages were used.
+
 ## Verification record for 0.6.7
 
 Local run: **2026-10-10**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** and Claude
@@ -178,6 +190,14 @@ instead of being silently accepted.
 
 ### Pi-specific functionality
 
+- Process-local automation bypass (`pi-gateway.test.mjs`): real JSON/print CLI,
+  synthetic task/cron/peer prompts and a localhost provider that rejects any
+  translation. Enabled saved branch overrides, unavailable translation pins and
+  malformed config cannot block the original task or delay its English answer.
+  Another extension still runs; settings and prior branch records remain intact;
+  no translation journal/cache is created. With the bypass absent or `0`, the
+  same gateway-looking input is still translated and fails closed. This checks
+  the Translator contract, not the live WeChat service or phone delivery.
 - Real SDK loads **the installer-generated registration**, following its stable
   source symlink, with no duplicate extension.
 - Input replaces only submitted text, preserves images and queue behavior, and

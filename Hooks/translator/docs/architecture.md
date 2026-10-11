@@ -378,6 +378,17 @@ No setting operation makes a model call.
 
 ### Pi
 
+Before registration, `pi/index.ts` checks `TRANSLATOR_PI_BYPASS === "1"`.
+An automated launcher sets it only for its Pi child to opt out of the whole
+extension: no controls, renderers, input/output handlers, configuration/history
+reads or translation records. The original prompt and answer remain unchanged,
+without the language suffix; saved branch overrides cannot re-enable translation.
+Other extensions and Pi's trust/tool/model policy are not disabled. This explicit
+process opt-out is independent of `TRANSLATOR_DISABLE` (input only), and neither
+JSON mode nor prompt wording implies it. The launcher and Translator must both
+support the marker; old launchers or old installed packages do not gain it from
+a configuration change alone.
+
 1. `input` skips when no Chinese remains in the residual, for extension-generated
    inputs, or for explicitly disabled translation.
 2. Write the original to the sidecar before any model call. Check the active
