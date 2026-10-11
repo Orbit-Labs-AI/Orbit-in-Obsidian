@@ -1,5 +1,37 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.9
+
+Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
+**2.1.296**. `npm run test:all`: **860 Node tests passed, 0 failed, 1 skipped**
+(the real Claude terminal test: tmux is not installed), plus **47 native Claude
+tests passed**. Plugin validation and generated shared-copy parity passed.
+
+- The initial focused regressions reproduced **12 failures** with the previous
+  output-name rules. The new `language-gates.test.mjs` passes **51 tests** for
+  Chinese artifact/storage summaries, exact technical labels, real English
+  counterexamples, input bypass, unchanged literal protection and long near-matches.
+- The real Pi SDK and real Claude binary (both backends) run with **input and
+  output enabled**: the synthetic English input is sent unchanged with no suffix,
+  Chinese deliveries make no translation request, and input/output journals stay
+  byte-identical. Adding an English sentence still translates. Claude's native
+  tests also cover the skipped-answer fallback with `OK`, `Mermaid` and `Token`
+  as the final text row.
+- `npm run test:coverage`: **860 passed, 0 failed, 1 skipped**; raw V8 coverage
+  **93.65% lines, 90.06% branches, 93.26% functions**, with the jiti attribution
+  caveat described below.
+- Release-policy unit tests: **24 passed**. `bash -n install.sh`,
+  `git diff --check`, and **207 local documentation links/anchors** across the
+  Translator and repository guides passed. `npm pack --dry-run` includes **44
+  files**, matching package/plugin versions, and no tests or private runtime data.
+
+These are local checks, not CI or hosted-model quality measurements. No paid
+model calls were made. Unknown plain-word names remain conservative translation
+triggers; this patch adds a bounded, case-sensitive output exception, not a
+universal language classifier. Input cache contracts and literal masking are
+unchanged. GitHub publication does not imply npm registry publication or an
+upgrade of an already installed/running extension.
+
 ## Verification record for 0.6.8
 
 Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
