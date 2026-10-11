@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
 import { DEFAULTS, LANGUAGE_INSTRUCTION, THINKING_LEVELS, validateConfig } from "../shared/core.mjs";
+import { CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER } from "./fixtures/language-gates.mjs";
 
 function setup(t, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), "translation-native-worker-"));
@@ -68,7 +69,7 @@ test("native output is independent, display-only, and never populates input cach
 
 for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} entirely Chinese output bypasses completion, journals and cache`, async (t) => {
   const f = setup(t, { outputEnabled: true, claudeBackend });
-  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}"]) {
+  for (const text of ["已经是中文。", "已完成，PR #3 已合并。", "已读取 `src/组件.ts`.", "汉字扩展：\u{20000}", CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER]) {
     const result = await runBridge({ operation: "output", sessionId: "session-a", model: null, text });
     assert.deepEqual(result, { status: "skipped", text });
   }

@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { applyPlan, buildPlan } from "../scripts/install.mjs";
+import { CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER, ENGLISH_ARTIFACT_PROMPT } from "./fixtures/language-gates.mjs";
 
 let sdkPath = process.env.PI_SDK_PATH;
 if (!sdkPath) {
@@ -242,21 +243,25 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     });
 
     await t.test("entirely Chinese answers bypass output translation with no trace; a mixed one is translated", async () => {
+      await session.prompt("/translator input on");
       await session.prompt("/translator output on");
       const outputJournal = join(dirname(manager.getSessionFile()), "output-translations", basename(manager.getSessionFile()));
       const beforeJournal = readFileSync(outputJournal, "utf8");
+      const beforeInputJournal = readFileSync(activeJournal, "utf8");
       const outputEntries = () => readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation");
       const beforeEntries = outputEntries();
-      for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。"]) {
+      for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。", CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER]) {
         mainAnswer = text;
         const before = requests.length;
-        await session.prompt("Check the current status.");
+        await session.prompt(ENGLISH_ARTIFACT_PROMPT);
         assert.equal(requests.length, before + 1, "Only the main request; no input or output translation");
+        assert.equal(messageText(requests.at(-1).messages.at(-1)), ENGLISH_ARTIFACT_PROMPT, "Input bypass adds no language suffix");
         assert.equal(messageText(session.messages.at(-1)), text, "The original answer is retained");
       }
       assert.equal(readFileSync(outputJournal, "utf8"), beforeJournal);
+      assert.equal(readFileSync(activeJournal, "utf8"), beforeInputJournal);
       assert.deepEqual(outputEntries(), beforeEntries);
-      mainAnswer = "已完成 API checks。\nFinal English row.";
+      mainAnswer = `${CHINESE_ARTIFACT_ANSWER}\nFinal English row.`;
       const before = requests.length;
       await session.prompt("Check the current status.");
       assert.equal(requests.length, before + 2, "One English prose word makes it mixed: the main request plus a display translation");

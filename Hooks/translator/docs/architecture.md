@@ -230,8 +230,14 @@ the residual, so a doubtful case costs a translation instead of a missed one:
   English prose word has two or more Latin letters once ASCII URLs, emails,
   mentions and paths are removed (even where glued to Chinese), and is not an
   identifier: an acronym, camelCase, a flag or setting, a dotfile, or a word with
-  digits, an inner underscore or an inner dot. A plain word that is a name
-  (`Orbit`) still counts, as do words joined only by slashes
+  digits, an inner underscore or an inner dot. The exact, case-sensitive names
+  and labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens` are also
+  recognized, including punctuation/emphasis around a whole word. This small
+  explicit list neither exempts arbitrary Titlecase words nor uses a Han ratio;
+  a name with no Han prose elsewhere still follows the Latin-only fallback.
+  It affects only output classification, not masking, input gates, stray checks
+  or the input cache contract. Other plain-word names (`Orbit`) still count,
+  as do words joined only by slashes
   (`clone/fork/download`): a removed path needs a prefix or a file extension, and
   a slash glued after Chinese starts one only with a second slash
   (`检查/tmp/test`). Otherwise the answer is entirely Chinese and skips.

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { readRecords } from "../shared/history.mjs";
 import { applyPlan, buildPlan } from "../scripts/install.mjs";
+import { CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER, ENGLISH_ARTIFACT_PROMPT } from "./fixtures/language-gates.mjs";
 const version = spawnSync("claude", ["--version"], { encoding: "utf8" });
 const plugin = fileURLToPath(new URL("../claude-code", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
@@ -183,20 +184,24 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
       assert.ok(translations.every((r) => !JSON.stringify(r.messages).includes("Continue in English")), "No main history in isolated translations");
     }
 
+    await run("/translator input on", ["--resume", id]);
     await run("/translator output on", ["--resume", id]);
     const beforeTranslations = translations.length;
     const beforeJournal = readFileSync(journal, "utf8");
-    for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。"]) {
+    for (const text of ["已经完成。", "已完成，PR #3 已合并，见 `README.md`。", CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER]) {
       mainAnswer = text;
       const before = requests.length;
-      const result = JSON.parse(await run("Check the current status.", ["--resume", id]));
+      const result = JSON.parse(await run(ENGLISH_ARTIFACT_PROMPT, ["--resume", id]));
       assert.equal(result.result, text, "Entirely Chinese answers are retained exactly");
       assert.equal(requests.length, before + 1, "Only the main request; no input or output translation");
+      const submitted = messageText(requests.at(-1).messages.at(-1));
+      assert.ok(submitted.endsWith(ENGLISH_ARTIFACT_PROMPT), "English prose with Chinese literal paths is submitted unchanged");
+      assert.doesNotMatch(submitted, /Use English for intermediate reasoning/, "Input bypass adds no language suffix");
       assert.equal(translations.length, beforeTranslations);
       assert.equal(readFileSync(journal, "utf8"), beforeJournal, "Bypasses create no translation traces");
     }
     // One English prose word makes an answer mixed: it gets a display translation.
-    mainAnswer = "已完成 API checks。\nFinal English row.";
+    mainAnswer = `${CHINESE_ARTIFACT_ANSWER}\nFinal English row.`;
     const beforeMixed = requests.length;
     const mixed = JSON.parse(await run("Check the current status.", ["--resume", id]));
     assert.equal(mixed.result, mainAnswer, "A mixed answer is retained exactly");
