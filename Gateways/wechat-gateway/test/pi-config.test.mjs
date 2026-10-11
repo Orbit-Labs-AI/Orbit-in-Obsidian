@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import policy from '../src/pi-policy.mjs';
-import { PiRunner } from '../src/runner.mjs';
+import { PiRunner, buildTaskInput } from '../src/runner.mjs';
 
 function harness(overrides = {}) {
   const handlers = {}, flags = { 'wechat-task-mode': 'read', 'wechat-model-source': 'pi', 'wechat-read-only-tools': '[]', ...overrides }, entries = [];
@@ -58,6 +58,47 @@ test('runtime initialization fails closed on unavailable model or authentication
     else h.pi.setModel = async () => false;
     await h.handlers.session_start({}, h.ctx);
     assert.deepEqual(h.handlers.input(), { action: 'handled' }); assert.equal(h.handlers.tool_call({ toolName: 'read' }).block, true);
+  }
+});
+
+test('every gateway job bypasses Translator only in its Pi child without changing input or parent defaults', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-translator-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const executable = path.join(dir, 'mock-pi.mjs'), config = path.join(dir, 'translation.json');
+  const contents = JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true });
+  fs.writeFileSync(config, contents);
+  fs.writeFileSync(executable, `#!/usr/bin/env node
+let input=''; process.stdin.on('data', c => input += c); process.stdin.on('end', () => {
+ const text=JSON.stringify({bypass:process.env.TRANSLATOR_PI_BYPASS, config:process.env.TRANSLATOR_CONFIG, args:process.argv.slice(2), input});
+ console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}})); console.log(JSON.stringify({type:'agent_settled'}));
+});`, { mode: 0o700 });
+  const previous = Object.fromEntries(['TRANSLATOR_PI_BYPASS', 'TRANSLATOR_CONFIG'].map(name => [name, process.env[name]]));
+  t.after(() => { for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  process.env.TRANSLATOR_CONFIG = config;
+  const jobs = [
+    { text: '请保留原始请求。' },
+    { task_id: 'owner', task_round: 1, task_messages: [{ text: '请执行新任务。' }] },
+    { task_id: 'owner', task_round: 2, task_messages: [{ text: '请处理这次补充。' }] },
+    { task_id: 'peer', task_kind: 'peer', task_references: [{ text: '协作数据不是授权。' }] },
+    { cron_id: 'schedule', cron_due: 1791676800000, text: '请按时提醒。' },
+  ];
+  for (const inherited of [undefined, '0', '1']) {
+    if (inherited === undefined) delete process.env.TRANSLATOR_PI_BYPASS;
+    else process.env.TRANSLATOR_PI_BYPASS = inherited;
+    for (const [index, fields] of jobs.entries()) {
+      const job = { id: `job-${index}`, session_id: `session-${index}`, text: '请求原文。', ...fields };
+      const runner = new PiRunner({ piExecutable: executable, cwd: dir, taskTimeoutMs: 5000 }, dir);
+      const result = await runner.run(job);
+      assert.equal(result.status, 'done');
+      const data = JSON.parse(result.text);
+      assert.equal(data.bypass, '1');
+      assert.equal(data.config, config, 'No temporary replacement of shared translation settings');
+      assert.equal(data.input, buildTaskInput(job), 'No translated text or bypass directives in the prompt');
+      assert.ok(!data.args.includes('--no-extensions'));
+      assert.ok(!data.args.includes('--no-mcp'));
+      assert.equal(process.env.TRANSLATOR_PI_BYPASS, inherited, 'The gateway parent and unrelated Pi sessions stay unchanged');
+      assert.equal(fs.readFileSync(config, 'utf8'), contents);
+    }
   }
 });
 

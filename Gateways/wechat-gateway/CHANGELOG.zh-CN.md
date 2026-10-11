@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.2.7 — 2026-10-11
+
+### 修复
+
+- 通过仅传给子进程的 `TRANSLATOR_PI_BYPASS=1` 标记，使所有网关 Pi 子进程与 Translator 隔离。普通任务、续聊、协作答复和定时执行保留原始提示词和回答，不再依赖输入／输出翻译。其他 Pi 扩展、工具、信任和认证保持不变，不修改桌面翻译默认值或共享设置。
+
+### 说明
+
+- 需要支持 `TRANSLATOR_PI_BYPASS` 的 Translator 0.6.8 或更高版本；已发布的 Translator 0.6.7 及更早版本会忽略它。请先更新 Translator，再安全部署 Gateway 0.2.7。不打断或重放已有任务。新增 runner 环境回归，以及通过 `TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host` 启用的真实 Pi 联合检查；只使用临时配置和本机测试桩。
+
 ## 0.2.6 — 2026-10-09
 
 ### 变更

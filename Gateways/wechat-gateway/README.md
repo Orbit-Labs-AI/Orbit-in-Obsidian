@@ -4,13 +4,14 @@ English | [简体中文](README.zh-CN.md)
 
 A local service: **official WeChat ClawBot / Tencent iLink ↔ durable task queues ↔ Pi CLI**. Receive and send text, images, video, audio and files without an OpenClaw service, public port or tunnel. This independently maintained Orbit Tools utility does not modify the `Orbit-Labs-AI/wechat-clawbot` release mirror. Its existing WeChat interface and channel instructions intentionally use Simplified Chinese.
 
-## Changes in 0.2.6
+## Changes in 0.2.7
 
-Combine broader cross-task preference learning and foundational recall with 0.2.5's opt-in hourly feedback and scoped reviews. Newly typed words in quoted follow-ups and attachment captions can contribute preferences; names, language and reply style retain bounded recall space. Feedback keeps separate consent and saves before model execution, while automatic preferences commit only with successful turns. Preserve existing tasks, sessions, memories, reminders, full Pi tools and paragraph layout. Upgrading neither imports history, enables feedback nor creates a review plan; real personalization and WeChat behavior still require owner acceptance.
+Gateway tasks no longer depend on prompt or answer translation. Each Pi child opts out of Translator before its hooks or configuration can interfere, including follow-ups, collaboration and unattended schedules. Install Translator 0.6.8 or later before this gateway update. Normal desktop Pi translation, other extensions, full tools, authentication and project trust remain unchanged. Existing tasks, sessions, memories, feedback consent and reminders are preserved; failed tasks are not replayed.
 
 ## Features
 
 - **Use Pi's complete configured tool set by default.** Every turn reloads the current model, thinking, extensions, MCP, skills and authentication, without a gateway allowlist, shell/file exclusion or mode switch. Pi's own configuration, project trust and extension constraints still apply.
+- **Gateway tasks do not depend on Translator.** Pi child processes opt out of input and answer translation, including follow-ups, collaboration and unattended schedules; normal desktop Pi translation settings stay unchanged. Requires Translator 0.6.8 or later, as described below.
 - **Cross-task memory** learns explicitly stated long-term preferences and project context, with bounded relevant recall, provenance, expiry and owner-controlled deletion/pause. No history mining, embeddings service or background model call.
 - **Opt-in hourly feedback memory:** immediately save explicitly marked activity reports with receipt timestamps, independently of model success. Authorized hourly/daily reviews receive only the saved time window, not other conversations. Memory pause/off still applies.
 - **Manage reminders and memory in ordinary conversation.** Ask for recurring or one-time reminders, inspect/change/pause/delete them, or ask what the assistant remembers. Commands remain optional fallbacks.
@@ -281,6 +282,10 @@ Pi settings/extensions update naturally on the next turn. Gateway timeout, concu
 
 Pi configuration environment variables are retained while inherited session/model identity is removed. Interactive TUI tools may not work in JSON mode; the gateway never auto-approves dialogs and is not Pi TUI command forwarding. Asynchronous MCP tools may be absent from the startup snapshot; successful actual invocation is stronger evidence of availability.
 
+**Translator compatibility:** each `PiRunner` child receives `TRANSLATOR_PI_BYPASS=1`, including ordinary owner tasks, resumed/follow-up turns, peer replies and cron executions. With a supporting Translator installed, its entire Pi extension skips registration before reading config or saved branch switches. Gateway prompts and answers are not translated or given a translation language suffix; no translation call, repair or journal can block or delay the task. This is not a fallback after a failed translation. The parent environment and shared Pi/Translator settings are not modified, and other extensions, tools, MCP, authentication and project trust remain enabled. Child subprocesses inherit this process-local environment normally.
+
+Update **both** components: install Translator 0.6.8 or later before deploying Gateway 0.2.7. Released Translator 0.6.7 and earlier ignore `TRANSLATOR_PI_BYPASS`. Updating only Translator does not make an older gateway send the marker. No user setting or global shell export is needed; `TRANSLATOR_DISABLE=1` alone is not equivalent because it only disables input translation. Do not turn off all Pi extensions to work around this conflict. Already running tasks are unchanged, and previously failed tasks are never automatically replayed.
+
 `PI_WECHAT_CONFIG` and `PI_WECHAT_STATE_DIR` override locations. Treat all state/history as sensitive. Logs do not print bodies, tool arguments, media references or raw transport error text. History and successful caches have no automatic retention cleanup.
 
 ## Upgrades, reliability and safety
@@ -305,12 +310,20 @@ Layout regressions additionally cover physical newline normalization, literal ba
 
 With Pi installed, run `npm run test:host` (`PI_EXECUTABLE` can specify the binary). It loads all three extensions and then executes the real conversation tools against a **localhost-only deterministic provider fixture**, verifying durable scheduling, learned memory from quoted continuations, recall into independent task sessions, memory-off behavior, request-local recall and normal process shutdown. The same fixture also exercises schedule feedback scopes, verifies scoped feedback and shared preferences coexist without leaking activity reports to unrelated tasks or saved Pi transcripts, and rejects background memory writes. Both checks use temporary agent/session directories and offline discovery; no external model, WeChat request or personal configuration is used. Missing Pi fails explicitly; ordinary offline tests do not require Pi. There is no active CI: GitHub Actions is disabled. Local release checks require FFmpeg/FFprobe; the retained checks-only workflow prepares them if Actions is re-enabled.
 
+To check the two components together, point the host checks at a Translator build that supports the process-local bypass:
+
+```sh
+TRANSLATOR_EXTENSION=/absolute/path/to/translator/pi/index.ts npm run test:host
+```
+
+This first checks real Pi loading, then runs the conversation/schedule/memory fixture with input, output and language instruction enabled in a temporary Translator config. It asserts the existing main-request counts and absence of translation journals/cache; it never changes your installed registrations or configuration. Without `TRANSLATOR_EXTENSION`, `test:host` tests the gateway alone. Offline runner regressions verify the marker for owner/follow-up/peer/cron jobs, unchanged prompts and parent environment, including when the parent supplies `0`.
+
 General real-model tool execution/session continuation and natural-language interpretation quality still need separate local acceptance checks. Actual desktop/mobile text layout, media display, playback, quote menus and delivery still require owner acceptance; `connected` alone proves none of these. The imported session has earlier local tool/continuation evidence, which this release does not misrepresent as a new phone test.
 
 ## Independent development, deployment and versions
 
 - Iterate only on the long-lived `wechat-gateway` branch, committing focused improvements and updating both changelogs. Version-release PRs alone enter `main`; retain merge commits and the branch. Never bundle unpublished Translator/Tweet Card work.
-- This patch release is **0.2.6**, following 0.2.5. Deployments still on 0.2.4 can upgrade directly: the additive feedback migration preserves old data and leaves feedback recording off. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.7; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
+- This patch release is **0.2.7**, following 0.2.6, with no new schema or runtime dependency. Install Translator 0.6.8 or later first. Deployments still on 0.2.4 can upgrade directly: the additive feedback migration preserves old data and leaves feedback recording off. The old provisional local 0.3.0 label was normalized in 0.2.2 and is not an authorized milestone. Routine next releases are patches such as 0.2.8; minor/major requires explicit user approval for the exact tool/version. Preserve database identifiers such as `full_tools_v3`: they identify durable migrations, not releases.
 - Synchronize package/lock root versions, protocol metadata and bilingual changelogs. After a main merge, the publishing agent manually creates `wechat-gateway-v<version>` on the merge commit and writes the GitHub Release title and bilingual notes. Record local verification in the PR; no active CI or automatic publication, and no npm publication. See the [release rules](../../docs/releases.md).
 - Do not run launchd from a branch-switching checkout. Extract tested, tagged tool source to a separate deployment directory, e.g. `~/.local/share/pi-wechat-gateway/releases/<version>/`, and run `npm ci --ignore-scripts`. Back up old source/plist, confirm no active/queued tasks or pending replies, gracefully stop, cold-back up private state, then run `node src/cli.mjs service install` from the deployment directory.
 - Relocation never moves/resets configuration, owner binding, SQLite, media or sessions, nor changes global Pi settings. `config.example.json` contains placeholders; `init` generates local settings. Never overwrite existing configuration. Keep `media-out/`, history and deployment reports out of Git.

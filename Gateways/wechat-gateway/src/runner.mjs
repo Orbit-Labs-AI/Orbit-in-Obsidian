@@ -66,7 +66,9 @@ export class PiRunner {
     // Paths are generated in the private media cache, never taken from user
     // filenames or remote URLs. Text instructions remain literal stdin.
     for (const attachment of job.attachments || []) if (['image', 'text'].includes(attachment.kind)) args.push(`@${attachment.path}`);
-    const env = { ...process.env };
+    // Task envelopes and unattended work must not depend on a UI translation
+    // layer. Opt out only in this child; keep all other Pi resources/settings.
+    const env = { ...process.env, TRANSLATOR_PI_BYPASS: '1' };
     // Do not inherit this gateway author's active Pi session identity.
     for (const key of ['PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL', 'PI_CODING_AGENT_SESSION_DIR']) delete env[key];
     if (this.config.piAgentDir) env.PI_CODING_AGENT_DIR = this.config.piAgentDir;

@@ -19,6 +19,8 @@ const server = createServer(async (req, res) => {
     assert.equal(req.url, '/v1/chat/completions');
     let body = ''; for await (const chunk of req) body += chunk;
     const request = JSON.parse(body), context = JSON.stringify(request.messages);
+    if (translationExtension) assert.doesNotMatch(JSON.stringify(request.messages[0]), /prompt translator|response translator/,
+      'Gateway made a translation request; use a Translator build supporting TRANSLATOR_PI_BYPASS');
     assert.equal(context.includes(marker), phase !== 'off', 'Recall must reach the provider only while enabled');
     assert.equal(context.includes(feedbackMarker), phase === 'feedback', 'Only scoped reviews may receive activity records');
     assert.ok(request.tools.some(tool => tool.function.name === 'wechat_manage'));
@@ -79,7 +81,8 @@ const server = createServer(async (req, res) => {
     res.end(`data: ${chunk(delta, null)}\n\ndata: ${chunk({}, finish)}\n\ndata: [DONE]\n\n`);
   } catch (error) { failure = error; res.writeHead(500); res.end('Local fixture failed'); }
 });
-const previousEnvironment = { PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+const translationExtension = process.env.TRANSLATOR_EXTENSION;
+const previousEnvironment = { PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME, TRANSLATOR_CONFIG: process.env.TRANSLATOR_CONFIG };
 function receive(id, text, ref) {
   store.ingest({ msgs: [{ from_user_id: 'fixture-owner', message_type: 1, message_id: id,
     item_list: [{ type: 1, text_item: { text }, ...(ref ? { ref_msg: ref } : {}) }] }] }, 'fixture-owner');
@@ -88,8 +91,14 @@ function receive(id, text, ref) {
 function claim(now = Date.now()) { job = store.nextJob(); job.memory_snapshot = store.memory.snapshot(job, now); }
 try {
   process.env.PI_OFFLINE = '1'; process.env.HOME = dir;
+  if (translationExtension) {
+    assert.ok(path.isAbsolute(translationExtension) && fs.existsSync(translationExtension), 'TRANSLATOR_EXTENSION must name an existing absolute Pi extension path');
+    process.env.TRANSLATOR_CONFIG = path.join(dir, 'translation.json');
+    fs.writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, cacheEnabled: false }), { mode: 0o600 });
+  }
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false }, defaultTools: [] }), { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false }, defaultTools: [],
+    extensions: translationExtension ? [translationExtension] : [] }), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ providers: { 'gateway-fixture': {
     api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'local-fixture-only',
     models: [{ id: 'fixture', name: 'Offline fixture', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
@@ -134,6 +143,11 @@ try {
   for (const file of files) {
     const transcript = fs.readFileSync(path.join(sessionDir, file), 'utf8');
     assert.ok(!transcript.includes(marker) && !transcript.includes(feedbackMarker), 'Request-local recall must not be saved into Pi transcripts');
+  }
+  if (translationExtension) {
+    for (const name of ['prompt-translations', 'output-translations']) assert.equal(fs.existsSync(path.join(sessionDir, name)), false);
+    assert.equal(fs.existsSync(path.join(dir, 'history')), false);
+    console.log('Translator loaded with input/output enabled; gateway turns completed without translation requests or journals.');
   }
   console.log('Real Pi verified durable scheduling, quoted preference learning, independent-task recall, scoped feedback, memory off and background-write denial with ephemeral context. Localhost fixture only; no external model, WeChat or user configuration access.');
 } catch (error) { console.error(error.message); process.exitCode = 1; }
