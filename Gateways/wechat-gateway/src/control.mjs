@@ -4,13 +4,16 @@ import { createHash } from 'node:crypto';
 import { CronInputError } from './cron.mjs';
 import { MemoryInputError } from './memory.mjs';
 import { FeedbackInputError } from './feedback.mjs';
+import { JournalInputError } from './memory-journal.mjs';
 import { validateMemory } from './memory-policy.mjs';
 
 const ACTIONS = {
   cron: new Set(['list', 'show', 'add', 'update', 'pause', 'resume', 'delete', 'run']),
-  memory: new Set(['list', 'show', 'set', 'forget', 'pause', 'off', 'on', 'clear', 'feedback_on', 'feedback_off', 'feedback_list', 'feedback_show', 'feedback_forget']),
+  memory: new Set(['list', 'preferences', 'goals', 'show', 'set', 'forget', 'pause', 'off', 'on', 'clear',
+    'task_list', 'task_show', 'task_forget', 'daily_list', 'daily_show', 'daily_forget',
+    'feedback_on', 'feedback_off', 'feedback_list', 'feedback_show', 'feedback_forget']),
 };
-const READ = new Set(['list', 'show', 'feedback_list', 'feedback_show']);
+const READ = new Set(['list', 'preferences', 'goals', 'show', 'task_list', 'task_show', 'daily_list', 'daily_show', 'feedback_list', 'feedback_show']);
 class ControlInputError extends Error {}
 const invalid = message => new ControlInputError(message);
 function canonical(value) {
@@ -37,7 +40,9 @@ export class GatewayControl {
         const { operation, kind, action, evidence, ...params } = request;
         if (typeof operation !== 'string' || !operation || operation.length > 256 || !ACTIONS[kind]?.has(action)) throw invalid('不支持的管理操作。');
         const fields = kind === 'cron' ? ({ add: ['expression', 'at', 'timezone', 'prompt', 'feedback'], update: ['id', 'expression', 'at', 'timezone', 'prompt', 'feedback'], list: [] }[action] || ['id'])
-          : ({ set: ['key', 'text'], list: ['page'], show: ['id'], forget: ['id'], feedback_list: ['date', 'timezone', 'page'], feedback_show: ['id'], feedback_forget: ['id'] }[action] || []);
+          : ({ set: ['key', 'text'], list: ['page'], preferences: ['page'], goals: ['page'], show: ['id'], forget: ['id'],
+            task_list: ['page'], task_show: ['id'], task_forget: ['id'], daily_list: ['page'], daily_show: ['date'], daily_forget: ['date'],
+            feedback_list: ['date', 'timezone', 'page'], feedback_show: ['id'], feedback_forget: ['id'] }[action] || []);
         if (Object.keys(params).some(key => !fields.includes(key)) || Object.values(params).some(value => typeof value !== 'string' || /[\u0000]/.test(value))) throw invalid('管理参数无效。');
         const inputs = this.store.tasks.decorate(current).task_messages || [];
         // Entire current request, not a conveniently extracted substring. Prior
@@ -68,6 +73,9 @@ export class GatewayControl {
           }
         } else if (action.startsWith('feedback_')) {
           text = this.store.memory.feedback.handle(action.slice('feedback_'.length), params, current.sender, now);
+        } else if (/^(?:task|daily)_/.test(action)) {
+          const [kind, operation] = action.split('_');
+          text = this.store.memory.journal.command(kind === 'task' ? 'tasks' : 'daily', operation, params, now);
         } else {
           if (action === 'clear' && !/^(?:我|请)?确认(?:清空|忘掉|删除)(?:全部|所有)(?:长期)?记忆[。！!]?\s*$|^confirm (?:clear|delete) all (?:long-term )?memor(?:y|ies)[.!]?\s*$/i.test(evidence)) throw invalid('清空全部记忆需你明确确认，例如“确认清空全部记忆”。');
           let rest = '';
@@ -76,10 +84,13 @@ export class GatewayControl {
             try { validateMemory(params.key, params.text); } catch (error) { throw invalid(error.message); }
             rest = `${params.key} | ${params.text}`;
           } else if (['show', 'forget'].includes(action)) rest = params.id || '';
-          else if (action === 'list') rest = params.page || '';
+          else if (['list', 'preferences', 'goals'].includes(action)) rest = params.page || '';
           else if (action === 'clear') rest = 'confirm';
           text = this.store.memory.handleCommand(`/memory ${action} ${rest}`, current.sender);
         }
+        // Explicit inspection returns stored content outside the bounded recall
+        // snapshot. Do not re-summarize it into an untracked, resurrectable copy.
+        if (kind === 'memory' && READ.has(action)) this.store.memory.journal.restrictTask(current.task_id);
         this.db.prepare('INSERT INTO gateway_operations VALUES (?,?,?,?,?)').run(job.id, operation, fingerprint, text, now);
         // Persist the confirmation with the mutation, even if Pi subsequently
         // fails or the owner stops this turn. A tool result is not delivery proof.
@@ -87,7 +98,7 @@ export class GatewayControl {
         return { ok: true, text, notified: !READ.has(action) };
       });
     } catch (error) {
-      if (error instanceof CronInputError || error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof ControlInputError) return { ok: false, text: error.message };
+      if (error instanceof CronInputError || error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof JournalInputError || error instanceof ControlInputError) return { ok: false, text: error.message };
       return { ok: false, text: '管理操作未完成，请稍后重试；不会声称已经保存。' };
     }
   }

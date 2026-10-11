@@ -4,9 +4,20 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Added
+
+- Unify owner-scoped preferences/projects, explicit goals, per-round task summaries and daily rollups. Add `goal.<topic>` evidence checks and reserved recall; internal `wechat_summarize_task` proposals commit with the real result, with bounded excerpt/status fallback and no extra WeChat summary message or separate summary job.
+- Consolidate saved rounds by Asia/Shanghai day, retaining the latest report per T, actual outcomes and references to preference/goal updates. Minute-level maintenance finalizes past days and reconciles restarts from saved summaries only. Every scheduled run reads fresh goals/preferences, bounded relevant/recent owner-task reports and a daily brief for natural reminders without changing plans, inventing progress or ignoring fixed wording.
+- Add natural-language and command inspection/deletion for preferences, goals, S-numbered task summaries and dated daily records. Bound journal retention, capacity and recall; forgetting removes known dependent summaries, including same-session derivatives, without deleting original tasks/chats.
+
 ### Changed
 
 - Keep accepted tasks, follow-ups and collaboration requests quiet until a generated result or failure is available, then reply with the task number. Remove task-start and routine queue/merge acknowledgements without suppressing errors, explicit management confirmations or durable feedback-save receipts. Original messages remain quotable before completion, and historical receipts keep their quote identities; no stored messages are deleted or replayed.
+
+### Notes
+
+- Additive SQLite migrations preserve existing task/session identity and memory. Receipt-time epochs exclude old-schema jobs, disabled-period input and stale in-flight writes; pause/off and owner isolation remain effective. Scoped feedback stays separately authorized and cannot spread through task summaries, continuations or collaboration. Opt-outs skip saving; conservative secret/sensitive checks use metadata only. No history mining, new dependency, live-state change or automatic reminder creation.
+- Add offline summary/goal/daily/privacy/deletion/transaction regressions and extend the real-Pi localhost fixture to execute the summary tool, save goals/daily records and verify personalized reminder context. No external model calls, WeChat test messages or claim of live phone acceptance.
 
 ## 0.2.7 — 2026-10-11
 

@@ -1,21 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { MEMORY_LIMIT, MEMORY_TURN_LIMIT, validateMemory, validateProposal, selectMemories } from './memory-policy.mjs';
 import { FeedbackMemories, FeedbackInputError } from './feedback.mjs';
+import { MemoryJournal, JournalInputError } from './memory-journal.mjs';
 
 const hash = value => createHash('sha256').update(value.normalize('NFKC').trim().toLowerCase()).digest('hex');
 const DAY = 86400000;
-export const MEMORY_HELP = `长期偏好记忆：保留你明确表达的长期偏好和背景，不扫描旧会话。小时反馈须另行开启并按时间保存。也可以直接说“记住我的回复偏好”“忘掉 M1”“暂停学习”。
+export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景和目标；助手任务摘要；每日汇总。不扫描旧会话，摘要只记录启用后的任务。小时反馈仍须另行开启。也可以直接说“记住我的目标”“忘掉 M1”“暂停学习”。
 /memory 或 /memory list [页码]：查看记忆
 /memory show M1：来源和详情
+/memory preferences 或 goals [页码]：按类型查看
+/memory tasks list [页码]、show S1、forget S1：任务摘要
+/memory daily list [页码]、show YYYY-MM-DD、forget YYYY-MM-DD：每日摘要
 /memory set preference.style | 先说结论，再给细节：添加或替换
 /memory forget M1：删除并阻止自动重新记住
 /memory pause：暂停学习，仍参考已有记忆
 /memory off：停止学习和参考
 /memory on：恢复学习和参考
-/memory clear confirm：清空长期偏好和小时反馈，并关闭记忆
+/memory clear confirm：清空偏好、目标、任务/每日摘要和小时反馈，并关闭记忆
 /memory feedback help：按时间保存的小时反馈（需另行开启）
-键前缀：profile. 基本背景、preference. 偏好、project. 长期项目。
-删除只影响长期记忆，不删除微信消息、任务历史、备份或已送给模型的内容。`;
+键前缀：profile. 基本背景、preference. 偏好、project. 项目、goal. 目标。
+任务/每日摘要按 Asia/Shanghai 汇总，保留最近 180 天，最多 5000 份任务摘要；不额外发送摘要消息，不另起总结模型调用。任务完成不证明用户已执行建议。
+删除会清理依赖该记忆的派生摘要，不删除微信消息、任务历史、备份或已送给模型的内容。`;
 
 export class MemoryInputError extends Error {}
 const invalid = text => new MemoryInputError(text);
@@ -38,6 +43,7 @@ export class Memories {
     const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
     if (!columns.has('memory_text')) this.db.exec("ALTER TABLE jobs ADD COLUMN memory_text TEXT NOT NULL DEFAULT ''");
     this.feedback = new FeedbackMemories(this);
+    this.journal = new MemoryJournal(this);
   }
   settings() {
     const binding = this.store.get('binding');
@@ -73,7 +79,7 @@ export class Memories {
       if (origin === 'learned') return false;
       throw invalid(`最多保留 ${MEMORY_LIMIT} 条记忆，请先删除不再需要的内容。`);
     }
-    const expires = origin === 'manual' ? null : now + (key.startsWith('project.') ? 90 : 180) * DAY;
+    const expires = origin === 'manual' ? null : now + (/^(?:project|goal)\./.test(key) ? 90 : 180) * DAY;
     this.db.prepare(`INSERT INTO memories(binding,key,text,origin,source_job,source_order,created,updated,expires)
       VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(binding,key) DO UPDATE SET text=excluded.text,origin=excluded.origin,
       source_job=excluded.source_job,source_order=excluded.source_order,updated=excluded.updated,expires=excluded.expires`)
@@ -89,11 +95,13 @@ export class Memories {
       this.db.prepare('INSERT OR IGNORE INTO memory_blocks VALUES (?,?)').run(this.store.get('binding'), digest);
     }
     this.db.prepare('DELETE FROM memories WHERE binding=? AND id=?').run(this.store.get('binding'), row.id);
+    this.journal.forget([], { memoryId: `M${row.id}`, sourceJob: row.source_job });
   }
   sources(job) {
     if (!job.task_id || job.cron_id || job.task_kind !== 'user') return [];
     const rows = this.db.prepare(`SELECT j.id,j.rowid AS source_order,j.memory_text FROM jobs j JOIN tasks t ON t.id=j.task_id
-      WHERE (j.id=? OR j.merged_into=?) AND t.binding=? AND j.sender=? ORDER BY j.rowid`).all(job.id, job.id, this.store.get('binding'), job.sender);
+      WHERE (j.id=? OR j.merged_into=?) AND t.binding=? AND j.sender=? AND j.summary_epoch=? AND j.summary_epoch<>''
+      ORDER BY j.rowid`).all(job.id, job.id, this.store.get('binding'), job.sender, this.settings().epoch);
     return rows.filter(row => row.memory_text).map(row => ({ id: row.id, order: row.source_order,
       text: row.memory_text.replace(/^\/task\s+(?:new|say)\s+[^|]+\|\s*/i, '') }));
   }
@@ -103,6 +111,7 @@ export class Memories {
     return { binding: settings.binding, epoch: settings.epoch, mode: settings.mode, timestamp: now,
       learning: settings.mode === 'on' && sources.length > 0,
       memories: settings.mode === 'off' ? [] : selectMemories(this.list(now), query, now),
+      scheduled: Boolean(job.cron_id), journal: this.journal.snapshot(job, query, now),
       feedback: this.feedback.snapshot(job, now), feedbackCapture: this.feedback.captureContext(job),
       sources: settings.mode === 'on' ? sources : [] };
   }
@@ -123,7 +132,7 @@ export class Memories {
   }
   command(text, sender) {
     try { return this.handleCommand(text, sender); }
-    catch (error) { if (error instanceof MemoryInputError || error instanceof FeedbackInputError) return error.message; throw error; }
+    catch (error) { if (error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof JournalInputError) return error.message; throw error; }
   }
   handleCommand(text, sender) {
     if (JSON.parse(this.store.get('binding') || '[]')[1] !== sender) throw invalid('只有当前绑定者可以管理记忆。');
@@ -132,9 +141,15 @@ export class Memories {
     this.settings();
     if (action === 'help') return MEMORY_HELP;
     if (action === 'feedback') return this.feedback.command(rest, sender);
-    if (action === 'list') {
+    if (['tasks', 'daily'].includes(action)) {
+      const [operation = 'list', value, ...extra] = rest.split(/\s+/).filter(Boolean);
+      if (extra.length) throw invalid('摘要命令只接受一个编号、日期或页码。');
+      return this.journal.command(action, operation, operation === 'list' ? { page: value } : action === 'tasks' ? { id: value } : { date: value });
+    }
+    if (['list', 'preferences', 'goals'].includes(action)) {
       if (rest && !/^[1-9]\d{0,3}$/.test(rest)) throw invalid('页码需要是正整数。');
-      const rows = this.list(), page = Number(rest || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
+      const rows = this.list().filter(row => action === 'list' || (action === 'goals' ? row.key.startsWith('goal.') : /^(?:profile|preference)\./.test(row.key))),
+        page = Number(rest || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
       if (page > pages) throw invalid(`共 ${pages} 页。`);
       const state = { on: '参考并学习', pause: '只参考，学习已暂停', off: '已关闭' }[this.settings().mode];
       return `长期记忆：${state}，共 ${rows.length} 条（${page}/${pages} 页）\n` +
@@ -164,9 +179,10 @@ export class Memories {
     }
     if (action === 'clear') {
       if (rest !== 'confirm') throw invalid('清空会删除全部长期记忆并关闭学习，不删除聊天历史。确认请发送 /memory clear confirm，或在对话中明确确认。');
+      this.journal.clear();
       for (const row of this.list()) this.block(row);
       this.feedback.clear(); this.invalidate('off');
-      return '已清空长期记忆（含小时反馈），并关闭参考、学习和反馈记录。原聊天、模型已收到的内容及备份不会被删除。';
+      return '已清空统一记忆（偏好、目标、任务/每日摘要及小时反馈），并关闭参考、学习和反馈记录。原聊天、模型已收到的内容及备份不会被删除。';
     }
     return MEMORY_HELP;
   }

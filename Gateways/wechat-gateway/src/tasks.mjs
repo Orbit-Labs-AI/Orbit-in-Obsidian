@@ -290,9 +290,9 @@ export class Tasks {
         const source = this.db.prepare("SELECT * FROM tasks WHERE id=? AND binding=? AND state='open'").get(mail.source_task, mail.binding);
         if (!target || !source) { this.db.prepare("UPDATE task_mail SET state='cancelled' WHERE id=?").run(mail.id); continue; }
         const id = randomUUID();
-        this.db.prepare(`INSERT INTO jobs(id,sender,text,status,session_id,created,task_id,task_mode,task_kind,task_input)
-          VALUES (?,?,?,'queued',?,?,?,'full','peer',?)`).run(id, target.sender, '[协作答复]', target.session_id, Date.now(), target.id,
-            JSON.stringify({ fromTask: taskLabel(source), answer: mail.body }));
+        this.db.prepare(`INSERT INTO jobs(id,sender,text,status,session_id,created,task_id,task_mode,task_kind,task_input,summary_epoch)
+          VALUES (?,?,?,'queued',?,?,?,'full','peer',?,?)`).run(id, target.sender, '[协作答复]', target.session_id, Date.now(), target.id,
+            JSON.stringify({ fromTask: taskLabel(source), answer: mail.body }), this.store.memory.journal.receiptEpoch());
         this.db.prepare("UPDATE task_mail SET state='delivered',delivered_job=? WHERE id=?").run(id, mail.id);
       }
     });

@@ -93,10 +93,10 @@ export class Store {
         const msg = decodeInbound(raw, owner);
         if (!msg) continue;
         const inserted = this.db.prepare(`INSERT OR IGNORE INTO jobs
-          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json,memory_text,feedback_text,feedback_epoch) VALUES (?,?,?,?,'received',?,?,?,?,?,?,?,?,?)`)
+          (id,sender,text,unsupported,status,created,media_json,unsupported_reason,direct_text,wire_ids_json,quote_json,memory_text,feedback_text,feedback_epoch,summary_epoch) VALUES (?,?,?,?,'received',?,?,?,?,?,?,?,?,?,?)`)
           .run(msg.id, msg.sender, msg.text.slice(0, 32001), Number(msg.unsupported), Date.now(), JSON.stringify(msg.media), msg.unsupported_reason,
             (msg.direct_text ?? msg.text).slice(0, 32001), JSON.stringify(msg.wireIds), JSON.stringify(msg.quotes), (msg.memory_text || '').slice(0, 32001),
-            (feedbackInput(msg.feedback_text) || '').slice(0, 32001), this.memory.feedback.receiptEpoch());
+            (feedbackInput(msg.feedback_text) || '').slice(0, 32001), this.memory.feedback.receiptEpoch(), this.memory.journal.receiptEpoch());
         // A replayed old message must not roll back a fresher reply context.
         if (inserted.changes && msg.context) { this.set('context', msg.context); this.db.exec('UPDATE outbox SET next_attempt=0 WHERE sent IS NULL'); }
       }
@@ -178,7 +178,8 @@ export class Store {
   nextJob(options) { return this.tx(() => this.tasks.claim(options)); }
   setPid(id, pid) { this.db.prepare('UPDATE jobs SET pid=? WHERE id=?').run(pid, id); }
   running() { return this.db.prepare("SELECT * FROM jobs WHERE status IN ('running','cancel_requested')").all(); }
-  finish(job, status, text, media = [], proposals = []) {
+  finish(job, status, text, media = [], proposals = [], summary = null) {
+    const now = Date.now();
     this.tx(() => {
       // Give each scheduled execution a resumable task, never the whole plan.
       if (!job.task_id && job.cron_id) {
@@ -190,9 +191,11 @@ export class Store {
       const wasCancelled = this.db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id)?.status === 'cancel_requested';
       if (wasCancelled && job.task_id) status = 'cancelled';
       if (status !== 'done' || wasCancelled) media = [];
-      const remembered = status === 'done' && !wasCancelled ? this.memory.learn(job, proposals, job.memory_snapshot) : 0;
+      const memoryText = text;
+      const remembered = status === 'done' && !wasCancelled ? this.memory.learn(job, proposals, job.memory_snapshot, now) : 0;
       if (remembered) text += `\n\n这次记下了 ${remembered} 条长期信息；想查看或删除，直接告诉我就好。`;
-      this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), Date.now(), job.id);
+      this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), now, job.id);
+      this.memory.journal.record(job, status, memoryText, summary, job.memory_snapshot, now);
       this.tasks.finished(job, status, text, wasCancelled);
       const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';
       this.enqueueReply(job.sender, text, { taskId: job.task_id, jobId: job.id, heading: label });
