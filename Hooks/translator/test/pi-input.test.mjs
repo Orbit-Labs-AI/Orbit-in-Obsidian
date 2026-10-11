@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { createInputHandler, ENTRY_TYPE } from "../pi/input.mjs";
 import { translationReasoning } from "../pi/model.mjs";
+import { ENGLISH_ARTIFACT_PROMPT } from "./fixtures/language-gates.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "translator-pi-test-"));
 process.env.TRANSLATOR_CONFIG = join(dir, "config.json");
@@ -43,7 +44,7 @@ function harness({ failure = false, mode = "tui" } = {}) {
 test("Pi literal-only Han bypasses before config, history, trace and model work", async () => {
   const never = () => assert.fail("A literal-only input must not read config or write a trace");
   const handle = createInputHandler({ appendEntry: never }, { getConfig: never });
-  for (const text of ["Read 报告.md", "Read src/组件.ts", "Read [guide](./资料/说明.md)", '`echo 中文`', '```js\nconst label = "中文";\n```']) {
+  for (const text of ["Read 报告.md", "Read src/组件.ts", "Read [guide](./资料/说明.md)", '`echo 中文`', '```js\nconst label = "中文";\n```', ENGLISH_ARTIFACT_PROMPT]) {
     assert.deepEqual(await handle({ text, source: "interactive" }, {}), { action: "continue" });
   }
 });

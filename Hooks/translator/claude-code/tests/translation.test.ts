@@ -128,7 +128,9 @@ test('entirely Chinese prose bypasses the worker and metadata reads even with ou
   await $.command.run({ command: 'translator', args: 'output on' })
   h.calls.length = 0
   h.reads.length = 0
-  const texts = ['已经是中文。', '  已完成，PR #3 已合并。\r\n', '已读取 `src/组件.ts`.', '汉字扩展：\u{20000}']
+  const texts = ['已经是中文。', '  已完成，PR #3 已合并。\r\n', '已读取 `src/组件.ts`.', '汉字扩展：\u{20000}',
+    '已完成：[查看 Markdown](./接口指南.md)，附 Mermaid 源文件及 SVG、PNG 图表。',
+    '已保存到 iCloud Downloads；Token 用量未增加。']
   for (const [index, text] of texts.entries()) {
     const event = { ...finish, turnId: `chinese-${index}`, answer: text }
     expect((await $.turn.complete(event)).text).toBe(text)
@@ -146,7 +148,7 @@ test('entirely Chinese prose bypasses the worker and metadata reads even with ou
 test('literal Han bypasses input locally but does not suppress English output translation', async ($, on) => {
   const h = setup(on, { translated: true })
   const texts = ['Read 报告.md', 'Read src/组件.ts', 'Read `echo 中文`', 'Read [guide](./资料/说明.md "中文标题")',
-    'Read [[项目/计划#目标|计划]]', 'Read "C:\\资料\\年度 报告.md"']
+    'Read [[项目/计划#目标|计划]]', 'Read "C:\\资料\\年度 报告.md"', 'Read [Markdown](./资料/说明.md) and render Mermaid.']
   for (const text of texts) expect((await $.prompt.submit({ ...prompt, text })).text).toBe(text)
   expect(h.calls).toEqual([])
   expect(h.reads).toEqual([])
@@ -158,17 +160,21 @@ test('literal Han bypasses input locally but does not suppress English output tr
 
 test('an entirely Chinese step skips once even when turn.complete only carries its Latin last row', async ($, on) => {
   const h = setup(on, { translated: true })
-  const answer = '已完成，PR #3 已合并。\nOK'
+  let answer = ''
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer, toolUses: [], stopReason: 'end_turn', usage: null }
   })
-  for (let retry = 0; retry < 2; retry++) {
-    const stream = $.turn.step({ turnId: 'mixed-rows-turn', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
-    let step = await stream.next()
-    while (!step.done) step = await stream.next()
-    expect(step.value).toMatchObject({ answer, stopReason: 'end_turn' })
+  for (const lastRow of ['OK', 'Mermaid', 'Token']) {
+    answer = `已完成，PR #3 已合并，附 Markdown 文档。\n${lastRow}`
+    const turnId = `mixed-rows-${lastRow}`
+    for (let retry = 0; retry < 2; retry++) {
+      const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+      let step = await stream.next()
+      while (!step.done) step = await stream.next()
+      expect(step.value).toMatchObject({ answer, stopReason: 'end_turn' })
+    }
+    expect((await $.turn.complete({ ...finish, turnId, answer: lastRow })).text).toBe(lastRow)
   }
-  expect((await $.turn.complete({ ...finish, turnId: 'mixed-rows-turn', answer: 'OK' })).text).toBe('OK')
   expect(h.calls).toEqual([])
   expect(h.reads).toEqual([])
 })

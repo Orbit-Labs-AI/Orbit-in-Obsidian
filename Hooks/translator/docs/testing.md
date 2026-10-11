@@ -1,5 +1,37 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.9
+
+Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
+**2.1.296**. `npm run test:all`: **860 Node tests passed, 0 failed, 1 skipped**
+(the real Claude terminal test: tmux is not installed), plus **47 native Claude
+tests passed**. Plugin validation and generated shared-copy parity passed.
+
+- The initial focused regressions reproduced **12 failures** with the previous
+  output-name rules. The new `language-gates.test.mjs` passes **51 tests** for
+  Chinese artifact/storage summaries, exact technical labels, real English
+  counterexamples, input bypass, unchanged literal protection and long near-matches.
+- The real Pi SDK and real Claude binary (both backends) run with **input and
+  output enabled**: the synthetic English input is sent unchanged with no suffix,
+  Chinese deliveries make no translation request, and input/output journals stay
+  byte-identical. Adding an English sentence still translates. Claude's native
+  tests also cover the skipped-answer fallback with `OK`, `Mermaid` and `Token`
+  as the final text row.
+- `npm run test:coverage`: **860 passed, 0 failed, 1 skipped**; raw V8 coverage
+  **93.65% lines, 90.06% branches, 93.26% functions**, with the jiti attribution
+  caveat described below.
+- Release-policy unit tests: **24 passed**. `bash -n install.sh`,
+  `git diff --check`, and **207 local documentation links/anchors** across the
+  Translator and repository guides passed. `npm pack --dry-run` includes **44
+  files**, matching package/plugin versions, and no tests or private runtime data.
+
+These are local checks, not CI or hosted-model quality measurements. No paid
+model calls were made. Unknown plain-word names remain conservative translation
+triggers; this patch adds a bounded, case-sensitive output exception, not a
+universal language classifier. Input cache contracts and literal masking are
+unchanged. GitHub publication does not imply npm registry publication or an
+upgrade of an already installed/running extension.
+
 ## Verification record for 0.6.8
 
 Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
@@ -144,7 +176,8 @@ exhaustively testing all external API / operating-system failures.
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
 | Stray-Chinese check after the call, one repair pass, fail closed naming the leftover; an untranslated echo never passes | `literals.test.mjs`, `bridge.test.mjs`, `hard-prompts.test.mjs`, `corpus-hosts.test.mjs`, both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
-| Entirely Chinese output skips unchanged; one English prose word makes an answer mixed and translated, including words joined by slashes and `_emphasis_`, while acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths glued to Chinese do not; an answer with no Chinese (`OK`) is translated; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| Entirely Chinese output skips unchanged; one English prose word makes an answer mixed and translated, including words joined by slashes and `_emphasis_`, while acronyms, camelCase names, flags, versions, dotfiles, mentions, ASCII links/paths and exact technical names/labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not; an answer with no Chinese prose (`OK`, `Mermaid`, `Token`) is translated; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
+| Synthetic Chinese artifact deliveries and storage summaries, including Markdown links/tables, labels, CRLF, long text and punctuation, skip with no completion/config/history/trace/UI work; exact spelling only, no arbitrary Titlecase or Chinese-ratio shortcut; appended English still translates; both modes enabled in real Pi and both Claude backend fixtures, with unchanged English input, unchanged Chinese output and byte-identical journals; Claude's last-row fallback does not retry a skipped answer whose last row alone reads as English | `language-gates.test.mjs`, `fixtures/language-gates.mjs`, adapter tests, native Claude tests and both real-host integrations |
 | The gates set aside only certain names: Chinese glued to Latin letters or tied by `：` or `、`, a link or path ending in Chinese, a mention that runs into a sentence, an address with a Chinese local part and a join by slashes or `#` alone read as prose; the stray check stays lenient, so a kept uncertain name, even in backticks or quotes, never blocks a prompt, and a cached translation must keep only certain names; both gates stay linear on 100,000-character inputs built to backtrack | `literals.test.mjs`, `hard-prompts.test.mjs` |
 | Exact non-overlapping spans, restoration and both language gates across code, filenames, paths, Markdown, HTML, JSON, math and assignments, whitelisted or left to the translator | `literals.test.mjs` |
 | Fullwidth path brackets, apostrophes/angle destinations, next-line reference titles, deeper indented code, quoted prose and custom/self-closing HTML tags | `literal-edge-cases.test.mjs` |
