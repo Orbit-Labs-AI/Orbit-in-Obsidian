@@ -112,8 +112,8 @@ export class CronJobs {
   }
   enqueue(schedule, due, now) {
     const id = randomUUID();
-    this.db.prepare(`INSERT INTO jobs(id,sender,text,status,session_id,created,cron_id,cron_due,feedback_window,feedback_timezone,feedback_binding)
-      VALUES (?,?,?,'queued',?,?,?,?,?,?,?)`).run(id, schedule.sender, schedule.prompt, randomUUID(), now, schedule.id, due, schedule.feedback_window || 'none', schedule.timezone, this.store.get('binding'));
+    this.db.prepare(`INSERT INTO jobs(id,sender,text,status,session_id,created,cron_id,cron_due,feedback_window,feedback_timezone,feedback_binding,summary_epoch)
+      VALUES (?,?,?,'queued',?,?,?,?,?,?,?,?)`).run(id, schedule.sender, schedule.prompt, randomUUID(), now, schedule.id, due, schedule.feedback_window || 'none', schedule.timezone, this.store.get('binding'), this.store.memory.journal.receiptEpoch());
     return id;
   }
   cancelQueued(id, now) {

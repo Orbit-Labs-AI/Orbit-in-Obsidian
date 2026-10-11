@@ -112,11 +112,13 @@ test('SQLite restart preserves queued tasks and stable outgoing IDs', t => {
   const file = path.join(temp(t), 'state.sqlite');
   let store = new Store(file); store.bind(credentials);
   store.ingest(batch(message('task')), owner); dispatch(store);
+  assert.equal(store.nextReply(), null);
+  store.ingest(batch(message('/task show T1', 2)), owner); dispatch(store);
   const id = store.nextReply().id; store.retry(store.nextReply()); store.close();
   store = new Store(file); t.after(() => store.close());
   assert.equal(store.counts().queued, 1); assert.equal(store.nextReply(), null);
-  store.ingest(batch(message('/status', 2)), owner);
-  assert.equal(store.nextReply().id, id); assert.equal(store.get('context'), 'context-2');
+  store.ingest(batch(message('/status', 3)), owner);
+  assert.equal(store.nextReply().id, id); assert.equal(store.get('context'), 'context-3');
 });
 test('UTF-8 splitting and LF framing preserve Chinese, emoji, U+2028 and U+2029', () => {
   const text = '你好🙂\u2028\u2029'.repeat(1000);

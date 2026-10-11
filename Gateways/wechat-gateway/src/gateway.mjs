@@ -98,7 +98,7 @@ export class Gateway {
   }
   async dispatch() {
     const signal = this.controller.signal;
-    let lastStatusWrite = 0, lastCronTick = -Infinity;
+    let lastStatusWrite = 0, lastCronTick = -Infinity, lastMemoryTick = -Infinity;
     while (!signal.aborted) {
       if (this.store.handleReceived({ maxQueue: this.config.maxQueue, mergeWindowMs: this.config.mergeWindowMs, statusText: () => this.statusText() })) this.cancelAll();
       const cancelled = this.store.running().filter(job => job.status === 'cancel_requested').map(job => job.id);
@@ -118,6 +118,10 @@ export class Gateway {
       if (tick - lastCronTick >= 1000) {
         this.store.cron.tick({ maxQueue: this.config.maxQueue });
         lastCronTick = tick;
+      }
+      if (tick - lastMemoryTick >= 60000) {
+        this.store.tx(() => this.store.memory.journal.tick());
+        lastMemoryTick = tick;
       }
       await sleep(200, signal);
     }
@@ -140,7 +144,7 @@ export class Gateway {
       result = controller.signal.aborted ? { status: 'cancelled', text: '任务已停止，本轮未继续执行。已发生的操作不会自动撤销。' }
         : { status: 'failed', text: error instanceof MediaError ? error.message : '此轮任务未正常完成，其他任务可继续运行。为避免重复操作，不会自动重做。' };
     } finally { this.preparing.delete(job.id); }
-    this.store.finish(job, result.status, result.text, result.media || [], result.memories || []);
+    this.store.finish(job, result.status, result.text, result.media || [], result.memories || [], result.summary);
     log('task_finished', { task: job.task_code || job.cron_code || 'legacy', round: job.task_round || 1, status: result.status });
   }
   async work() {

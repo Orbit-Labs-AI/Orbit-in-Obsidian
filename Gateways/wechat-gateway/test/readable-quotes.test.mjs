@@ -33,7 +33,7 @@ test('quote own messages merges pending inputs, supports quote chains, and exclu
   const job = store.nextJob();
   assert.deepEqual(job.task_messages.map(row => row.text), ['研究今天的 AI 新闻', '重点关注开源', '附上来源链接']);
   assert.equal(job.task_code, 'T1'); assert.equal(job.task_round, 1);
-  assert.match(last(store).text, /共 3 条消息/);
+  assert.equal(store.pendingReplies(), 0);
 });
 
 test('quotes during a running turn queue FIFO in the same session; bot results can resume later', t => {
@@ -104,7 +104,7 @@ test('paused tasks cannot be reactivated by quote; resume is explicit and does n
 test('quotes of task show, last, and each result chunk keep a durable task association', t => {
   const store = memory(t), first = receive(store, raw('长报告'));
   const job = store.nextJob(); store.finish(job, 'done', '## 结论\n**重要结果**\n\n' + '分析正文🙂。\n'.repeat(800));
-  const parts = store.db.prepare('SELECT * FROM outbox WHERE job_id=? ORDER BY seq').all(job.id).slice(1);
+  const parts = store.db.prepare('SELECT * FROM outbox WHERE job_id=? ORDER BY seq').all(job.id);
   assert.ok(parts.length > 2);
   for (const part of parts) { assert.match(part.text, /^T1 · \d+\/\d+\n\n/); assert.ok(Buffer.byteLength(part.text) <= 2800); }
   assert.equal(receive(store, raw('接着中间一段', quoteText(parts[1].text))).task_id, first.task_id);
@@ -117,7 +117,9 @@ test('quotes of task show, last, and each result chunk keep a durable task assoc
 test('sent server IDs and inbound aliases survive restart, deduplicate replay, and isolate bindings', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-links-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'state.sqlite'); let store = new Store(file); store.bind(credentials);
-  const a = raw('持久引用'), first = receive(store, a), ack = last(store); store.sent(ack.id, { message_id: 'big-server-id' }); store.close();
+  const a = raw('持久引用'), first = receive(store, a);
+  receive(store, raw('/task show T1'));
+  const detail = last(store); store.sent(detail.id, { message_id: 'big-server-id' }); store.close();
   store = new Store(file); t.after(() => store.close());
   const follow = raw('重启后的补充', { svr_id: 'big-server-id' }); const job = receive(store, follow); receive(store, follow);
   assert.equal(job.task_id, first.task_id); assert.equal(store.counts().merged, 1);
@@ -127,15 +129,18 @@ test('sent server IDs and inbound aliases survive restart, deduplicate replay, a
 });
 
 test('bot echo may enrich only a known owner-bound outgoing message and never executes a task', t => {
-  const store = memory(t), job = receive(store, raw('回声测试')), ack = last(store);
-  store.ingest({ msgs: [{ message_type: 2, to_user_id: credentials.userId, client_id: ack.id, message_id: 'echo-server', item_list: [{ type: 1, text_item: { text: '/stop' } }] }] }, credentials.userId);
+  const store = memory(t), job = receive(store, raw('回声测试'));
+  store.finish(store.nextJob(), 'done', '回声结果'); const reply = last(store);
+  store.ingest({ msgs: [{ message_type: 2, to_user_id: credentials.userId, client_id: reply.id, message_id: 'echo-server', item_list: [{ type: 1, text_item: { text: '/stop' } }] }] }, credentials.userId);
   assert.equal(receive(store, raw('引用回声编号', { svr_id: 'echo-server' })).task_id, job.task_id);
-  store.ingest({ msgs: [{ message_type: 2, to_user_id: 'outsider', client_id: ack.id, message_id: 'forged-server' }] }, credentials.userId);
+  store.ingest({ msgs: [{ message_type: 2, to_user_id: 'outsider', client_id: reply.id, message_id: 'forged-server' }] }, credentials.userId);
   assert.equal(receive(store, raw('不接受伪造', { svr_id: 'forged-server' })).status, 'control');
 });
 
 test('reply acknowledgement and alias updates are atomic, and duplicate IDs cannot silently overwrite', t => {
-  const store = memory(t); receive(store, raw('甲')); const a = last(store); receive(store, raw('乙')); const b = last(store);
+  const store = memory(t);
+  receive(store, raw('甲')); store.finish(store.nextJob(), 'done', '甲结果'); const a = last(store);
+  receive(store, raw('乙')); store.finish(store.nextJob(), 'done', '乙结果'); const b = last(store);
   store.db.exec("CREATE TRIGGER fail_alias BEFORE INSERT ON message_aliases BEGIN SELECT RAISE(ABORT,'fail'); END;");
   assert.throws(() => store.sent(a.id, { message_id: 'server-a' }));
   assert.equal(store.db.prepare('SELECT sent FROM outbox WHERE id=?').get(a.id).sent, null);
@@ -174,6 +179,7 @@ test('scheduled result quotes resume that execution only, never create or modify
 
 test('gateway delivery saves the actual send response for a later ID-only quote', async t => {
   const store = memory(t), first = receive(store, raw('投递链路'));
+  store.finish(store.nextJob(), 'done', '投递结果');
   const gateway = new Gateway({ maxQueue: 20 }, '/unused', store, credentials, {
     send: async () => ({ message_id: 'server-confirmed-message' }),
   }, { capacity: 1 });
@@ -181,7 +187,7 @@ test('gateway delivery saves the actual send response for a later ID-only quote'
   try {
     for (let n = 0; n < 50 && !last(store).sent; n++) await sleep(10);
     assert.ok(last(store).sent);
-    assert.equal(receive(store, raw('引用实际投递的回执', { svr_id: 'server-confirmed-message' })).task_id, first.task_id);
+    assert.equal(receive(store, raw('引用实际投递的结果', { svr_id: 'server-confirmed-message' })).task_id, first.task_id);
   } finally { gateway.controller.abort(); await delivery; }
 });
 

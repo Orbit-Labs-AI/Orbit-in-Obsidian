@@ -6,6 +6,7 @@ import { sleep, privateDir } from './util.mjs';
 import { validateStaged } from './outbound-media.mjs';
 import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MEMORY_TURN_LIMIT, validateProposal } from './memory-policy.mjs';
+import { validateTaskSummary } from './memory-journal-policy.mjs';
 import { serveControl } from './control-channel.mjs';
 
 export function createJsonlParser(onRecord, onError, maxBytes = 32 * 1024 * 1024) {
@@ -78,7 +79,7 @@ export class PiRunner {
     this.active = active;
     if (child.pid) onPid(child.pid);
     return new Promise(resolve => {
-      let lastMessage = null, protocolError = false, spawnError = false, settled = false;
+      let lastMessage = null, protocolError = false, spawnError = false, settled = false, summary = null;
       const timer = setTimeout(() => this.cancel('timeout'), this.config.taskTimeoutMs);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', createJsonlParser(event => {
@@ -91,6 +92,9 @@ export class PiRunner {
         }
         if (event.type === 'entry_appended' && event.entry?.customType === 'wechat_memory_proposal' && proposals.length < MEMORY_TURN_LIMIT) {
           try { proposals.push(validateProposal(event.entry.data, job.memory_snapshot)); } catch { /* Reject invalid candidates without failing the user's task. */ }
+        }
+        if (event.type === 'entry_appended' && event.entry?.customType === 'wechat_task_summary' && !summary) {
+          try { summary = validateTaskSummary(event.entry.data, job.memory_snapshot); } catch { /* Invalid summaries must not block the task. */ }
         }
         if (event.type === 'agent_settled') settled = true;
       }, () => { protocolError = true; this.cancel('protocol'); }));
@@ -112,7 +116,8 @@ export class PiRunner {
           resolve({ status: 'failed', text: 'Pi 未正常完成任务（启动、模型调用或进程错误）。请在本机检查 Pi 登录状态和对应会话记录；网关不会自动重做此任务。' });
         } else {
           const text = lastMessage.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
-          resolve({ status: 'done', runtime: active.runtime, media: staged, memories: lastMessage.stopReason === 'length' ? [] : proposals, text: (text || (staged.length ? '附件如下。' : '任务结束，模型没有返回文字。')) +
+          resolve({ status: 'done', runtime: active.runtime, media: staged, memories: lastMessage.stopReason === 'length' ? [] : proposals,
+            summary: lastMessage.stopReason === 'length' ? null : summary, text: (text || (staged.length ? '附件如下。' : '任务结束，模型没有返回文字。')) +
             (lastMessage.stopReason === 'length' ? '\n[模型输出达到长度限制，结果可能不完整。]' : '') });
         }
       });
