@@ -323,6 +323,7 @@ It is added only to translated or reused input, never to prompts sent as typed (
 |---|---|
 | `TRANSLATOR_CONFIG` | Absolute path to the configuration file. It also moves the input cache and the Claude Code session records, which are kept next to it |
 | `TRANSLATOR_DISABLE=1` | Turn input translation off regardless of session switches; answer translation is unaffected |
+| `TRANSLATOR_PI_BYPASS=1` | Pi only, 0.6.8+: skip the entire Pi extension for this process, before configuration or hook registration; intended for gateway/automated runs |
 | `TRANSLATOR_NO_PERSIST=1` | Claude Code: write none of this tool's history, session records or settings store, and keep all five session settings in memory. Use it together with Claude Code's `--no-session-persistence` |
 | `TRANSLATOR_PI` | Path to the Pi executable, used only by the command-line tool and Claude Code's Pi backend |
 | `PI_CODING_AGENT_DIR` | Pi's configuration directory; the installer honors it |
@@ -336,6 +337,16 @@ To set `bridgePath` (the plugin ID depends on how the plugin was installed):
 printf '%s\n' '{"bridgePath":"/absolute/path/to/translator/claude-code/bridge.mjs"}' |
   claude plugin configure translator@skills-dir --values-stdin
 ```
+
+### Automated Pi runs
+
+A gateway or another unattended launcher can set `TRANSLATOR_PI_BYPASS=1` **only in its Pi child's environment**. Translator then registers no input/output hooks, controls or renderers: prompts and answers pass through without translation, a language suffix, translation model calls or new translation records. Invalid translation config, unavailable translation models and saved branch switches cannot block or delay that run. Other Pi extensions, tools, authentication and project trust remain unchanged.
+
+```sh
+TRANSLATOR_PI_BYPASS=1 pi --mode json "Run the saved task"
+```
+
+This is an explicit, process-wide opt-out, not a fallback after translation fails. Do not export it globally if you want translation in normal Pi chat. Without the exact value `1`, existing behavior remains, including fail-closed input in JSON/print/RPC mode; prompt wording never opts out. Claude Code and the standalone translation CLI are unaffected. Unlike this bypass, `TRANSLATOR_DISABLE=1` only disables input translation. A launcher must set the new variable and use a Translator version that supports it; updating only one side is insufficient. No shared settings file or existing session record is changed.
 
 ## Data and privacy
 
