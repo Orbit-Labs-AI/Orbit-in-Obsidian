@@ -323,7 +323,7 @@ It is added only to translated or reused input, never to prompts sent as typed (
 |---|---|
 | `TRANSLATOR_CONFIG` | Absolute path to the configuration file. It also moves the input cache and the Claude Code session records, which are kept next to it |
 | `TRANSLATOR_DISABLE=1` | Turn input translation off regardless of session switches; answer translation is unaffected |
-| `TRANSLATOR_PI_BYPASS=1` | Skip the entire Pi extension for this process, before configuration or hook registration; intended for gateway/automated runs |
+| `TRANSLATOR_PI_BYPASS=1` | Pi only, 0.6.8+: skip the entire Pi extension for this process, before configuration or hook registration; intended for gateway/automated runs |
 | `TRANSLATOR_NO_PERSIST=1` | Claude Code: write none of this tool's history, session records or settings store, and keep all five session settings in memory. Use it together with Claude Code's `--no-session-persistence` |
 | `TRANSLATOR_PI` | Path to the Pi executable, used only by the command-line tool and Claude Code's Pi backend |
 | `PI_CODING_AGENT_DIR` | Pi's configuration directory; the installer honors it |

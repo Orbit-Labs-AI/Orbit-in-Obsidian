@@ -1,6 +1,6 @@
 # Test plan, coverage and verification record
 
-## Unreleased gateway compatibility verification
+## Verification record for 0.6.8
 
 Local run: **2026-10-11**, macOS, Node **26.10.0**, Pi **1.1.0**, Claude Code
 **2.1.296**. `npm run test:all`: **809 Node tests passed, 0 failed, 1 skipped**
@@ -9,8 +9,9 @@ plugin validation and shared-copy parity passed. The new real-Pi gateway bypass
 regression fails on the previous entry point (`Prompt NOT sent`) and passes with
 the process opt-out. Release-policy unit tests: **24 passed**. `bash -n install.sh`,
 `git diff --check` and `npm pack --dry-run` passed (44 files, no runtime data).
-These are development checks, not a published version or live service deployment.
-No paid calls or real WeChat messages were used.
+These are local release checks, not live service or phone acceptance. This
+GitHub release does not include npm registry publication. No paid calls or real
+WeChat messages were used.
 
 ## Verification record for 0.6.7
 

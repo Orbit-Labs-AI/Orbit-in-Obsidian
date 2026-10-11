@@ -4,11 +4,16 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.8 — 2026-10-11
 
 ### 修复
 
 - **Pi 网关 / 自动执行隔离。** 启动器现在可仅在 Pi 子进程环境中设置 `TRANSLATOR_PI_BYPASS=1`，在注册 hook、控制项或读取配置前跳过整个 Translator 扩展。任务输入和最终回答都保持不变，不产生翻译请求、语言附加要求或新翻译记录。翻译服务故障、无效配置及已保存的分支开关，不会阻塞这些明确退出翻译的任务。普通 Pi 聊天和 Claude Code 保持不变；`TRANSLATOR_DISABLE=1` 仍只关闭输入翻译。启动器和已安装的 Translator 都必须支持新标记，无需修改全局设置。
+
+### 从 0.6.7 升级
+
+- 本版通过 GitHub 分发。下载发布附件 `orbit-labs-ai-translator-0.6.8.tgz`，执行 `npm install -g --ignore-scripts /path/to/orbit-labs-ai-translator-0.6.8.tgz` 安装，或更新稳定的发布版 checkout。保留已有链接、配置和历史；之后重载正在运行的 Pi 会话。本次 GitHub 发布不代表已发布到 npm registry。
+- 部署 WeChat Gateway 0.2.7 前先安装 Translator 0.6.8。Gateway 0.2.7 会自动传入进程级标记，旧网关不会。无需导出全局环境变量或修改设置。
 
 ## 0.6.7 — 2026-10-10
 
