@@ -9,6 +9,13 @@ Local run: **2026-10-12**, macOS, Node **26.8.2**, Pi **1.1.0**, Claude Code
 model response came from a synthetic local fixture; no paid model calls or
 private prompt history were used.
 
+`npm run test:coverage` also passed all **1,013 tests**, with no failures/skips:
+**96.31% lines, 90.04% branches, 93.22% functions** for its configured CLI,
+shared/Pi `.mjs`, bridge and script file set. These totals do not instrument the
+native Mods `.js` or Pi's TypeScript entry point. A local documentation checker
+passed **207 relative links/anchors** and all four reciprocal README language
+pairs.
+
 Verified offline regression coverage:
 
 - Both input and output use the same preflight literal spans for language
@@ -73,7 +80,7 @@ verifies programmatically delivered tmux keys, not a person's terminal setup.
 
 LSP diagnostics were **tree-sitter syntax only**, not TypeScript type checking.
 The Node and native plugin suites provide runtime/host evidence. No live-model
-quality evaluation, fresh coverage run, minimum-host-version retest, or manual
+quality evaluation, minimum-host-version retest, or manual
 mobile/desktop visual acceptance is claimed for this release.
 
 ## Verification record for 0.6.9
