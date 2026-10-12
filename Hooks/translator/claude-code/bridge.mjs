@@ -6,7 +6,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
-import { finishTranslation, loadConfig, prepareTranslation, repairContext, reusedTranslation, submittedPrompt, TranslationCheckError, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { finishTranslation, loadConfig, prepareTranslation, reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
 import { appendRecord, CONTRACT, createHistory, historyPath, readRecords } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 import { applySettings } from "./hooks/settings.js";
@@ -36,7 +36,7 @@ function saveResult(result, config, trace, { history, record }) {
     ...trace, status: result.status, completedAt: new Date().toISOString(),
     ...(result.status === "translated" ? {
       translated: result.text, ...(!output && { submitted: submittedPrompt(result.text, config) }),
-      reused: result.reused === true, repaired: result.repaired === true, cachedFrom: result.cachedFrom, usage: result.usage,
+      reused: result.reused === true, cachedFrom: result.cachedFrom, usage: result.usage,
       // A reused translation keeps the translator that produced it.
       ...(result.reused && { model: result.model, thinkingLevel: result.thinkingLevel }),
       languageInstruction: !output && config.appendLanguageInstruction,
@@ -61,7 +61,7 @@ function nativeRequest(model, systemPrompt, prompt, config) {
 function finishNative(input) {
   const ticket = input.continuation;
   if (ticket?.version !== 1 || ticket.contract !== CONTRACT || ticket.prepared?.status !== "prepared" ||
-    ![undefined, 2].includes(ticket.attempt) || (ticket.attempt === 2 && typeof ticket.model !== "string") ||
+    ticket.attempt !== undefined ||
     ticket.prepared.original !== ticket.trace?.original ||
     ticket.prepared.output !== (ticket.trace?.direction === "output") ||
     !/^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarker) ||
@@ -89,17 +89,8 @@ function finishNative(input) {
       result = finishTranslation(ticket.prepared, {
         stopReason: "stop", content: [{ type: "text", text: translated }], usage: response.usage,
       });
-      if (ticket.attempt === 2) result.repaired = true;
     }
   } catch (error) {
-    // One repair pass for a draft that failed a local check, with the same model.
-    if (error instanceof TranslationCheckError && ticket.attempt === undefined && typeof ticket.model === "string") {
-      store.record({ status: "repairing", problem: error.message });
-      const repair = repairContext(ticket.prepared, error.candidate, error.message);
-      const { endMarker, request } = nativeRequest(ticket.model, repair.systemPrompt, repair.messages[0].content[0].text, config);
-      return { status: "prepared", request,
-        continuation: { ...ticket, attempt: 2, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 } };
-    }
     result = { status: "failed", error: error.message };
   }
   return saveResult(result, config, trace, store);
@@ -118,15 +109,26 @@ function link(input) {
     requestId: input.requestId, linkedRow: input.row, linkedAt: new Date().toISOString() });
   return { status: "linked", persisted: true };
 }
+function recallRecord(record) {
+  const { original, translated, submitted, requestId, model, thinkingLevel } = record;
+  return { original, translated, ...(typeof submitted === "string" && { submitted }), ...(typeof requestId === "string" && { requestId }),
+    ...(typeof model === "string" && { model }), ...(typeof thinkingLevel === "string" && { thinkingLevel }) };
+}
 function displayRows(input) {
   const path = journalPath(input.sessionId);
-  const records = process.env.TRANSLATOR_NO_PERSIST === "1" ? [] : readRecords(path);
+  const memoryOnly = process.env.TRANSLATOR_NO_PERSIST === "1";
+  const records = memoryOnly ? [] : readRecords(path);
   const done = new Map(records.filter((r) => r.status === "translated" && typeof r.translated === "string").map((r) => [r.requestId, r]));
   const rows = records.filter((r) => typeof r.linkedRow === "string" && done.has(r.requestId)).map((r) => {
-    const { direction, original, translated, submitted } = done.get(r.requestId);
-    return { row: r.linkedRow, direction, original, translated, ...(typeof submitted === "string" && { submitted }) };
+    const { direction, original, translated, submitted, model, thinkingLevel } = done.get(r.requestId);
+    return { row: r.linkedRow, requestId: r.requestId, direction, original, translated, ...(typeof submitted === "string" && { submitted }),
+      ...(typeof model === "string" && { model }), ...(typeof thinkingLevel === "string" && { thinkingLevel }) };
   });
-  return { status: "rows", rows: rows.slice(-500) };
+  // History navigation spans sessions. Include recent successful input records
+  // regardless of cache-contract age; explicit replay checks source literals.
+  const recall = memoryOnly ? [] : readRecords(historyPath()).filter((r) => r.status === "translated" &&
+    typeof r.original === "string" && typeof r.translated === "string" && r.translated.trim()).slice(-500).map(recallRecord);
+  return { status: "rows", rows: rows.slice(-500), recall };
 }
 
 // The session's transcript, where Claude Code keeps it: found by the session ID
@@ -234,6 +236,23 @@ export async function runBridge(input, { complete, signal } = {}) {
     thinkingLevel: config.thinkingLevel,
   };
   const store = storage(config, persistent, trace);
+  // An explicitly recalled original replays its saved translation, even when
+  // the automatic cache is off or an older cache contract has been superseded.
+  // Compare only exact source and source-literal integrity, never language.
+  if (!output && input.replay?.original === input.text) {
+    try {
+      const prepared = prepareTranslation(input.text, { config });
+      if (prepared.status === "skipped") return prepared;
+      signal?.throwIfAborted();
+      const replay = reusedTranslation(input.text, { get: () => input.replay });
+      if (replay) {
+        store.record({ status: "started" });
+        return saveResult(replay, config, trace, store);
+      }
+    } catch (error) {
+      return saveResult({ status: signal?.aborted ? "cancelled" : "failed", error: error.message }, config, trace, store);
+    }
+  }
   if (complete || config.claudeBackend === "pi") {
     const translate = output ? translateOutput : translatePrompt;
     const result = await translate(input.text, {

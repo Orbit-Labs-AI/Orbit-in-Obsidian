@@ -27,8 +27,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 
 - **Translates before sending.** Chinese prose is translated in a separate, isolated request; English passes through untouched.
 - **Keeps contexts apart.** Your original text and any Chinese answers are display-only records that the model never reads.
-- **Protects code and data.** Code, math, URLs, emails and explicit paths are masked and restored byte for byte. Anything uncertain goes to the translator, and any Chinese it leaves behind is caught before the prompt is sent.
-- **Shows both texts.** Your original Chinese stays visible beside the English the model received; in Claude Code it is drawn under the prompt and comes back when you resume a session.
+- **Protects code and data before translation.** Recognized code, math, links, filenames, paths and identifiers are excluded from language detection and masked before either translation direction. Literals are restored byte for byte; no post-translation language review or repair call blocks retained names.
+- **Shows both texts together.** Pi displays your original Chinese after the translated user prompt is delivered, not while steer/follow-up input is queued. Claude Code keeps its synchronized display under the English prompt, restored when you resume a session.
 - **Unified settings.** `/translator` opens a native five-option panel: input, instruction, output, translator model and thinking. Existing toggle rows and shortcuts stay synchronized; model and thinking changes affect only the translator.
 - **Fails safe.** If a prompt cannot be translated, it is not sent; if an answer cannot be translated, the original stays as it is.
 - **Reuses work.** An identical prompt reuses its earlier translation instead of calling a model again, even after changing the translator model.

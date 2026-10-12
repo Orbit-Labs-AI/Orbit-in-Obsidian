@@ -16,12 +16,13 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 - **Settings pane.** `/translator` opens a pane where every row has a hotkey: `1` `2` `3` toggle Input, Instruction and Output, `m` and `t` step the model and thinking, `i` edits the model ID, and Esc closes it.
 - **Button row.** Input, Instruction and Output buttons (keys 1–3) sit above the prompt, joined by **Cancel translation** (key 4) while a translation runs.
 - **Quiet status.** A short status at the end of the hint line under the prompt, such as `Translator · Input + Output` or `Translator · Input: translating…`.
-- **Native translation.** Translations use Claude Code's isolated `$.model.complete`, with no tools, history or second Claude process; an end marker rejects truncated replies. An optional Pi backend is available.
-- **Records.** Each translation is also a transcript notice the model never reads, and a line in the local journal.
+- **Native translation.** Each fresh input or output translation uses one isolated `$.model.complete`, with no tools, history, second Claude process, AI audit or repair call; an end marker guards completion framing. An optional Pi backend is available, with one completion per translated output part for long answers.
+- **Shared preflight.** Before either direction calls a model, the shared scanner identifies certain literals, including bare Chinese filenames, paths, identifiers/settings and mentions, and checks the remaining prose. Literal-only input/output skips with no translation call or log. Quoted Chinese prose remains translatable; plain `OK` output translates.
+- **Records.** Each translation also produces a transcript notice that the model never reads and a line in the local journal. Claude Code's existing synchronized prompt-row/original display is unchanged.
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. This release was tested on **2.1.296**, and drawn as the desktop app draws on **2.1.293** (the version the app runs), **2.1.294** and **2.1.296**; see the [verification record](../docs/testing.md).
+- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. Version 0.6.10 was tested on **2.1.296**, including its real terminal and desktop-surface fixtures. Earlier records cover **2.1.293** and **2.1.294**, not retested for this patch; see the [verification record](../docs/testing.md#verification-record-for-0610).
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -134,28 +135,42 @@ cancel binding.
 
 ### Translation backends
 
-- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete`, and the mod then sends `finish` back to the worker, which validates the reply, restores literals and saves the result. The mod reads `$.session.model()` for every request, so translation follows the current model, including `/model` switches, unless a file `claudeModel` or session `/translator model` pin overrides it. An explicit session `follow` clears the effective file pin without editing that file. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
+- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete` once, and the mod then sends `finish` back to the worker, which checks completion framing and literal restoration, restores literals and saves the result. `finish` returns the result or a failure, not another prepared completion. The mod reads `$.session.model()` for every request, so translation follows the current model, including `/model` switches, unless a file `claudeModel` or session `/translator model` pin overrides it. An explicit session `follow` clears the effective file pin without editing that file. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
 - **`claudeBackend: "pi"`.** Uses the isolated Pi subprocess backend instead. Only this mode needs Pi. Its file `provider` / `model` defaults can be overridden with a session `/translator model provider/model` pin; `follow` clears both fields and uses Pi's configured default. The session thinking override is passed as `--thinking`.
 
 Native completions run at the effective translator `thinkingLevel` effort (file default `medium`, or `/translator thinking`; never the main session's own effort), with a 32,000-token limit shared with thinking, and the configured timeout. The pane/status reports the requested thinking; the host handles model support and omits effort for models that take none. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this was checked on 2.1.292 against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
 
-### Literal-aware local checks
+### Literal-aware preflight and response safety
 
-Before model/mode reads or worker startup, both directions decide locally. They
-set aside masked literals and the names that are certainly not prose, then
-translate unless what is left is entirely in the other language: input is sent
-as typed only when no Chinese remains (quoted Chinese counts as prose), and an
-answer is skipped only when no English prose remains (identifiers, links and
-paths do not count). The exact, case-sensitive technical names/labels `Markdown`,
-`Mermaid`, `Downloads`, `Token` and `Tokens` also do not trigger translation of an
-otherwise Chinese answer. Real English prose, arbitrary capitalized words and
-answers with no Chinese prose still translate. This output-only exception changes
-neither input detection nor the input cache; it adds no language-classifier call.
-The worker masks only the whitelist, checks that every
-placeholder returns and no Chinese prose is left, and answers a failed check once
-with a repair request that the mod completes like the first. Unsafe legacy cache
-values are rejected. See [local language detection](../README.md#local-language-detection)
+Language decisions run **only before translation**, before model/mode reads or
+worker startup, for both backends. One shared scanner identifies certain code,
+math, links, filenames (including bare `报告.md`), paths and literal-like
+identifiers/settings/mentions. Those spans are excluded from language detection
+and masked in the request when translation is needed. Input with no remaining
+Chinese prose passes through; output with no English prose to translate skips.
+Literal-only text skips in both directions with no translation request or log.
+Ambiguous prose stays visible to the model, and quoted Chinese prose remains
+translatable. The exact, case-sensitive technical names/labels `Markdown`,
+`Mermaid`, `Downloads`, `Token` and `Tokens` still do not make an otherwise Chinese
+answer English. This output-classification list is not a blanket exemption for
+capitalized words or a Chinese-character ratio; real English prose and plain
+`OK` output still translate. See [local language detection](../README.md#local-language-detection)
 and [what is protected locally](../README.md#what-is-protected-locally).
+
+After the single completion, the worker requires a completed/nonempty response,
+a terminal marker in native mode and exact placeholder counts, plus protected
+code-block order for input, before restoring source bytes. A failure blocks input
+or leaves the original answer intact. There is no post-translation language or
+semantic check and no AI audit or repair call, including for long output parts
+through the Pi backend. Literal content cannot trigger language rejection.
+An accepted result can still be inaccurate, untranslated or in the wrong language;
+these structural safeguards do not guarantee semantic quality.
+
+The input cache is keyed by exact source plus the scanner/prompt contract. The
+0.6.10 contract bump isolates older versioned entries. Nonempty cache candidates,
+including unversioned legacy records, must retain source-literal bytes and
+occurrence counts only; their order, language and semantics are not rechecked.
+A literal-changing candidate triggers a fresh translation.
 
 The sandbox imports `hooks/literals.js`, generated byte-for-byte from the pure
 shared scanner because imports outside the plugin are forbidden. Use
@@ -173,7 +188,9 @@ on('prompt.submit', async ($, e, next) => {
 
 `prompt.submit` is an event; `$.prompt.submit(...)` is a different method that submits **another** prompt, and the mod does not use it. The rewrite keeps attachments, existing `context`, the origin and the queue flags unchanged. Only prompts from the composer, the SDK or print mode, and remote control are translated; prompts from other plugins, peer agents, notifications, schedules and subagents pass through untouched.
 
-No handler edits your prompt history or fills or submits the editor. Recalled prompts are served by the separate exact-text cache. In the native transcript, your message holds the English that was actually submitted; the original is drawn under it, display only, and kept in a notice and in the local journal.
+No handler rewrites Claude's history file or submits the editor. In the terminal, known English history drafts are restored to their original Chinese using `$.prompt.read` / `$.prompt.fill`; ordinary typing/pasting and other plugins' fills are excluded. Unchanged recalled sources explicitly replay their saved translation, even with automatic cache off or an older contract, after source-literal integrity is established. Edited sources follow normal translation. The current Input switch and language-instruction setting still apply. In the native transcript, your message holds the submitted translation; the original is drawn under it, display only, and kept in a notice and the local journal.
+
+Claude 2.1.296 does not raise `prompt.edit` for Up/Down history navigation. A local 150 ms composer check runs only while a terminal draft and known originals exist; it makes no model request and is stopped on empty drafts/session end. `prompt.edit` and `prompt.fill` mark user/plugin changes so they are not mistaken for history, and a second draft/revision check rejects a stale fill. Native arrow bindings are unchanged. Recent shared history and session rows provide persisted pairs; up to 250 pairs in the session's `recall` state survive plugin reloads, including memory-only mode. Missing or ambiguous originals stay as stored, not guessed. This is terminal-only, not a desktop/headless editor feature. See [Recalling original prompts](../README.md#recalling-original-prompts).
 
 Claude Code skips a mod hook that throws without `.catch`, which would let the original prompt through. This mod's input handler therefore drops the prompt explicitly when translation, the worker, local recording or the preview fails **before** `next`. It never answers a failure by adding a translation as `additionalContext`, because that would still leave the Chinese original in the model's context.
 
@@ -207,11 +224,11 @@ The notice holds the full original and translated text, the submitted instructio
 `turn.complete.answer` is the final **visible** text, not hidden thinking. On 2.1.292, however, a notice appended only at `turn.complete` can miss the last transcript flush in `-p` (print) mode, which the real-binary integration test caught. The normal path therefore wraps `turn.step` in an async generator:
 
 1. `yield* next(e)` forwards every original chunk and obtains the complete result.
-2. Only a main-loop `end_turn` with a non-empty answer, no tool calls and enabled output is translated, and only when the answer is not entirely Chinese once literals, links and names are set aside.
+2. Only a main-loop `end_turn` with a non-empty answer, no tool calls and enabled output is translated, and only when preflight finds English prose to translate after setting literals aside. Literal-only answers skip too.
 3. The Chinese is drawn under the answer (next section) and then appended as a **notice before the host's final flush**.
 4. The original result is returned unchanged.
 
-`turn.complete` is a de-duplicated fallback for turns without a provider step. Its answer is only the reply's last text row, while a step's answer joins all of them, so the fallback runs only for a turn that no step handled. Skipping an entirely Chinese answer also counts as handled, so a last row that alone would read as English (such as `OK`) cannot trigger a second, partial translation. Its journal record is durable, but whether its notice reaches the native transcript depends on the host. The mod never forges transcript IDs, writes Claude Code's live JSONL directly, or modifies assistant content to work around this.
+`turn.complete` is a de-duplicated fallback for turns without a provider step. Its answer is only the reply's last text row, while a step's answer joins all of them, so the fallback runs only for a turn that no step handled. A preflight-skipped answer also counts as handled, so a last row that alone would read as English (such as `OK`) cannot trigger a second, partial translation. Its journal record is durable, but whether its notice reaches the native transcript depends on the host. The mod never forges transcript IDs, writes Claude Code's live JSONL directly, or modifies assistant content to work around this.
 
 ### Drawing the Chinese answer
 
@@ -227,7 +244,7 @@ Every error keeps the completed original answer. Each answer is attempted once p
 
 ### Drawing the original prompt
 
-The model must read only English, but you should still see what you wrote:
+The model receives the submitted translation, not a separate copy of your original, but you should still see what you wrote:
 
 1. Before passing the English on, `prompt.submit` keeps the translation waiting for its row, in this copy of the module and in the session's `$.state` family `waiting`.
 2. A `session.append` hook sees the stored row that holds that English. It writes the original to the `$.state` family `prompts`, keyed by the row's ID (`row:<uuid>`), and relays the row unchanged.
@@ -311,8 +328,10 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host abort fixture verifies output cancellation in both backends. No paid
-model calls are made. See the test matrix for the results recorded for this
-release.
+model calls are made by these fixtures. The [0.6.10 verification record](../docs/testing.md#verification-record-for-0610)
+reports 1,013 passing Node tests and 48 passing native plugin tests, with none
+skipped, including preflight, one-completion safety, original-history recall and
+replay, literal integrity and unchanged synchronized transcript display.
 
 To remove the mod, delete the `translator` link under each account's `skills/` directory and restart Claude Code. Keep the shared `translator` directory if Pi still uses it. Local records and caches are not deleted automatically.
 

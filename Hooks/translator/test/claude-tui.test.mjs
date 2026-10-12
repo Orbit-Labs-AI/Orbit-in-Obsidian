@@ -35,6 +35,8 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
   writeFileSync(join(dir, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, lastOnboardingVersion: "9.9.9", theme: "dark",
     customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] }, projects: { [dir]: { hasTrustDialogAccepted: true } } }));
   const script = [];
+  let inputCalls = 0;
+  const mainRequests = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -46,12 +48,14 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     const system = JSON.stringify(input.system);
     let content;
     if (system.includes("prompt translator") || system.includes("response translator")) {
+      if (system.includes("prompt translator")) inputCalls++;
       const { content: part } = input.messages[0];
       const text = typeof part === "string" ? part : part.filter((p) => p.type === "text").map((p) => p.text).join("\n");
       const translated = system.includes("response translator") ? `【中文】${text}`
-        : text.replace("插入的提示", "The inserted prompt.").replace("排队的提示", "The queued prompt.").replace("请检查", "Please check.");
+        : text.replace("插入的提示", "The inserted prompt.").replace("排队的提示", "The queued prompt.").replace("请检查", "Please check.").replace("，谢谢", " Thanks.");
       content = [{ type: "text", text: `${translated}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0]}` }];
     } else if (system.includes("offline test fixture")) {
+      mainRequests.push(input);
       const step = script.shift() || { text: "Result ready." };
       if (step.delay) await sleep(step.delay);
       content = step.read ? [{ type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "").slice(0, 24)}`, name: "Read", input: { file_path: step.read } }]
@@ -89,6 +93,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
   const tm = (...args) => execFileSync("tmux", ["-L", socket, ...args], { encoding: "utf8" });
   let socketPath;
   const screen = () => tm("capture-pane", "-p", "-t", "t", "-S", "-500");
+  const draftScreen = () => screen().split("\n").slice(-9).join("\n");
   const waitScreen = async (pattern, ms = 30000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (pattern.test(screen())) return screen();
     assert.fail(`Timed out waiting for ${pattern}; artifacts: ${dir}\n${screen()}`);
@@ -107,6 +112,51 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     keys("Enter");
     await waitScreen(/【中文】Result ready\./);
     assert.match(screen(), under("Please check.", "请检查"));
+    assert.equal(inputCalls, 1);
+    writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, cacheEnabled: false, timeoutMs: 8000 }));
+    keys("Up");
+    await waitScreen(/❯\s+请检查\s*\n/);
+    keys("Down");
+    await sleep(300);
+    assert.doesNotMatch(screen(), /❯\s+请检查\s*\n/, "Down restores the empty draft, not English");
+    keys("Up");
+    await waitScreen(/❯\s+请检查\s*\n/);
+    const beforeReplay = mainRequests.length;
+    keys("Enter");
+    for (let end = Date.now() + 15000; Date.now() < end && mainRequests.length === beforeReplay; await sleep(100)) {}
+    assert.equal(mainRequests.length, beforeReplay + 1, "Sending recalled Chinese starts one main turn");
+    await sleep(800);
+    assert.equal(inputCalls, 1, "Explicit history replay uses its saved translation even with automatic cache off");
+    writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, timeoutMs: 8000 }));
+    assert.ok(!JSON.stringify(mainRequests.at(-1).messages).includes("请检查"), "History originals never enter model context");
+    assert.match(JSON.stringify(mainRequests.at(-1).messages), /Please check\./);
+    assert.ok(readRecords(join(dir, "claude-sessions", `${sessionId}.jsonl`)).some((record) =>
+      record.direction === "input" && record.reused && record.original === "请检查"));
+
+    // Typed English is not a recalled draft, even if an identical translation exists.
+    await type("Please check.");
+    await sleep(500);
+    assert.match(draftScreen(), /❯\s+Please check\./);
+    keys("C-u");
+    await sleep(200);
+    await type("插入的提示");
+    keys("Enter");
+    await waitScreen(under("The inserted prompt.", "插入的提示"));
+    await sleep(600);
+    const beforeEdit = inputCalls;
+    keys("Up");
+    await waitScreen(/❯\s+插入的提示\s*\n/);
+    keys("Up");
+    await waitScreen(/❯\s+请检查\s*\n/);
+    keys("Down");
+    await waitScreen(/❯\s+插入的提示\s*\n/);
+    keys("C-e");
+    await type("，谢谢");
+    assert.match(draftScreen(), /❯\s+插入的提示，谢谢/);
+    keys("Enter");
+    await waitScreen(under("The inserted prompt. Thanks.", "插入的提示，谢谢"));
+    assert.equal(inputCalls, beforeEdit + 1, "Editing recalled Chinese performs one fresh translation");
+    await sleep(600);
 
     // Ctrl+X Ctrl+S sends a prompt into the running turn: it is stored with the turn.
     script.push({ delay: 3500, read: notes }, { text: "Saw both." });
@@ -153,6 +203,24 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     const resumed = await waitScreen(under("The queued prompt.", "排队的提示"));
     assert.match(resumed, under("The inserted prompt.", "插入的提示"));
     assert.match(resumed, /【中文】Saw both\./);
+    // A restored session still maps its persisted English history to originals.
+    for (let i = 0; i < 5; i++) {
+      keys("Up");
+      await sleep(350);
+      if (/❯\s+请检查\s*\n/.test(draftScreen())) break;
+    }
+    assert.match(draftScreen(), /❯\s+请检查\s*\n/);
+    tm("kill-session", "-t", "t");
+    await sleep(500);
+    tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", randomUUID()]));
+    await waitScreen(/Translator · Input/);
+    await sleep(400);
+    for (let i = 0; i < 5; i++) {
+      keys("Up");
+      await sleep(350);
+      if (/❯\s+请检查\s*\n/.test(draftScreen())) break;
+    }
+    assert.match(draftScreen(), /❯\s+请检查\s*\n/, "A new session restores originals from shared input history too");
   } finally {
     try { tm("kill-server"); } catch { /* Already gone. */ }
     if (socketPath) rmSync(socketPath, { force: true }); // tmux may leave its socket file behind.

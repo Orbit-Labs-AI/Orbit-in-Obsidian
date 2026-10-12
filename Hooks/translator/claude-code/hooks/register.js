@@ -1,4 +1,5 @@
 import { needsTranslation } from './literals.js';
+import { createRecall } from './recall.js';
 import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
@@ -15,6 +16,7 @@ let bridgePath; // The bridgePath option; otherwise the worker beside this modul
 const memoryModes = new Map();
 const modeUpdates = new Map();
 const waitingUpdates = new Map();
+const recallUpdates = new Map();
 const paneMessages = new Map();
 const active = new Map();
 let visible = { ...DEFAULTS };
@@ -31,9 +33,29 @@ const WAITING = { plugin: 'translator', key: 'waiting' }; // translated prompts 
 const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply row
 const HANDLED = { plugin: 'translator', key: 'handled' }; // the last answer taken for translation
 const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSLATOR_NO_PERSIST=1
+const RECALL = { plugin: 'translator', key: 'recall' }; // original/translation pairs for editable history
 const member = (sessionId) => `session:${sessionId}`;
 // This copy's own list of translated prompts waiting for their stored row.
 const waitingPrompts = new Map();
+const recalls = new Map();
+let recallTimer;
+const recallFor = (sessionId) => {
+  if (!recalls.has(sessionId)) recalls.set(sessionId, createRecall());
+  return recalls.get(sessionId);
+};
+async function refreshRecall($, sessionId) {
+  const recall = recallFor(sessionId);
+  if (recall.busy || !recall.hasRecords()) return;
+  recall.busy = true;
+  try {
+    const draft = await $.prompt.read();
+    const candidate = recall.candidate(draft.text);
+    if (!candidate || await $.session.id() !== sessionId) return;
+    recall.pending = candidate;
+    const result = await $.prompt.fill({ text: candidate.original, mode: 'replace' });
+    if (result.isFilled && result.text === candidate.original && await $.session.id() === sessionId) recall.recalled(candidate);
+  } finally { recall.pending = undefined; recall.busy = false; }
+}
 // Sessions a remote surface (the desktop app) has drawn rows of in this copy.
 const remoteSessions = new Set();
 const WAITING_LIMIT = 20;
@@ -50,6 +72,18 @@ function serialized(queues, key, run) {
   return pending.finally(() => {
     if (queues.get(key) === settled) queues.delete(key);
   });
+}
+async function rememberRecall($, sessionId, data) {
+  const record = { original: data.original, translated: data.translated, submitted: data.submitted, requestId: data.requestId,
+    model: data.model, thinkingLevel: data.thinkingLevel };
+  recallFor(sessionId).remember(record);
+  try {
+    await serialized(recallUpdates, sessionId, async () => {
+      const { value } = await $.state.get({ ...RECALL, id: member(sessionId) });
+      const records = (Array.isArray(value) ? value : []).filter((entry) => entry.requestId !== record.requestId);
+      await $.state.set({ ...RECALL, id: member(sessionId) }, [...records, record].slice(-250));
+    });
+  } catch { /* Composer history remains usable when optional recall state cannot be kept. */ }
 }
 // The entire read/modify/write/refresh of session settings, memory-only mode included.
 const inSessionQueue = (sessionId, run) => serialized(modeUpdates, sessionId, run);
@@ -132,9 +166,8 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
 async function worker($, input, signal) {
   try {
     let result = await invoke($, input, signal);
-    // The worker answers a draft that fails its checks with one repair request.
-    for (let round = 0; result.status === 'prepared'; round++) {
-      if (round === 2) throw new Error('Translation worker asked for too many model calls');
+    // Exactly one native completion; there is no post-translation review call.
+    if (result.status === 'prepared') {
       if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
       let response;
       try {
@@ -146,6 +179,7 @@ async function worker($, input, signal) {
       // Never finish/cache a late successful response from a cancelled call.
       if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
       result = await invoke($, { operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, response }, signal);
+      if (result.status === 'prepared') throw new Error('Translation worker unexpectedly requested another completion');
     }
     return result;
   } catch (error) {
@@ -458,13 +492,18 @@ async function placeOriginal($, e, stored) {
 // Draw a resumed session's display rows again from its journal.
 async function restoreRows($) {
   const sessionId = await $.session.id();
+  const { value } = await $.state.get({ ...RECALL, id: member(sessionId) });
+  for (const entry of Array.isArray(value) ? value : []) recallFor(sessionId).remember(entry);
   const result = await worker($, { operation: 'rows', sessionId });
   if (result.status !== 'rows' || await $.session.id() !== sessionId) return;
+  for (const entry of result.recall || []) recallFor(sessionId).remember(entry);
   for (const entry of result.rows) {
+    if (entry.direction !== 'output') recallFor(sessionId).remember(entry);
     if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
     else await $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
   }
   if (await drawnElsewhere($, sessionId)) await shareJournal($, sessionId, result.rows);
+  redraw($);
 }
 async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
   sessionId ??= await $.session.id();
@@ -509,6 +548,28 @@ export function register(on, options) {
     return next(e);
   });
   on('command.run', { command: 'translator' }, ($, e) => command($, e.args));
+  on('prompt.edit', async ($, e, next) => {
+    const result = await next(e);
+    recallFor(await $.session.id()).edited(result.text);
+    return result;
+  });
+  on('prompt.fill', async ($, e, next) => {
+    const recall = recallFor(await $.session.id());
+    const pending = recall.pending;
+    if (pending && e.text === pending.original && e.mode === 'replace') {
+      const draft = await $.prompt.read();
+      if (!recall.current(pending, draft.text)) return { isFilled: false };
+    }
+    const result = await next(e);
+    if (result.isFilled) recall.edited(e.mode === 'replace' ? e.text : (await $.prompt.read()).text);
+    return result;
+  });
+  on('session.end', async ($, e, next) => {
+    recallTimer?.cancel();
+    recallTimer = undefined;
+    recalls.clear();
+    return next(e);
+  });
   on('turn.abort', async ($, e, next) => {
     await cancelTranslations($, await $.session.id(), e.turnId);
     return next(e); // Observe native aborts; never take over an existing keybinding.
@@ -527,6 +588,7 @@ export function register(on, options) {
       const result = await worker($, {
         operation: 'input', sessionId, text: e.text, model, modes,
         source: e.origin.kind, imageCount: e.attachments?.length || 0,
+        ...(e.origin.kind === 'composer' && { replay: recallFor(sessionId).takeReplay(e.text) }),
       }, task.stop.signal);
       if (!(await isLive($, task)) || result.status === 'cancelled') return cancelled;
       task.commit(); // No longer translating; native abort still guards submission below.
@@ -543,6 +605,7 @@ export function register(on, options) {
       await addWaiting($, sessionId, waiting).catch(() => {});
       const entered = await next({ ...e, text: result.text });
       if (entered?.drop) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
+      else await rememberRecall($, sessionId, result.data);
       return entered;
     } catch (error) {
       if (waiting) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
@@ -714,6 +777,16 @@ export function register(on, options) {
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const sessionId = await $.session.id();
     if (visibleSessionId !== sessionId) return next(e);
+    if (e.surface === 'terminal') {
+      if (!e.props.isDraft) {
+        recallTimer?.cancel();
+        recallTimer = undefined;
+      } else if (!recallTimer && recallFor(sessionId).hasRecords()) {
+        // Up/Down do not raise prompt.edit in Claude 2.1.296. Poll only while
+        // the terminal has a draft and known originals, never in headless mode.
+        recallTimer = $.clock.every(150, () => refreshRecall($, sessionId).catch(() => {}));
+      }
+    }
     const tasks = [...(active.get(sessionId) || [])];
     const translating = tasks.find((task) => task.direction === 'input')?.direction ?? tasks[0]?.direction;
     const status = compactStatus(visible, { inputLocked: visibleLocked, translating });

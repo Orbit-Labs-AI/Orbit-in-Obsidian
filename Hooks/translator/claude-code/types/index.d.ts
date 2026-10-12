@@ -12,6 +12,8 @@ export type TranslatorPrompt = { original: string; translated: string; submitted
 // picks up where the old copy left off:
 // a translated prompt whose stored row has not appeared yet (typed mid-turn),
 export type TranslatorWaiting = { text: string; original: string; translated: string; requestId: string }
+// Saved pairs for editable composer history; never part of model context.
+export type TranslatorRecall = TranslatorPrompt & { requestId?: string; model?: string; thinkingLevel?: string }
 // the last reply row stored in the current turn (cleared when a turn starts),
 export type TranslatorReply = { uuid: string; text: string }
 // the last answer taken for translation, so that it is translated once,
@@ -25,6 +27,7 @@ declare module 'claude-code' {
       answers: StateFamily<TranslatorAnswer>;
       prompts: StateFamily<TranslatorPrompt>;
       waiting: StateFamily<TranslatorWaiting[]>;
+      recall: StateFamily<TranslatorRecall[]>;
       reply: StateFamily<TranslatorReply>;
       handled: StateFamily<TranslatorHandled>;
       memory: StateFamily<TranslatorModes>;

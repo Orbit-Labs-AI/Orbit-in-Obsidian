@@ -44,7 +44,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
       const source = messageText(input.messages[0]);
       text = isOutput ? source.replace("Result ready.", "测试结果已准备好（仅供显示）。").replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南")
         .replace("This version is safe to deploy.", "这个版本可以安全部署。").replace("Done.", "完成。")
-        : source.includes("这个输入不能") ? "尚未翻译" : source.replaceAll("请检查", "Please check");
+        : source.includes("这个输入不能") ? "Literal omitted." : source.replaceAll("请检查", "Please check");
       text += "\n" + system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0];
     }
     const usage = { input_tokens: 20, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -163,7 +163,7 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.ok(!JSON.stringify(requests.at(-1)).includes("仅供显示"));
 
     // Failure may be reported as a nonzero CLI result by the native host.
-    try { await run("这个输入不能传给主模型", ["--resume", id]); } catch (error) { assert.match(error.message, /Prompt NOT sent|No assistant|blocked|dropped/i); }
+    try { await run("这个输入不能传给主模型 `blocked.ts`", ["--resume", id]); } catch (error) { assert.match(error.message, /Prompt NOT sent|No assistant|blocked|dropped/i); }
     assert.equal(requests.length, 3, "A translator failure makes no main request");
     await run("/translator input off", ["--resume", id]);
     assert.equal(requests.length, 3, "Native mod commands do not call a model");
@@ -178,9 +178,9 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.equal(requests.length, 5);
     assert.equal(readRecords(journal).filter((r) => r.direction === "output" && r.status === "translated").length, outputCount);
     if (backend === "native") {
-      assert.equal(translations.length, 7, "Two input attempts (one failing, with its repair pass), four display-only output translations");
-      assert.ok(JSON.stringify(translations.find((r) => JSON.stringify(r.system).includes("fixing a draft"))?.messages).includes("这个输入不能"),
-        "The failing input got exactly one repair pass");
+      assert.equal(translations.length, 6, "Two input calls (one marker failure), four display-only output translations");
+      assert.equal(translations.filter((r) => JSON.stringify(r.messages).includes("这个输入不能")).length, 1,
+        "The input with a missing literal fails immediately without repair");
       assert.ok(translations.every((r) => !JSON.stringify(r.messages).includes("Continue in English")), "No main history in isolated translations");
     }
 
@@ -223,10 +223,10 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
     assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
     assert.equal(translations.length, beforeLiteralTranslations + (backend === "native" ? 1 : 0), "Only output is translated");
     if (backend === "native") {
-      // Whitelisted bytes never reach the translator; a Chinese file name in running text is its to keep.
+      // Recognized bare Chinese filenames are masked with the other whitelisted bytes.
       const masked = messageText(translations.at(-1).messages[0]);
-      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文"), false, "The translator never receives whitelisted bytes");
-      assert.ok(masked.includes("报告.md"));
+      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文") || masked.includes("报告.md"), false,
+        "The translator never receives whitelisted bytes");
     }
 
     mainAnswer = "已经完成。";

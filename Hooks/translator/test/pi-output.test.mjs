@@ -60,6 +60,22 @@ test("entirely Chinese Pi output skips before config, history, model, trace and 
   assert.deepEqual(h.statuses, []);
 });
 
+test("Pi literal-only output bypasses config, model, storage and UI in zero calls", async () => {
+  const h = harness();
+  const never = () => assert.fail("Literal-only output must not touch runtime state");
+  h.handle = createOutputHandler(h.pi, { getConfig: never });
+  h.ctx.sessionManager.getBranch = never;
+  for (const text of ["报告.md", "src/组件.ts", "用户表_v2 LABEL=中文", String.raw`C:\资料\报告.docx`]) {
+    const event = { ...h.event, message: { ...answer, content: [{ type: "text", text }] } };
+    await h.handle(event, h.ctx);
+    assert.equal(event.message.content[0].text, text);
+  }
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.entries, []);
+  assert.deepEqual(h.notices, []);
+  assert.deepEqual(h.statuses, []);
+});
+
 test("Pi output with one English row is mixed, so it is translated without mutating the answer", async () => {
   const h = harness();
   h.event.message.content = [{ type: "text", text: "已经是中文。" }, { type: "text", text: "Final English row." }];
@@ -78,10 +94,10 @@ test("Pi English output with Chinese resources translates only prose without mut
   h.ctx.modelRegistry.streamSimple = (_model, context) => {
     h.calls.push(context);
     const masked = context.messages[0].content[0].text;
-    // The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+    // The destination, code and recognized bare Chinese filename all stay local.
     assert.equal(masked.includes("./资料/说明.md"), false);
     assert.equal(masked.includes("echo 中文"), false);
-    assert.ok(masked.includes("报告.md"));
+    assert.equal(masked.includes("报告.md"), false);
     return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: translated(masked) }] }) };
   };
   await h.handle(h.event, h.ctx);
@@ -124,18 +140,22 @@ test("Pi output translates a long answer in parts, records it once and clears it
   assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
 });
 
-test("Pi output clears its status after a repaired translation", async () => {
+test("Pi output accepts finished English in one call and clears its status without a language recheck", async () => {
   const h = harness();
   let calls = 0;
   h.ctx.modelRegistry.streamSimple = () => {
-    const text = ++calls === 1 ? "Still English." : "公开回答译文。";
-    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text }] }) };
+    calls++;
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "Still English." }] }) };
   };
   await h.handle(h.event, h.ctx);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   assert.equal(h.entries[0].data.status, "translated");
+  assert.equal(h.entries[0].data.translated, "Still English.");
   assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
+  await h.handle(h.event, h.ctx);
+  assert.equal(calls, 1, "Delivery deduplication does not semantically reconsider the completed translation");
   await h.handle({ ...h.event, messageEntryId: "message-2" }, h.ctx);
+  assert.equal(calls, 2, "A different message gets exactly one new call");
   assert.deepEqual(h.statuses.at(-1), ["output-translation", undefined]);
 });
 

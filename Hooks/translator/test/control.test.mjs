@@ -161,13 +161,29 @@ test("control module can be imported from stdin without running its main", (t) =
   assert.equal(existsSync(path), false);
 });
 
-test("cache tolerates torn/invalid JSON records but rejects incompatible, failed, empty, or unchanged entries", (t) => {
+test("cache keeps the first literal-safe translation even with residual Chinese, but replaces lost literals", (t) => {
+  const { dir } = fixture(t), path = join(dir, "history/input.jsonl");
+  const store = createHistory(path);
+  const original = "请检查 报告.md 和 ./资料/说明.md，再比较 报告.md";
+  const first = "Please 检查 报告.md and ./资料/说明.md, then compare 报告.md";
+  store.put({ status: "translated", original, translated: first });
+  store.put({ status: "translated", original, translated: first.replace("Please 检查", "Please inspect") });
+  assert.equal(createHistory(path).get(original).translated, first, "Language differences alone do not replace a reusable entry");
+  assert.equal(readRecords(path).length, 1);
+
+  const other = "请再检查 报告.md 和 报告.md";
+  store.put({ status: "translated", original: other, translated: "Inspect 报告.md" });
+  store.put({ status: "translated", original: other, translated: "再检查 报告.md and 报告.md" });
+  assert.equal(createHistory(path).get(other).translated, "再检查 报告.md and 报告.md", "Literal occurrence loss does require replacement");
+  assert.equal(readRecords(path).length, 3, "Old records are retained rather than rewritten");
+});
+
+test("cache rejects incompatible, failed and empty entries but never language-reviews unchanged completions", (t) => {
   const { dir } = fixture(t), path = join(dir, "history/input.jsonl");
   const store = createHistory(path);
   for (const data of [
     { original: "输入", translated: "Input", status: "failed" },
     { original: "输入", translated: "", status: "translated" },
-    { original: "输入", translated: "输入", status: "translated" },
     { original: "输入", translated: "Input", status: "translated", contract: "obsolete" },
   ]) store.put(data);
   assert.equal(store.get("输入"), undefined);
@@ -177,4 +193,6 @@ test("cache tolerates torn/invalid JSON records but rejects incompatible, failed
   assert.equal(readRecords(path).length, 2);
   assert.equal(store.get("有效").translated, "Valid");
   assert.equal(store.get("后来").translated, "Later");
+  store.put({ original: "输入", translated: "输入", status: "translated" });
+  assert.equal(createHistory(path).get("输入").translated, "输入", "A completed echo is cached without a semantic review");
 });

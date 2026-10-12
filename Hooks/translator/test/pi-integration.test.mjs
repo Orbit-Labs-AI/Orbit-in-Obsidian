@@ -47,8 +47,12 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     }
     const isOutputTranslation = JSON.stringify(request.messages[0]).includes("response translator");
     const source = messageText(request.messages.at(-1));
+    if (isTranslation && failTranslation) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Fixture translation transport failure", type: "invalid_request_error" } }));
+    }
     const text = isTranslation
-      ? (failTranslation ? "尚未翻译" : source.startsWith("请检查") ? source.replace("请检查", "Please check") : "Please reply only with OK.")
+      ? (source.startsWith("请检查") ? source.replace("请检查", "Please check") : "Please reply only with OK.")
       : isOutputTranslation ? source === "OK" ? "好的，这是显示专用译文。"
         : source.replace("Read", "读取").replaceAll(" and ", " 和 ").replace("guide", "指南") : mainAnswer;
     if (isOutputTranslation && outputDelay) {
@@ -134,6 +138,9 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     assert.equal(previews.length, 1);
     assert.equal(previews[0].data.original, original, "Exact original, including whitespace, persists in Pi's JSONL");
     assert.equal(previews[0].data.translated, "Please reply only with OK.");
+    const deliveredRow = manager.getEntry(previews[0].data.userMessageId);
+    assert.equal(deliveredRow.message.role, "user");
+    assert.equal(previews[0].parentId, deliveredRow.id, "The persisted original follows the actual translated user row");
     assert.ok(!readRecords(manager.getSessionFile()).filter((entry) => entry.type === "message").some((entry) => JSON.stringify(entry).includes("请只回复")));
     const journal = readRecords(activeJournal);
     assert.deepEqual(journal.map((entry) => entry.status), ["started", "translated"]);
@@ -155,7 +162,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
         const rendered = drawn(renderer(previews[0], { expanded }, theme), 100);
         assert.ok(rendered.includes("请只回复 OK。"));
         assert.ok(rendered.includes("不要添加其他内容。"));
-        assert.ok(!rendered.includes("Please reply only with OK."), "The English sent is the user message after the card");
+        assert.ok(!rendered.includes("Please reply only with OK."), "The English sent is the user message before the card");
         assert.equal(rendered.includes(previews[0].data.requestId), expanded, "Trace details only when expanded");
       }
       const legacy = { data: { original: "旧的输入", translated: "Old input" } };
@@ -181,9 +188,8 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     let disposition;
     await session.prompt("这个输入绝不能进入主对话。", { preflightResult: (value) => { disposition = value; } });
     assert.equal(disposition, "handled");
-    assert.equal(requests.length, 6, "A failed check earns one repair request, and still no main-agent request");
+    assert.equal(requests.length, 5, "A transport failure makes one isolated call and no main-agent request");
     assert.ok(requests.slice(4).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
-    assert.ok(JSON.stringify(requests[5].messages[0]).includes("fixing a draft"), "The second call is the repair pass");
     assert.equal(session.messages.length, beforeFailure, "Failure leaves the main trajectory unchanged");
     assert.ok(!JSON.stringify(session.messages).includes("这个输入"));
     assert.equal(readRecords(manager.getSessionFile()).filter(isPreview).at(-1).data.original, "这个输入绝不能进入主对话。");
@@ -298,10 +304,9 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       await session.prompt(mainAnswer);
       assert.equal(requests.length, before + 2, "Only the main model and output translator run");
       assert.equal(messageText(requests[before].messages.at(-1)), mainAnswer, "No input translation or suffix");
-      // The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+      // All recognized literal bytes, including the bare Chinese filename, stay local.
       const masked = messageText(requests[before + 1].messages.at(-1));
-      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文"), false);
-      assert.ok(masked.includes("报告.md"));
+      assert.equal(masked.includes("./资料/说明.md") || masked.includes("echo 中文") || masked.includes("报告.md"), false);
       const output = readRecords(manager.getSessionFile()).filter((e) => e.customType === "output-translation").at(-1).data;
       assert.equal(output.original, mainAnswer);
       assert.equal(output.translated, '读取 报告.md 和 [指南](./资料/说明.md "中文标题") 和 `echo 中文`.');
@@ -364,7 +369,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       const before = requests.length;
       await session.prompt("第一次输入也必须保留。", { preflightResult: (value) => { disposition = value; } });
       assert.equal(disposition, "handled");
-      assert.equal(requests.length, before + 2, "Only the isolated translator was called, plus its one repair pass");
+      assert.equal(requests.length, before + 1, "Only one isolated translator call; transport failure is never retried");
       assert.ok(requests.slice(before).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
       assert.equal(existsSync(fresh.getSessionFile()), false, "Pi has not persisted a conversation yet");
       session.dispose();

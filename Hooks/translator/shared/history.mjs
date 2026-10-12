@@ -36,7 +36,7 @@ export function createHistory(path) {
   let stamp;
   const valid = (data) => data && data.status === "translated" &&
     typeof data.original === "string" && typeof data.translated === "string" && data.translated.trim() &&
-    data.original !== data.translated && (!data.contract || data.contract === CONTRACT);
+    (!data.contract || data.contract === CONTRACT);
   const refresh = () => {
     if (!path) return;
     let next;

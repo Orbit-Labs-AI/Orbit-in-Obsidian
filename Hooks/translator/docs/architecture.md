@@ -2,8 +2,9 @@
 
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
-prompt or an answer. It describes the implemented layout, not a proposal. Agent
-entry points and host-specific code live in parallel `pi/` and `claude-code/`
+prompt or an answer. The translation contract below is implemented in 0.6.10;
+see its [verification record](testing.md#verification-record-for-0610).
+Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.
 
@@ -41,7 +42,7 @@ translator/
 │   ├── README.zh-CN.md               # Complete Simplified Chinese counterpart
 │   ├── index.ts                      # Extension entry; card renderer and event wiring
 │   ├── card.mjs                      # Translation card: only the Chinese, as Markdown
-│   ├── input.mjs                     # input event: replace or block submission
+│   ├── input.mjs                     # input: replace/block; user lifecycle: delivered originals
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
 │   ├── settings.mjs                  # Native five-option panel, model search, thinking feedback
@@ -65,6 +66,7 @@ translator/
 │   │   ├── hooks.json                # Module registration
 │   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
 │   │   ├── features.js               # GENERATED feature-name mirror; shipped, not hand-edited
+│   │   ├── recall.js                 # Pure original/history matching and replay selection
 │   │   ├── settings.js               # Pure command/settings validation shared with bridge
 │   │   └── register.js               # Sandboxed Mods events, controls, native completion
 │   └── tests/
@@ -82,9 +84,10 @@ translator/
 │   ├── audit-regressions.test.mjs    # Fence boundaries, damaged cache, stdin imports
 │   ├── file-update.test.mjs          # File locks, snapshots, atomic-write helpers
 │   ├── pi-lifecycle-regression.test.mjs # Real SDK invalidation and explicit cancellation
+│   ├── pi-queue-regression.test.mjs   # Real SDK delayed-tool queues and original display timing
 │   ├── claude-safety-regression.test.mjs # UUID association, settings queues, cancellation
 │   ├── claude-cancellation.test.mjs  # Real native turn.abort, HTTP closure and Pi-child exit
-│   ├── literals.test.mjs             # Whitelist partitions, round trips, gates, checks, repair
+│   ├── literals.test.mjs             # Preflight partitions, round trips, gates, restoration safety
 │   ├── hard-prompts.test.mjs         # Hard corpus through core, Pi handlers, worker, Claude mod
 │   ├── corpus-hosts.test.mjs         # Hard corpus sample through the real Pi SDK and claude CLI
 │   ├── fixtures/hard-prompts.mjs     # The corpus: sources, expected literals, references
@@ -213,104 +216,97 @@ declarations or local data.
 
 ## 4. Translation paths
 
-Both adapters and the shared core use `needsTranslation` from the same scanner.
-It applies Unicode script tests to the **residual**: the text outside whitelisted
-literal spans and the Chinese tokens that are certainly names (the strict
-literal-like test, see below), not to all visible characters. A gate skips only
-when the residual is entirely in the other language. Anything uncertain stays in
-the residual, so a doubtful case costs a translation instead of a missed one:
+Both adapters and the shared core use `needsTranslation` from the same preflight
+scanner. It applies Unicode script tests to the **residual**: text outside the
+certain literal spans identified by `splitLiterals`, not all visible characters.
+The same identified spans are masked before either an input or output completion.
+There is no separate, more permissive post-translation language classifier.
+Anything uncertain remains visible to the model instead of being hidden inside
+a guessed literal:
 
-- Input is translated when Han remains in the residual, or when the prose has
-  Han and no English words outside literal-like tokens. Quoted Chinese stays in
-  the residual: an English prompt that quotes a Chinese value is translated, and
-  the translator may keep the value inside its quotes. An English prompt whose
-  Chinese is only in code or in file names and paths skips.
-- Output is translated when the residual still reads as English: it holds an
-  English prose word, or it holds no Han at all but some Latin word (`OK`). An
-  English prose word has two or more Latin letters once ASCII URLs, emails,
-  mentions and paths are removed (even where glued to Chinese), and is not an
-  identifier: an acronym, camelCase, a flag or setting, a dotfile, or a word with
-  digits, an inner underscore or an inner dot. The exact, case-sensitive names
-  and labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens` are also
-  recognized, including punctuation/emphasis around a whole word. This small
-  explicit list neither exempts arbitrary Titlecase words nor uses a Han ratio;
-  a name with no Han prose elsewhere still follows the Latin-only fallback.
-  It affects only output classification, not masking, input gates, stray checks
-  or the input cache contract. Other plain-word names (`Orbit`) still count,
-  as do words joined only by slashes
-  (`clone/fork/download`): a removed path needs a prefix or a file extension, and
-  a slash glued after Chinese starts one only with a second slash
-  (`检查/tmp/test`). Otherwise the answer is entirely Chinese and skips.
-- Empty or literal-only text skips. Raw negative fast paths (no Han for input,
-  no Latin for output) avoid unnecessary scanning without changing these rules.
-  Every step is linear in the text: quantifiers are bounded, edges are trimmed
-  by a loop, and link removal runs per token up to 512 characters, so a
-  100,000-character input built to backtrack takes milliseconds.
+- Input is translated when Han remains in the residual. Quoted Chinese prose
+  stays in the residual: an English prompt quoting Chinese takes the translation
+  path, although the model may keep an exact quoted value. Input whose Chinese
+  is only in recognized code, filenames, paths or literal-like names skips,
+  including a bare `报告.md` with no English prose alongside it.
+- Output is translated when the residual reads as English: it holds an English
+  prose word, or it has no Han but still has a Latin word such as plain `OK`.
+  Acronyms, camelCase, flags, versions, dotfiles and code-like words do not make
+  an otherwise Chinese answer English. The exact, case-sensitive names/labels
+  `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens`, including surrounding
+  punctuation/emphasis, are also recognized for that output decision. This
+  small list is not blanket Titlecase handling or a Han-ratio shortcut; it does
+  not itself mask those plain words. Plain `OK` or `Mermaid` output still
+  translates, while scanner-recognized literal-only output does not. Other
+  plain-word names (`Orbit`) and slash-joined prose (`clone/fork/download`) still
+  count as English prose.
+- Empty and literal-only text skips in both directions. Examples include
+  `报告.md`, `./文档/报告.md`, `用户表_v2`, `LABEL=中文` and `@张三`.
+  Raw negative fast paths (no Han for input, no Latin for output) avoid
+  unnecessary scanning without changing the preflight contract. Bounded token
+  matching and linear edge trimming avoid unbounded backtracking; performance
+  regression verification for the changed scanner is pending.
 
-These language gates run locally before Pi config/history/trace work and before
-Claude model/mode reads or worker startup, for both Claude backends. A language
-bypass creates no translation record or model call. Translation must also be
-enabled for its direction. Hidden thinking is never part of the visible-output
-check; the complete original answer remains unchanged.
+Language decisions run **only before translation**, before Pi config/history/
+trace work and before Claude model/mode reads or worker startup, for both Claude
+backends. A preflight skip creates no translation call, log, preview or language
+suffix. Translation must also be enabled for its direction. Hidden thinking is
+never part of visible-output preflight; the original answer remains unchanged.
 
-### Shared scanner: a whitelist, then checks
+### Shared scanner and restoration safety
 
-`splitLiterals` masks only spans that are **certainly not prose**, and a masked
-span can never swallow prose. Everything else, including anything uncertain, is
-the translator's to keep or translate (`literal-whitelist-v5`):
+The pure `splitLiterals` scanner identifies conservative, non-overlapping spans
+for both residual detection and masking. The 0.6.10 scanner/prompt contract bump
+isolates older versioned cache entries. Protected categories are:
 
 - Explicit syntax, which may hold Han: backtick/tilde fences (blockquoted and
   unclosed too), inline backticks with exact runs, `pre`/`code`/`script`/`style`
   blocks, delimited math (`$...$` single-line and not before a digit, `$$...$$`,
   `\(...\)`, `\[...\]`), wikilinks, Markdown link destinations, reference
-  definitions and identifiers, footnote identifiers, and a quoted path or file
-  name (quotes are its edges; spaces and Han allowed).
-- ASCII-only resources whose edges are unambiguous: URLs (`scheme://`, `www.`,
-  `mailto:`), emails, and paths with an explicit start (`/`, `~/`, `./`, `../`,
-  drive letters, UNC, `@…/`). Their characters stop at Han, so `请阅读https://…`
-  masks the URL alone. A run that continues straight into a letter (`/tmp/test文件`,
-  `https://a.com/docs然后`) is ambiguous and left whole to the translator, unless a
-  file extension ends it. A `/` right after Han may join two words (`项目/Orbit`,
-  `前端/backend`), so there it starts a path only when a second `/` follows.
+  definitions and identifiers, footnote identifiers, and quoted paths or
+  filenames with spaces or Han.
+- Resources with unambiguous edges: ASCII URLs (`scheme://`, `www.`, `mailto:`),
+  emails, explicit paths (`/`, `~/`, `./`, `../`, drive letters, UNC, `@…/`),
+  and certain bare filenames/relative paths, including `报告.md`, `README.md`
+  and `docs/报告.md`. A `/` right after Han starts an ASCII path only when a
+  second `/` follows, so `项目/Orbit` remains prose.
+- Certain literal-like identifiers, settings and mentions, such as `用户表_v2`,
+  `LABEL=中文` and `@张三`. These are masked for actual translation too, not just
+  excluded from a language decision.
 
-Not masked: Chinese file names and paths in running text, bare relative paths,
-JSON, HTML tags and attributes, assignments, quoted strings, indented text and
-undelimited formulas. The system prompt asks the model to keep code, names,
-paths, URLs, formulas and quoted values verbatim, and to put Chinese it keeps
-in quotes or backticks.
+Boundaries must leave uncertain prose visible: Han glued to Latin letters
+(`请查看data.csv`, `…/docs然后`), Han tied to a name by `：` or `、`, a link/path
+ending in Han without a file extension or closing separator, a mention that runs
+into a sentence, an email with a Chinese local part, or prose joined only by
+slashes or `#`. Quoted Chinese prose is not a protected literal merely because
+it has quotes. JSON, ordinary HTML tags/attributes, arbitrary command values,
+indented text and undelimited formulas are not protected as a whole; recognized
+literal spans within them may still be masked. Model instructions to preserve
+unmasked exact values are not a local byte-integrity guarantee.
 
-`shared/core.mjs` replaces masked bytes with short placeholders
-(`__PT_` + 8 random hex digits + index, regenerated until absent from the
-source). After the model answers, `finishTranslation` checks the draft:
+`shared/core.mjs` replaces identified bytes with short placeholders
+(`__PT_` + 8 random hex digits + index, regenerated until absent from the source).
+Each fresh input translation or output part needing translation gets **one
+completion**. After it, `finishTranslation` checks only response and restoration
+safety:
 
-- **Placeholders**: each exactly once. Input keeps the relative order of fenced
-  code blocks only; inline literals may move for English word order. Display-only
-  output may move any.
-- **Stray Chinese** (input): `strayHan(draft, { kept: source })` removes
-  placeholders, the source's own masked values, pure-Chinese quoted spans and
-  literal-like tokens copied verbatim from the source, then reports any Han
-  left. A token is literal-like when it starts with a scheme, path prefix or
-  mention, ends in a file extension, or joins ASCII and pure-Chinese segments
-  with `/ \ = _ #` (`用户表_v2`, `LABEL=中文`). Han glued before a URL or inside a
-  segment is prose, so an untranslated echo never passes. The gates use a strict
-  form of this test, which sets aside only what prose cannot run into: no Han
-  glued straight to Latin letters and no `：` or `、` (`问题：src/app.ts`); a link
-  or path whose last segment holds Han needs a file extension or a closing
-  separator (not `https://example.com/文档里的第三节` or `D:\备份里面`); a mention
-  with Han is one to four Han characters (`@张三`); no address with a Chinese
-  local part; an extension is all lower or all upper case (not `环境.Thanks`);
-  and a join without a prefix needs `_` or `=`, since `/`, `\` and `#` also join
-  prose (`English/中文`, `src/组件/按钮`, `问题#3`). The stray check keeps the
-  lenient form and trims backticks and ASCII quotes from a token's edges, so a
-  draft that copies an uncertain name verbatim, even quoted, is not blocked.
-- **Output** must contain Han.
+- **Completion**: the response must be completed and nonempty. Native Claude
+  additionally requires its unique terminal marker because its API does not
+  report a stop reason.
+- **Placeholders**: each exactly once, with no missing, damaged, duplicated or
+  unrecognized marker. Input keeps the relative order of protected fenced code
+  blocks; inline literals may move. Display-only output may move any literal.
+- **Restoration**: replace accepted markers with the exact original bytes.
 
-A failed check raises `TranslationCheckError`. The shared path makes **one
-repair call** with the note, the masked source and the draft; Claude's native
-worker returns the same as a second `prepared` request (`attempt: 2`), which the
-mod completes like the first. A second failure fails closed: input is blocked
-with the stray Chinese named, output keeps the original answer. Only validated
-results are restored, recorded as translated and cached.
+A restoration failure raises an error and terminates that
+translation. There is no AI audit, repair prompt or second completion. Response,
+restoration, API and timeout failures block input or keep the original output;
+cancellation still prevents late publication. Accepted results may be recorded
+and input results cached, but no language or semantic check is run on a draft,
+restored text or joined answer. Remaining Chinese in input or absent Han in
+output is not a rejection reason. Literal content cannot trigger language
+rejection. These safeguards protect framing and source literals, not translation
+quality: a result may still be untranslated, inaccurate or semantically wrong.
 
 ### Long answers
 
@@ -326,14 +322,15 @@ request; Pi also awaits its `turn_end` handlers before it ends the turn. So
   whitespace, so trimming a draft loses nothing. Cuts fall nearest equal shares
   of the text, and no part is longer than the limit unless a single line is.
 - Each part carries the placeholders it holds and goes out with the output
-  system prompt, at most four at a time. Its request has its own deadline; its
-  draft must be complete and return exactly the part's placeholders, and a
-  failed check gets one repair pass for that part. A part whose restored text
-  needs no translation (`needsTranslation`) is kept without a request.
-- The drafts, joined with the original cuts, go through `finishTranslation` as
-  one answer: the joined draft must hold Chinese, with no repair pass at this
-  level, and literals are restored once. Usage is added up field by field; a
-  repaired part reports its repair's usage, as a single request does.
+  system prompt, at most four at a time. Preflight inspects the source part before
+  any completion; a part with no English prose, including a literal-only part,
+  is kept without a request. Each part needing translation gets one completion
+  with its own deadline and completed/nonempty response and exact-placeholder
+  requirements. A failure stops the translation rather than requesting a repair.
+- Each part's literals are restored once by `finishTranslation`, then the
+  completed parts are joined with the original cuts. Neither a draft part nor
+  the joined answer is checked for language or semantic quality, and there is
+  no joined-answer audit call. Usage is added up field by field.
 - The first failure aborts the parts still running, starts no other, and names
   its part (`… (part 2 of 4)`). A caller's cancellation aborts them all and is
   reported as `cancelled`.
@@ -352,17 +349,18 @@ intentionally outside the cache key. A session model/thinking change therefore
 still permits exact-input reuse; it is not a request to retranslate with the new
 model. Disable the cache when a fresh translation is needed.
 
-Before reuse, `canReuseTranslation` also checks that the candidate is nonempty,
-leaves no stray Chinese, and keeps each masked literal and each stand-alone
-Chinese token of the original that is certainly a name (strict literal-like)
-exactly as often as it occurs (order
-may change, as in a live translation). This applies to unversioned legacy Pi
-records as well as current cache entries. Importing a legacy record does not
-exempt it from the check; a literal-changing cached result triggers a fresh
-translation rather than silently renaming resources. A successful fresh result
-can replace an unsafe existing cache value; append-only history retains the old
-record but later lookups use the new safe result. Readers ignore torn lines and
-non-object JSON values without rewriting the journal or discarding valid neighbors.
+Before reuse, `canReuseTranslation` checks that the candidate is nonempty and
+retains the exact bytes and occurrence counts of source literals identified by
+the scanner. Order is not rechecked. This is source-literal integrity only: no
+language detection, semantic audit or target-language requirement is applied to
+cached text, even when it equals the source or contains untranslated prose.
+This applies to unversioned legacy Pi records as well as current cache entries;
+importing a legacy record does not exempt it from literal-integrity checks.
+A literal-changing cached result triggers a fresh translation rather than
+silently renaming resources. An accepted fresh result can replace it; append-only
+history retains the old record while later lookups use the replacement. Readers
+ignore torn lines and non-object JSON values without rewriting the journal or
+discarding valid neighbors. Cache acceptance is not a semantic quality guarantee.
 
 ### Unified session settings
 
@@ -403,16 +401,42 @@ a configuration change alone.
    on the effective branch/file `provider` / `model` pin or the current session
    model when following. Use the translator's branch/file `thinkingLevel`, clamped
    to the model's supported levels, never the session's own thinking level.
-4. Validate completion status, language and literal markers. Restore exact bytes.
-5. Save non-context entries and show the bilingual preview. Return `transform`
-   with the English text and original images, or `handled` on failure.
+4. Check completed/nonempty response and literal marker counts/block order.
+   Restore exact bytes; do not recheck language or call a reviewer/repair model.
+5. Save the result in the write-ahead journal and enabled cache before returning
+   `transform` with the English and original images. Do not append a successful
+   custom entry or show a preview yet. Failure returns `handled` and immediately
+   appends/displays its original and error; there will be no delivered user row.
 6. `turn_end` independently translates only complete, final public assistant text.
-   An entirely Chinese answer skips before config/history reads or trace
-   creation; one English prose word outside literals, links and identifiers makes
-   it mixed, and it is translated. It never replaces the answer, submits another
-   turn, or forwards thinking/tools. A long answer goes out in
-   [parts](#long-answers); the handler counts the answer once, however many
-   calls its parts and repair passes make, so its status clears when it ends.
+   An answer without English prose to translate, including literal-only text,
+   skips before config/history reads or trace creation; remaining English prose
+   makes it eligible for translation. It never replaces the answer, submits
+   another turn, or forwards thinking/tools. A long answer goes out in
+   [parts](#long-answers), one completion per part needing translation; the
+   handler counts the answer once and clears its status when it ends.
+
+Successful input display has a separate delivery lifetime. A live in-memory
+queue matches exact submitted text and image bytes at public `message_start`,
+then stages that same user object at `message_end`. Pi persists it **after** the
+extension's end hook. The next ordered `message_start`, `before_provider_request`
+or `agent_end` therefore flushes the staged item only if that exact object is a
+new user row after its captured branch leaf, with unchanged content and no later
+message. The display-only custom entry records `userMessageId` and `deliveredAt`
+after that row, before another row can bury it. RPC/stderr previews follow the
+same timing. There is no timer, message injection, context edit or extra turn.
+Post-delivery display failure warns that the prompt was sent, not "NOT sent".
+
+Pi exposes no input-to-queue ID or queue-removal event to extensions. Identical
+originals consume separate occurrences; repeated lifecycle objects cannot produce
+duplicate cards. Different originals with indistinguishable pending submissions
+or a conflicting bypass (including disabled/extension input) are suppressed, not
+matched by guessed FIFO across steering/follow-up queues. Host image normalization
+or later input transformations can also omit a card. Input and final settlement
+prune waiting records when the host reports no queued messages; navigation,
+reload and session replacement invalidate them. Pending displays are never
+reconstructed from journals or cache. Previously delivered entries persist in
+order, including legacy cards whose historical placement is not rewritten. A
+missing/ambiguous display does not remove its write-ahead result or enabled cache.
 
 Input and output each own AbortControllers, combined with `ctx.signal` when
 available. Ctrl+Alt+C cancels all pending controllers in both directions, including
@@ -475,7 +499,7 @@ and completion validation are therefore split across the existing Node worker:
 
 1. Mod applies the local language gate before model/mode reads or worker startup.
    For output, mark a skipped step as handled so `turn.complete` cannot translate
-   a last row of an entirely Chinese answer that alone reads as English (`OK`). Non-bypassed `input`
+   a last row that alone reads as English (`OK`). Non-bypassed `input`
    / `output` goes to the worker on **JSON stdin**, with the current model from
    `$.session.model()` and the session settings, read per request.
 2. Worker loads file defaults and applies validated session overrides via the
@@ -490,16 +514,18 @@ and completion validation are therefore split across the existing Node worker:
      translator `thinkingLevel` as requested effort, and output cap;
    - `continuation`: the core's serializable protection state, original source,
      config snapshot, session/request IDs, contract version, expiry and end marker.
-3. Mod calls **`$.model.complete`**, not `$.model.fork`, through Claude's own client.
+3. Mod calls **`$.model.complete` once**, not `$.model.fork`, through Claude's own client.
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
    blocks submission. A cancelled native response is never sent to `finish`.
 4. Mod sends `finish`, the same session ID, continuation and completion response
    back to the worker. Continuations remain in memory/stdin, not ticket files.
-5. Worker checks the contract, session, expiry, completion marker, language and
-   literal integrity. It restores literals, stores a successful cache entry and
-   saves the final record. It recomputes storage paths; it never writes to a
-   `traceFile` supplied by a continuation.
+5. Worker checks the contract, session, expiry, completion marker, nonempty
+   response and literal marker counts/block order. It restores literals, stores
+   an accepted input cache entry and saves the final record. `finish` returns a
+   final result or failure, never another `prepared` request. No language or
+   semantic check or additional completion follows. Storage paths are recomputed;
+   the worker never writes to a `traceFile` supplied by a continuation.
 6. Mod appends a native **system notice** (display-only), then forwards only the
    translated input with unchanged attachments/context/origin/queue flags. Failure
    drops the input. Output translation never changes the answer: the mod draws the
@@ -530,12 +556,17 @@ relays the row unchanged; `ui.render` on `UserMessage` draws the engine's row an
 then the original, dimly labelled, display only. A person's prompt row showing
 exactly the English of a still-waiting translation is drawn too, as a safety net
 for a row shape not recognized. Neither drawing changes a stored row or a request.
+This existing synchronized Claude display is unchanged; Pi's delayed-display fix
+makes its delivered user row and original appear together too.
 
 `$.state` lasts for the running process only. Each drawn row is therefore linked
 to its translation in the session journal (worker op `link`, awaited: a `linkedRow`
 record beside the bilingual record), and `session.start` / `classic.SessionStart`
 call worker op `rows`, which pairs links with translated records and returns up
-to 500 display rows to redraw. Memory-only mode writes and reads no links.
+to 500 display rows to redraw, plus up to 500 recent successful shared-input
+records for original-history recall. Recall records are not filtered by cache
+contract age; explicit replay checks their source literals. Memory-only mode
+reads neither journal links nor shared history.
 
 Claude Code Desktop is a remote surface (`e.surface` `desktop`): it runs the
 session headless, attaches over the SDK stream (`ui_attach`) and asks the session
@@ -624,6 +655,30 @@ Native-kit/Node tests cover button actions in both directions and host-signal/
 session invalidation. Real Claude 2.1.294 fixtures verify `turn.abort` for pending
 output with native HTTP closure and optional Pi-child termination. This is not a
 physical Escape-key claim: the focused pane may consume Escape to close itself.
+
+### Claude terminal history
+
+Claude's transcript/prompt submission remains translated, but editable history
+should show originals. `hooks/recall.js` maps exact saved translated/submitted
+strings to original records, rejecting ambiguous mappings. Since Up/Down do not
+raise `prompt.edit` on 2.1.296, a terminal-only `clock.every(150)` checks the
+composer through `prompt.read` while a draft and known originals exist. It fills
+only recognized recalled drafts through `prompt.fill`; user edits/pastes and
+other plugins' fills mark their resulting text as ineligible. Pending fills
+recheck text and a revision counter before forwarding, with session identity
+checked before/after. Empty drafts and session end cancel the timer. No keyboard
+binding, host history-file write, model call or transcript rewrite is involved.
+
+Current-session successful submissions, restored display rows and recent shared
+history populate the index. Up to 250 pairs in the per-session `recall` state
+survive module reload, including memory-only mode. A selected unchanged original
+sends its saved record as an explicit `replay` to the worker. The worker first
+applies the current Input gate, checks exact source and source-literal integrity,
+then records/reuses the translation without a completion, even with automatic
+cache off or an older contract. It applies the current language suffix once.
+Edits clear selection and follow the regular translation path. Unknown,
+ambiguous or absent originals are never guessed; desktop/headless sessions do
+not run composer restoration.
 
 ### Claude's optional Pi backend
 

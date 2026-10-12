@@ -54,6 +54,35 @@ test("native worker protects literals, records before completion, restores exact
   assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated", "started", "translated"]);
 });
 
+for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} explicit history replay needs no model even with automatic cache off`, async (t) => {
+  const f = setup(t, { cacheEnabled: false, claudeBackend });
+  const replay = { original: input.text, translated: "Please check `tyop/中文.ts`; do not modify.", requestId: randomUUID(),
+    contract: "older-rules", model: "saved/model", thinkingLevel: "low" };
+  for (const memoryOnly of [false, true]) {
+    process.env.TRANSLATOR_NO_PERSIST = memoryOnly ? "1" : "0";
+    const result = await runBridge({ ...input, model: null, replay }, { complete: () => assert.fail("A recalled translation is replayed, not translated") });
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.reused, true);
+    assert.equal(result.cachedFrom, replay.requestId);
+    assert.equal(result.text, replay.translated + "\n\n" + LANGUAGE_INSTRUCTION);
+    assert.equal(result.data.model, "saved/model");
+    assert.equal(result.usage, undefined);
+  }
+  assert.equal(existsSync(f.cache), false);
+  assert.deepEqual(readRecords(f.journal).map((row) => row.status), ["started", "translated"]);
+});
+
+test("recalled input respects input-off, cancellation and exact source/literal matching", async (t) => {
+  setup(t, { cacheEnabled: false });
+  const replay = { original: input.text, translated: "Please check `tyop/中文.ts`; do not modify.", requestId: randomUUID() };
+  assert.equal((await runBridge({ ...input, replay, modes: { enabled: false } })).status, "skipped");
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  assert.equal((await runBridge({ ...input, replay }, { signal })).status, "cancelled");
+  for (const value of [{ ...replay, original: "a different original" }, { ...replay, translated: "Missing the literal" }, { ...replay, translated: "" }]) {
+    assert.equal((await runBridge({ ...input, replay: value })).status, "prepared", "Invalid replay falls back to one fresh translation");
+  }
+});
+
 test("native output is independent, display-only, and never populates input cache", async (t) => {
   const f = setup(t, { enabled: false, outputEnabled: true, claudeModel: "sonnet", thinkingLevel: "high" });
   const p = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: "Read `src.ts`." });
@@ -76,11 +105,11 @@ for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} entirely Ch
   assert.deepEqual(readdirSync(f.dir), ["config.json"], "Bypasses write no sidecars or shared history");
 });
 
-// The destination and code are whitelisted; the Chinese file name is the translator's to keep.
+// The destination, code and recognized bare Chinese filename are all masked up front.
 const assertMasked = (prompt) => {
   assert.equal(prompt.includes("./资料/说明.md"), false);
   assert.equal(prompt.includes("echo 中文"), false);
-  assert.ok(prompt.includes("报告.md"));
+  assert.equal(prompt.includes("报告.md"), false);
 };
 for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} English output preserves Chinese filenames, destinations and code`, async (t) => {
   const f = setup(t, { outputEnabled: true, claudeBackend });
@@ -152,47 +181,75 @@ for (const [name, response] of [
   });
 }
 
-for (const change of [
-  (p) => "尚未翻译\n" + p.continuation.endMarker,
-  (p) => "Literal omitted.\n" + p.continuation.endMarker,
-  (p) => translated(p) + p.continuation.endMarker + p.continuation.endMarker,
-  (p) => p.continuation.endMarker,
+for (const operation of ["input", "output"]) for (const [name, change] of [
+  ["omitted literal", () => "Literal omitted."],
+  ["duplicated literal", (p) => p.request.prompt + p.continuation.prepared.literals.literals[0].token],
+  ["corrupt literal", (p) => p.request.prompt.replace("__PT_", "__BROKEN_")],
+  ["duplicate completion marker", (p) => p.request.prompt + p.continuation.endMarker],
+  ["empty translation", () => ""],
 ]) {
-  test("native invalid text/literals/completion markers fail closed, after at most one repair round", async (t) => {
-    const f = setup(t);
-    const p = await runBridge(input);
-    let result = await finish(p, "", { text: change(p) });
-    if (result.status === "prepared") {
-      // A failed check earns one repair request with the same model; it fails the same way.
-      assert.match(result.request.system, /fixing a draft/);
-      assert.equal(result.request.model, p.request.model);
-      assert.match(result.request.prompt, /^Note: /);
-      assert.equal(result.continuation.attempt, 2);
-      assert.notEqual(result.continuation.endMarker, p.continuation.endMarker);
-      result = await finish(result, "", { text: change(result) });
-    }
+  test(`native ${operation} ${name} fails immediately after one completion`, async (t) => {
+    const f = setup(t, { outputEnabled: true });
+    const p = await runBridge({ ...input, operation, text: operation === "input" ? input.text : "Read 报告.md." });
+    assert.equal(p.status, "prepared");
+    const result = await finish(p, change(p));
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
+    assert.equal(result.request, undefined, "A failed completion must not prepare a repair call");
+    assert.equal(result.continuation, undefined);
     assert.equal(existsSync(f.cache), false);
+    assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "failed"]);
   });
 }
 
-test("native repair round fixes a draft that left Chinese, records it, and caches only the result", async (t) => {
+for (const operation of ["input", "output"]) test(`native ${operation} masks Chinese filenames, paths and identifiers and accepts one finished reply without a language recheck`, async (t) => {
+  const f = setup(t, { outputEnabled: true, cacheEnabled: false });
+  const literals = ["报告.md", "src/组件.ts", String.raw`C:\资料\报告.docx`, "用户表_v2", "LABEL=中文", "配置-e\u0301.json"];
+  const source = `${operation === "input" ? "请检查" : "Read"} ${literals.join(" ")} 报告.md`;
+  for (const lead of ["Still English", "残留中文 Please 检查"]) {
+    const p = await runBridge({ ...input, operation, text: source, modes: {} });
+    assert.equal(p.status, "prepared");
+    for (const literal of literals) assert.equal(p.request.prompt.includes(literal), false, `${literal} never reaches the native completion`);
+    const tokens = p.request.prompt.match(/__PT_[a-f0-9]{8}_\d+__/gu);
+    assert.equal(tokens.length, literals.length + 1, "Repeated literal occurrences each have their own marker");
+    const result = await finish(p, `${lead} ${tokens.join(" ")}`);
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.text, `${lead} ${literals.join(" ")} 报告.md`);
+    assert.equal(result.request, undefined, "One completion is final, even if its prose is in the wrong language");
+    assert.equal(Object.hasOwn(result, "repaired"), false);
+    assert.equal(Object.hasOwn(result.data, "repaired"), false);
+  }
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated", "started", "translated"]);
+});
+
+test("native residual Chinese is accepted and cached without a second semantic check", async (t) => {
   const f = setup(t);
   const p = await runBridge(input);
-  const draft = await finish(p, translated(p).replace("Please check", "请检查"));
-  assert.equal(draft.status, "prepared");
-  assert.match(draft.request.prompt, /^Note: Chinese left untranslated: 请检查\n\nSource:\n请检查 __PT_/u);
-  const fixed = draft.request.prompt.split("Source:\n")[1].split("\n\nDraft:")[0].replace("请检查", "Please check").replace("，不要修改。", "; do not modify.");
-  const result = await finish(draft, fixed);
+  const text = translated(p).replace("Please check", "Please 检查");
+  const result = await finish(p, text);
   assert.equal(result.status, "translated", result.error);
-  assert.equal(result.text, `Please check \`tyop/中文.ts\`; do not modify.\n\n${LANGUAGE_INSTRUCTION}`);
-  assert.equal(result.data.repaired, true);
-  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "repairing", "translated"]);
-  assert.equal(readRecords(f.cache).at(-1).translated, "Please check `tyop/中文.ts`; do not modify.");
-  // A repair continuation cannot ask for a third model call.
-  const again = await finish(draft, "仍然没有翻译");
-  assert.equal(again.status, "failed");
+  assert.equal(result.data.translated, "Please 检查 `tyop/中文.ts`; do not modify.");
+  assert.equal(Object.hasOwn(result.data, "repaired"), false);
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated"]);
+  assert.equal(readRecords(f.cache).at(-1).translated, result.data.translated);
+  const cached = await runBridge(input);
+  assert.equal(cached.status, "translated");
+  assert.equal(cached.text, result.text);
+  assert.equal(cached.reused, true);
+  assert.equal(cached.request, undefined, "Cache reuse performs no model call or language review");
+});
+
+for (const claudeBackend of ["native", "pi"]) test(`${claudeBackend} literal-only input and output bypass completion and storage`, async (t) => {
+  const f = setup(t, { outputEnabled: true, claudeBackend });
+  let calls = 0;
+  for (const operation of ["input", "output"]) for (const text of ["报告.md", "src/组件.ts", String.raw`C:\资料\报告.docx`, "用户表_v2 LABEL=中文", "`English 中文`", "./资料/说明.md 报告.md"]) {
+    const result = await runBridge({ operation, sessionId: "session-a", model: null, text }, {
+      complete: () => { calls++; assert.fail("Literal-only text must never call a model"); },
+    });
+    assert.deepEqual(result, { status: "skipped", text });
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(readdirSync(f.dir), ["config.json"], "Literal-only bypasses write no journal or cache");
 });
 
 test("display links persist with the session journal and rebuild rows; memory mode keeps none", async (t) => {
@@ -202,7 +259,11 @@ test("display links persist with the session journal and rebuild rows; memory mo
   const link = (fields) => runBridge({ operation: "link", sessionId: "session-a", ...fields });
   assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-1" }), { status: "linked", persisted: true });
   const rows = await runBridge({ operation: "rows", sessionId: "session-a" });
-  assert.deepEqual(rows, { status: "rows", rows: [{ row: "row-1", direction: "input", original: input.text, translated: done.data.translated, submitted: done.text }] });
+  assert.equal(rows.status, "rows");
+  assert.deepEqual(rows.rows, [{ row: "row-1", requestId: done.data.requestId, direction: "input", original: input.text,
+    translated: done.data.translated, submitted: done.text, model: done.data.model, thinkingLevel: done.data.thinkingLevel }]);
+  assert.deepEqual(rows.recall, [{ requestId: done.data.requestId, original: input.text, translated: done.data.translated,
+    submitted: done.text, model: done.data.model, thinkingLevel: done.data.thinkingLevel }]);
   assert.notEqual(done.text, done.data.translated, "The submitted prompt carries the language instruction the row shows");
   for (const bad of [{ requestId: "not-a-request", row: "row-1" }, { requestId: done.data.requestId, row: "../escape" }, { requestId: done.data.requestId, row: "" }]) {
     await assert.rejects(link(bad), /Invalid display link/);

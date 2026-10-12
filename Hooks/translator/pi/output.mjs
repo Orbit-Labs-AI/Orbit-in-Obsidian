@@ -65,7 +65,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
           const options = translationOptions(model, config, signal);
           modelName = `${model.provider}/${model.id}`;
           thinkingLevel = options.reasoning ?? "off";
-          // A long answer and a repair pass make several calls; count the answer once.
+          // A long answer may make several part requests; count the answer once.
           if (!started) pending++;
           started = true;
           if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, "Translator · Output: translating to Chinese… (Ctrl+Alt+C to cancel)");

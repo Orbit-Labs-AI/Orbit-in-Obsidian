@@ -42,6 +42,13 @@ export default function (pi: ExtensionAPI) {
   const input = createInputHandler(pi, controls);
   const output = createOutputHandler(pi, controls);
   pi.on("input", input);
+  pi.on("message_start", input.messageStart);
+  pi.on("message_end", input.messageEnd);
+  // User message_end precedes persistence. These ordered boundaries publish
+  // only after its row exists, before any following message can bury the card.
+  pi.on("before_provider_request", (_event, ctx) => input.flush(ctx));
+  pi.on("agent_end", (_event, ctx) => input.flush(ctx));
+  pi.on("agent_settled", input.settled);
   pi.on("turn_end", output);
   const clearStatuses = (ctx: ExtensionContext) => {
     try {
@@ -58,6 +65,8 @@ export default function (pi: ExtensionAPI) {
   };
   // Invalidate before the leaf changes: a preceding post-navigation handler
   // may await work and otherwise leave late results targeting the new branch.
+  pi.on("session_before_switch", (_event, ctx) => invalidateTranslations(ctx));
+  pi.on("session_before_fork", (_event, ctx) => invalidateTranslations(ctx));
   pi.on("session_before_tree", (_event, ctx) => invalidateTranslations(ctx));
   pi.on("session_tree", (_event, ctx) => invalidateTranslations(ctx));
   pi.on("session_shutdown", (_event, ctx) => {

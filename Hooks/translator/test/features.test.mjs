@@ -53,6 +53,27 @@ test("exact prompt history is durable, concurrent-appended, versioned, and suffi
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("disk and active-branch caches reuse residual Chinese without a semantic recheck or a model call", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "translation-cache-language-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const original = "请检查 报告.md 和 ./资料/说明.md，再比较 报告.md";
+  const translated = "Please 检查 报告.md and ./资料/说明.md, then compare 报告.md";
+  const path = join(dir, "input.jsonl");
+  createHistory(path).put(success(original, translated));
+  const ctx = { sessionManager: { getSessionFile: () => undefined, getSessionId: () => "cache-language", getBranch: () => [
+    { type: "custom", customType: "prompt-translation", data: success(original, translated) },
+  ] } };
+  for (const history of [createHistory(path), sessionHistory(ctx, new Map())]) {
+    let calls = 0;
+    const result = await translatePrompt(original, { config, history, complete: () => { calls++; assert.fail("A valid cache hit must not call a model"); } });
+    assert.equal(result.status, "translated");
+    assert.equal(result.reused, true);
+    assert.equal(result.text, translated);
+    assert.equal(result.usage, undefined);
+    assert.equal(calls, 0);
+  }
+});
+
 test("installed command follows its symlink, preserves config fields, and changes only the requested mode", () => {
   const dir = mkdtempSync(join(tmpdir(), "translation-control-"));
   try {
@@ -110,7 +131,13 @@ test("output translation has only public final text, protects literals, and is i
   }
   assert.equal(calls, 1);
   assert.equal((await translateOutput("English", { config, complete })).status, "skipped");
-  assert.equal((await translateOutput("English", { config: { ...config, outputEnabled: true }, complete: () => answer("English") })).status, "failed");
+  const unchanged = await translateOutput("English", { config: { ...config, outputEnabled: true }, complete: () => {
+    calls++;
+    return answer("English");
+  } });
+  assert.equal(unchanged.status, "translated");
+  assert.equal(unchanged.text, "English");
+  assert.equal(calls, 2, "A finished reply without Han makes exactly one call, not a repair");
 });
 
 test("output hook ignores tool turns, thinking, aborts and duplicate delivery; never mutates assistant", async () => {

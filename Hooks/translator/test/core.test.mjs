@@ -39,7 +39,8 @@ test("disabled translation bypasses the provider", async () => {
 });
 
 test("Chinese only inside literals or literal-like names does not trigger a request", async () => {
-  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档.html", "Read @src/组件.ts", "Edit ./中文.ts"]) {
+  for (const text of ["Print `你好`", "```js\n// 中文\n```", "See https://example.com/文档.html", "Read @src/组件.ts", "Edit ./中文.ts",
+    "报告.md", "src/组件.ts", String.raw`C:\资料\说明.md`, "用户表_v2", "LABEL=中文"]) {
     assert.equal((await translate(text, () => assert.fail())).status, "skipped", text);
   }
 });
@@ -74,7 +75,7 @@ test("fence variants and multiline inline code round-trip exactly", () => {
   }
 });
 
-test("missing, duplicated and corrupted markers fail closed in input translation, after one repair pass", async () => {
+test("missing, duplicated and corrupted markers fail closed immediately after one input call", async () => {
   const original = "请检查 `a` 和 `b`";
   const changes = [
     (text, markers) => text.replace(markers[0], ""),
@@ -91,7 +92,7 @@ test("missing, duplicated and corrupted markers fail closed in input translation
       }
       return answer(draft);
     });
-    assert.equal(calls, 2);
+    assert.equal(calls, 1, "A corrupt marker never triggers an AI repair or retry");
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
     assert.match(result.error, /protected literal/i);
@@ -134,11 +135,11 @@ test("an English prose word makes otherwise Chinese output mixed, so it is trans
 
 test("English output with Chinese literals translates prose and restores the literals", async () => {
   for (const [text, whitelisted] of [["Read `src/组件.ts`.", true], ["Example:\n```js\nconst label = '你好';\n```", true],
-    ["See https://example.com/文档", false], ["Read @src/组件.ts", false], ["Edit ./中文.ts", false]]) {
+    ["See https://example.com/文档", false], ["Read @src/组件.ts", true], ["Edit ./中文.ts", true]]) {
     const replace = (value) => value.replace("Read", "读取").replace("Example", "示例").replace("See", "查看").replace("Edit", "修改");
     const result = await translateOutput(text, { config: { ...config, outputEnabled: true }, complete: (context) => {
       const masked = context.messages[0].content[0].text;
-      // Whitelisted code never reaches the translator; a Chinese name in running text is its to keep.
+      // Recognized literals never reach the translator; an ambiguous URL remains prose.
       assert.equal(/\p{Script=Han}/u.test(masked), !whitelisted, masked);
       return answer(replace(masked));
     } });
@@ -167,8 +168,15 @@ test("opposite input/output prose gates bypass even unreadable config", async (t
 
 test("display-only output may move markers for Chinese word order, never lose or alter one", async () => {
   const original = "Pushed `main` as `e0b72d7`.";
-  const output = (reply) => translateOutput(original, { config: { ...config, outputEnabled: true },
-    complete: async (context) => answer(reply(context.messages[0].content[0].text.match(/__PT_\w+?__+/g))) });
+  const output = async (reply) => {
+    let calls = 0;
+    const result = await translateOutput(original, { config: { ...config, outputEnabled: true }, complete: async (context) => {
+      calls++;
+      return answer(reply(context.messages[0].content[0].text.match(/__PT_\w+?__+/g)));
+    } });
+    assert.equal(calls, 1, "Valid and corrupt output markers both finish after exactly one call");
+    return result;
+  };
   const moved = await output(([target, commit]) => `已以 ${commit} 推送到 ${target}。`);
   assert.equal(moved.status, "translated");
   assert.equal(moved.text, "已以 `e0b72d7` 推送到 `main`。");
@@ -183,21 +191,66 @@ test("display-only output may move markers for Chinese word order, never lose or
   }
 });
 
-test("errors, truncation, empty output, and residual Chinese fail closed", async () => {
+test("errors, truncation and empty output fail closed without retrying", async () => {
   for (const complete of [
     () => { throw new Error("offline"); },
     () => answer("partial", "length"),
     () => answer("", "error"),
     () => answer("   "),
-    () => answer("请检查"),
-    () => answer("Please 检查"),
     () => answer("", "toolUse"),
   ]) {
-    const result = await translate("请检查", complete);
+    let calls = 0;
+    const result = await translate("请检查", (...args) => { calls++; return complete(...args); });
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
+    assert.equal(calls, 1);
   }
 });
+
+for (const output of [false, true]) {
+  test(`${output ? "output" : "input"} masks bare Chinese filenames, paths and identifiers in one call`, async () => {
+    const literals = ["报告.md", "src/组件.ts", "./资料/说明.md", String.raw`C:\资料\报告.docx`, "用户表_v2", "LABEL=中文", "配置-e\u0301.json"];
+    const lead = output ? "Read" : "请检查";
+    const original = `${lead} ${literals.join(" ")} 报告.md`;
+    let calls = 0;
+    const run = output ? translateOutput : translatePrompt;
+    const result = await run(original, { config: { ...config, outputEnabled: true }, complete: (context) => {
+      calls++;
+      const masked = context.messages[0].content[0].text;
+      for (const literal of literals) assert.equal(masked.includes(literal), false, `${literal} must be masked before the call`);
+      assert.equal((masked.match(/__PT_[a-f0-9]{8}_\d+__/gu) || []).length, literals.length + 1);
+      return answer(masked.replace(lead, output ? "读取" : "Please check"));
+    } });
+    assert.equal(result.status, "translated", result.error);
+    assert.equal(result.text, original.replace(lead, output ? "读取" : "Please check"));
+    assert.equal(calls, 1);
+    assert.equal(Object.hasOwn(result, "repaired"), false);
+  });
+
+  test(`${output ? "output" : "input"} accepts finished text without rechecking its language`, async () => {
+    for (const text of ["请检查", "Please 检查", "New Chinese 未出现在原文", "Still English."]) {
+      let calls = 0;
+      const run = output ? translateOutput : translatePrompt;
+      const result = await run(output ? "Please inspect the result." : "请检查", {
+        config: { ...config, outputEnabled: true }, complete: () => { calls++; return answer(text); },
+      });
+      assert.equal(result.status, "translated", result.error);
+      assert.equal(result.text, text);
+      assert.equal(calls, 1, "Finished nonempty text is not sent to a semantic repair pass");
+      assert.equal(Object.hasOwn(result, "repaired"), false);
+    }
+  });
+
+  test(`${output ? "output" : "input"} literal-only text skips before runtime state and makes zero calls`, async () => {
+    const never = () => assert.fail("Literal-only input must bypass all translation work");
+    const untouched = new Proxy({}, { get: never });
+    for (const text of ["报告.md", "src/组件.ts", String.raw`C:\资料\报告.docx`, "用户表_v2 LABEL=中文", "`English 中文`", "./资料/说明.md 报告.md"]) {
+      assert.deepEqual(prepareTranslation(text, { config: untouched, output }), { status: "skipped", text });
+      const run = output ? translateOutput : translatePrompt;
+      assert.deepEqual(await run(text, { config: untouched, history: untouched, signal: untouched, complete: never, onStart: never }), { status: "skipped", text });
+    }
+  });
+}
 
 test("deadline resolves even if a provider ignores AbortSignal", async () => {
   let requestSignal;

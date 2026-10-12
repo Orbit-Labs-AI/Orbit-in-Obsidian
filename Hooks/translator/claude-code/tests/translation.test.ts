@@ -145,6 +145,23 @@ test('entirely Chinese prose bypasses the worker and metadata reads even with ou
   expect(h.calls.filter(r => r.operation === 'output').map(r => r.text)).toEqual(['Keep this answer.', '已完成 API checks。'])
 })
 
+test('literal-only filenames, paths and identifiers bypass both directions with zero worker or model calls', async ($, on) => {
+  const h = setup(on, { translated: true })
+  let completions = 0
+  on('model.complete', () => { completions++; throw new Error('Literal-only text must never reach a model') })
+  await $.command.run({ command: 'translator', args: 'output on' })
+  h.calls.length = 0
+  h.reads.length = 0
+  const texts = ['报告.md', 'src/组件.ts', './资料/说明.md 报告.md', String.raw`C:\资料\报告.docx`, '用户表_v2 LABEL=中文', '`English 中文`']
+  for (const [index, text] of texts.entries()) {
+    expect((await $.prompt.submit({ ...prompt, text })).text).toBe(text)
+    expect((await $.turn.complete({ ...finish, turnId: `literal-only-${index}`, answer: text })).text).toBe(text)
+  }
+  expect(h.calls).toEqual([])
+  expect(h.reads).toEqual([])
+  expect(completions).toBe(0)
+})
+
 test('literal Han bypasses input locally but does not suppress English output translation', async ($, on) => {
   const h = setup(on, { translated: true })
   const texts = ['Read 报告.md', 'Read src/组件.ts', 'Read `echo 中文`', 'Read [guide](./资料/说明.md "中文标题")',

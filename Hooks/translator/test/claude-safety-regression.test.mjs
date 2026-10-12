@@ -551,6 +551,7 @@ test('Claude draws the original under a prompt folded into the running turn, and
   await settle();
   assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'folded-row' && c.requestId === requestId), 'Linked for resume');
   assert.equal((await h.renderPrompt('later-row', 'Please check.')).type, 'original', 'A translation is placed under one row only');
+
 });
 
 test('Claude draws the original under a prompt queued behind a turn and stored as the next prompt', async () => {
@@ -584,6 +585,17 @@ test("Claude still draws a waiting original under the person's row that shows ex
   assert.ok((await shows(h, 'unrecognized-row', 'Please check.')).includes('请检查'));
   assert.equal((await h.renderPrompt('notification-row', 'Please check.', { kind: 'task-notification' })).type, 'original');
   assert.equal((await h.renderPrompt('other-row', 'Please check again.')).type, 'original');
+});
+
+test('Claude failure originals remain immediate without a delivered user row', async () => {
+  const h = await harness();
+  h.workerResult = (req) => req.operation === 'input' ? { status: 'failed', error: 'Fixture failure', data: {
+    direction: 'input', original: '请检查', error: 'Prompt NOT sent: Fixture failure', requestId: randomUUID(),
+  } } : undefined;
+  assert.match((await h.queue()).drop, /Prompt NOT sent/);
+  assert.equal(h.entered.length, 0);
+  assert.equal(h.notices.length, 1);
+  assert.match(JSON.stringify(h.notices[0]), /请检查.*Prompt NOT sent/);
 });
 
 test('Claude forgets a translated prompt that was never stored', async () => {
