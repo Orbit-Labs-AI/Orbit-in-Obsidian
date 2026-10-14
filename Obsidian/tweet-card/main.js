@@ -362,8 +362,10 @@ function textSegments(raw, hidden) {
 // trailing whitespace.
 function visibleSegments(segments, shown) {
   const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  while (visible.length && !visible.at(-1).href && !visible.at(-1).text.trim()) visible.pop();
-  const tail = visible.at(-1);
+  // Index arithmetic, not `at(-1)`: iOS 15.0 to 15.3, which Obsidian supports, lack it.
+  const last = () => visible[visible.length - 1];
+  while (visible.length && !last().href && !last().text.trim()) visible.pop();
+  const tail = last();
   if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
   return visible;
 }
