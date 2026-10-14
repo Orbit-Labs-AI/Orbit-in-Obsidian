@@ -7,7 +7,7 @@ import policy from '../src/pi-policy.mjs';
 import { PiRunner, buildTaskInput } from '../src/runner.mjs';
 
 function harness(overrides = {}) {
-  const handlers = {}, flags = { 'wechat-task-mode': 'read', 'wechat-model-source': 'pi', 'wechat-read-only-tools': '[]', ...overrides }, entries = [];
+  const handlers = {}, flags = { 'wechat-model-source': 'pi', ...overrides }, entries = [];
   const model = { provider: 'current', id: 'new-model' };
   const ctx = { model: { provider: 'old', id: 'old-model' }, modelRegistry: { find: (provider, id) => provider === model.provider && id === model.id ? model : undefined }, isProjectTrusted: () => true };
   let active = ['read', 'bash', 'codemode', 'websearch', 'untrusted_mutation', 'mcp__exa__web_search_exa'];
@@ -41,11 +41,11 @@ test('gateway never filters Pi tools, nested calls or tools registered after sta
   }
 });
 
-test('legacy permission flags are inert and pinned gateway models remain supported', async () => {
-  const h = harness({ 'wechat-read-only-tools': '{}'  });
+test('custom tools stay unfiltered and pinned gateway models remain supported', async () => {
+  const h = harness();
   h.tools.push({ name: 'custom_search' }); await h.handlers.session_start({}, h.ctx);
   assert.equal(h.handlers.tool_call({ toolName: 'custom_search' }), undefined);
-  const write = harness({ 'wechat-task-mode': 'write', 'wechat-model-source': 'gateway' });
+  const write = harness({ 'wechat-model-source': 'gateway' });
   await write.handlers.session_start({}, write.ctx); write.handlers.before_agent_start({}, write.ctx);
   assert.equal(write.ctx.model.id, 'old-model'); assert.ok(write.pi.getActiveTools().includes('bash'));
   assert.equal(write.handlers.tool_call({ toolName: 'bash' }), undefined);

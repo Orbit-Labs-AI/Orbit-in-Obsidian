@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { replyChunks, taskLabel } from './presentation.mjs';
+import { replyChunks, taskCode } from './presentation.mjs';
 import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
@@ -104,7 +104,7 @@ export class Store {
     });
   }
   enqueueReply(to, text, { taskId = null, jobId = null, heading = '' } = {}) {
-    if (taskId && !heading) heading = taskLabel(this.tasks.resolve(taskId));
+    if (taskId && !heading) heading = taskCode(this.tasks.resolve(taskId));
     if (heading && text.startsWith(heading + '\n')) text = text.slice(heading.length + 1);
     for (const content of replyChunks(text, { heading })) {
       const id = `pi-wx-${randomUUID()}`;
@@ -211,7 +211,7 @@ export class Store {
       this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), now, job.id);
       this.memory.journal.record(job, status, memoryText, summary, job.memory_snapshot, now);
       this.tasks.finished(job, status, text, wasCancelled);
-      const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';
+      const label = job.task_id ? taskCode(this.tasks.resolve(job.task_id)) : '任务结果';
       this.enqueueReply(job.sender, text, { taskId: job.task_id, jobId: job.id, heading: label });
       this.enqueueMedia(job.sender, media, { taskId: job.task_id, jobId: job.id });
       return true;

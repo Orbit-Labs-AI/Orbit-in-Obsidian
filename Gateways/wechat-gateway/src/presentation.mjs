@@ -8,7 +8,6 @@ export function shortText(value, length = 30) {
   return chars.slice(0, length).join('') + (chars.length > length ? '…' : '');
 }
 export const taskCode = task => `T${task.display_no}`;
-export const taskLabel = task => taskCode(task);
 export const cronCode = plan => `P${plan.display_no}`;
 export const cronLabel = plan => `计划 ${cronCode(plan)}｜${shortText(plan.prompt, 30)}`;
 export function taskTitle(text) {

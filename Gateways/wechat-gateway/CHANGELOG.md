@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- Simplified the gateway's internals without changing its commands, replies, schedules, memory or stored data. One helper adds missing database columns, so a fresh database gets exactly the same schema as before; every owner-facing refusal shares one error base class; the bound owner is read through one helper; and the lock check reuses the existing process probe. Removed leftovers of the tool modes dropped in 0.2.2: two Pi flags the gateway stopped passing, a `taskTools()` stub, an alias of the task-number label and mode parameters that were always `full`. `/task mode` and `/task new --write` are still accepted as before.
+
 ## 0.2.9 — 2026-10-12
 
 ### Changed
