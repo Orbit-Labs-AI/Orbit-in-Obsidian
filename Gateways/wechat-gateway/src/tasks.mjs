@@ -120,7 +120,7 @@ export class Tasks {
   route(job, task, input, { maxQueue, mergeWindowMs = 0, now = Date.now(), kind = 'user', replyTask = null, dependencies = [] }) {
     this.requireOpen(task);
     job.replyTaskId = task.id;
-    if (!input.trim() || input.length > MAX_INPUT) throw invalid('任务文字不能为空，且不能超过 32000 字符。');
+    if (!input.trim() || input.length > MAX_INPUT) throw invalid(`任务文字不能为空，且不能超过 ${MAX_INPUT} 字符。`);
     // Only user messages can coalesce, never peer replies or dependency jobs.
     const pending = kind === 'user' && !dependencies.length && !replyTask
       ? this.db.prepare(`SELECT j.* FROM jobs j WHERE task_id=? AND status='queued' AND task_kind='user'

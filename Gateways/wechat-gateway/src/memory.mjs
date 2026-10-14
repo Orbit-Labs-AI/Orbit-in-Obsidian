@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MEMORY_LIMIT, MEMORY_TURN_LIMIT, validateMemory, validateProposal, selectMemories } from './memory-policy.mjs';
 import { FeedbackMemories } from './feedback.mjs';
 import { MemoryJournal } from './memory-journal.mjs';
+import { JOURNAL_LIMIT, JOURNAL_RETENTION_DAYS } from './memory-journal-policy.mjs';
 import { addColumns, DAY_MS, PAGE_SIZE, pageCount, pageNumber, textDigest as hash, UserInputError } from './util.mjs';
 
 export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景和目标；助手任务摘要；每日汇总。不扫描旧会话，摘要只记录启用后的任务。小时反馈仍须另行开启。也可以直接说“记住我的目标”“忘掉 M1”“暂停学习”。
@@ -18,7 +19,7 @@ export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景�
 /memory clear confirm：清空偏好、目标、任务/每日摘要和小时反馈，并关闭记忆
 /memory feedback help：按时间保存的小时反馈（需另行开启）
 键前缀：profile. 基本背景、preference. 偏好、project. 项目、goal. 目标。
-任务/每日摘要按 Asia/Shanghai 汇总，保留最近 180 天，最多 5000 份任务摘要；不额外发送摘要消息，不另起总结模型调用。任务完成不证明用户已执行建议。
+任务/每日摘要按 Asia/Shanghai 汇总，保留最近 ${JOURNAL_RETENTION_DAYS} 天，最多 ${JOURNAL_LIMIT} 份任务摘要；不额外发送摘要消息，不另起总结模型调用。任务完成不证明用户已执行建议。
 删除会清理依赖该记忆的派生摘要，不删除微信消息、任务历史、备份或已送给模型的内容。`;
 
 export class MemoryInputError extends UserInputError {}
