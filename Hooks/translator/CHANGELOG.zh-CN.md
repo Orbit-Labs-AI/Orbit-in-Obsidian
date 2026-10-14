@@ -4,6 +4,21 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+### 新增
+
+- **在会话开始之前，Claude Code 桌面应用的菜单中就有 `/translator`。** 桌面应用在一次关闭所有 hook 的简短 Claude Code 运行中列出新会话的斜杠命令，因此 mod 在会话开始时注册的命令从未出现在那里，而 skill 和插件命令都会出现。现在，mod 旁边的 `SKILL.md` 通过安装器创建的 `skills/` 链接列出 `/translator`，无需运行任何代码。在新会话的空白界面上选择它，它会作为第一条消息发出：会话随之启动，mod 在不调用模型的情况下回答，设置面板打开，Input、Instruction 和 Output 按钮行随之出现。桌面应用仍然要等会话的第一条消息发送时才启动 Claude Code，因此在此之前任何 mod 都无法显示按钮行。
+
+### 变更
+
+- **通过 `skills/` 链接，`/translator` 成为由 mod 回答的 skill。** Claude Code 把 `SKILL.md` 当作你自己的 `/translator` 读取，因此会拒绝 mod 对同名命令的注册。mod 自己回答该 skill 的每一次运行，包括失败的情况（`Translator: settings unavailable (…)`），因此 skill 的文本从不会发给模型，模型也从不会获得该 skill（`disable-model-invocation`）。因此，在 Claude 工作期间于终端中输入的 `/translator` 会像其他 skill 一样在当前轮次结束后运行，而不再立即运行；按钮行仍随时可用。`--plugin-dir` 副本保持不变：清单中的 `"skills": []` 让 Claude Code 在那里不读取 `SKILL.md`，`/translator` 由 mod 自行注册。
+- **在 mod 无法运行的情况下**（safe 或 bare 模式、已禁用 hooks、未受信任的工作区或策略限制），`/translator` 现在也会列出，模型会回复说 Translator 没有运行，而不是提示命令不存在。
+
+### 说明
+
+- 安装链接无需更改：现有的 `skills/translator` 链接就会让 `SKILL.md` 生效。安装器现在也要求源码中存在 `claude-code/SKILL.md`。桌面应用会把命令列表保留一段时间，因此更新后，`/translator` 可能要过几分钟或重启桌面应用，才会出现在新会话的菜单中。
+
 ## 0.6.12 — 2026-10-14
 
 ### 变更

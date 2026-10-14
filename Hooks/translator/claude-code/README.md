@@ -14,6 +14,7 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 - **Redrawn after a resume.** Each drawing is linked to its transcript row in the session's local journal, so a restarted or resumed session draws it again.
 - **Updates while a session runs.** Claude Code reloads the mod when its files change, even mid-turn. Translation continues: an answer whose turn spans the reload is translated once and drawn.
 - **Settings pane.** `/translator` opens a pane where every row has a hotkey: `1` `2` `3` toggle Input, Instruction and Output, `m` and `t` step the model and thinking, `i` edits the model ID, and Esc closes it.
+- **Listed like your own skills.** Through the installer's `skills/` link, Claude Code also reads the `SKILL.md` beside the mod, so `/translator` is in the slash menu before any hook runs, including the desktop app's menu for a new session. The mod still answers the command itself, and the model is never offered it.
 - **Button row.** Input, Instruction and Output buttons (keys 1–3) sit above the prompt, joined by **Cancel translation** (key 4) while a translation runs.
 - **Quiet status.** A short status at the end of the hint line under the prompt, such as `Translator · Input + Output` or `Translator · Input: translating…`.
 - **Native translation.** Each fresh input or output translation uses one isolated `$.model.complete`, with no tools, history, second Claude process, AI audit or repair call; an end marker guards completion framing. An optional Pi backend is available, with one completion per translated output part for long answers.
@@ -41,6 +42,7 @@ From the `translator` directory, run `./install.sh --agent claude`, or just `./i
 Then start a new Claude Code session and check:
 
 - `/translator status` shows the three switches plus translator model and thinking; `/translator` opens the native settings pane.
+- Typing `/` lists `/translator`, read from the mod's `SKILL.md` as one of your own skills.
 - `claude plugin details translator` reports `translator@skills-dir`. Its "Hooks (0)" counts classic settings hooks only; `claude plugin validate` lists the mod's events.
 
 Nothing else needs to change: no settings hooks, instructions, permission rules, model settings or key bindings.
@@ -51,7 +53,7 @@ To load the mod for a single session during development:
 claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
-Use one loading method at a time: do not add `--plugin-dir` in an account that already discovers the `skills/` link. The mod runs the worker in its own directory, `claude-code/bridge.mjs`, so a development copy never runs an installed copy's worker. If the worker lives somewhere unusual, set the `bridgePath` plugin option to its absolute path; an old, non-empty `bridgePath` that points to the former top-level `bridge.mjs` must be updated.
+Use one loading method at a time: do not add `--plugin-dir` in an account that already discovers the `skills/` link. Loaded this way, the folder is not one of your skills, and the manifest's `"skills": []` keeps Claude Code from reading `SKILL.md` as the plugin's own skill: the mod registers `/translator` itself. The mod runs the worker in its own directory, `claude-code/bridge.mjs`, so a development copy never runs an installed copy's worker. If the worker lives somewhere unusual, set the `bridgePath` plugin option to its absolute path; an old, non-empty `bridgePath` that points to the former top-level `bridge.mjs` must be updated.
 
 ## Using it
 
@@ -67,6 +69,8 @@ Use one loading method at a time: do not add `--plugin-dir` in an account that a
 | ↑ ↓ · Enter · Esc | Move between rows · press the row · close |
 
 Changes apply immediately to subsequent translations, and quick repeated presses step from the saved value. If the pane cannot be placed, the command reports that and directs you to the subcommands.
+
+Installed through the `skills/` link, `/translator` is the skill `SKILL.md` lists, answered by the mod. Claude Code runs it as it runs your other skills: typed in the terminal while Claude is working, it runs when the turn ends. The button row works at any time. A `--plugin-dir` copy registers `/translator` itself, as a command that runs at once.
 
 ```text
 /translator
@@ -177,6 +181,15 @@ shared scanner because imports outside the plugin are forbidden. Use
 `npm run sync:shared` after source changes and `npm run check:shared` to
 verify consistency without writing. The Node worker uses the shared source.
 
+### Listing `/translator`
+
+`/translator` is declared twice, so that a list of commands made while no hook runs holds it too:
+
+- **The mod's command.** `session.start` registers it with `$.command.register` (`COMMAND_SPEC` in `hooks/settings.js`), to run at once when typed mid-turn.
+- **`SKILL.md`**, with the same name, description and argument hint (a test keeps them equal) and `disable-model-invocation: true`, so the model is never offered it. Claude Code reads it through the `skills/` link as one of your own skills. Loaded as a plugin (`--plugin-dir`), Claude Code would read it as the plugin's own skill, `/translator:translator` aliased `/translator`, which would take the command's name; the manifest's `"skills": []` prevents that.
+
+The desktop app needs the file: it lists a new session's slash commands from a short stream-json run of Claude Code with `disableAllHooks`, where `session.start` never runs. Where the skill is listed, Claude Code refuses the mod's registration (`it is the user's /translator`), and `session.start` carries on with the settings and the rows it restores. A `command.run` hook on `translator` answers every run, so the engine never runs the skill, whose text would go to the model; its `.catch` answers a failure with `Translator: settings unavailable (…)` for the same reason. The text matters only where the mod does not run, such as under `--safe-mode` or with hooks disabled: it asks the model to say that Translator is not running.
+
 ### Rewriting the submitted prompt
 
 ```js
@@ -273,7 +286,7 @@ The worker looks these ids up right after a row is linked while the app is attac
 
 **Updating while the app runs.** According to Claude Code's mod reference, sessions the desktop app runs watch a mod's folder only when `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` is set for them. After an update, run `/reload-plugins` in a running session, or start a new one.
 
-**Settings before the first prompt.** The app starts Claude Code for a session in a project folder only when you send that session's first message. Until then the mod is not running, so a new session's empty screen has no Input, Instruction and Output row, and no mod can draw one there. To choose settings before any prompt is translated, send `/translator status`, or a setting such as `/translator input off`, as the first message. The mod answers it itself, without a model turn or a translation; the session starts and the row appears, and the setting applies to the prompts that follow. To change what every new session starts with, edit the file defaults (`config.json`).
+**Before the first message.** The app starts Claude Code for a session in a project folder only when you send that session's first message, and it lists a new session's slash commands from a short run of Claude Code with every hook off. No mod runs before the first message, but `SKILL.md` puts `/translator` in that list. Pick it on a new session's empty screen, alone or with a setting such as `input off`, and send it as the first message: the session starts and the mod answers it without a model turn or a translation. `/translator` opens the settings pane, a setting applies to the prompts that follow, and the Input, Instruction and Output row appears. Nothing of the session runs before that message, so the row cannot appear on the empty screen. The app keeps its command list for a while: after an update, `/translator` can take a few minutes, or a restart of the app, to show up. To change what every new session starts with, edit the file defaults (`config.json`).
 
 ### Updates while a session runs
 
@@ -290,7 +303,7 @@ Reads of `$.state` within one dispatch all see the moment of its first read. The
 
 ## Limits and trust
 
-- Mods are on by default in supported versions. `--safe-mode`, `--bare`, `disableAllHooks`, an untrusted workspace or a managed policy can disable the plugin, and it cannot enforce translation when the host refuses to load it. In a new installation, check `/translator status` before relying on it. The old early-access flag `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is not needed.
+- Mods are on by default in supported versions. `--safe-mode`, `--bare`, `disableAllHooks`, an untrusted workspace or a managed policy can disable the plugin, and it cannot enforce translation when the host refuses to load it; `/translator` then comes from `SKILL.md` alone, and the model replies that Translator is not running. In a new installation, check `/translator status` before relying on it. The old early-access flag `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` is not needed.
 - The mod may start its fixed Node worker, read and write its local translation records, and use Claude Code's isolated completion API (or Pi's provider, when explicitly configured). This is not a sandbox. Prompts reach the worker as JSON on standard input, never through shell interpolation or process arguments, and the main conversation is never passed to it.
 - With `--no-session-persistence`, also set `TRANSLATOR_NO_PERSIST=1` so the mod writes no history, journals or settings store; a mod cannot see that command-line flag. Headless hosts decide for themselves how to show notices; local records and the isolation of the main context still apply.
 
@@ -313,7 +326,7 @@ From the `translator` directory:
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/claude-desktop.test.mjs test/corpus-hosts.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/claude-desktop.test.mjs test/claude-skill.test.mjs test/corpus-hosts.test.mjs
 ```
 
 None of these call a hosted model. The last command runs the real Claude Code binary against an HTTP fixture with both backends: the Pi backend talks to a fake Pi process, and the native backend uses Claude Code's real completion API with Pi deliberately unavailable. It checks the notices, the English the model receives, cache reuse, failure blocking and isolation after resuming. In native mode the plugin is discovered through a skills link that the installer creates in a temporary home, so the test always exercises this clone, never another installed copy. The mod test kit covers the unified command, native five-option pane, synchronized button row, pending-only key 4, the prompt-hint status and the drawing of translated answers. The corpus test sends the hardest mixed-language prompts through the real binary. The kit's `$.session.append` limitation is covered by real-binary notice/resume tests rather than a fabricated stub. See the [test matrix](../docs/testing.md).
@@ -321,6 +334,8 @@ None of these call a hosted model. The last command runs the real Claude Code bi
 Two more real-binary tests cover updates and prompts sent mid-turn. `claude-live-session.test.mjs` keeps one headless session open (`--input-format stream-json`, with `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`) on a copy of the mod and no `~/.agents` link. It checks that prompts sent mid-turn are linked to the rows they are stored in, and that an edit to the mod reloads it between turns while translation continues. `claude-tui.test.mjs` drives the real terminal UI through tmux: Ctrl+X Ctrl+S and Enter during a turn, a reload forced mid-turn by `/translator`, and `--resume` in a new process. It is skipped, saying so, when tmux is missing.
 
 `claude-desktop.test.mjs` drives a headless session the way the desktop app does: it attaches as the `desktop` surface and asks for rows with the props and ids the app uses. It checks that a prompt row showing the Chinese is handed the English, with the original drawn once under it; that the Chinese answer is drawn under `<message id>-t<n>`, also for a message that thinks first, and not under another block; that a prompt sent mid-turn gets its original under the id it was sent with, and the English when the app draws it from its Chinese copy; and that all of these come back after `--resume`. To test another Claude Code binary, such as the one the app ships, put a `claude` that runs it first on `PATH`.
+
+`claude-skill.test.mjs` links the mod into a skills folder, as the installer does, and lists commands the way the desktop app does for a new session, with every hook off: `/translator` is there once, from `SKILL.md`, with the mod's name, description and hint. Sent as a new session's first message, `/translator` opens the settings pane and the button row shows the file's settings, with no model request; a setting then changes the row; and an ordinary prompt's request offers the model another skill but never `/translator`. A Node check keeps `SKILL.md` equal to `COMMAND_SPEC` and the manifest's `"skills": []` in place.
 
 The real fixtures also check multi-text-block message UUIDs against display
 state, both directions' pinned/follow model and thinking requests, unchanged main

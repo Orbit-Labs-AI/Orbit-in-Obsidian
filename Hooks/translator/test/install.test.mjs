@@ -44,7 +44,7 @@ function fixture(t) {
   const home = join(dir, "home"), sourceRoot = join(dir, "checkout with spaces"), bin = join(dir, "bin");
   for (const path of [home, bin, ...["scripts", "shared", "pi", "claude-code/.claude-plugin", "claude-code/hooks"].map((p) => join(sourceRoot, p))]) mkdirSync(path, { recursive: true });
   for (const file of ["install.sh", "scripts/install.mjs", "shared/core.mjs", "shared/features.mjs", "shared/literals.mjs", "shared/file-update.mjs", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "config.example.json", "control.mjs"]) copyFileSync(join(root, file), join(sourceRoot, file));
-  for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
+  for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
   const env = { HOME: home, PATH: bin };
   const options = { sourceRoot, home, env };
   const binary = (name, version = found[name].version, folder = bin) => {

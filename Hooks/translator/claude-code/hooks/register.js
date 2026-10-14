@@ -1,7 +1,7 @@
 import { needsTranslation } from './literals.js';
 import { createRecall } from './recall.js';
 import { COMMAND, compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
-import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
+import { applySettings, COMMAND_SPEC, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
 // Tested on Claude Code 2.1.292 and later, in the terminal and as the desktop app
 // draws; docs/testing.md records the versions of each release. Of the rows this
@@ -538,7 +538,11 @@ async function translateAnswer($, answer, turnId, { sessionId, signal, rows = []
 export function register(on, options) {
   if (options?.bridgePath) bridgePath = options.bridgePath;
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: COMMAND, description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
+    // ../SKILL.md lists /translator before any hook runs, as the desktop app's menu
+    // for a new session needs. Where Claude Code reads that file as the user's own
+    // skill, the name is taken and this registration is refused; the command.run
+    // hook below answers /translator either way.
+    try { await $.command.register({ ...COMMAND_SPEC, immediate: true }); } catch { /* Listed by SKILL.md. */ }
     await refresh($);
     void restoreRows($).catch(() => {});
     return next(e);
@@ -548,7 +552,10 @@ export function register(on, options) {
     void restoreRows($).catch(() => {});
     return next(e);
   });
-  on('command.run', { command: COMMAND }, ($, e) => command($, e.args));
+  // A failure is answered here too: under SKILL.md, the engine's own run of
+  // /translator would hand that file's fallback text to the model.
+  on('command.run', { command: COMMAND }, ($, e) => command($, e.args))
+    .catch(($, e, next) => ({ text: `${TOOL}: settings unavailable (${next.error.message || next.error.kind}); nothing was sent to the model. Try /translator status again.` }));
   on('prompt.edit', async ($, e, next) => {
     const result = await next(e);
     recallFor(await $.session.id()).edited(result.text);

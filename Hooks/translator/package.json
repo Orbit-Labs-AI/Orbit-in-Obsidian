@@ -40,6 +40,7 @@
     "shared/",
     "pi/",
     "claude-code/bridge.mjs",
+    "claude-code/SKILL.md",
     "claude-code/hooks/",
     "claude-code/types/",
     "claude-code/.claude-plugin/plugin.json",

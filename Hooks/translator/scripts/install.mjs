@@ -141,7 +141,7 @@ export function buildPlan(selected, { sourceRoot = SOURCE_ROOT, home = homedir()
 
   for (const file of ["shared/core.mjs", "shared/features.mjs", "shared/literals.mjs", "shared/file-update.mjs", "control.mjs", "config.example.json",
     ...(selected.includes("pi") ? ["pi/index.ts"] : []),
-    ...(selected.includes("claude") ? ["claude-code/bridge.mjs", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/.claude-plugin/plugin.json"] : [])]) {
+    ...(selected.includes("claude") ? ["claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/.claude-plugin/plugin.json"] : [])]) {
     if (!statSync(join(sourceRoot, file)).isFile()) throw new Error(`Incomplete source checkout: ${file}`);
   }
   link(alias, sourceRoot);
