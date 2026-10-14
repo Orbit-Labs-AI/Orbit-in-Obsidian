@@ -1,5 +1,44 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.12
+
+Local run: **2026-10-14**, macOS, Node **26.8.2**, Pi **1.2.0**, Claude Code
+**2.1.299**, tmux **3.7c**. `npm run test:all`: **1,013 Node tests passed,
+0 failed, 0 skipped**, followed by **48 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+`npm run test:coverage` also passed all **1,013 tests**, with no failures/skips:
+**96.27% lines, 90.42% branches, 93.73% functions** for its configured file set,
+with the same instrumentation limits as 0.6.10. A local documentation checker
+passed **235 relative links/anchors** across the Translator and repository
+guides. `npm pack --dry-run` includes **45 files**. Release-policy unit tests:
+**24 passed**; `bash -n install.sh` and `git diff --check` passed.
+
+0.6.12 makes no translation time limit the default (`timeoutMs: null`) and
+otherwise removes dead code and duplication. Beyond the suite above:
+
+- The literal scanner's offline inspection helpers were deleted, not changed.
+  `splitLiterals`, `proseText` and both language gates gave identical results
+  before and after on **49,532 texts**: the hard-prompt corpus, every string in
+  the scanner and gate tests, and random recombinations of them.
+  `LITERAL_RULES_VERSION` and the cache contract are unchanged.
+- The test of the deleted helper was removed and its two cache-integrity
+  assertions kept, so the suite has one test fewer than with the time-limit
+  change alone; that change added a test for the null default.
+- The Claude plugin test for the prompt-hint status now requires that the mod
+  never touches its pinned status line; the call that cleared it at session
+  start was a no-op.
+- The real-host Claude integration test now runs its native backend without
+  `timeoutMs`, so the default request with no deadline and a continuation
+  without expiry passed on Claude Code 2.1.299. Its Pi backend and the other
+  host tests keep explicit limits.
+
+No host behavior was checked by hand for this patch beyond the real-host
+fixtures in the suite. Pi 1.0.4 and 1.1.0 and Claude Code 2.1.292 to 2.1.296
+were not retested.
+
 ## Verification record for 0.6.10
 
 Local run: **2026-10-12**, macOS, Node **26.8.2**, Pi **1.1.0**, Claude Code

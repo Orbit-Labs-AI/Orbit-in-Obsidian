@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.6.12 — 2026-10-14
 
 ### Changed
 
@@ -14,6 +14,10 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Fixed
 
 - `node cli.mjs --help` names the configuration file in use. It always printed `~/.agents/hooks/translator/config.json`, which is wrong for npm installs (they keep it in `~/.agents/translator/`) and when `TRANSLATOR_CONFIG` is set.
+
+### Notes
+
+- This is routine patch **0.6.12**; see its [verification record](docs/testing.md#verification-record-for-0612). Scanner rules and the cache contract are unchanged, so existing caches stay valid. Besides the `timeoutMs` default above, behavior is unchanged. Installation links do not need to change. After updating the installed copy, run `/reload` in Pi and `/reload-plugins` in a Claude Code session still running the old code. To remove an inherited `30000` limit, delete the field or set it to `null` after reloading: 0.6.11 and earlier reject `null`.
 
 ## 0.6.11 — 2026-10-14
 

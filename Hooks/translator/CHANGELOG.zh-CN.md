@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.12 — 2026-10-14
 
 ### 变更
 
@@ -14,6 +14,10 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ### 修复
 
 - `node cli.mjs --help` 会显示实际使用的配置文件。此前它总是显示 `~/.agents/hooks/translator/config.json`，这对 npm 安装（配置位于 `~/.agents/translator/`）以及设置了 `TRANSLATOR_CONFIG` 的情况都不正确。
+
+### 说明
+
+- 这是常规补丁 **0.6.12**，详见其[验证记录](docs/testing.md#verification-record-for-0612)（英文）。扫描规则和缓存契约不变，现有缓存继续有效。除上述 `timeoutMs` 默认值外，行为不变。安装链接无需更改。更新实际安装副本后，在 Pi 执行 `/reload`；仍运行旧代码的 Claude Code 会话执行 `/reload-plugins`。若要去掉沿用的 `30000` 时限，请在重载后删除该字段或改为 `null`：0.6.11 及更早版本不接受 `null`。
 
 ## 0.6.11 — 2026-10-14
 
