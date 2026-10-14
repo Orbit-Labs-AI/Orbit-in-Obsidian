@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, createCipheriv, randomBytes, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { privateDir } from './util.mjs';
+import { privateDir, stateDir } from './util.mjs';
 import { mediaKind, safeName, MAX_FILE_BYTES } from './media-types.mjs';
 import { normalizeVideo, probeMedia, audioWav, silkCodec } from './media-process.mjs';
 
@@ -23,18 +23,25 @@ export function readRegularFile(file, limit = MAX_FILE_BYTES) {
   } catch { throw new OutboundMediaError('INVALID_OUTPUT_FILE', '附件不存在、为空、超过大小限制，或不是普通文件。'); }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
-function sensitivePath(file) {
+// Folders that are never attached: SSH keys and Pi transcripts. The runner passes
+// its own sessions folder; the configured state directory reaches the Pi child
+// through PI_WECHAT_STATE_DIR. Each folder is also checked with links resolved.
+function privateFolders(config) {
   const home = os.homedir();
+  return [path.join(home, '.ssh'), config.sessionDir, path.join(stateDir, 'sessions'), path.join(home, '.local/state/pi-wechat-gateway/sessions')]
+    .filter(Boolean).flatMap(dir => { try { return [dir, fs.realpathSync(dir)]; } catch { return [dir]; } });
+}
+function sensitivePath(file, folders) {
   return /(?:^|\/)(?:\.env(?:\.[^/]*)?|auth\.json|mcp-auth\.json|credentials\.json|gateway\.sqlite(?:-wal|-shm)?|id_rsa|id_ed25519)$/.test(file)
-    || file.startsWith(path.join(home, '.ssh') + path.sep)
-    || file.startsWith(path.join(home, '.local/state/pi-wechat-gateway/sessions') + path.sep);
+    || folders.some(dir => file.startsWith(dir + path.sep));
 }
 export async function stageMedia(file, options, root, config = {}, signal) {
   signal?.throwIfAborted();
   if (!path.isAbsolute(file)) throw new OutboundMediaError('ABSOLUTE_PATH_REQUIRED', '请提供需要发送的本地文件绝对路径。');
   let source;
   try { source = fs.realpathSync(file); } catch { throw new OutboundMediaError('MISSING_OUTPUT_FILE'); }
-  if (sensitivePath(source) || sensitivePath(path.resolve(file))) throw new OutboundMediaError('PRIVATE_OUTPUT_FILE', '认证信息或私有会话文件不能作为附件发送。');
+  const folders = privateFolders(config);
+  if (sensitivePath(source, folders) || sensitivePath(path.resolve(file), folders)) throw new OutboundMediaError('PRIVATE_OUTPUT_FILE', '认证信息或私有会话文件不能作为附件发送。');
   const bytes = readRegularFile(source), inferred = mediaKind(source);
   const kind = options.kind && options.kind !== 'auto' ? options.kind : ['image', 'video'].includes(inferred) ? inferred : 'file';
   if (!['image', 'video', 'voice', 'file'].includes(kind)) throw new OutboundMediaError('INVALID_MEDIA_KIND');

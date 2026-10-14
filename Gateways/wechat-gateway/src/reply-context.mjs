@@ -74,7 +74,7 @@ export function redundantCourtesy(store, job, now = Date.now()) {
   const current = store.db.prepare(`SELECT j.* FROM jobs j JOIN tasks t ON t.id=j.task_id
     WHERE j.id=? AND t.binding=? AND t.state='open'`).get(job.id, store.get('binding'));
   if (!current || current.status !== 'running' || current.task_kind !== 'user' || current.cron_id || current.reply_task_id ||
-      current.sender !== JSON.parse(store.get('binding') || '[]')[1] ||
+      current.sender !== store.owner() ||
       store.db.prepare('SELECT 1 FROM task_dependencies WHERE job_id=?').get(current.id)) return null;
   const inputs = store.db.prepare('SELECT * FROM jobs WHERE id=? OR merged_into=? ORDER BY rowid').all(current.id, current.id);
   if (inputs.some(row => row.unsupported || row.feedback_text || JSON.parse(row.media_json || '[]').length)) return null;

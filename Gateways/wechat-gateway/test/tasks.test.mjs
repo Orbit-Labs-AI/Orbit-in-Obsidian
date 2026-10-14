@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store, decodeInbound } from '../src/store.mjs';
 import { pipelineConfig } from '../src/tasks.mjs';
-import { PiRunner, buildTaskInput, taskTools } from '../src/runner.mjs';
+import { PiRunner, buildTaskInput } from '../src/runner.mjs';
 import { RunnerPool } from '../src/pool.mjs';
 import { Gateway } from '../src/gateway.mjs';
 import { sleep, writeJson } from '../src/util.mjs';
@@ -110,11 +110,9 @@ test('legacy mode commands never reintroduce gateway tool restrictions', t => {
   for (const mode of ['read', 'write']) {
     send(store, `/task mode ${task.id} ${mode}`); assert.equal(store.tasks.resolve(task.id).mode, 'full');
     assert.doesNotMatch(lastReply(store), /只读|联网|模式/);
-    assert.equal(taskTools({ task_mode: mode }), null);
   }
   finish(store);
   const next = send(store, `/task say ${task.id} | 修改请求`); assert.equal(next.task_mode, 'full');
-  assert.equal(taskTools({ cron_id: 'old-plan' }), null);
 });
 test('failed commands roll back partial task creation; unrelated inbox controls still work', t => {
   const store = memory(t);

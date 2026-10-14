@@ -5,10 +5,13 @@ import { stopOrphan } from './runner.mjs';
 import { RunnerPool } from './pool.mjs';
 import { pipelineConfig } from './tasks.mjs';
 import { MediaManager, MediaError } from './media.mjs';
-import { taskLabel, toolLabel } from './presentation.mjs';
+import { taskCode, toolLabel } from './presentation.mjs';
 import { uploadStaged, OutboundMediaError } from './outbound-media.mjs';
 import { ILink, trustedBase } from './ilink.mjs';
-import { privateDir, readJson, writeJson, sleep, log, errorCode } from './util.mjs';
+import { privateDir, readJson, writeJson, sleep, log, errorCode, isAlive } from './util.mjs';
+
+// Status text for the model: fixed in the gateway config, or whatever Pi uses.
+const modelLabel = config => config.modelSource === 'gateway' ? `${config.provider}/${config.model}` : '跟随 Pi 当前配置';
 
 export function validateCredentials(value) {
   if (!value) return null;
@@ -35,7 +38,7 @@ export class Gateway {
     const active = [...this.preparing.values(), ...(this.runner.activeJobs || (this.runner.active ? [this.runner.active] : []))];
     return {
       pid: process.pid, phase: this.connection, startedAt: this.started, updatedAt: Date.now(),
-      lastPollAt: this.lastPoll, model: this.config.modelSource === 'gateway' ? `${this.config.provider}/${this.config.model}` : '跟随 Pi 当前配置',
+      lastPollAt: this.lastPoll, model: modelLabel(this.config),
       piConfig: { source: this.config.modelSource || 'pi', reload: '每轮重新加载', extensions: true, mcp: true, quoteRouting: true },
       cwd: this.config.cwd, session: this.store.get('session'),
       activeTask: active[0]?.job.task_label || active[0]?.job.cron_code || null,
@@ -43,7 +46,7 @@ export class Gateway {
       thinking: this.config.modelSource === 'gateway' ? this.config.thinking : '跟随 Pi 当前配置', concurrency: this.capacity, taskTimeoutMs: this.config.taskTimeoutMs,
       capabilities: { memory: true, feedbackMemory: true, conversationalManagement: true, oneTimeSchedules: true, fullPiTools: true, parallelTasks: true, images: true, textFiles: true, files: true, videos: true, audio: true, voiceTranscripts: true, automaticTranscription: Boolean(this.config.transcribeCommand), outboundMedia: true, outboundVoice: true },
       activeTasks: active.map(item => ({ id: item.job.id.slice(0, 8), taskId: item.job.task_id?.slice(0, 8) || null,
-        label: item.job.task_label || (item.job.task_id ? taskLabel(this.store.tasks.resolve(item.job.task_id)) : '定时任务'),
+        label: item.job.task_label || (item.job.task_id ? taskCode(this.store.tasks.resolve(item.job.task_id)) : '定时任务'),
         model: item.runtime?.model || null, mode: item.job.task_mode || 'write', startedAt: item.started, lastTool: item.lastTool || null })),
       counts: this.store.counts(), pendingReplies: this.store.pendingReplies(), cron: this.store.cron.counts(), memory: this.store.memory.status(), feedback: this.store.memory.feedback.status(),
     };
@@ -200,7 +203,8 @@ export class Gateway {
     }
   }
   async run(outerSignal) {
-    const abort = () => { this.controller.abort(); this.cancelAll('shutdown'); };
+    // Aborting the controller cancels all work once; work() also awaits in-flight jobs.
+    const abort = () => this.controller.abort();
     outerSignal.addEventListener('abort', abort, { once: true });
     this.controller.signal.addEventListener('abort', () => this.cancelAll('shutdown'), { once: true });
     if (outerSignal.aborted) abort();
@@ -224,7 +228,7 @@ export async function runGateway(config, dir, signal) {
   const store = new Store(path.join(dir, 'gateway.sqlite'));
   let staleToken = null;
   const offlineStatus = phase => writeJson(path.join(dir, 'status.json'), {
-    pid: process.pid, phase, updatedAt: Date.now(), model: `${config.provider}/${config.model}`,
+    pid: process.pid, phase, updatedAt: Date.now(), model: modelLabel(config),
     cwd: config.cwd, counts: store.counts(), pendingReplies: store.pendingReplies(),
   });
   try {
@@ -255,9 +259,7 @@ export function acquireLock(dir) {
     if (error.code !== 'EEXIST') throw error;
     const owner = readJson(path.join(lock, 'owner.json'));
     if (!owner) throw new Error('Gateway lock has no owner; inspect it locally before removing');
-    let alive = true;
-    try { process.kill(owner.pid, 0); } catch (e) { alive = e.code === 'EPERM'; }
-    if (alive) throw new Error(`Gateway already running (PID ${owner.pid})`);
+    if (isAlive(owner.pid)) throw new Error(`Gateway already running (PID ${owner.pid})`);
     fs.rmSync(lock, { recursive: true });
     fs.mkdirSync(lock, { mode: 0o700 });
   }

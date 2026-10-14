@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { replyChunks, taskLabel } from './presentation.mjs';
+import { replyChunks, taskCode } from './presentation.mjs';
 import { MAX_OUTPUT_COUNT } from './media-types.mjs';
 import { MessageLinks, wireIds, quotedMessages } from './message-links.mjs';
 import { CronJobs } from './cron.mjs';
@@ -11,6 +11,7 @@ import { Memories } from './memory.mjs';
 import { feedbackInput } from './feedback-policy.mjs';
 import { GatewayControl } from './control.mjs';
 import { normalizeItems, initializeMedia } from './media.mjs';
+import { addColumns, bindingOwner } from './util.mjs';
 
 export const HELP = `直接发送文字、图片、视频、语音或文件即可。\n引用原消息或结果，继续同一任务。\n\n/task list：任务列表\n/task show T1：查看进度\n/task result T1：重发结果及附件\n/task help：任务与协作\n/status：运行情况\n/stop：停止当前和等待中的任务\n/last：重发最近结果及附件\n/cron help：定时任务（也可直接告诉我时间和内容）\n/memory：查看与管理长期记忆\n/help：此说明`;
 
@@ -49,12 +50,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created);
       CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(sent, seq);`);
     initializeMedia(this.db);
-    const jobColumns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    if (!jobColumns.has('result_media_json')) this.db.exec("ALTER TABLE jobs ADD COLUMN result_media_json TEXT NOT NULL DEFAULT '[]'");
-    const outboxColumns = new Set(this.db.prepare('PRAGMA table_info(outbox)').all().map(row => row.name));
-    for (const [name, type] of Object.entries({ media_json: 'TEXT', upload_json: 'TEXT', failed: 'INTEGER' })) {
-      if (!outboxColumns.has(name)) this.db.exec(`ALTER TABLE outbox ADD COLUMN ${name} ${type}`);
-    }
+    addColumns(this.db, 'jobs', { result_media_json: "TEXT NOT NULL DEFAULT '[]'" });
+    addColumns(this.db, 'outbox', { media_json: 'TEXT', upload_json: 'TEXT', failed: 'INTEGER' });
     this.cron = new CronJobs(this);
     if (!this.get('session')) this.set('session', randomUUID());
     this.tasks = new Tasks(this);
@@ -64,6 +61,7 @@ export class Store {
     this.control = new GatewayControl(this);
   }
   close() { this.db.close(); }
+  owner() { return bindingOwner(this.get('binding')); }
   get(key) { return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value || ''; }
   set(key, value) {
     this.db.prepare('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(value));
@@ -106,7 +104,7 @@ export class Store {
     });
   }
   enqueueReply(to, text, { taskId = null, jobId = null, heading = '' } = {}) {
-    if (taskId && !heading) heading = taskLabel(this.tasks.resolve(taskId));
+    if (taskId && !heading) heading = taskCode(this.tasks.resolve(taskId));
     if (heading && text.startsWith(heading + '\n')) text = text.slice(heading.length + 1);
     for (const content of replyChunks(text, { heading })) {
       const id = `pi-wx-${randomUUID()}`;
@@ -152,7 +150,7 @@ export class Store {
           }
         } else if (command === '/last') {
           job.replyTaskId = this.get('focused_task') || this.get('last_task') || null;
-          if (job.replyTaskId) job.replyMedia = JSON.parse(this.db.prepare('SELECT result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(job.replyTaskId)?.result_media_json || '[]');
+          if (job.replyTaskId) job.replyMedia = JSON.parse(this.tasks.latestResult(job.replyTaskId)?.result_media_json || '[]');
           reply = this.tasks.lastResult() || this.db.prepare(`SELECT result FROM jobs WHERE session_id=? AND result IS NOT NULL
             ORDER BY finished DESC LIMIT 1`).get(this.get('session'))?.result || '当前会话还没有任务结果。';
         } else if (/^\/memory(?:\s|$)/i.test(job.text)) reply = this.memory.command(job.text, job.sender);
@@ -213,7 +211,7 @@ export class Store {
       this.db.prepare('UPDATE jobs SET status=?,result=?,result_media_json=?,finished=?,pid=NULL WHERE id=?').run(status, text, JSON.stringify(media), now, job.id);
       this.memory.journal.record(job, status, memoryText, summary, job.memory_snapshot, now);
       this.tasks.finished(job, status, text, wasCancelled);
-      const label = job.task_id ? taskLabel(this.tasks.resolve(job.task_id)) : '任务结果';
+      const label = job.task_id ? taskCode(this.tasks.resolve(job.task_id)) : '任务结果';
       this.enqueueReply(job.sender, text, { taskId: job.task_id, jobId: job.id, heading: label });
       this.enqueueMedia(job.sender, media, { taskId: job.task_id, jobId: job.id });
       return true;

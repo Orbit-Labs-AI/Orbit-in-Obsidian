@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 import sharp from 'sharp';
 import { Store, decodeInbound } from '../src/store.mjs';
@@ -213,6 +214,28 @@ test('cancelled rounds never enqueue prepared media or start receipts; results o
   const replies = store.db.prepare('SELECT text FROM outbox').all().map(row => row.text);
   assert.deepEqual(replies, ['T1\n\n已停止。']);
 });
+test('staging refuses Pi transcripts in a relocated state directory, also behind a symbolic link', t => {
+  const dir = temp(t), state = path.join(dir, 'state'), link = path.join(dir, 'state-link'), transcript = path.join(state, 'sessions', 'task.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.writeFileSync(transcript, '{}\n'); fs.symlinkSync(state, link);
+  const staging = new URL('../src/outbound-media.mjs', import.meta.url).href;
+  for (const [stateDir, file] of [[state, transcript], [link, fs.realpathSync(transcript)], [link, path.join(link, 'sessions', 'task.jsonl')]]) {
+    const script = `import { stageMedia } from ${JSON.stringify(staging)};
+stageMedia(${JSON.stringify(file)}, {}, ${JSON.stringify(path.join(dir, 'out'))}).then(() => console.log('staged'), error => console.log(error.code));`;
+    const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, PI_WECHAT_STATE_DIR: stateDir } });
+    assert.equal(output.trim(), 'PRIVATE_OUTPUT_FILE');
+  }
+});
+test('staging refuses transcripts in the sessions folder the runner passes, by either path', async t => {
+  const dir = temp(t), root = path.join(dir, 'out'), real = path.join(dir, 'real'), link = path.join(dir, 'link');
+  const transcript = path.join(real, 'sessions', 'task.jsonl'), report = path.join(real, 'report.txt');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.writeFileSync(transcript, '{}\n'); fs.writeFileSync(report, 'result'); fs.symlinkSync(real, link);
+  for (const sessionDir of [path.join(real, 'sessions'), path.join(link, 'sessions')]) {
+    for (const file of [transcript, path.join(link, 'sessions', 'task.jsonl')]) {
+      await assert.rejects(stageMedia(file, {}, root, { sessionDir }), error => error.code === 'PRIVATE_OUTPUT_FILE');
+    }
+    assert.equal((await stageMedia(path.join(link, 'report.txt'), {}, root, { sessionDir })).name, 'report.txt');
+  }
+});
 test('runner captures staged attachment entries but keeps audio/video out of Pi image-only @file parsing', async t => {
   const dir = temp(t), source = path.join(dir, 'source.txt'); fs.writeFileSync(source, 'result');
   const mock = path.join(dir, 'mock.mjs'), stagingModule = new URL('../src/outbound-media.mjs', import.meta.url).href;
@@ -230,4 +253,5 @@ console.log(JSON.stringify({type:'agent_settled'}));});`, { mode: 0o700 });
   const parsed = JSON.parse(result.text); assert.ok(parsed.args.includes('@/private/frame.png'));
   assert.ok(!parsed.args.includes('@/private/video.mp4')); assert.ok(!parsed.args.includes('@/private/audio.wav'));
   assert.match(parsed.input, /video\.mp4/);
+  assert.equal(JSON.parse(parsed.args[parsed.args.indexOf('--wechat-media-config') + 1]).sessionDir, dir);
 });

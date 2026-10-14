@@ -2,6 +2,21 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.10 — 2026-10-14
+
+### Changed
+
+- Simplified the gateway's internals without changing its commands, replies, schedules, memory or stored data. One helper adds missing database columns, so a fresh database gets exactly the same schema as before; every owner-facing refusal shares one error base class; the bound owner is read through one helper; and the lock check reuses the existing process probe. The memory, summary and feedback rules build their privacy word lists from one shared vocabulary (the lists themselves are unchanged), owner listings share one pagination helper, and several limits quoted in tool descriptions, help texts and messages now come from the constants that enforce them. Removed leftovers of the tool modes dropped in 0.2.2: two Pi flags the gateway stopped passing, a `taskTools()` stub, an alias of the task-number label and mode parameters that were always `full`. `/task mode` and `/task new --write` are still accepted as before.
+
+### Fixed
+
+- `status.json` written while the gateway is offline or stopped now says `跟随 Pi 当前配置` when Pi chooses the model, as the running status does, instead of `undefined/undefined`.
+- Attachments refuse Pi session transcripts wherever the gateway keeps them. The deny list only named the default `sessions` folder, so transcripts in a state directory moved with `PI_WECHAT_STATE_DIR` could be attached. The Pi child now also receives the sessions folder the gateway actually uses, and that folder, the configured one, the default one and `~/.ssh` are checked both as given and with symbolic links resolved.
+
+### Notes
+
+- Routine patch release with no new runtime dependency and no database change: a fresh database gets the same schema as before, and existing databases need no migration. Install Translator 0.6.8 or later first, as for 0.2.9. Publication does not deploy, restart or modify private settings.
+
 ## 0.2.9 — 2026-10-12
 
 ### Changed

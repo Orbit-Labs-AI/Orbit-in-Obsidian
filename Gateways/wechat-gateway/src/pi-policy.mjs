@@ -2,9 +2,6 @@
 // gateway read/write allowlist or permission-mode filtering is applied.
 export default function wechatRuntime(pi) {
   pi.registerFlag('wechat-model-source', { type: 'string', default: 'pi' });
-  // Accept legacy launcher arguments during rolling upgrades; deliberately inert.
-  pi.registerFlag('wechat-task-mode', { type: 'string', default: 'full' });
-  pi.registerFlag('wechat-read-only-tools', { type: 'string', default: '[]' });
   let failed = false;
   pi.on('session_start', async (_event, ctx) => {
     try {

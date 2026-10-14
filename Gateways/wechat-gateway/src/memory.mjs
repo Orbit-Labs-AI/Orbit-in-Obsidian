@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { MEMORY_LIMIT, MEMORY_TURN_LIMIT, validateMemory, validateProposal, selectMemories } from './memory-policy.mjs';
-import { FeedbackMemories, FeedbackInputError } from './feedback.mjs';
-import { MemoryJournal, JournalInputError } from './memory-journal.mjs';
+import { FeedbackMemories } from './feedback.mjs';
+import { MemoryJournal } from './memory-journal.mjs';
+import { JOURNAL_LIMIT, JOURNAL_RETENTION_DAYS } from './memory-journal-policy.mjs';
+import { addColumns, DAY_MS, PAGE_SIZE, pageCount, pageNumber, textDigest as hash, UserInputError } from './util.mjs';
 
-const hash = value => createHash('sha256').update(value.normalize('NFKC').trim().toLowerCase()).digest('hex');
-const DAY = 86400000;
 export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景和目标；助手任务摘要；每日汇总。不扫描旧会话，摘要只记录启用后的任务。小时反馈仍须另行开启。也可以直接说“记住我的目标”“忘掉 M1”“暂停学习”。
 /memory 或 /memory list [页码]：查看记忆
 /memory show M1：来源和详情
@@ -19,10 +19,10 @@ export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景�
 /memory clear confirm：清空偏好、目标、任务/每日摘要和小时反馈，并关闭记忆
 /memory feedback help：按时间保存的小时反馈（需另行开启）
 键前缀：profile. 基本背景、preference. 偏好、project. 项目、goal. 目标。
-任务/每日摘要按 Asia/Shanghai 汇总，保留最近 180 天，最多 5000 份任务摘要；不额外发送摘要消息，不另起总结模型调用。任务完成不证明用户已执行建议。
+任务/每日摘要按 Asia/Shanghai 汇总，保留最近 ${JOURNAL_RETENTION_DAYS} 天，最多 ${JOURNAL_LIMIT} 份任务摘要；不额外发送摘要消息，不另起总结模型调用。任务完成不证明用户已执行建议。
 删除会清理依赖该记忆的派生摘要，不删除微信消息、任务历史、备份或已送给模型的内容。`;
 
-export class MemoryInputError extends Error {}
+export class MemoryInputError extends UserInputError {}
 const invalid = text => new MemoryInputError(text);
 
 export class Memories {
@@ -40,8 +40,7 @@ export class Memories {
     CREATE TABLE IF NOT EXISTS memory_blocks (
       binding TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(binding,digest)
     );`);
-    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    if (!columns.has('memory_text')) this.db.exec("ALTER TABLE jobs ADD COLUMN memory_text TEXT NOT NULL DEFAULT ''");
+    addColumns(this.db, 'jobs', { memory_text: "TEXT NOT NULL DEFAULT ''" });
     this.feedback = new FeedbackMemories(this);
     this.journal = new MemoryJournal(this);
   }
@@ -79,7 +78,7 @@ export class Memories {
       if (origin === 'learned') return false;
       throw invalid(`最多保留 ${MEMORY_LIMIT} 条记忆，请先删除不再需要的内容。`);
     }
-    const expires = origin === 'manual' ? null : now + (/^(?:project|goal)\./.test(key) ? 90 : 180) * DAY;
+    const expires = origin === 'manual' ? null : now + (/^(?:project|goal)\./.test(key) ? 90 : 180) * DAY_MS;
     this.db.prepare(`INSERT INTO memories(binding,key,text,origin,source_job,source_order,created,updated,expires)
       VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(binding,key) DO UPDATE SET text=excluded.text,origin=excluded.origin,
       source_job=excluded.source_job,source_order=excluded.source_order,updated=excluded.updated,expires=excluded.expires`)
@@ -132,10 +131,10 @@ export class Memories {
   }
   command(text, sender) {
     try { return this.handleCommand(text, sender); }
-    catch (error) { if (error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof JournalInputError) return error.message; throw error; }
+    catch (error) { if (error instanceof UserInputError) return error.message; throw error; }
   }
   handleCommand(text, sender) {
-    if (JSON.parse(this.store.get('binding') || '[]')[1] !== sender) throw invalid('只有当前绑定者可以管理记忆。');
+    if (this.store.owner() !== sender) throw invalid('只有当前绑定者可以管理记忆。');
     const match = /^\/memory(?:\s+(\S+))?(?:\s+([\s\S]*))?$/i.exec(text.trim());
     const action = (match?.[1] || 'list').toLowerCase(), rest = (match?.[2] || '').trim();
     this.settings();
@@ -147,13 +146,12 @@ export class Memories {
       return this.journal.command(action, operation, operation === 'list' ? { page: value } : action === 'tasks' ? { id: value } : { date: value });
     }
     if (['list', 'preferences', 'goals'].includes(action)) {
-      if (rest && !/^[1-9]\d{0,3}$/.test(rest)) throw invalid('页码需要是正整数。');
+      const page = pageNumber(rest);
       const rows = this.list().filter(row => action === 'list' || (action === 'goals' ? row.key.startsWith('goal.') : /^(?:profile|preference)\./.test(row.key))),
-        page = Number(rest || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+        pages = pageCount(page, rows.length);
       const state = { on: '参考并学习', pause: '只参考，学习已暂停', off: '已关闭' }[this.settings().mode];
       return `长期记忆：${state}，共 ${rows.length} 条（${page}/${pages} 页）\n` +
-        (rows.length ? rows.slice((page - 1) * 10, page * 10).map(row => `M${row.id} · ${row.key}${row.origin === 'manual' ? ' · 你指定的' : ''}\n${row.text}`).join('\n\n') : '还没有保存长期信息。') +
+        (rows.length ? rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(row => `M${row.id} · ${row.key}${row.origin === 'manual' ? ' · 你指定的' : ''}\n${row.text}`).join('\n\n') : '还没有保存长期信息。') +
         '\n\n可直接告诉我想记住或忘掉什么；完整说明：/memory help。';
     }
     if (action === 'show') {

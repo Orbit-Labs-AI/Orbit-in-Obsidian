@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createDecipheriv, createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { privateDir } from './util.mjs';
+import { addColumns, privateDir } from './util.mjs';
 import { mediaKind, safeName, MAX_FILE_BYTES } from './media-types.mjs';
 import { videoFrames, audioWav, silkCodec, probeMedia, transcribeAudio, pcm16Wav } from './media-process.mjs';
 
@@ -108,9 +108,7 @@ export function normalizeItems(items) {
   }
 }
 export function initializeMedia(db) {
-  const columns = new Set(db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-  if (!columns.has('media_json')) db.exec("ALTER TABLE jobs ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'");
-  if (!columns.has('unsupported_reason')) db.exec('ALTER TABLE jobs ADD COLUMN unsupported_reason TEXT');
+  addColumns(db, 'jobs', { media_json: "TEXT NOT NULL DEFAULT '[]'", unsupported_reason: 'TEXT' });
 }
 
 export async function fetchMediaBytes(url, { fetchFn = fetch, signal, limit = MAX_MEDIA_BYTES + 16 } = {}) {

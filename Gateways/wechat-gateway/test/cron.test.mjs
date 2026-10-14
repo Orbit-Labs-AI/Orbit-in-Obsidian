@@ -269,7 +269,9 @@ test('scheduled runner input is unattended and scoped; ordinary message input is
 test('live gateway loop queues cron during a long task, handles controls, then delivers its result', async t => {
   const dir = temp(t), store = memory(t);
   writeJson(path.join(dir, 'credentials.json'), credentials);
-  const row = add(store);
+  // A yearly plan forced due now runs once: an every-minute plan would run again
+  // whenever the test crossed a minute boundary on the real clock.
+  const row = add(store, '0 0 1 1 *');
   receive(store, message('long manual task', 1));
   store.db.prepare('UPDATE cron_schedules SET next_run=? WHERE id=?').run(Date.now(), row.id);
   const incoming = [], sent = [], ran = [];

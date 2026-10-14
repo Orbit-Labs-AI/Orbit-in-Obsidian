@@ -1,5 +1,5 @@
 // Bounded, host-neutral task summaries. Never interpret model reports as user facts.
-import { hasUnsafeMemoryText, memoryTerms } from './memory-policy.mjs';
+import { hasUnsafeMemoryText, memoryTerms, OPT_OUT, SENSITIVE_TOPICS, SENSITIVE_WORDS } from './memory-policy.mjs';
 
 export const SUMMARY_TEXT_LIMIT = 320;
 export const SUMMARY_REQUEST_LIMIT = 160;
@@ -9,8 +9,9 @@ export const JOURNAL_CONTEXT_LIMIT = 3600;
 export const DAILY_CONTEXT_LIMIT = 1600;
 export const DAILY_TASK_LIMIT = 20;
 export const DAILY_TEXT_LIMIT = 10000;
-const PRIVATE = /(?:不要|别|不用).{0,12}(?:记住|记忆|保存|记录)|(?:do not|don't|never).{0,15}(?:remember|save|store|record)|诊断|病史|怀孕|性取向|宗教|政治立场|住址|手机号|邮箱|电子邮件|收入|负债|存款|账户余额|\b(?:diagnos\w*|pregnan\w*|religion|political|sexual|salary|debt|address|phone|email)\b/i;
-export const summaryOptOut = text => /(?:不要|别|不用).{0,12}(?:记住|记忆|保存|记录)|(?:do not|don't|never).{0,15}(?:remember|save|store|record)/i.test(String(text));
+const PRIVATE = new RegExp(String.raw`${OPT_OUT}|${SENSITIVE_TOPICS}|\b(?:diagnos\w*|${SENSITIVE_WORDS})\b`, 'i');
+const SUMMARY_OPT_OUT = new RegExp(OPT_OUT, 'i');
+export const summaryOptOut = text => SUMMARY_OPT_OUT.test(String(text));
 export const privateSummaryText = text => hasUnsafeMemoryText(String(text)) || PRIVATE.test(String(text));
 
 export function excerpt(value, limit) {
@@ -57,7 +58,7 @@ export function selectTaskSummaries(rows, query, { scheduled = false, now = Date
   // Prefer current task state before relevance: an older matching plan must not
   // displace a later completed/cancelled outcome for the same Pi session.
   const ranked = [...latest.values()].filter(row => row.kind === 'user' && !row.redacted).map(row => {
-    const overlap = [...memoryTerms(row.request + ' ' + row.summary)].filter(term => terms.has(term)).length;
+    const overlap = memoryTerms(row.request + ' ' + row.summary).intersection(terms).size;
     return { row, overlap };
   }).filter(({ row, overlap }) => overlap > 0 || scheduled && now - row.finished <= 7 * 86400000)
     .sort((a, b) => b.overlap - a.overlap || b.row.finished - a.row.finished || b.row.id - a.row.id);

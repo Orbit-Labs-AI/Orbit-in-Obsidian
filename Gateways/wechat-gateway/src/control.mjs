@@ -1,11 +1,8 @@
 // Conversational management uses a private child-process channel, never shell
 // commands or direct model access to SQLite. The gateway remains the sole writer.
 import { createHash } from 'node:crypto';
-import { CronInputError } from './cron.mjs';
-import { MemoryInputError } from './memory.mjs';
-import { FeedbackInputError } from './feedback.mjs';
-import { JournalInputError } from './memory-journal.mjs';
 import { validateMemory } from './memory-policy.mjs';
+import { bindingOwner, UserInputError } from './util.mjs';
 
 const ACTIONS = {
   cron: new Set(['list', 'show', 'add', 'update', 'pause', 'resume', 'delete', 'run']),
@@ -14,7 +11,7 @@ const ACTIONS = {
     'feedback_on', 'feedback_off', 'feedback_list', 'feedback_show', 'feedback_forget']),
 };
 const READ = new Set(['list', 'preferences', 'goals', 'show', 'task_list', 'task_show', 'daily_list', 'daily_show', 'feedback_list', 'feedback_show']);
-class ControlInputError extends Error {}
+class ControlInputError extends UserInputError {}
 const invalid = message => new ControlInputError(message);
 function canonical(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return JSON.stringify(value);
@@ -34,7 +31,7 @@ export class GatewayControl {
     try {
       return this.store.tx(() => {
         const current = this.db.prepare(`SELECT j.*,t.binding FROM jobs j JOIN tasks t ON t.id=j.task_id WHERE j.id=?`).get(job.id);
-        if (!current || current.status !== 'running' || current.binding !== this.store.get('binding') || current.sender !== JSON.parse(current.binding)[1]
+        if (!current || current.status !== 'running' || current.binding !== this.store.get('binding') || current.sender !== bindingOwner(current.binding)
             || current.cron_id || current.task_kind !== 'user') throw invalid('只有当前绑定者正在进行的对话可以管理计划和记忆；定时执行及协作数据不能授权。');
         if (!request || typeof request !== 'object' || Array.isArray(request) || JSON.stringify(request).length > 40000) throw invalid('管理请求无效或过长。');
         const { operation, kind, action, evidence, ...params } = request;
@@ -98,7 +95,7 @@ export class GatewayControl {
         return { ok: true, text, notified: !READ.has(action) };
       });
     } catch (error) {
-      if (error instanceof CronInputError || error instanceof MemoryInputError || error instanceof FeedbackInputError || error instanceof JournalInputError || error instanceof ControlInputError) return { ok: false, text: error.message };
+      if (error instanceof UserInputError) return { ok: false, text: error.message };
       return { ok: false, text: '管理操作未完成，请稍后重试；不会声称已经保存。' };
     }
   }

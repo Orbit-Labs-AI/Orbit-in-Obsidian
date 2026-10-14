@@ -80,7 +80,7 @@ async function main() {
   } else if (command === 'smoke-test') {
     const config = loadConfig();
     const runner = new PiRunner({ ...config, thinking: 'low', taskTimeoutMs: 120000 }, privateDir(path.join(stateDir, 'smoke-sessions')));
-    const result = await runner.run({ id: 'smoke', task_mode: 'full', session_id: randomUUID(), text: '这是网关连通性测试。不要调用任何工具，不要读写文件。只回复：PI_GATEWAY_OK' });
+    const result = await runner.run({ id: 'smoke', session_id: randomUUID(), text: '这是网关连通性测试。不要调用任何工具，不要读写文件。只回复：PI_GATEWAY_OK' });
     console.log(JSON.stringify(result, null, 2));
     if (result.status !== 'done' || !result.text.includes('PI_GATEWAY_OK')) process.exitCode = 1;
   } else {

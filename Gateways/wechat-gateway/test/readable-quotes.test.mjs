@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store, decodeInbound } from '../src/store.mjs';
 import { parseWire } from '../src/ilink.mjs';
-import { replyChunks, wechatText, taskLabel } from '../src/presentation.mjs';
+import { replyChunks, wechatText, taskCode } from '../src/presentation.mjs';
 import { Gateway } from '../src/gateway.mjs';
 import { sleep } from '../src/util.mjs';
 
@@ -166,7 +166,7 @@ test('legacy link backfill and stable task numbers do not alter sessions, conten
   assert.equal(store.tasks.resolve('T1').title, '旧任务正文');
   const next = receive(store, raw('补充旧任务', { svr_id: original.message_id }));
   assert.equal(next.session_id, first.session_id);
-  assert.match(taskLabel(store.tasks.resolve(receive(store, raw('新任务')).task_id)), /^T2$/);
+  assert.match(taskCode(store.tasks.resolve(receive(store, raw('新任务')).task_id)), /^T2$/);
 });
 
 test('scheduled result quotes resume that execution only, never create or modify a schedule', t => {

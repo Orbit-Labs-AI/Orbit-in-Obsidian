@@ -1,5 +1,4 @@
 // Owner-scoped task/daily memory. Only the parent gateway writes these tables.
-import { createHash } from 'node:crypto';
 import { DEFAULT_TIMEZONE } from './cron.mjs';
 import { feedbackDate, feedbackDay } from './feedback.mjs';
 import { statusName } from './presentation.mjs';
@@ -7,10 +6,9 @@ import { statements } from './memory-policy.mjs';
 import { SUMMARY_TEXT_LIMIT, SUMMARY_REQUEST_LIMIT, JOURNAL_RETENTION_DAYS, JOURNAL_LIMIT,
   DAILY_CONTEXT_LIMIT, DAILY_TASK_LIMIT, DAILY_TEXT_LIMIT, excerpt, privateSummaryText, summaryOptOut,
   validateTaskSummary, selectTaskSummaries } from './memory-journal-policy.mjs';
+import { addColumns, bindingOwner, DAY_MS as DAY, PAGE_SIZE, pageCount, pageNumber, textDigest as hash, UserInputError } from './util.mjs';
 
-const DAY = 86400000;
-const hash = value => createHash('sha256').update(value.normalize('NFKC').trim().toLowerCase()).digest('hex');
-export class JournalInputError extends Error {}
+export class JournalInputError extends UserInputError {}
 const invalid = text => new JournalInputError(text);
 const unique = values => [...new Set(values)];
 const reference = row => ({ id: `S${row.id}`, task: `T${row.display_no}`, status: row.status, kind: row.kind,
@@ -19,10 +17,8 @@ const reference = row => ({ id: `S${row.id}`, task: `T${row.display_no}`, status
 export class MemoryJournal {
   constructor(memory) {
     this.memory = memory; this.store = memory.store; this.db = memory.db;
-    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    if (!columns.has('summary_epoch')) this.db.exec("ALTER TABLE jobs ADD COLUMN summary_epoch TEXT NOT NULL DEFAULT ''");
-    const taskColumns = new Set(this.db.prepare('PRAGMA table_info(tasks)').all().map(row => row.name));
-    if (!taskColumns.has('memory_private')) this.db.exec('ALTER TABLE tasks ADD COLUMN memory_private INTEGER NOT NULL DEFAULT 0');
+    addColumns(this.db, 'jobs', { summary_epoch: "TEXT NOT NULL DEFAULT ''" });
+    addColumns(this.db, 'tasks', { memory_private: 'INTEGER NOT NULL DEFAULT 0' });
     this.db.exec(`CREATE TABLE IF NOT EXISTS task_memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, source_job TEXT NOT NULL,
       task_id TEXT NOT NULL, display_no INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
@@ -52,7 +48,7 @@ export class MemoryJournal {
   block(value) { this.db.prepare('INSERT OR IGNORE INTO memory_blocks VALUES (?,?)').run(this.store.get('binding'), hash(value)); }
   eligible(job, snapshot) {
     const state = this.memory.settings();
-    if (!job || state.mode !== 'on' || !job.summary_epoch || job.summary_epoch !== state.epoch || job.sender !== JSON.parse(state.binding || '[]')[1]) return false;
+    if (!job || state.mode !== 'on' || !job.summary_epoch || job.summary_epoch !== state.epoch || job.sender !== bindingOwner(state.binding)) return false;
     if (snapshot && (snapshot.binding !== state.binding || snapshot.epoch !== state.epoch)) return false;
     if (job.cron_id && job.feedback_binding !== state.binding) return false;
     return !job.task_id || Boolean(this.db.prepare('SELECT 1 FROM tasks WHERE id=? AND binding=?').get(job.task_id, state.binding));
@@ -218,12 +214,11 @@ export class MemoryJournal {
     this.prune(now);
     const binding = this.store.get('binding');
     if (action === 'list') {
-      if (params.page && !/^[1-9]\d{0,3}$/.test(params.page)) throw invalid('页码需要是正整数。');
+      const page = pageNumber(params.page);
       const rows = kind === 'tasks' ? this.rows() : this.db.prepare('SELECT * FROM daily_memories WHERE binding=? ORDER BY day DESC').all(binding);
-      const page = Number(params.page || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+      const pages = pageCount(page, rows.length);
       return `${kind === 'tasks' ? '任务摘要' : '每日摘要'}：共 ${rows.length} 条（${page}/${pages} 页）\n` +
-        (rows.slice((page - 1) * 10, page * 10).map(row => kind === 'tasks'
+        (rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(row => kind === 'tasks'
           ? `S${row.id} · T${row.display_no} · ${row.day} · ${statusName(row.status)}\n${row.summary}`
           : `${row.day} · ${row.finalized ? '已汇总' : '当天更新中'}\n${JSON.parse(row.payload).tasks} 个任务，${JSON.parse(row.payload).turns} 轮`).join('\n\n') || '尚无已保存摘要，不代表没有工作或进展。');
     }

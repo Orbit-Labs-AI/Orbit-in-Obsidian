@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { addColumns } from './util.mjs';
 
 const textKey = text => String(text || '').replace(/\r\n?/g, '\n').trim();
 const idValue = value => (typeof value === 'string' || Number.isSafeInteger(value)) && String(value).length <= 256 ? String(value) : '';
@@ -27,12 +28,8 @@ export function quotedMessages(items) {
 export class MessageLinks {
   constructor(store) {
     this.store = store; this.db = store.db;
-    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    for (const [name, type] of Object.entries({ direct_text: 'TEXT', wire_ids_json: "TEXT NOT NULL DEFAULT '[]'", quote_json: "TEXT NOT NULL DEFAULT '[]'" })) {
-      if (!columns.has(name)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
-    }
-    const outbox = new Set(this.db.prepare('PRAGMA table_info(outbox)').all().map(row => row.name));
-    for (const name of ['binding', 'task_id', 'job_id']) if (!outbox.has(name)) this.db.exec(`ALTER TABLE outbox ADD COLUMN ${name} TEXT`);
+    addColumns(this.db, 'jobs', { direct_text: 'TEXT', wire_ids_json: "TEXT NOT NULL DEFAULT '[]'", quote_json: "TEXT NOT NULL DEFAULT '[]'" });
+    addColumns(this.db, 'outbox', { binding: 'TEXT', task_id: 'TEXT', job_id: 'TEXT' });
     this.db.exec(`CREATE TABLE IF NOT EXISTS message_links (
       binding TEXT NOT NULL, direction TEXT NOT NULL, message_key TEXT NOT NULL,
       task_id TEXT NOT NULL, job_id TEXT, text TEXT NOT NULL,

@@ -1,11 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const stateDir = path.resolve(process.env.PI_WECHAT_STATE_DIR || path.join(os.homedir(), '.local/state/pi-wechat-gateway'));
 export const configFile = path.resolve(process.env.PI_WECHAT_CONFIG || path.join(os.homedir(), '.config/pi-wechat-gateway/config.json'));
+export const DAY_MS = 86400000;
+// A refusal or validation message that is safe to show the owner as written.
+export class UserInputError extends Error {}
+// A binding is the JSON pair [botId, userId]; the user ID is the owner.
+export const bindingOwner = binding => JSON.parse(binding || '[]')[1];
+// Width- and case-insensitive digest of trimmed text, for block lists.
+export const textDigest = value => createHash('sha256').update(value.normalize('NFKC').trim().toLowerCase()).digest('hex');
+// Additive migration: add each missing column, never alter or drop existing ones.
+export function addColumns(db, table, columns) {
+  const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
+  for (const [name, type] of Object.entries(columns)) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+// Owner listings show ten rows a page. pageNumber checks the requested page
+// before anything is read; pageCount checks it against the rows found.
+export const PAGE_SIZE = 10;
+export function pageNumber(value) {
+  if (value && !/^[1-9]\d{0,3}$/.test(value)) throw new UserInputError('页码需要是正整数。');
+  return Number(value || 1);
+}
+export function pageCount(page, total) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (page > pages) throw new UserInputError(`共 ${pages} 页。`);
+  return pages;
+}
 export function privateDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);

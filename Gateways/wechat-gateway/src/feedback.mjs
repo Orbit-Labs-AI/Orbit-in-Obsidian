@@ -2,10 +2,10 @@
 import { CronExpressionParser } from 'cron-parser';
 import { DEFAULT_TIMEZONE, formatCronTime } from './cron.mjs';
 import { FEEDBACK_LIMIT, FEEDBACK_CONTEXT_LIMIT, FEEDBACK_CONTEXT_COUNT, feedbackInput, validateFeedback } from './feedback-policy.mjs';
+import { addColumns, bindingOwner, DAY_MS as DAY, PAGE_SIZE, pageCount, pageNumber, UserInputError } from './util.mjs';
 
-export class FeedbackInputError extends Error {}
+export class FeedbackInputError extends UserInputError {}
 const invalid = text => new FeedbackInputError(text);
-const DAY = 86400000;
 export const FEEDBACK_HELP = `小时反馈记忆（默认关闭，与长期偏好分开保存）
 /memory feedback on：开启，只记录开启后的明确反馈
 /memory feedback off：停止记录，保留已有反馈
@@ -41,12 +41,8 @@ export function feedbackDay(date, timezone = DEFAULT_TIMEZONE) {
 export class FeedbackMemories {
   constructor(memory) {
     this.memory = memory; this.store = memory.store; this.db = memory.db;
-    const settings = new Set(this.db.prepare('PRAGMA table_info(memory_settings)').all().map(row => row.name));
-    if (!settings.has('feedback_enabled')) this.db.exec('ALTER TABLE memory_settings ADD COLUMN feedback_enabled INTEGER NOT NULL DEFAULT 0');
-    const jobs = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    for (const name of ['feedback_text', 'feedback_epoch']) {
-      if (!jobs.has(name)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
-    }
+    addColumns(this.db, 'memory_settings', { feedback_enabled: 'INTEGER NOT NULL DEFAULT 0' });
+    addColumns(this.db, 'jobs', { feedback_text: "TEXT NOT NULL DEFAULT ''", feedback_epoch: "TEXT NOT NULL DEFAULT ''" });
     this.db.exec(`CREATE TABLE IF NOT EXISTS feedback_memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, source_job TEXT NOT NULL,
       text TEXT NOT NULL, received_at INTEGER NOT NULL, saved_at INTEGER NOT NULL,
@@ -66,8 +62,7 @@ export class FeedbackMemories {
   // Invoked only for newly received owner messages, inside the inbox transaction.
   capture(job, now = Date.now()) {
     const text = feedbackInput(job.feedback_text);
-    if (!text || job.unsupported || job.cron_id || job.task_kind !== 'user' ||
-        JSON.parse(this.store.get('binding') || '[]')[1] !== job.sender) return '';
+    if (!text || job.unsupported || job.cron_id || job.task_kind !== 'user' || this.store.owner() !== job.sender) return '';
     const settings = this.memory.settings();
     if (!settings.feedback_enabled || settings.mode !== 'on') return '本条小时反馈未存入长期记忆：反馈记录未开启，或记忆学习已暂停/关闭。';
     if (!job.feedback_epoch || job.feedback_epoch !== settings.epoch) return '本条小时反馈未保存：接收后记忆设置已改变，或接收时尚未开启记录。需要保存时请在开启确认后重新提交。';
@@ -109,7 +104,7 @@ export class FeedbackMemories {
   }
   snapshot(job, now = Date.now()) {
     if (!job.cron_id || job.feedback_binding !== this.store.get('binding') ||
-        JSON.parse(job.feedback_binding || '[]')[1] !== job.sender || !['hour', 'day'].includes(job.feedback_window)) return null;
+        bindingOwner(job.feedback_binding) !== job.sender || !['hour', 'day'].includes(job.feedback_window)) return null;
     const timezone = job.feedback_timezone || DEFAULT_TIMEZONE, anchor = job.cron_due ?? job.created;
     const end = Math.min(anchor, now), start = job.feedback_window === 'hour' ? anchor - 3600000 : feedbackDay(feedbackDate(anchor, timezone), timezone).start;
     const context = { window: job.feedback_window, timezone, start: new Date(start).toISOString(), end: new Date(end).toISOString(), records: [] };
@@ -124,7 +119,7 @@ export class FeedbackMemories {
     return { ...context, total, omitted: total - context.records.length };
   }
   handle(action, params, sender, now = Date.now()) {
-    if (JSON.parse(this.store.get('binding') || '[]')[1] !== sender) throw invalid('只有当前绑定者可以管理反馈记忆。');
+    if (this.store.owner() !== sender) throw invalid('只有当前绑定者可以管理反馈记忆。');
     if (['on', 'off'].includes(action)) {
       if (action === 'on' && this.memory.settings().mode !== 'on') throw invalid('记忆学习当前已暂停或关闭；不会替你重新开启。请先明确恢复记忆，再开启反馈记录。');
       const enabled = Number(action === 'on');
@@ -146,12 +141,11 @@ export class FeedbackMemories {
     }
     if (action === 'list') {
       const timezone = params.timezone || DEFAULT_TIMEZONE, date = params.date || feedbackDate(now, timezone);
-      if (params.page && !/^[1-9]\d{0,3}$/.test(params.page)) throw invalid('页码需要是正整数。');
-      const { start, end } = feedbackDay(date, timezone), count = this.count(start, end), page = Number(params.page || 1), pages = Math.max(1, Math.ceil(count / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+      const page = pageNumber(params.page);
+      const { start, end } = feedbackDay(date, timezone), count = this.count(start, end), pages = pageCount(page, count);
       const state = this.status();
       return `小时反馈记忆：${state.recording ? '正在记录' : '未记录新反馈'}；${date} · ${timezone} · ${count} 条（${page}/${pages} 页）\n` +
-        (count ? this.rows(start, end, 10, (page - 1) * 10).map(row => `F${row.id} · ${formatCronTime(row.received_at, timezone)}\n${row.text}`).join('\n\n') : '当天没有已保存的反馈，不代表当天没有做事。');
+        (count ? this.rows(start, end, PAGE_SIZE, (page - 1) * PAGE_SIZE).map(row => `F${row.id} · ${formatCronTime(row.received_at, timezone)}\n${row.text}`).join('\n\n') : '当天没有已保存的反馈，不代表当天没有做事。');
     }
     throw invalid(FEEDBACK_HELP);
   }

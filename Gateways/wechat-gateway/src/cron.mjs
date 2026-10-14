@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CronExpressionParser } from 'cron-parser';
 import { cronCode, cronLabel, statusName } from './presentation.mjs';
+import { addColumns, UserInputError } from './util.mjs';
 
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 export const MAX_SCHEDULES = 50;
@@ -20,11 +21,11 @@ export const CRON_HELP = `微信定时任务（仅绑定者可管理）
 /cron delete <ID>：删除计划，保留执行历史
 
 计划使用 P1、P2 等编号；命令中的 ID 可填此编号，旧 ID 仍兼容。
-五字段：分 时 日 月 周；默认北京时间 Asia/Shanghai。支持数字、*、逗号、范围和步长，最短每分钟。每个绑定最多 50 个计划，任务文字最多 4000 字符。
+五字段：分 时 日 月 周；默认北京时间 Asia/Shanghai。支持数字、*、逗号、范围和步长，最短每分钟。每个绑定最多 ${MAX_SCHEDULES} 个计划，任务文字最多 ${MAX_CRON_PROMPT} 字符。
 /stop 只停止当前及排队任务，不暂停未来计划；要全部停下，请先 /cron pause all，再 /stop。
 每次执行使用独立微信会话。错过一分钟以上、队列已满或同一计划仍未结束时跳过本次，不补跑。任务会调用模型，可能产生费用。电脑和网关需在线；微信会话令牌过期时无法保证准时推送，可发一条消息刷新。`;
 
-export class CronInputError extends Error {}
+export class CronInputError extends UserInputError {}
 const inputError = message => new CronInputError(message);
 
 export function nextCronTime(expression, timezone, now) {
@@ -70,19 +71,12 @@ export class CronJobs {
       skipped INTEGER NOT NULL DEFAULT 0, last_skip_at INTEGER, last_skip_reason TEXT
     );
     CREATE INDEX IF NOT EXISTS cron_due ON cron_schedules(binding, enabled, next_run);`);
-    const planColumns = new Set(this.db.prepare('PRAGMA table_info(cron_schedules)').all().map(row => row.name));
-    if (!planColumns.has('display_no')) this.db.exec('ALTER TABLE cron_schedules ADD COLUMN display_no INTEGER');
-    if (!planColumns.has('kind')) this.db.exec("ALTER TABLE cron_schedules ADD COLUMN kind TEXT NOT NULL DEFAULT 'recurring'");
-    if (!planColumns.has('feedback_window')) this.db.exec("ALTER TABLE cron_schedules ADD COLUMN feedback_window TEXT NOT NULL DEFAULT 'none'");
+    addColumns(this.db, 'cron_schedules', { display_no: 'INTEGER', kind: "TEXT NOT NULL DEFAULT 'recurring'", feedback_window: "TEXT NOT NULL DEFAULT 'none'" });
     this.db.exec('UPDATE cron_schedules SET display_no=rowid WHERE display_no IS NULL; CREATE UNIQUE INDEX IF NOT EXISTS cron_number ON cron_schedules(display_no)');
     store.set('cron_number', Math.max(Number(store.get('cron_number')) || 0, this.db.prepare('SELECT COALESCE(MAX(display_no),0) n FROM cron_schedules').get().n));
     // Additive migration; preserve existing jobs, history, and inbox identities.
-    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    if (!columns.has('cron_id')) this.db.exec('ALTER TABLE jobs ADD COLUMN cron_id TEXT');
-    if (!columns.has('cron_due')) this.db.exec('ALTER TABLE jobs ADD COLUMN cron_due INTEGER');
-    if (!columns.has('feedback_window')) this.db.exec("ALTER TABLE jobs ADD COLUMN feedback_window TEXT NOT NULL DEFAULT 'none'");
-    if (!columns.has('feedback_timezone')) this.db.exec("ALTER TABLE jobs ADD COLUMN feedback_timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai'");
-    if (!columns.has('feedback_binding')) this.db.exec('ALTER TABLE jobs ADD COLUMN feedback_binding TEXT');
+    addColumns(this.db, 'jobs', { cron_id: 'TEXT', cron_due: 'INTEGER', feedback_window: "TEXT NOT NULL DEFAULT 'none'",
+      feedback_timezone: "TEXT NOT NULL DEFAULT 'Asia/Shanghai'", feedback_binding: 'TEXT' });
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS jobs_cron_due ON jobs(cron_id, cron_due)
       WHERE cron_id IS NOT NULL AND cron_due IS NOT NULL;
       CREATE INDEX IF NOT EXISTS jobs_cron_state ON jobs(cron_id, status);`);
@@ -125,7 +119,7 @@ export class CronJobs {
   // Shared by explicit commands and the owner-scoped conversational tool.
   // The caller owns the transaction; validation precedes any queue mutation.
   save({ id, expression, at, timezone = DEFAULT_TIMEZONE, prompt, feedback }, sender, now = Date.now()) {
-    if (JSON.parse(this.store.get('binding') || '[]')[1] !== sender) throw inputError('只有当前绑定者可以管理定时任务。');
+    if (this.store.owner() !== sender) throw inputError('只有当前绑定者可以管理定时任务。');
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_CRON_PROMPT) throw inputError(`任务文字不能为空，且不能超过 ${MAX_CRON_PROMPT} 字符。`);
     prompt = prompt.trim();
     const old = id ? this.resolve(id) : null;
@@ -163,11 +157,10 @@ export class CronJobs {
   // All expected errors are safe user messages, never raw parser/DB errors.
   command(text, sender, { maxQueue, now = Date.now() }) {
     try { return this.handleCommand(text, sender, { maxQueue, now }); }
-    catch (error) { if (error instanceof CronInputError) return error.message; throw error; }
+    catch (error) { if (error instanceof UserInputError) return error.message; throw error; }
   }
   handleCommand(text, sender, { maxQueue, now }) {
-    const binding = this.store.get('binding');
-    if (!binding || JSON.parse(binding)[1] !== sender) throw inputError('只有当前绑定者可以管理定时任务。');
+    if (this.store.owner() !== sender) throw inputError('只有当前绑定者可以管理定时任务。');
     const match = /^\/cron(?:\s+(\S+))?(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (!match) return CRON_HELP;
     const action = (match[1] || 'list').toLowerCase(), rest = (match[2] || '').trim();
