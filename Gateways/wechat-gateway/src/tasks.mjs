@@ -103,6 +103,10 @@ export class Tasks {
       .run(row.id, row.binding, sender, row.title, row.session_id, TASK_MODE, now, now, row.display_no);
     return row;
   }
+  // The newest round of a task that has a result.
+  latestResult(taskId) {
+    return this.db.prepare('SELECT result,result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(taskId);
+  }
   latest(task) {
     return this.db.prepare('SELECT * FROM jobs WHERE task_id=? AND merged_into IS NULL AND reply_suppressed IS NULL ORDER BY rowid DESC LIMIT 1').get(task.id);
   }
@@ -204,7 +208,7 @@ export class Tasks {
       const task = this.resolve(rest), latest = this.latest(task);
       job.replyTaskId = task.id;
       if (action === 'result') {
-        const result = this.db.prepare('SELECT result,result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(task.id);
+        const result = this.latestResult(task.id);
         job.replyMedia = JSON.parse(result?.result_media_json || '[]');
         return result?.result || '这个任务还没有结果。';
       }
@@ -303,7 +307,7 @@ export class Tasks {
     const id = this.store.get('focused_task') || this.store.get('last_task');
     if (!id) return null;
     const task = this.resolve(id);
-    return this.db.prepare('SELECT result FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(task.id)?.result || '这个任务还没有结果。';
+    return this.latestResult(task.id)?.result || '这个任务还没有结果。';
   }
   claim({ maxConcurrent = 1, now = Date.now() } = {}) {
     if (this.store.running().length >= maxConcurrent) return null;

@@ -150,7 +150,7 @@ export class Store {
           }
         } else if (command === '/last') {
           job.replyTaskId = this.get('focused_task') || this.get('last_task') || null;
-          if (job.replyTaskId) job.replyMedia = JSON.parse(this.db.prepare('SELECT result_media_json FROM jobs WHERE task_id=? AND result IS NOT NULL ORDER BY finished DESC,rowid DESC LIMIT 1').get(job.replyTaskId)?.result_media_json || '[]');
+          if (job.replyTaskId) job.replyMedia = JSON.parse(this.tasks.latestResult(job.replyTaskId)?.result_media_json || '[]');
           reply = this.tasks.lastResult() || this.db.prepare(`SELECT result FROM jobs WHERE session_id=? AND result IS NOT NULL
             ORDER BY finished DESC LIMIT 1`).get(this.get('session'))?.result || '当前会话还没有任务结果。';
         } else if (/^\/memory(?:\s|$)/i.test(job.text)) reply = this.memory.command(job.text, job.sender);

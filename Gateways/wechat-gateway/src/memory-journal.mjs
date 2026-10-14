@@ -6,7 +6,7 @@ import { statements } from './memory-policy.mjs';
 import { SUMMARY_TEXT_LIMIT, SUMMARY_REQUEST_LIMIT, JOURNAL_RETENTION_DAYS, JOURNAL_LIMIT,
   DAILY_CONTEXT_LIMIT, DAILY_TASK_LIMIT, DAILY_TEXT_LIMIT, excerpt, privateSummaryText, summaryOptOut,
   validateTaskSummary, selectTaskSummaries } from './memory-journal-policy.mjs';
-import { addColumns, bindingOwner, DAY_MS as DAY, textDigest as hash, UserInputError } from './util.mjs';
+import { addColumns, bindingOwner, DAY_MS as DAY, PAGE_SIZE, pageCount, pageNumber, textDigest as hash, UserInputError } from './util.mjs';
 
 export class JournalInputError extends UserInputError {}
 const invalid = text => new JournalInputError(text);
@@ -214,12 +214,11 @@ export class MemoryJournal {
     this.prune(now);
     const binding = this.store.get('binding');
     if (action === 'list') {
-      if (params.page && !/^[1-9]\d{0,3}$/.test(params.page)) throw invalid('页码需要是正整数。');
+      const page = pageNumber(params.page);
       const rows = kind === 'tasks' ? this.rows() : this.db.prepare('SELECT * FROM daily_memories WHERE binding=? ORDER BY day DESC').all(binding);
-      const page = Number(params.page || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+      const pages = pageCount(page, rows.length);
       return `${kind === 'tasks' ? '任务摘要' : '每日摘要'}：共 ${rows.length} 条（${page}/${pages} 页）\n` +
-        (rows.slice((page - 1) * 10, page * 10).map(row => kind === 'tasks'
+        (rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(row => kind === 'tasks'
           ? `S${row.id} · T${row.display_no} · ${row.day} · ${statusName(row.status)}\n${row.summary}`
           : `${row.day} · ${row.finalized ? '已汇总' : '当天更新中'}\n${JSON.parse(row.payload).tasks} 个任务，${JSON.parse(row.payload).turns} 轮`).join('\n\n') || '尚无已保存摘要，不代表没有工作或进展。');
     }

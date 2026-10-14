@@ -20,6 +20,18 @@ export function addColumns(db, table, columns) {
     if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
   }
 }
+// Owner listings show ten rows a page. pageNumber checks the requested page
+// before anything is read; pageCount checks it against the rows found.
+export const PAGE_SIZE = 10;
+export function pageNumber(value) {
+  if (value && !/^[1-9]\d{0,3}$/.test(value)) throw new UserInputError('页码需要是正整数。');
+  return Number(value || 1);
+}
+export function pageCount(page, total) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (page > pages) throw new UserInputError(`共 ${pages} 页。`);
+  return pages;
+}
 export function privateDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);

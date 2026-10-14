@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MEMORY_LIMIT, MEMORY_TURN_LIMIT, validateMemory, validateProposal, selectMemories } from './memory-policy.mjs';
 import { FeedbackMemories } from './feedback.mjs';
 import { MemoryJournal } from './memory-journal.mjs';
-import { addColumns, DAY_MS, textDigest as hash, UserInputError } from './util.mjs';
+import { addColumns, DAY_MS, PAGE_SIZE, pageCount, pageNumber, textDigest as hash, UserInputError } from './util.mjs';
 
 export const MEMORY_HELP = `统一记忆：用户明确表达的偏好、背景和目标；助手任务摘要；每日汇总。不扫描旧会话，摘要只记录启用后的任务。小时反馈仍须另行开启。也可以直接说“记住我的目标”“忘掉 M1”“暂停学习”。
 /memory 或 /memory list [页码]：查看记忆
@@ -145,13 +145,12 @@ export class Memories {
       return this.journal.command(action, operation, operation === 'list' ? { page: value } : action === 'tasks' ? { id: value } : { date: value });
     }
     if (['list', 'preferences', 'goals'].includes(action)) {
-      if (rest && !/^[1-9]\d{0,3}$/.test(rest)) throw invalid('页码需要是正整数。');
+      const page = pageNumber(rest);
       const rows = this.list().filter(row => action === 'list' || (action === 'goals' ? row.key.startsWith('goal.') : /^(?:profile|preference)\./.test(row.key))),
-        page = Number(rest || 1), pages = Math.max(1, Math.ceil(rows.length / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+        pages = pageCount(page, rows.length);
       const state = { on: '参考并学习', pause: '只参考，学习已暂停', off: '已关闭' }[this.settings().mode];
       return `长期记忆：${state}，共 ${rows.length} 条（${page}/${pages} 页）\n` +
-        (rows.length ? rows.slice((page - 1) * 10, page * 10).map(row => `M${row.id} · ${row.key}${row.origin === 'manual' ? ' · 你指定的' : ''}\n${row.text}`).join('\n\n') : '还没有保存长期信息。') +
+        (rows.length ? rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(row => `M${row.id} · ${row.key}${row.origin === 'manual' ? ' · 你指定的' : ''}\n${row.text}`).join('\n\n') : '还没有保存长期信息。') +
         '\n\n可直接告诉我想记住或忘掉什么；完整说明：/memory help。';
     }
     if (action === 'show') {

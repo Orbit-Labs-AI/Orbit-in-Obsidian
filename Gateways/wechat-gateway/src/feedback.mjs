@@ -2,7 +2,7 @@
 import { CronExpressionParser } from 'cron-parser';
 import { DEFAULT_TIMEZONE, formatCronTime } from './cron.mjs';
 import { FEEDBACK_LIMIT, FEEDBACK_CONTEXT_LIMIT, FEEDBACK_CONTEXT_COUNT, feedbackInput, validateFeedback } from './feedback-policy.mjs';
-import { addColumns, bindingOwner, DAY_MS as DAY, UserInputError } from './util.mjs';
+import { addColumns, bindingOwner, DAY_MS as DAY, PAGE_SIZE, pageCount, pageNumber, UserInputError } from './util.mjs';
 
 export class FeedbackInputError extends UserInputError {}
 const invalid = text => new FeedbackInputError(text);
@@ -141,12 +141,11 @@ export class FeedbackMemories {
     }
     if (action === 'list') {
       const timezone = params.timezone || DEFAULT_TIMEZONE, date = params.date || feedbackDate(now, timezone);
-      if (params.page && !/^[1-9]\d{0,3}$/.test(params.page)) throw invalid('页码需要是正整数。');
-      const { start, end } = feedbackDay(date, timezone), count = this.count(start, end), page = Number(params.page || 1), pages = Math.max(1, Math.ceil(count / 10));
-      if (page > pages) throw invalid(`共 ${pages} 页。`);
+      const page = pageNumber(params.page);
+      const { start, end } = feedbackDay(date, timezone), count = this.count(start, end), pages = pageCount(page, count);
       const state = this.status();
       return `小时反馈记忆：${state.recording ? '正在记录' : '未记录新反馈'}；${date} · ${timezone} · ${count} 条（${page}/${pages} 页）\n` +
-        (count ? this.rows(start, end, 10, (page - 1) * 10).map(row => `F${row.id} · ${formatCronTime(row.received_at, timezone)}\n${row.text}`).join('\n\n') : '当天没有已保存的反馈，不代表当天没有做事。');
+        (count ? this.rows(start, end, PAGE_SIZE, (page - 1) * PAGE_SIZE).map(row => `F${row.id} · ${formatCronTime(row.received_at, timezone)}\n${row.text}`).join('\n\n') : '当天没有已保存的反馈，不代表当天没有做事。');
     }
     throw invalid(FEEDBACK_HELP);
   }
