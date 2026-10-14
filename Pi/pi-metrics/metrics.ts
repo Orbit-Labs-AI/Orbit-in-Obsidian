@@ -460,15 +460,15 @@ function carriedRun(entry: SessionEntry, messages: Set<string>): unknown {
   return trace.kind === "response_checkpoint" && isMetricRecord(trace.record) ? trace.record.run : null;
 }
 
-/** The latest summary of each activity on the branch, with rates on the stream-time basis. */
-export function branchRuns(entries: readonly SessionEntry[]): RunRecord[] {
+/** The latest summary of each activity on the branch, with rates on the stream-time basis.
+ * Pass the branch's records when they are already read, to avoid a second scan. */
+export function branchRuns(entries: readonly SessionEntry[], records = branchRecords(entries)): RunRecord[] {
   const runs = new Map<string, RunRecord>();
   const messages = assistantIds(entries);
   for (const entry of entries) {
     const candidate = carriedRun(entry, messages);
     if (isRunRecord(candidate) && candidate.messageEntryIds.every(id => messages.has(id))) runs.set(candidate.runId, candidate);
   }
-  const records = branchRecords(entries);
   return [...runs.values()].map(run => {
     if (run.throughputBasis === THROUGHPUT_BASIS) {
       // Older snapshots may have persisted provisional usage when tools were interrupted.

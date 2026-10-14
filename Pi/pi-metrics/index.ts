@@ -14,7 +14,8 @@ type TraceKind = "samples" | "request_start" | "first_observation" | "response_c
 
 /** The `/metrics` summary of the active branch. */
 function branchSummary(ctx: ExtensionContext): string {
-  const branch = ctx.sessionManager.getBranch(), summary = summarize(branchRecords(branch)), runs = branchRuns(branch);
+  const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
+  const summary = summarize(records), runs = branchRuns(branch, records);
   return [
     `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities`,
     `Mean activity TTFT(obs) ${formatTime(mean(runs.map(run => run.ttftMs)))} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}`,
@@ -57,7 +58,8 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     detachAbort?.();
     detachAbort = undefined;
   }
-  function persist(type: string, data: unknown, ctx: ExtensionContext, throwOnError = true): boolean {
+  /** Saves an entry. A failure is reported once, marks the activity incomplete and returns false. */
+  function save(type: string, data: unknown, ctx: ExtensionContext): boolean {
     try {
       pi.appendEntry(type, data);
       return true;
@@ -66,13 +68,15 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       recordingError = true;
       if (run) run.recordingComplete = false;
       redraw?.();
-      // Never throw out of a timer callback. Handler failures reach Pi's error reporter.
-      if (throwOnError) throw new Error(SAVE_FAILED);
       return false;
     }
   }
-  const trace = (kind: TraceKind, data: object, ctx: ExtensionContext, throwOnError = true) =>
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind, ...data }, ctx, throwOnError);
+  // Event handlers throw on a failed save, so it also reaches Pi's error reporter.
+  // Sample batches use save() directly: they are flushed from a timer callback too.
+  function persist(type: string, data: unknown, ctx: ExtensionContext): void {
+    if (!save(type, data, ctx)) throw new Error(SAVE_FAILED);
+  }
+  const trace = (kind: TraceKind, data: object, ctx: ExtensionContext) => persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind, ...data }, ctx);
   function getStats(ctx: ExtensionContext) {
     const key = `${ctx.sessionManager.getSessionId()}/${ctx.sessionManager.getLeafId()}/${ctx.model?.provider}/${ctx.model?.id}`;
     if (stats?.key !== key) stats = { key, totals: sessionTotals(ctx.sessionManager.getEntries()), context: snapshotContext(ctx.getContextUsage()) };
@@ -112,7 +116,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
     latest = records.at(-1);
     retainedEffectiveTps = lastEffectiveRate(records);
-    latestRun = branchRuns(branch).at(-1);
+    latestRun = branchRuns(branch, records).at(-1);
     // A saved running checkpoint is history, not a clock that keeps ticking after resume.
     if (latestRun?.state === "running") latestRun = { ...latestRun, state: "interrupted", effectiveTps: null, recordingComplete: false };
     saved = new Set(records.map(record => record.messageEntryId));
@@ -146,7 +150,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     if (signal?.aborted) return;
     timer = setInterval(() => {
       meter?.sample();
-      flushSamples(ctx, false, false);
+      flushSamples(ctx);
       redraw?.();
     }, REFRESH_MS);
     timer.unref();
@@ -160,11 +164,11 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     }
   }
   /** Saves pending samples in batches of SAMPLE_CHUNK_SIZE, or all of them when forced. */
-  function flushSamples(ctx: ExtensionContext, force = false, throwOnError = true): void {
+  function flushSamples(ctx: ExtensionContext, force = false): void {
     if (!meter || !identity || (!force && meter.pendingSampleCount < SAMPLE_CHUNK_SIZE) || !meter.pendingSampleCount) return;
     const pending = meter.pendingSamples();
-    const success = trace("samples", { runId: identity.runId, requestId: identity.requestId,
-      chunkIndex: samples.chunks, firstSampleIndex: samples.saved, samples: pending }, ctx, throwOnError);
+    const success = save(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "samples", runId: identity.runId, requestId: identity.requestId,
+      chunkIndex: samples.chunks, firstSampleIndex: samples.saved, samples: pending }, ctx);
     if (success) {
       meter.acknowledgeSamples(pending.length);
       samples.saved += pending.length;
@@ -177,7 +181,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   function checkpointInterrupted(ctx: ExtensionContext, reason: "shutdown" | "superseded-context"): void {
     if (!meter || !identity) return;
     meter.finish();
-    flushSamples(ctx, true, false);
+    flushSamples(ctx, true);
     if (run) run.recordingComplete = false;
     trace("request_interrupted", { ...identity, reason, measurement: meter.view(true), run: run?.view("interrupted") ?? null }, ctx);
     meter = undefined;
@@ -208,9 +212,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         persist(RUN_ENTRY_TYPE, run.view("interrupted"), ctx);
       }
     } finally {
-      meter = undefined;
-      run = undefined;
-      completed = undefined;
+      endActivity();
       redraw = undefined;
     }
   });
@@ -254,7 +256,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     request.finish();
     // Persist the final sample batch now, before possibly long-running tools. A failed
     // batch remains in the request's inline samples instead of being silently dropped.
-    flushSamples(ctx, true, false);
+    flushSamples(ctx, true);
     completed = request.view(true);
     latest = makeRecord(completed, event.message, "", undefined, getStats(ctx).totals, identity);
     attachRecordDetails(latest);
@@ -298,7 +300,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   });
   pi.on("agent_settled", (event, ctx) => {
     stopTimer();
-    // Pi 1.1 can emit this notification after direct SDK disposal invalidated the
+    // Pi 1.1 and later can emit this notification after direct SDK disposal invalidated the
     // runtime. Do not try to append to or notify that disposed context. Earlier
     // trace entries remain partial; unrelated getter/storage errors still surface.
     try {

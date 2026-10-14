@@ -46,7 +46,8 @@ function shortPath(cwd: string): string {
 }
 
 /** Groups wrap intact rather than hiding a metric behind a long model name. */
-function pack(groups: string[], width: number, separator = "   "): string[] {
+function pack(groups: string[], width: number): string[] {
+  const separator = "   ";
   const lines: string[] = [];
   let line = "";
   for (const group of groups) {
