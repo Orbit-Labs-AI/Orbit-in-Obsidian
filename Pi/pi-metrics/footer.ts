@@ -46,7 +46,8 @@ function shortPath(cwd: string): string {
 }
 
 /** Groups wrap intact rather than hiding a metric behind a long model name. */
-function pack(groups: string[], width: number, separator = "   "): string[] {
+function pack(groups: string[], width: number): string[] {
+  const separator = "   ";
   const lines: string[] = [];
   let line = "";
   for (const group of groups) {
@@ -60,20 +61,26 @@ function pack(groups: string[], width: number, separator = "   "): string[] {
   return lines;
 }
 
-export function renderFooter(state: FooterState, theme: Theme, width: number): string[] {
-  if (width <= 0) return [];
-  const fg = (color: Parameters<Theme["fg"]>[0], text: string) => theme.fg(color, text);
-  const chip = (icon: string, label: string, value: string, color: Parameters<Theme["fg"]>[0] = "accent") =>
-    `${fg(color, icon)} ${fg("muted", label)} ${fg("text", value)}`;
+type Color = Parameters<Theme["fg"]>[0];
+/** A labeled value: icon, muted label, plain value. */
+const chips = (theme: Theme) => (icon: string, label: string, value: string, color: Color = "accent") =>
+  `${theme.fg(color, icon)} ${theme.fg("muted", label)} ${theme.fg("text", value)}`;
+
+/** Location and session name on the left, model and thinking level on the right. */
+function headerLines(state: FooterState, theme: Theme, width: number): string[] {
   const identity = [shortPath(state.cwd), state.branch ? `⎇ ${state.branch}` : "", state.name ?? ""].filter(Boolean).map(clean).join(" · ");
   let model = clean(state.model + (state.thinking ? ` · ${state.thinking}` : ""));
   const lastModel = state.latest ? `${state.latest.provider}/${state.latest.responseModel ?? state.latest.model}` : undefined;
   if (!state.active && lastModel && lastModel !== state.model) model += ` (last: ${clean(lastModel)})`;
   const gap = width - visibleWidth(identity) - visibleWidth(model);
-  const header = gap >= 3
-    ? [fg("dim", identity) + " ".repeat(gap) + fg("muted", model)]
-    : [truncateToWidth(fg("dim", identity), width), truncateToWidth(fg("muted", model), width)];
+  return gap >= 3
+    ? [theme.fg("dim", identity) + " ".repeat(gap) + theme.fg("muted", model)]
+    : [truncateToWidth(theme.fg("dim", identity), width), truncateToWidth(theme.fg("muted", model), width)];
+}
 
+/** Activity TTFT, effective and observed throughput, and session token totals. */
+function performanceLines(state: FooterState, theme: Theme, width: number): string[] {
+  const chip = chips(theme);
   const activity = state.run;
   const waiting = activity?.state === "running" && activity.ttftMs === null && activity.elapsedMs !== null;
   const ttft = waiting ? `… ${formatTime(activity.elapsedMs)}` : formatTime(activity?.ttftMs ?? null);
@@ -86,14 +93,18 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   const failure = activity?.aborted ? " · aborted"
     : !state.active && sameActivity && state.latest && ["error", "aborted", "deferred"].includes(state.latest.stopReason)
       ? ` · ${state.latest.stopReason}` : activity?.state === "interrupted" ? " · incomplete" : "";
-  const performance = pack([
+  return pack([
     chip("◷", "TTFT", `${ttft} obs${failure}`),
     chip("↯", "EFF TPS", tps, "success"),
     ...(observedRate != null && observedRate > 0 ? [chip("⋯", "OBS TPS", `≈${formatRate(observedRate)}`)] : []),
     chip("↗", "IN", formatTokens(state.totals.input)),
     chip("↙", "OUT", formatTokens(state.totals.output)),
   ], width);
+}
 
+/** Context window fill, cache use and session cost. */
+function usageLines(state: FooterState, theme: Theme, width: number): string[] {
+  const chip = chips(theme);
   const context = state.context;
   const percent = context?.percent ?? null;
   const contextColor = percent !== null && percent >= 90 ? "error" : percent !== null && percent >= 70 ? "warning" : "accent";
@@ -103,12 +114,19 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   const contextText = `${percent === null ? "?" : percent.toFixed(1)}% · ${capacity}`;
   const prompt = state.latest ? state.latest.usage.input + state.latest.usage.cacheRead + state.latest.usage.cacheWrite : 0;
   const hit = prompt > 0 ? `${(state.latest!.usage.cacheRead / prompt * 100).toFixed(0)}%` : "—";
-  const usage = pack([
-    `${fg(contextColor, "◫")} ${fg("muted", "CTX")} ${fg(contextColor, bar)} ${fg("text", contextText)}`,
+  return pack([
+    `${theme.fg(contextColor, "◫")} ${theme.fg("muted", "CTX")} ${theme.fg(contextColor, bar)} ${theme.fg("text", contextText)}`,
     chip("◈", "CACHE", `R ${formatTokens(state.totals.cacheRead)} · W ${formatTokens(state.totals.cacheWrite)} · HIT ${hit}`),
     chip("◇", "COST", `$${state.totals.cost.toFixed(3)}`),
   ], width);
+}
+
+export function renderFooter(state: FooterState, theme: Theme, width: number): string[] {
+  if (width <= 0) return [];
   const statuses = [...state.statuses.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => clean(text)).filter(Boolean);
   if (state.recordingError) statuses.unshift("Metrics could not be saved");
-  return [...header, ...performance, ...usage, ...pack(statuses.map(s => fg("muted", s)), width)].map(line => truncateToWidth(line, width));
+  return [
+    ...headerLines(state, theme, width), ...performanceLines(state, theme, width), ...usageLines(state, theme, width),
+    ...pack(statuses.map(s => theme.fg("muted", s)), width),
+  ].map(line => truncateToWidth(line, width));
 }
