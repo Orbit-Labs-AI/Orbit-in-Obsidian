@@ -20,12 +20,9 @@ const PATH_CHAR = /[A-Za-z0-9\-._~+@%=,:\\/]/u;
 // A file extension at the very end: a hard right edge even before Han prose.
 const EXTENSION_END = /\.[A-Za-z][A-Za-z0-9]{0,9}$/u;
 const PATH_PREFIX = /^(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/u;
-// Spans that read as kept text inside a translation: quoted, backticked or path-like.
-const QUOTED = /“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|《[^》\n]*》|"[^"\n]*"|`[^`\n]*`/gu;
-// A file extension at the end of a token, optionally :line:col. Strictly, an
-// extension is all lower or all upper case: 环境.Thanks is a sentence running into
-// the next one, not a file.
-const FILE_END = /\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?)?$/u;
+// A file extension at the end of a token, optionally :line:col. An extension is
+// all lower or all upper case: 环境.Thanks is a sentence running into the next
+// one, not a file.
 const STRICT_FILE_END = /\.(?:[a-z][a-z0-9]{0,9}|[A-Z][A-Z0-9]{0,9})(?::\d+(?::\d+)?)?$/u;
 // Scheme names are short; the bound keeps these tests linear on long tokens.
 const SCHEME_START = /^(?:[a-z][a-z\d+.-]{0,31}:\/\/|www\.)/iu;
@@ -36,8 +33,7 @@ const SCHEME_INSIDE = /[a-z][a-z\d+.-]{0,31}:\/\/|www\./iu;
 // Chinese segments with code punctuation: 用户表_v2, LABEL=中文, 源码/src. Chinese
 // glued before a URL (看看https://…) or inside a segment (test文件夹) is prose.
 //
-// `strict` is for bounded source candidates (and offline source inspection),
-// which may set aside only what is certainly not prose:
+// Only what is certainly not prose is set aside:
 // - no Chinese glued straight to Latin letters (…/docs然后总结, 请查看data.csv), and
 //   no `：` or `、` (我觉得这里有问题：src/app.ts, 配置、README.md);
 // - a link or path whose last segment is Chinese needs a file extension or a
@@ -47,22 +43,17 @@ const SCHEME_INSIDE = /[a-z][a-z\d+.-]{0,31}:\/\/|www\./iu;
 // - no address with a Chinese local part (作者@example.test);
 // - `_` and `=` join identifiers and settings (用户表_v2, LABEL=中文), but `/`, `\`
 //   and `#` without a prefix also join prose (中文/English, API/接口/文档, 问题#3).
-function literalLike(token, { strict = false } = {}) {
-  if (strict && (GLUED.test(token) || /[：、]/u.test(token))) return false;
-  if (token.startsWith("@") && !/[\\/]/u.test(token)) {
-    return !strict || !HAN.test(token) || /^@\p{Script=Han}{1,4}$/u.test(token);
-  }
+function literalLike(token) {
+  if (GLUED.test(token) || /[：、]/u.test(token)) return false;
+  if (token.startsWith("@") && !/[\\/]/u.test(token)) return !HAN.test(token) || /^@\p{Script=Han}{1,4}$/u.test(token);
   if (SCHEME_START.test(token) || PATH_PREFIX.test(token) || token.startsWith("@")) {
-    if (!strict || !HAN.test(token)) return true;
-    return !HAN.test(token.split(/[\\/]/u).at(-1)) || STRICT_FILE_END.test(token) || /[\\/]$/u.test(token);
+    return !HAN.test(token) || !HAN.test(token.split(/[\\/]/u).at(-1)) || STRICT_FILE_END.test(token) || /[\\/]$/u.test(token);
   }
-  if (SCHEME_INSIDE.test(token)) return false;
-  if (strict && token.includes("@")) return false;
-  if ((strict ? STRICT_FILE_END : FILE_END).test(token)) return true;
+  if (SCHEME_INSIDE.test(token) || token.includes("@")) return false;
+  if (STRICT_FILE_END.test(token)) return true;
   const segments = token.split(/[\\/=_#]/u);
-  const joined = segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
-    segments.every((part) => /^[A-Za-z0-9.~+@%-]*$/u.test(part) || /^[\p{Script=Han}\p{N}-]+$/u.test(part));
-  return joined && (!strict || /[_=]/u.test(token));
+  return segments.length > 1 && segments.some((part) => /^[A-Za-z0-9.~+@%-]+$/u.test(part)) &&
+    segments.every((part) => /^[A-Za-z0-9.~+@%-]*$/u.test(part) || /^[\p{Script=Han}\p{N}-]+$/u.test(part)) && /[_=]/u.test(token);
 }
 
 // ASCII URLs, addresses, mentions and paths may run straight into Chinese, but
@@ -115,22 +106,6 @@ function readsAsEnglish(rest) {
   }
   return words.some((word) => !identifierWord(word)) || (words.length > 0 && !HAN.test(rest));
 }
-// Brackets, quotes and sentence punctuation around a token. A translator asked to
-// keep a name may put it in backticks or ASCII quotes, so those come off too.
-const EDGE_START = /[\s(（【[{<“‘「『《`"']/u;
-const EDGE_END = /[\s)）】\]}>.,;:!?，。；：！？、”’」』》`"']/u;
-// Trimmed in linear time: a regex anchored at the end would rescan a long inner
-// run of these characters from every position.
-function trimEdges(token) {
-  let from = 0, to = token.length;
-  while (from < to && EDGE_START.test(token[from])) from++;
-  while (to > from && EDGE_END.test(token[to - 1])) to--;
-  return token.slice(from, to);
-}
-// Tokens for the literal-like test: tag brackets and Chinese sentence punctuation
-// split them too, so 中文正文</span> or ./报告.md，然后解释 keeps its prose visible.
-const TOKEN_SPLIT = /[\s<>，。；！？]+/u;
-
 // The end of an ASCII run that starts at `start` and may contain `allowed`;
 // trailing sentence punctuation and unbalanced closing brackets are left out.
 function asciiRun(text, start, allowed) {
@@ -203,7 +178,7 @@ function boundedLiteral(token) {
   }
   // Outer underscores may be Markdown emphasis, not identifier punctuation.
   if (!PATH_PREFIX.test(token) && !STRICT_FILE_END.test(token) && /^_|_$/u.test(token)) return false;
-  if (literalLike(token, { strict: true })) return true;
+  if (literalLike(token)) return true;
   // Relative directories need multiple segments and a closing separator;
   // and/or, API/接口 and src/组件/按钮 remain ambiguous.
   if (/^[\p{L}\p{N}\p{M}_.~-]+(?:[\\/][\p{L}\p{N}\p{M}_.~-]+)+[\\/]$/u.test(token)) return true;
@@ -361,41 +336,6 @@ export function splitLiterals(text) {
 
 export function proseText(text) {
   return splitLiterals(text).filter((part) => !part.literal).map((part) => part.text).join(" ");
-}
-
-// Offline compatibility helpers for corpus inspection, not runtime validation.
-// What reads as prose: the text outside the whitelist, minus placeholders
-// (`__PT_…__`) and literal-like tokens.
-// Without `kept`, report probable source prose; quoted Chinese stays prose.
-// With `kept`, inspect a fixture against its source leniently: a quoted or
-// literal-like span copied verbatim is kept, while invented Chinese is prose.
-// Neither mode is called by the preflight language gates or completion checks.
-function residual(text, kept) {
-  const gate = kept === undefined;
-  const keep = (value) => gate || kept.includes(value);
-  let rest = gate ? proseText(text) : text;
-  // Checked against a source: its whitelisted literals, restored verbatim, are kept too.
-  if (!gate) for (const part of splitLiterals(kept)) if (part.literal) rest = rest.split(part.text).join(" ");
-  rest = rest.replace(/__PT_[a-f0-9]+_\d+__/gu, " ");
-  // A quoted Chinese string (no ASCII letters) copied from the source is kept; a
-  // quoted English sentence that names a Chinese file is still checked word by word.
-  if (!gate) rest = rest.replace(QUOTED, (span) => HAN.test(span) && !/[A-Za-z]/u.test(span) && keep(span.slice(1, -1)) ? " " : span);
-  return rest.split(TOKEN_SPLIT).filter((token) => {
-    const bare = trimEdges(token);
-    return !(HAN.test(bare) && literalLike(bare, { strict: gate }) && keep(bare));
-  }).join(" ");
-}
-
-/** Han names standing alone in the prose that are certainly not prose, such as " 中文说明.md ". */
-export function hanLiterals(text) {
-  return proseText(text).split(/\s+/u).map(trimEdges)
-    .filter((token) => HAN.test(token) && literalLike(token, { strict: true }) && !/[，。；！？]/u.test(token));
-}
-
-/** The Chinese prose snippets in `text`; see `residual` for `kept`. */
-export function strayHan(text, { kept } = {}) {
-  if (!HAN.test(text)) return [];
-  return [...new Set((residual(text, kept).match(/\p{Script=Han}[\p{Script=Han}\p{N}\s，、·]*/gu) || []).map((run) => run.trim()))];
 }
 
 export function needsTranslation(text, { output = false } = {}) {
