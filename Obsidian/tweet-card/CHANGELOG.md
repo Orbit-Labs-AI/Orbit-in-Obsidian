@@ -10,6 +10,10 @@ All notable changes to Tweet Card, newest first. A routine release raises only t
 
 - Cleaned up the plugin's code. Optional values are read with optional chaining; x.com links, verified badges and X's visibility envelope each come from one helper; post text and Community Notes are split into links by the same function; and the descriptions of the four sliders take their "Default" values from the settings' defaults. Leftovers are gone: an unused `data-count` attribute, an event override that repeated CodeMirror's default, an unused parameter, a fallback that could never run, and six CSS declarations that repeated or always lost to other rules. Cards, settings and the post cache work as before.
 
+### Fixed
+
+- **Letter avatars get their accent background.** When a post has no profile picture (the settings preview, or a card loaded through the oEmbed fallback), its initial now sits on the theme's accent colour, as the stylesheet has intended since 0.0.1. A more specific rule had kept the plain placeholder background, which in light themes could leave the letter hard to see.
+
 ## 0.0.2 — 2026-10-09
 
 Images are never cropped, more kinds of posts display properly, and a settings page lets you shape the cards.
