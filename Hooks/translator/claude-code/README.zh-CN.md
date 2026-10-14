@@ -17,7 +17,7 @@
 - **像你自己的 skill 一样列出。** 通过安装器创建的 `skills/` 链接，Claude Code 还会读取 mod 旁边的 `SKILL.md`，因此在任何 hook 运行之前，`/translator` 就已出现在斜杠菜单中，包括桌面应用中新会话的菜单。该命令仍由 mod 自己回答，也从不提供给模型。
 - **按钮行。** 输入框上方有 Input、Instruction 和 Output 按钮（按键 1–3）；翻译进行中还会出现 **Cancel translation**（按键 4）。
 - **安静的状态显示。** 输入框下方提示行的末尾显示简短状态，例如 `Translator · Input + Output` 或 `Translator · Input: translating…`。
-- **原生翻译。** 每次新执行的输入或输出翻译只调用一次隔离的 `$.model.complete`，没有工具、历史记录、第二个 Claude 进程、AI 审核或修复调用；结束标记用于检查完成边界。另可选用 Pi 后端，长回答中每个需要翻译的输出分段只进行一次 completion。
+- **原生翻译。** 每次新执行的输入或输出翻译只调用一次隔离的 `$.model.complete`，没有工具、历史记录、第二个 Claude 进程、AI 审核或修复调用；结束标记用于检查完成边界，在结束标记前被截断的回复会再向另一个模型请求一次。另可选用 Pi 后端，长回答中每个需要翻译的输出分段只进行一次 completion。
 - **共享预检。** 两个方向都在调用模型前，由共享扫描器识别确定的字面量，包括未加引号的中文文件名、路径、标识符 / 设置和提及，并检查剩余正文。纯字面量输入 / 输出跳过，不调用翻译模型、不写翻译日志。引号内的中文正文仍可翻译；普通的 `OK` 输出会翻译。
 - **记录。** 每次翻译还会生成一条模型从不读取的 transcript 通知，并在本地 journal 中记一行。Claude Code 原有的提示词行与原文同步展示时机保持不变。
 
@@ -111,7 +111,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 
 ### 翻译后端
 
-- **`claudeBackend: "native"`**（默认）。worker 准备遮蔽后的请求和内存中的 continuation；mod 调用一次 `$.model.complete`，再把 `finish` 发回 worker，由 worker 检查完成边界和字面量恢复安全、恢复字面量并保存结果。`finish` 返回结果或失败，不会再准备另一次 completion。mod 每次请求都会读取 `$.session.model()`，因此翻译跟随当前模型，包括 `/model` 切换，除非文件中的 `claudeModel` 或会话的 `/translator model` 固定值覆盖它。显式的会话 `follow` 会清除实际使用的文件固定值，但不编辑文件。两者都不可用时，输入会被阻止。在会话模型更新（0.4.0）之前加载的 mod 不会发送模型，worker 会阻止其输入，并提示重启 Claude Code。`$.model.complete` 不带工具，也不带对话历史。**不要把它换成 `$.model.fork`**，后者会继承 transcript。
+- **`claudeBackend: "native"`**（默认）。worker 准备遮蔽后的请求和内存中的 continuation；mod 调用一次 `$.model.complete`，再把 `finish` 发回 worker，由 worker 检查完成边界和字面量恢复安全、恢复字面量并保存结果。`finish` 返回结果或失败。唯一的例外是缺少结束标记的回复：这说明回复被截断了（达到输出上限，或模型的安全防护中途停止了回复；自 2026-10-14 起，Opus 5.5 的安全防护会在中途停止部分翻译）。这时 `finish` 会为另一个模型系列（Sonnet；如果翻译器本身已是 Sonnet 模型，则改用 Haiku）再准备一次同样的遮蔽请求，由 mod 发起第二次 completion。这次的回答为最终结果，mod 拒绝第三次请求。记录在 `model` 中写明实际完成翻译的模型，在 `fallbackFrom` 中写明被截断的模型。mod 每次请求都会读取 `$.session.model()`，因此翻译跟随当前模型，包括 `/model` 切换，除非文件中的 `claudeModel` 或会话的 `/translator model` 固定值覆盖它。显式的会话 `follow` 会清除实际使用的文件固定值，但不编辑文件。两者都不可用时，输入会被阻止。在会话模型更新（0.4.0）之前加载的 mod 不会发送模型，worker 会阻止其输入，并提示重启 Claude Code。`$.model.complete` 不带工具，也不带对话历史。**不要把它换成 `$.model.fork`**，后者会继承 transcript。
 - **`claudeBackend: "pi"`。** 改用隔离 Pi 子进程后端。只有这个模式需要 Pi。文件中的 `provider` / `model` 默认值可由会话命令 `/translator model provider/model` 覆盖；`follow` 清除这两个字段，改用 Pi 配置的默认模型。会话思考档位覆盖值作为 `--thinking` 传入。
 
 原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用）；除非设置了 `timeoutMs`，否则不设时限。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
@@ -120,7 +120,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 
 两个后端的语言判断都**只在翻译前**运行，早于读取模型 / 模式或启动 worker。同一个共享扫描器识别确定的代码、公式、链接、文件名（包括裸写的 `报告.md`）、路径和类字面量标识符 / 设置 / 提及。语言判断排除这些区间，需要翻译时也会在请求中遮蔽它们。不再剩余中文正文的输入原样通过；没有英文正文需要翻译的输出跳过。纯字面量文本在两个方向都跳过，不产生翻译请求或日志。有歧义的正文仍交给模型，引号内的中文正文仍可翻译。精确匹配且区分大小写的技术名称 / 标签 `Markdown`、`Mermaid`、`Downloads`、`Token`、`Tokens`，仍不会让其余全为中文的回答被当作英文。这份输出分类列表不会一概排除首字母大写的词，也不按中文字符占比判断；真正的英文正文和普通的 `OK` 输出仍会翻译。详见[本地语言判断](../README.zh-CN.md#本地语言判断)和[本地保护的内容](../README.zh-CN.md#本地保护的内容)。
 
-单次 completion 之后，worker 要求回复完成且非空、原生模式的末尾标记有效、占位符次数精确，输入还须保持受保护代码块的顺序，之后才恢复原始字节。失败时拦下输入或保留原回答。翻译后没有语言或语义检查，也没有 AI 审核或修复调用，Pi 后端的长输出分段同样如此。字面量内容不能触发语言拒绝。通过检查的结果仍可能不准确、未被翻译或使用错误的语言；这些结构性防护不保证语义质量。
+这次 completion（或它唯一的一次后备请求）之后，worker 要求回复完成且非空、原生模式的末尾标记有效、占位符次数精确，输入还须保持受保护代码块的顺序，之后才恢复原始字节。失败时拦下输入或保留原回答。翻译后没有语言或语义检查，也没有 AI 审核或修复调用，Pi 后端的长输出分段同样如此。字面量内容不能触发语言拒绝。通过检查的结果仍可能不准确、未被翻译或使用错误的语言；这些结构性防护不保证语义质量。
 
 输入缓存键为精确原文加扫描器 / 提示词契约。0.6.10 的契约升级会隔离旧的带版本条目。非空缓存候选（包括没有版本标记的旧记录）只须保留原文字面量的字节和出现次数，不重新检查其顺序、语言或语义。修改了字面量的候选会触发重新翻译。
 

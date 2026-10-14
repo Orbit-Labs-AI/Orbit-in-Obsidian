@@ -169,8 +169,11 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
 async function worker($, input, signal) {
   try {
     let result = await invoke($, input, signal);
-    // Exactly one native completion; there is no post-translation review call.
-    if (result.status === 'prepared') {
+    // One native completion, and a second on another model only when the worker
+    // asks again for a reply that came back cut short. There is no
+    // post-translation review call.
+    for (let completions = 0; result.status === 'prepared'; completions++) {
+      if (completions === 2) throw new Error('Translation worker unexpectedly requested another completion');
       if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
       let response;
       try {
@@ -182,7 +185,6 @@ async function worker($, input, signal) {
       // Never finish/cache a late successful response from a cancelled call.
       if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
       result = await invoke($, { operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, response }, signal);
-      if (result.status === 'prepared') throw new Error('Translation worker unexpectedly requested another completion');
     }
     return result;
   } catch (error) {

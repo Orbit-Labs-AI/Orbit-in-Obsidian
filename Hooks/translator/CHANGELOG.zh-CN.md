@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+### 修复
+
+- **Claude Code 不再因翻译回复被截断而拦下提示词。** 自 2026-10-14 起，Opus 5.5 的安全防护会在中途停止部分翻译回复，即使是普通提示词也会遇到：一条只提到几个中文文件名的英文提示词每次都以 `Translation incomplete: missing completion marker` 失败，部分回答也因此缺少中文。Claude Code 的 `$.model.complete` 把这样的回复当作正常回答返回，也不说明停止原因，只有缺失的结束标记能看出来。现在同一个遮蔽后的请求会再发给另一个模型系列一次（Sonnet；如果翻译器本身已是 Sonnet 模型，则改用 Haiku），以这次的回答为最终结果。第一次回复就完成的翻译仍只调用一次模型，也仍然没有审核或修复调用。记录在 `model` 中写明实际完成翻译的模型，在 `fallbackFrom` 中写明被截断的模型，`usage` 包含两次回复的用量。如果后备请求也被截断，则不发送任何内容，消息会写明两个模型：`Translation incomplete: the reply stopped before its completion marker (claude-opus-5-5, then sonnet)`。Pi 后端不变。
+
 ## 0.6.13 — 2026-10-14
 
 ### 新增

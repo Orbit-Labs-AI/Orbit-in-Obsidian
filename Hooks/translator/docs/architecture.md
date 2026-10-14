@@ -534,7 +534,7 @@ and completion validation are therefore split across the existing Node worker:
    - `continuation`: the core's serializable protection state, original source,
      config snapshot, session/request IDs, contract version, expiry (`null`
      without `timeoutMs`) and end marker.
-3. Mod calls **`$.model.complete` once**, not `$.model.fork`, through Claude's own client.
+3. Mod calls **`$.model.complete` once** (twice at most, see step 5), not `$.model.fork`, through Claude's own client.
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
    blocks submission. A cancelled native response is never sent to `finish`.
@@ -543,8 +543,16 @@ and completion validation are therefore split across the existing Node worker:
 5. Worker checks the contract, session, expiry, completion marker, nonempty
    response and literal marker counts/block order. It restores literals, stores
    an accepted input cache entry and saves the final record. `finish` returns a
-   final result or failure, never another `prepared` request. No language or
-   semantic check or additional completion follows. Storage paths are recomputed;
+   final result or failure, with one exception: a reply without its end marker
+   was cut short (by the output limit, or by the model's safeguards, which since
+   2026-10-14 stop some Opus 5.5 translations partway, a stop `$.model.complete`
+   does not report). `finish` then returns `prepared` once more: the same masked
+   prompt for another model family (`sonnet`, or `haiku` when the translator
+   already is a Sonnet model), a fresh end marker and expiry, and a continuation
+   whose trace names the fallback model and `fallbackFrom`. The mod makes that
+   second completion and sends its `finish`; that answer is final, the worker
+   never prepares a third, and the mod refuses one. `usage` sums both replies.
+   No language or semantic check or other additional completion follows. Storage paths are recomputed;
    the worker never writes to a `traceFile` supplied by a continuation.
 6. Mod appends a native **system notice** (display-only), then forwards only the
    translated input with unchanged attachments/context/origin/queue flags. Failure

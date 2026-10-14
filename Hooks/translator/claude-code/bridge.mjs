@@ -47,6 +47,15 @@ function saveResult(result, config, trace, { history, record }) {
   return { ...result, ...(!output && result.status === "translated" && { text: data.submitted }), data };
 }
 
+// A reply that comes back without its end sentinel was cut short: a model's
+// safeguards can stop a translation partway (Opus 5.5 began doing so on ordinary
+// prompts on 2026-10-14), and model.complete does not say why a reply stopped.
+// It is asked once more of another model family; that answer is final.
+const FALLBACK_MODELS = ["sonnet", "haiku"];
+const fallbackModel = (model) => FALLBACK_MODELS.find((alias) => !model.toLowerCase().includes(alias));
+const addUsage = (a, b) => (a && b ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])]
+  .map((key) => [key, Number.isFinite(a[key]) && Number.isFinite(b[key]) ? a[key] + b[key] : b[key] ?? a[key]])) : b ?? a);
+
 // The request the mod sends through $.model.complete. A random end sentinel
 // stands in for the stop reason the native API does not expose.
 function nativeRequest(model, systemPrompt, prompt, config) {
@@ -82,13 +91,29 @@ function finishNative(input) {
       result = { status: reason === "aborted" ? "cancelled" : "failed", error: `Claude translation ${reason}` };
     } else {
       const text = typeof response.text === "string" ? response.text.trimEnd() : "";
-      // model.complete does not expose stop_reason. Require an end sentinel so
-      // max-token truncation can never silently submit a partial translation.
-      if (!text.endsWith(ticket.endMarker)) throw new Error("Translation incomplete: missing completion marker");
+      const usage = addUsage(ticket.fallbackUsage, response.usage);
+      // model.complete does not expose stop_reason. Require an end sentinel so a
+      // reply cut short can never silently submit a partial translation.
+      if (!text.endsWith(ticket.endMarker)) {
+        const model = trace.model?.replace(/^claude-code\//, "") ?? "";
+        const fallback = !trace.fallbackFrom && model && fallbackModel(model);
+        if (!fallback) {
+          const tried = [trace.fallbackFrom?.replace(/^claude-code\//, ""), model].filter(Boolean).join(", then ");
+          throw new Error(`Translation incomplete: the reply stopped before its completion marker (${tried})`);
+        }
+        const { context } = ticket.prepared;
+        const retry = nativeRequest(fallback, context.systemPrompt, context.messages[0].content[0].text, config);
+        return {
+          status: "prepared", request: retry.request,
+          continuation: { ...ticket, endMarker: retry.endMarker, fallbackUsage: response.usage,
+            trace: { ...ticket.trace, model: `claude-code/${fallback}`, fallbackFrom: trace.model },
+            expiresAt: config.timeoutMs === null ? null : Date.now() + config.timeoutMs + 5000 },
+        };
+      }
       const translated = text.slice(0, -ticket.endMarker.length).trimEnd();
       if (translated.includes(ticket.endMarker)) throw new Error("Duplicate completion marker");
       result = finishTranslation(ticket.prepared, {
-        stopReason: "stop", content: [{ type: "text", text: translated }], usage: response.usage,
+        stopReason: "stop", content: [{ type: "text", text: translated }], usage,
       });
     }
   } catch (error) {
