@@ -23,7 +23,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.14 已在 **2.1.299** 上测试，包括真实终端和桌面界面 fixture；桌面界面和 skill 菜单 fixture 还在桌面应用自带的 **2.1.295** 上运行过。早期记录覆盖 **2.1.293**、**2.1.294** 和 **2.1.296**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0614)（英文）。
+- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.15 已在 **2.1.299** 上测试，包括真实终端和桌面界面 fixture；桌面界面和 skill 菜单 fixture 还在桌面应用自带的 **2.1.295** 上运行过。早期记录覆盖 **2.1.293**、**2.1.294** 和 **2.1.296**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0615)（英文）。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -282,7 +282,7 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-skill.test.mjs` 像安装器那样把 mod 链接进 skills 文件夹，并像桌面应用为新会话所做的那样在关闭所有 hook 的情况下列出命令：`/translator` 恰好出现一次，来自 `SKILL.md`，名称、描述和提示都与 mod 一致。作为新会话的第一条消息发送时，`/translator` 打开设置面板，按钮行显示文件中的设置，且没有模型请求；随后一条设置命令会改变按钮行；普通提示词的请求会向模型提供另一个 skill，但从不提供 `/translator`；会话的调试日志中没有 mod 被跳过的 hook。用 `--plugin-dir` 加载同一副本时，只列出 mod 自己的 `/translator`。一项 Node 检查确保 `SKILL.md` 与 `COMMAND_SPEC` 一致，并确保清单中的 `"skills": []` 仍在。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.14 验证记录](../docs/testing.md#verification-record-for-0614)（英文）报告 1,022 项 Node 测试和 54 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.15 验证记录](../docs/testing.md#verification-record-for-0615)（英文）报告 1,024 项 Node 测试和 56 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 

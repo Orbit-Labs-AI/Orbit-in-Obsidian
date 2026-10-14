@@ -1,5 +1,48 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.15
+
+Local run: **2026-10-15**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
+Code **2.1.299**, tmux **3.7c**. `npm run test:all`: **1,024 Node tests passed,
+0 failed, 0 skipped**, followed by **56 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+`npm run test:coverage` passed all **1,024 tests**, with no failures/skips:
+**96.98% lines, 90.44% branches, 93.77% functions** for its configured file set.
+A first coverage run of the same code also passed every test but reported far
+fewer covered lines for two unchanged Pi files (`widget.mjs` 10.67%, branches
+and functions unchanged); it did not recur, like the coverage report failure
+noted for 0.6.13. A local documentation checker passed **243 relative
+links/anchors** across the Translator and repository guides. `npm pack
+--dry-run` includes **46 files**. Release-policy unit tests: **24 passed**;
+`bash -n install.sh` and `git diff --check` passed.
+
+0.6.15 draws the original of a prompt folded into a long turn in the desktop app
+at once. Beyond the suite above:
+
+- The failure was traced with the desktop harness on Claude Code **2.1.295**, the
+  build the app bundles, and a fixture turn whose steps hold it for seconds. The
+  engine's debug log showed the prompt translated only when it was folded in at
+  the tool boundary, then the worker asking for its row's ids while the step ran
+  and finding none; the original came under the app's id only after the turn
+  ended. The app's renderer (Claude desktop 2.37337.1, read from its locally
+  cached code) asks for a `UserMessage` row only once the prompt is no longer
+  queued, under the id it sent it with, with `origin` `sdk`.
+- The new tests fail without the change: two plugin cases and the new real-binary
+  desktop case against 0.6.14's `register.js`. The case with the same English from
+  two originals passes on both, as 0.6.14 drew no original under such an id.
+- `claude-skill.test.mjs` and `claude-desktop.test.mjs`, including the new
+  long-turn case, passed against Claude Code **2.1.295** through a `claude` first
+  on `PATH`: **4 passed**.
+- The new real Pi case (a steer delivered between two delayed tools gets its card
+  while the second still runs) passes with Pi's code unchanged.
+
+Not checked by hand: the desktop app's own painting of the restored original. Pi
+1.0.4 and 1.1.0 and Claude Code 2.1.292 to 2.1.296 were not retested, except
+2.1.295 as stated above.
+
 ## Verification record for 0.6.14
 
 Local run: **2026-10-14**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude

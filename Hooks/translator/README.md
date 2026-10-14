@@ -83,7 +83,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.14 was tested on Pi 1.2.0 and Claude Code 2.1.299; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0614). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.15 was tested on Pi 1.2.0 and Claude Code 2.1.299; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0615). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -522,7 +522,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | Claude Code prints `reload failed, the previous version stays loaded` | The updated files have an error, or the update was caught halfway. The previous version keeps translating; once the files are complete, Claude Code reloads the mod on their next change, or run `/reload-plugins` |
 | Translation stopped working after the clone was switched to another branch | Agents load Translator straight from the linked clone, so the branch's version, or its absence, is live. Switch it back, and run agents from the released npm package rather than a checkout that switches branches; see [Moving or updating your clone](#moving-or-updating-your-clone) |
 | No original under a prompt sent while Claude was working | Update to 0.6.2 or later; earlier versions drew the original only under prompts sent while Claude was idle |
-| In the Claude Code desktop app, the Chinese of a prompt sent while Claude works disappears once Claude reads it, and no original appears under the English until the turn ends | Update Translator, then run `/reload-plugins` in the session or start a new one. Earlier versions drew the original only after Claude Code had written that prompt's row to the session file, which a long step puts off |
+| In the Claude Code desktop app, the Chinese of a prompt sent while Claude works disappears once Claude reads it, and no original appears under the English until the turn ends | Update to 0.6.15 or later, then run `/reload-plugins` in the session or start a new one. Earlier versions drew the original only after Claude Code had written that prompt's row to the session file, which a long step puts off |
 | In the Claude Code desktop app, a prompt shows the Chinese twice, or an answer or a prompt sent while Claude was working has no Chinese under it | Update to 0.6.6 or later, then run `/reload-plugins` in the session or start a new one: the app's sessions do not reload mods by themselves. The app draws rows from its own copy and names them its own way; earlier versions drew only for the terminal's rows. Rows already in a session are drawn again when the app next shows them |
 | In the Claude Code desktop app, a new session has no Input, Instruction and Output row until its first message | The app starts Claude Code, and with it the mod, only when a project session's first message is sent. Pick `/translator` from the `/` menu, or send a setting such as `/translator input off`, as the first message: the mod answers it without a model turn and the row appears. See [In the desktop app](claude-code/README.md#in-the-desktop-app) |
 | In the Claude Code desktop app, `/translator` is missing from a new session's `/` menu | The app lists a new session's commands with every hook off, and earlier versions registered `/translator` only once a session ran. Update Translator, then open a new session a few minutes later or restart the app: it keeps its list for a while. The command is listed there through the installer's `skills/translator` link only, not for a copy loaded with `--plugin-dir` or `CLAUDE_CODE_PLUGIN_DIRS` |
@@ -582,7 +582,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
-The [testing guide](docs/testing.md#verification-record-for-0614) records the 1,022 passing Node tests, 54 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.14.
+The [testing guide](docs/testing.md#verification-record-for-0615) records the 1,024 passing Node tests, 56 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.15.
 
 ## Further reading
 
