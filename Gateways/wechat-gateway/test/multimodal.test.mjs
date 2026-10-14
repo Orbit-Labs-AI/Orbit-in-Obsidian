@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 import sharp from 'sharp';
 import { Store, decodeInbound } from '../src/store.mjs';
@@ -212,6 +213,15 @@ test('cancelled rounds never enqueue prepared media or start receipts; results o
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE media_json IS NOT NULL').get().n, 0);
   const replies = store.db.prepare('SELECT text FROM outbox').all().map(row => row.text);
   assert.deepEqual(replies, ['T1\n\n已停止。']);
+});
+test('staging refuses Pi transcripts in a relocated state directory', t => {
+  const dir = temp(t), state = path.join(dir, 'state'), transcript = path.join(state, 'sessions', 'task.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.writeFileSync(transcript, '{}\n');
+  const staging = new URL('../src/outbound-media.mjs', import.meta.url).href;
+  const script = `import { stageMedia } from ${JSON.stringify(staging)};
+stageMedia(${JSON.stringify(transcript)}, {}, ${JSON.stringify(path.join(dir, 'out'))}).then(() => console.log('staged'), error => console.log(error.code));`;
+  const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, PI_WECHAT_STATE_DIR: state } });
+  assert.equal(output.trim(), 'PRIVATE_OUTPUT_FILE');
 });
 test('runner captures staged attachment entries but keeps audio/video out of Pi image-only @file parsing', async t => {
   const dir = temp(t), source = path.join(dir, 'source.txt'); fs.writeFileSync(source, 'result');

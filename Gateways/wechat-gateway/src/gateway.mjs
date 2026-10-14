@@ -10,6 +10,9 @@ import { uploadStaged, OutboundMediaError } from './outbound-media.mjs';
 import { ILink, trustedBase } from './ilink.mjs';
 import { privateDir, readJson, writeJson, sleep, log, errorCode, isAlive } from './util.mjs';
 
+// Status text for the model: fixed in the gateway config, or whatever Pi uses.
+const modelLabel = config => config.modelSource === 'gateway' ? `${config.provider}/${config.model}` : '跟随 Pi 当前配置';
+
 export function validateCredentials(value) {
   if (!value) return null;
   for (const key of ['token', 'userId', 'botId']) {
@@ -35,7 +38,7 @@ export class Gateway {
     const active = [...this.preparing.values(), ...(this.runner.activeJobs || (this.runner.active ? [this.runner.active] : []))];
     return {
       pid: process.pid, phase: this.connection, startedAt: this.started, updatedAt: Date.now(),
-      lastPollAt: this.lastPoll, model: this.config.modelSource === 'gateway' ? `${this.config.provider}/${this.config.model}` : '跟随 Pi 当前配置',
+      lastPollAt: this.lastPoll, model: modelLabel(this.config),
       piConfig: { source: this.config.modelSource || 'pi', reload: '每轮重新加载', extensions: true, mcp: true, quoteRouting: true },
       cwd: this.config.cwd, session: this.store.get('session'),
       activeTask: active[0]?.job.task_label || active[0]?.job.cron_code || null,
@@ -225,7 +228,7 @@ export async function runGateway(config, dir, signal) {
   const store = new Store(path.join(dir, 'gateway.sqlite'));
   let staleToken = null;
   const offlineStatus = phase => writeJson(path.join(dir, 'status.json'), {
-    pid: process.pid, phase, updatedAt: Date.now(), model: `${config.provider}/${config.model}`,
+    pid: process.pid, phase, updatedAt: Date.now(), model: modelLabel(config),
     cwd: config.cwd, counts: store.counts(), pendingReplies: store.pendingReplies(),
   });
   try {

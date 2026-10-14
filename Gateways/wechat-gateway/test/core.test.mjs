@@ -7,7 +7,7 @@ import { Store, decodeInbound } from '../src/store.mjs';
 import { ILink, parseWire, trustedBase } from '../src/ilink.mjs';
 import { chunkText, writeJson, sleep } from '../src/util.mjs';
 import { createJsonlParser, PiRunner } from '../src/runner.mjs';
-import { Gateway, validateCredentials, acquireLock } from '../src/gateway.mjs';
+import { Gateway, validateCredentials, acquireLock, runGateway } from '../src/gateway.mjs';
 
 const owner = 'owner@im.wechat';
 const credentials = { userId: owner, botId: 'bot', token: 'private-token', baseUrl: 'https://ilinkai.weixin.qq.com' };
@@ -189,4 +189,12 @@ test('gateway continues receiving /status and /stop while task is running', asyn
     incoming.push(batch(message('slow task')));
     await sleep(250); assert.equal(runs, 1);
   } finally { controller.abort(); await running; }
+});
+test('offline status names the model source the way the online status does', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wechat-status-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const status = () => JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
+  await runGateway({ modelSource: 'pi', cwd: dir }, dir, AbortSignal.abort());
+  assert.equal(status().phase, 'stopped'); assert.equal(status().model, '跟随 Pi 当前配置');
+  await runGateway({ modelSource: 'gateway', provider: 'openai', model: 'gpt-6-astra', cwd: dir }, dir, AbortSignal.abort());
+  assert.equal(status().model, 'openai/gpt-6-astra');
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, createCipheriv, randomBytes, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { privateDir } from './util.mjs';
+import { privateDir, stateDir } from './util.mjs';
 import { mediaKind, safeName, MAX_FILE_BYTES } from './media-types.mjs';
 import { normalizeVideo, probeMedia, audioWav, silkCodec } from './media-process.mjs';
 
@@ -25,9 +25,12 @@ export function readRegularFile(file, limit = MAX_FILE_BYTES) {
 }
 function sensitivePath(file) {
   const home = os.homedir();
+  // Pi transcripts of the configured state directory (PI_WECHAT_STATE_DIR reaches
+  // the Pi child too) and of the default one.
+  const sessions = [path.join(stateDir, 'sessions'), path.join(home, '.local/state/pi-wechat-gateway/sessions')];
   return /(?:^|\/)(?:\.env(?:\.[^/]*)?|auth\.json|mcp-auth\.json|credentials\.json|gateway\.sqlite(?:-wal|-shm)?|id_rsa|id_ed25519)$/.test(file)
     || file.startsWith(path.join(home, '.ssh') + path.sep)
-    || file.startsWith(path.join(home, '.local/state/pi-wechat-gateway/sessions') + path.sep);
+    || sessions.some(dir => file.startsWith(dir + path.sep));
 }
 export async function stageMedia(file, options, root, config = {}, signal) {
   signal?.throwIfAborted();
