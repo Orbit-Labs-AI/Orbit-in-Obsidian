@@ -1,5 +1,5 @@
 import { displayLabel, noticeTitle, TOOL } from "../shared/features.mjs";
-import { displayText } from "../shared/preview.mjs";
+import { displayText, formatPreview } from "../shared/preview.mjs";
 
 // Native Pi components and Pi's Markdown theme are injected by index.ts, keeping
 // this module reloadable and renderable without an installed host.
@@ -12,6 +12,14 @@ import { displayText } from "../shared/preview.mjs";
 // answers, so links, paths, code and lists read as they do there. Model and
 // trace details appear when the card is expanded.
 const PROMPT_MARKDOWN = Object.freeze({ preserveOrderedListMarkers: true, preserveBackslashEscapes: true });
+
+// Where no TUI card shows a record (RPC, or no UI), its text preview does; the TUI
+// shows a failure as a warning too.
+export function showPreview(data, ctx) {
+  if (ctx.mode === "rpc" && ctx.hasUI) ctx.ui.notify(formatPreview(data), data.error ? "warning" : "info");
+  else if (!ctx.hasUI) process.stderr.write(formatPreview(data) + "\n\n");
+  else if (data.error) ctx.ui.notify(data.error, "warning");
+}
 
 export function createTranslationCard(data, { output = false, expanded = false } = {}, theme,
   { Box, Text, Spacer, Markdown, markdownTheme }) {

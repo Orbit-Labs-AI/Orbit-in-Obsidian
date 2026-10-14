@@ -1,13 +1,13 @@
 // Pure validation shared by the sandbox controls and the Node bridge.
 import { DEFAULTS, FIELDS, featureSummary, LOCKED, THINKING_LEVELS } from './features.js';
-export { DEFAULTS, FIELDS };
+export { DEFAULTS };
 const KNOWN = new Set([...Object.values(FIELDS), 'thinkingLevel', 'translatorModel']);
 export const HELP = [
   '/translator — open Translator settings (this session only)',
   '/translator status | help',
   '/translator input|instruction|output [on|off|toggle|status]',
   '/translator model [follow|value]',
-  '/translator thinking [low|medium|high|xhigh|max]',
+  `/translator thinking [${THINKING_LEVELS.join('|')}]`,
   'Native model: follow the current session, or use an alias/full model ID. Pi backend: follow uses Pi’s configured default, or specify provider/model.',
   'Cancel active input/output translation with band key 4: an empty composer, or Ctrl+X, Tab then 4. Escape cancels when the host aborts the dispatch/turn; it closes the settings pane when that pane has focus.',
   'These controls never change the main conversation model or shared configuration.',
@@ -28,7 +28,7 @@ export function parseCommand(args = '') {
   return { command, arg };
 }
 
-export function validateModel(value, backend) {
+function validateModel(value, backend) {
   // Accept host aliases, full IDs (including gateway/Bedrock IDs) and [1m].
   // Availability/allowlists are checked by the host on completion, not by a
   // paid probe. Reject whitespace, control characters and malformed paths.
@@ -70,7 +70,7 @@ export function modelSetting(config) {
   return config.claudeBackend === 'pi' ? (config.model ? `${config.provider}/${config.model}` : 'follow')
     : config.claudeModel || 'follow';
 }
-export function modelLabel(config) {
+function modelLabel(config) {
   const value = modelSetting(config);
   return value !== 'follow' ? value : config.claudeBackend === 'pi' ? 'follow (Pi configured default)' : 'follow (current session)';
 }

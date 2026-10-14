@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { defaultConfigPath, validateConfig } from "../shared/core.mjs";
-import { assertFileSnapshot, atomicWrite, canonicalPath as canonical, isMainModule, readFileSnapshot, withFileLock } from "../shared/file-update.mjs";
+import { assertFileSnapshot, atomicWrite, canonicalPath as canonical, isMainModule, pathStat as info, readFileSnapshot, withFileLock } from "../shared/file-update.mjs";
 
-export const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MINIMUM = { pi: "1.0.4", claude: "2.1.292" };
 const HELP = `Usage: ./install.sh [--agent auto|pi|claude|both] [--yes] [--dry-run]
                     [--pi-dir PATH] [--claude-dir PATH]
@@ -25,7 +25,6 @@ Requires Node >=22.19, Pi >=1.0.4 / Claude Code >=2.1.292 (selected hosts only).
 Installs local symlinks, never agents/dependencies; no network or credential access.
 Existing settings/config/history are preserved. Conflicting paths are not replaced.
 `;
-const info = (path) => { try { return lstatSync(path); } catch (e) { if (e.code === "ENOENT") return undefined; throw e; } };
 const expand = (path, home, base = process.cwd()) => resolve(base, path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 
 export function atLeast(version, minimum) {
@@ -192,9 +191,9 @@ export function applyPlan(plan, { beforeOperation } = {}) {
         symlinkSync(op.target, op.path);
         undo.push(() => { if (info(op.path)?.isSymbolicLink() && readlinkSync(op.path) === op.target) unlinkSync(op.path); });
       } else {
-        const requestedPath = op.requestedPath || op.path;
+        const { requestedPath } = op;
         const locked = (fn) => withFileLock(requestedPath, (target, assertLocked) => {
-          if (target !== (op.targetPath || canonical(op.path))) throw new Error(`Path changed during installation: ${requestedPath}`);
+          if (target !== op.targetPath) throw new Error(`Path changed during installation: ${requestedPath}`);
           return fn(target, assertLocked);
         }, { lockAliases: [requestedPath] }); // Pi locks its logical settings path, not the symlink target.
         locked((target, assertLocked) => {

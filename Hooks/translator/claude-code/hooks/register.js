@@ -1,6 +1,6 @@
 import { needsTranslation } from './literals.js';
 import { createRecall } from './recall.js';
-import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
+import { COMMAND, compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
 // Tested on Claude Code 2.1.292 and later, in the terminal and as the desktop app
@@ -240,7 +240,6 @@ async function showRecord($, data, task) {
   ].join('\n\n');
   const kept = await $.session.append({ message: { type: 'system', content: [{ type: 'text', text }] } });
   if (kept.deny) throw new Error('Translation notice was refused');
-  return kept.uuid;
 }
 async function refreshFor($, sessionId) {
   if (await $.session.id() !== sessionId) return;
@@ -537,7 +536,7 @@ export function register(on, options) {
   if (options?.bridgePath) bridgePath = options.bridgePath;
   on('session.start', async ($, e, next) => {
     await $.ui.status(undefined); // Clear a line pinned by an older version; the prompt hint shows the status.
-    await $.command.register({ name: 'translator', description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
+    await $.command.register({ name: COMMAND, description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
     await refresh($);
     void restoreRows($).catch(() => {});
     return next(e);
@@ -547,7 +546,7 @@ export function register(on, options) {
     void restoreRows($).catch(() => {});
     return next(e);
   });
-  on('command.run', { command: 'translator' }, ($, e) => command($, e.args));
+  on('command.run', { command: COMMAND }, ($, e) => command($, e.args));
   on('prompt.edit', async ($, e, next) => {
     const result = await next(e);
     recallFor(await $.session.id()).edited(result.text);

@@ -1,6 +1,5 @@
-import { THINKING_LEVELS } from "../shared/core.mjs";
 import { displayText } from "../shared/preview.mjs";
-import { FEATURES, LOCKED, TOOL } from "../shared/features.mjs";
+import { FEATURES, LOCKED, THINKING_LEVELS, TOOL } from "../shared/features.mjs";
 
 // Native Pi components are injected by index.ts, keeping this module reloadable
 // and the state controller independent from a terminal or an installed host.
@@ -35,7 +34,7 @@ export function createSettingsPanel(tui, theme, keybindings, { getState, getMode
   const modelPicker = (_current, done) => {
     const state = getState();
     const selected = state?.config.model ? `${state.config.provider}/${state.config.model}` : "follow";
-    const models = getModels().slice().sort((a, b) => `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`));
+    const models = getModels().toSorted((a, b) => `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`));
     const items = [
       { value: "follow", label: "Follow session", description: "Use the current session model" },
       ...models.map((model) => ({ value: `${model.provider}/${model.id}`, label: displayText(`${model.provider}/${model.id}`),

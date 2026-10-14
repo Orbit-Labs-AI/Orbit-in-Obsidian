@@ -1,7 +1,7 @@
-import { loadConfig, validateConfig, THINKING_LEVELS } from "../shared/core.mjs";
+import { inputLocked, loadConfig, validateConfig } from "../shared/core.mjs";
 import { translationModel, translationReasoning } from "./model.mjs";
 import { displayText } from "../shared/preview.mjs";
-import { COMMAND, FEATURES, featureSummary, LOCKED, modeValue, TOOL } from "../shared/features.mjs";
+import { COMMAND, FEATURES, featureSummary, LOCKED, modeValue, THINKING_LEVELS, TOOL } from "../shared/features.mjs";
 
 // Stored in Pi session files; keep it, so earlier branch settings still apply.
 export const STATE_TYPE = "translation-mode";
@@ -57,11 +57,11 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
       try { config = validateConfig({ ...config, ...statePatch(e.data) }); }
       catch { /* Ignore malformed persisted patches atomically; retain the last valid state. */ }
     }
-    if (process.env.TRANSLATOR_DISABLE === "1") config.enabled = false;
+    if (inputLocked()) config.enabled = false;
     return config;
   };
   const snapshot = (ctx, config = getConfig(ctx)) => ({
-    config, translator: translatorStatus(ctx, config), locked: process.env.TRANSLATOR_DISABLE === "1",
+    config, translator: translatorStatus(ctx, config), locked: inputLocked(),
   });
   const summary = (ctx) => {
     const { config, translator, locked } = snapshot(ctx);
@@ -85,16 +85,16 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
       panel.state = snapshot(ctx, config);
       panel.component?.update();
     }
-    widget?.update(config, process.env.TRANSLATOR_DISABLE === "1");
+    widget?.update(config, inputLocked());
     // The bar replaces the duplicate footer summary; RPC keeps its text status.
-    ctx.ui.setStatus(STATE_TYPE, widget ? undefined : featureSummary(config, process.env.TRANSLATOR_DISABLE === "1"));
+    ctx.ui.setStatus(STATE_TYPE, widget ? undefined : featureSummary(config, inputLocked()));
   };
   const refresh = (ctx, report = false) => {
     try { status(ctx); } catch (error) {
       try {
         if (panel) { panel.state = undefined; panel.component?.update(); }
         widget?.update(undefined);
-        if (ctx.hasUI) ctx.ui.setStatus(STATE_TYPE, widget ? undefined : "Translator controls unavailable; check config");
+        if (ctx.hasUI) ctx.ui.setStatus(STATE_TYPE, widget ? undefined : `${TOOL} controls unavailable; check config`);
       } catch { /* Input/output handlers retain their own failure boundaries. */ }
       if (report) notify(ctx, error.message, "warning");
     }
@@ -103,9 +103,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
     if (!current(ctx, owner)) return false;
     const config = getConfig(ctx);
     patch = statePatch(patch);
-    if (Object.hasOwn(patch, "enabled") && process.env.TRANSLATOR_DISABLE === "1") {
-      throw new Error(LOCKED);
-    }
+    if (Object.hasOwn(patch, "enabled") && inputLocked()) throw new Error(LOCKED);
     const next = validateConfig({ ...config, ...patch });
     if (Object.hasOwn(patch, "model") && next.model && !ctx.modelRegistry.find(next.provider, next.model)) {
       throw new Error(`Unknown translation model: ${displayText(next.provider)}/${displayText(next.model)}`);
@@ -263,5 +261,5 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
       }
     } catch { /* The session may already be invalidated. */ }
   });
-  return { getConfig, status };
+  return { getConfig };
 }

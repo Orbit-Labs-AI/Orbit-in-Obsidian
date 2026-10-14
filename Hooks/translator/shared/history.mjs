@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { canReuseTranslation, CONFIG_URL, SYSTEM_PROMPT } from "./core.mjs";
+import { canReuseTranslation, configPath, SYSTEM_PROMPT } from "./core.mjs";
 import { LITERAL_RULES_VERSION } from "./literals.mjs";
 
 // A translation is context-free: intentionally independent of the current main
 // model and the optional language suffix. Changing this contract invalidates it.
 export const CONTRACT = createHash("sha256").update(LITERAL_RULES_VERSION + "\n" + SYSTEM_PROMPT).digest("hex");
-export const historyPath = () => join(dirname(process.env.TRANSLATOR_CONFIG || fileURLToPath(CONFIG_URL)), "history", "input.jsonl");
-export const promptKey = (text) => createHash("sha256").update(CONTRACT + "\n" + text).digest("hex");
+export const historyPath = () => join(dirname(configPath()), "history", "input.jsonl");
+const promptKey = (text) => createHash("sha256").update(CONTRACT + "\n" + text).digest("hex");
 
 export function readRecords(path) {
   try {
