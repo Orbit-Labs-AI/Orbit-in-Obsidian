@@ -273,6 +273,8 @@ The worker looks these ids up right after a row is linked while the app is attac
 
 **Updating while the app runs.** According to Claude Code's mod reference, sessions the desktop app runs watch a mod's folder only when `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` is set for them. After an update, run `/reload-plugins` in a running session, or start a new one.
 
+**Settings before the first prompt.** The app starts Claude Code for a session in a project folder only when you send that session's first message. Until then the mod is not running, so a new session's empty screen has no Input, Instruction and Output row, and no mod can draw one there. To choose settings before any prompt is translated, send `/translator status`, or a setting such as `/translator input off`, as the first message. The mod answers it itself, without a model turn or a translation; the session starts and the row appears, and the setting applies to the prompts that follow. To change what every new session starts with, edit the file defaults (`config.json`).
+
 ### Updates while a session runs
 
 Agents load the mod straight from your clone or install, so an update, a `git pull` or a branch switch changes the files under running sessions. Claude Code then reloads the module: when the current turn ends, or sooner when a command or tool the plugin registered is about to run, such as `/translator`. A reload is a fresh copy of the module with empty variables. The old copy finishes the hooks it is running, and the new copy takes every later event. The worker, `bridge.mjs` with `../shared/`, starts afresh for every request, so it always runs the files on disk.

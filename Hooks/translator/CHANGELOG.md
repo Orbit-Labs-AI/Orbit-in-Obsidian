@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.11 — 2026-10-14
+
+### Added
+
+- **Settings before the first prompt in the Claude Code desktop app.** The app starts Claude Code for a project session only when its first message is sent, so the mod cannot draw the Input, Instruction and Output row on a new session's empty screen. The Claude Code guide and troubleshooting table now explain this and the way around it: send `/translator status`, or a setting such as `/translator input off`, as the first message. The mod answers it without a model turn, and the row appears. Translator's behavior is unchanged.
+
+### Notes
+
+- This is routine patch **0.6.11**, a documentation release: the code is the same as 0.6.10, so the [0.6.10 verification record](docs/testing.md#verification-record-for-0610) still applies. Configuration and installation links do not need to change, and running sessions need no reload.
+
 ## 0.6.10 — 2026-10-12
 
 ### Fixed
