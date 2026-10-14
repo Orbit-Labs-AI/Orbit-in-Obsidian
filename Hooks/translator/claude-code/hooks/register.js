@@ -535,7 +535,6 @@ async function translateAnswer($, answer, turnId, { sessionId, signal, rows = []
 export function register(on, options) {
   if (options?.bridgePath) bridgePath = options.bridgePath;
   on('session.start', async ($, e, next) => {
-    await $.ui.status(undefined); // Clear a line pinned by an older version; the prompt hint shows the status.
     await $.command.register({ name: COMMAND, description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
     await refresh($);
     void restoreRows($).catch(() => {});
