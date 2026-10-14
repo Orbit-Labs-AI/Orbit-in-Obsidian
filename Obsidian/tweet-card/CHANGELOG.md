@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+### Changed
+
+- Cleaned up the plugin's code: optional values are read with optional chaining, the last item of a list with `at(-1)`, and a fallback that could never run was removed from the number formatter. Cards, settings and the post cache work as before.
+
 ## 0.0.2 — 2026-10-09
 
 Images are never cropped, more kinds of posts display properly, and a settings page lets you shape the cards.

@@ -65,7 +65,7 @@ const CHOICES = {
 function sanitizeSettings(saved) {
   const settings = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
-    const value = saved && saved[key];
+    const value = saved?.[key];
     if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
     else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
     else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
@@ -141,7 +141,7 @@ let LOCALE = 'en';
 let T = STRINGS.en;
 
 function setLanguage(choice) {
-  const appLocale = (moment && moment.locale()) || 'en';
+  const appLocale = moment?.locale() || 'en';
   const locale = choice === 'en' ? 'en' : choice === 'zh' ? 'zh-cn' : appLocale;
   try {
     new Intl.NumberFormat(locale);
@@ -225,9 +225,9 @@ async function fetchPost(id) {
   const response = await request(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`);
   if (response.status === 404) return { state: 'gone' };
   let raw = response.status === 200 ? jsonOf(response) : null;
-  if (raw && raw.__typename === 'TweetWithVisibilityResults' && raw.tweet) raw = raw.tweet;
-  if (raw && (raw.__typename === 'TweetTombstone' || raw.tombstone)) return { state: 'gone' };
-  if (raw && raw.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
+  if (raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet) raw = raw.tweet;
+  if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
+  if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
   // Rate limits and format changes fall back to the official oEmbed text.
   const fallback = await fetchOEmbed(id).catch(() => null);
   if (fallback) return fallback;
@@ -249,7 +249,7 @@ async function fetchOEmbed(id) {
   paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//.test(a.textContent)) a.remove(); });
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
-  const handle = (/\/([^/?#]+)\/?$/.exec(String(data.author_url || '')) || [])[1] || '';
+  const handle = /\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1] || '';
   const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || `https://x.com/i/status/${id}`);
   post.lang = paragraph.getAttribute('lang') || '';
   // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
@@ -293,7 +293,7 @@ function textSegments(raw, hidden) {
   const start = Math.min(Math.max(range[0] | 0, 0), chars.length);
   let end = Math.min(Math.max(Number.isFinite(range[1]) ? range[1] : chars.length, start), chars.length);
   for (const media of entities.media || []) {
-    if (media.indices && media.indices[0] >= start) end = Math.min(end, media.indices[0]);
+    if (media.indices?.[0] >= start) end = Math.min(end, media.indices[0]);
   }
 
   const marks = [];
@@ -349,8 +349,8 @@ function textSegments(raw, hidden) {
 // trailing whitespace.
 function visibleSegments(segments, shown) {
   const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  while (visible.length && !visible[visible.length - 1].href && !visible[visible.length - 1].text.trim()) visible.pop();
-  const tail = visible[visible.length - 1];
+  while (visible.length && !visible.at(-1).href && !visible.at(-1).text.trim()) visible.pop();
+  const tail = visible.at(-1);
   if (tail && !tail.href) tail.text = tail.text.replace(/\s+$/, '');
   return visible;
 }
@@ -382,8 +382,8 @@ function pruneMedia(item) {
 
 function pruneCard(card, urls) {
   const values = card.binding_values || {};
-  const text = (key) => (values[key] && values[key].string_value) || '';
-  const imageOf = (key) => (values[key] && values[key].image_value) || null;
+  const text = (key) => values[key]?.string_value || '';
+  const imageOf = (key) => values[key]?.image_value || null;
   const name = String(card.name || '');
   const poll = /^poll(\d)choice/.exec(name);
   if (poll) {
@@ -396,7 +396,7 @@ function pruneCard(card, urls) {
         image: (image && safeUrl(image.url, IMAGE_HOSTS)) || '',
       });
     }
-    const final = values.counts_are_final && values.counts_are_final.boolean_value === true;
+    const final = values.counts_are_final?.boolean_value === true;
     return { kind: 'poll', choices, final };
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
@@ -407,7 +407,7 @@ function pruneCard(card, urls) {
     : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
   const image = keys.map(imageOf).find((value) => value && value.url) || {};
   const target = urls.find((u) => u.url === card.url);
-  const href = safeUrl(target && target.expanded_url) || safeUrl(card.url);
+  const href = safeUrl(target?.expanded_url) || safeUrl(card.url);
   if (!href) return null;
   return {
     kind: large ? 'large' : 'small',
@@ -424,7 +424,7 @@ function pruneCard(card, urls) {
 
 function pruneArticle(article) {
   if (!article || !article.title) return null;
-  const info = (article.cover_media && article.cover_media.media_info) || {};
+  const info = article.cover_media?.media_info || {};
   return {
     id: /^\d+$/.test(String(article.rest_id)) ? String(article.rest_id) : '',
     title: String(article.title).trim(),
@@ -440,15 +440,15 @@ function pruneArticle(article) {
 // with a letter or digit, has a dot or slash and no spaces, and is bounded by the
 // text's edges, spaces or punctuation. A range that fits neither stays plain text.
 function pruneCommunityNote(pivot) {
-  const subtitle = pivot && pivot.subtitle;
-  if (!subtitle || !subtitle.text) return null;
+  const subtitle = pivot?.subtitle;
+  if (!subtitle?.text) return null;
   const text = String(subtitle.text);
   const points = Array.from(text);
   const edge = (char) => !char || /[\s\p{P}\p{S}]/u.test(char);
   const looksLikeLink = (before, slice, after) => /^[\p{L}\p{N}]\S*$/u.test(slice) && /[./]/.test(slice) && edge(before) && edge(after);
   const marks = [];
   for (const entity of subtitle.entities || []) {
-    const href = safeUrl(entity.ref && entity.ref.url && entity.ref.url.url);
+    const href = safeUrl(entity.ref?.url?.url);
     const { fromIndex: from, toIndex: to } = entity;
     if (!href || !(from >= 0 && to > from)) continue;
     const before = Array.from(text.slice(0, from)).pop();
@@ -481,7 +481,7 @@ function prunePost(raw, quoted) {
   const handle = String(user.screen_name || '');
   const post = emptyPost(raw.id_str, `https://x.com/${handle || 'i'}/status/${raw.id_str}`);
   let quotedRaw = !quoted && raw.quoted_tweet;
-  if (quotedRaw && quotedRaw.__typename === 'TweetWithVisibilityResults' && quotedRaw.tweet) quotedRaw = quotedRaw.tweet;
+  if (quotedRaw?.__typename === 'TweetWithVisibilityResults' && quotedRaw.tweet) quotedRaw = quotedRaw.tweet;
   post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
   post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
   post.article = pruneArticle(raw.article);
@@ -496,7 +496,7 @@ function prunePost(raw, quoted) {
   };
   const start = Array.isArray(raw.display_text_range) ? raw.display_text_range[0] : 0;
   post.replyTo = (entities.user_mentions || [])
-    .filter((m) => m.indices && m.indices[1] <= start)
+    .filter((m) => m.indices?.[1] <= start)
     .map((m) => m.screen_name);
   if (!post.replyTo.length && raw.in_reply_to_screen_name && start > 0) post.replyTo.push(raw.in_reply_to_screen_name);
   post.lang = raw.lang || '';
@@ -513,7 +513,7 @@ function prunePost(raw, quoted) {
   post.sensitive = Boolean(raw.possibly_sensitive);
   post.media = (raw.mediaDetails || []).map(pruneMedia).filter(Boolean).slice(0, 4);
   post.edited = Boolean(raw.isEdited);
-  const edits = (raw.edit_control && raw.edit_control.edit_tweet_ids) || [];
+  const edits = raw.edit_control?.edit_tweet_ids || [];
   const latest = edits[edits.length - 1];
   post.latest = raw.isStaleEdit && /^\d+$/.test(String(latest)) && latest !== raw.id_str ? String(latest) : null;
   post.replies = count(raw.conversation_count);
@@ -716,12 +716,9 @@ function sized(src, name) {
   }
 }
 
+// setLanguage only keeps a locale Intl accepts.
 function formatCount(value) {
-  try {
-    return new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
-  } catch (_) {
-    return String(value);
-  }
+  return new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
 
 function formatTime(iso, dateOnly) {
@@ -1246,7 +1243,7 @@ module.exports = class TweetCardPlugin extends Plugin {
   }
 
   onunload() {
-    if (this.save && this.save.run) this.save.run();
+    this.save?.run?.();
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
@@ -1314,7 +1311,7 @@ module.exports = class TweetCardPlugin extends Plugin {
   refreshViews(refetch) {
     if (refetch) {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-      const text = view ? view.getViewData() : '';
+      const text = view?.getViewData() ?? '';
       const ids = [...text.matchAll(/https?:\/\/\S+?\/status(?:es)?\/(\d{1,20})/gi)].map((m) => m[1]);
       this.store.forget(ids);
     }
@@ -1322,9 +1319,8 @@ module.exports = class TweetCardPlugin extends Plugin {
     this.app.workspace.iterateAllLeaves((leaf) => {
       const view = leaf.view;
       if (!view || view.getViewType() !== 'markdown') return;
-      const cm = view.editor && view.editor.cm;
-      if (cm) cm.dispatch({ effects: refreshCards.of(null) });
-      if (view.previewMode) view.previewMode.rerender(true);
+      view.editor?.cm?.dispatch({ effects: refreshCards.of(null) });
+      view.previewMode?.rerender(true);
     });
   }
 };
