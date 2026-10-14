@@ -169,3 +169,15 @@ test("quoted posts wrapped like top-level posts are unwrapped", () => {
   assert.equal(quote.unavailable, undefined);
   assert.equal(quote.user.handle, "quoted");
 });
+
+test("posts are normalised without Array.prototype.at, which iOS 15.0 to 15.3 lack", () => {
+  const at = Object.getOwnPropertyDescriptor(Array.prototype, "at");
+  delete Array.prototype.at;
+  try {
+    const posts = [fixtures.entities, fixtures.reply, fixtures.linkCard, fixtures.poll, fixtures.quote, fixtures.media, fixtures.article, fixtures.player, fixtures.quoteLink, fixtures.wrapped];
+    for (const post of posts) assert.ok(prunePost(post));
+    assert.deepEqual(visibleSegments([], {}), []);
+  } finally {
+    Object.defineProperty(Array.prototype, "at", at);
+  }
+});
