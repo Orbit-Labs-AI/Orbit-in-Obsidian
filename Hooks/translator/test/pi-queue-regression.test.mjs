@@ -22,7 +22,7 @@ const textOf = (message) => typeof message.content === "string" ? message.conten
 
 // Real SDK queues + a real tool boundary; only the model's HTTP responses are
 // fixtures. No personal configuration, credentials, paid calls or host patches.
-async function fixture(t) {
+async function fixture(t, { secondTool = false } = {}) {
   const sdk = await import(pathToFileURL(sdkPath).href);
   const dir = mkdtempSync(join(tmpdir(), "translator-queue-"));
   const saved = Object.fromEntries(["TRANSLATOR_CONFIG", "TRANSLATOR_DISABLE", "TRANSLATOR_PI_BYPASS"].map((key) => [key, process.env[key]]));
@@ -31,6 +31,7 @@ async function fixture(t) {
   delete process.env.TRANSLATOR_PI_BYPASS;
   writeFileSync(process.env.TRANSLATOR_CONFIG, JSON.stringify({ timeoutMs: 5000, outputEnabled: false }));
   const toolStarted = Promise.withResolvers(), releaseTool = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers(), releaseSecond = Promise.withResolvers();
   const requests = [], errors = [], timeline = [];
   let mainCalls = 0, toolCalls = 0, session;
   const server = createServer(async (req, res) => {
@@ -39,8 +40,10 @@ async function fixture(t) {
     const request = JSON.parse(body);
     requests.push(request);
     const translation = JSON.stringify(request.messages[0]).includes("prompt translator");
-    const tool = !translation && ++mainCalls === 1;
-    const delta = tool ? { role: "assistant", tool_calls: [{ index: 0, id: "delayed-tool", type: "function",
+    if (!translation) mainCalls++;
+    // With `secondTool`, the turn runs a second delayed tool after the first.
+    const tool = !translation && (mainCalls === 1 || (secondTool && mainCalls === 2));
+    const delta = tool ? { role: "assistant", tool_calls: [{ index: 0, id: `delayed-tool-${mainCalls}`, type: "function",
       function: { name: "wait_fixture", arguments: "{}" } }] }
       : { role: "assistant", content: translation ? "Please check the queued request." : "OK" };
     const chunk = (delta, finish_reason) => JSON.stringify({ id: "queue-fixture", object: "chat.completion.chunk", created: 1,
@@ -51,6 +54,7 @@ async function fixture(t) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     releaseTool.resolve();
+    releaseSecond.resolve();
     await session?.abort();
     session?.dispose();
     server.closeAllConnections();
@@ -76,9 +80,13 @@ async function fixture(t) {
       pi.registerTool({ name: "wait_fixture", label: "Wait", description: "Wait for the offline test barrier",
         parameters: { type: "object", properties: {}, required: [] },
         execute: async () => {
-          toolCalls++;
-          toolStarted.resolve();
-          await releaseTool.promise;
+          if (++toolCalls === 1) {
+            toolStarted.resolve();
+            await releaseTool.promise;
+          } else {
+            secondStarted.resolve();
+            await releaseSecond.promise;
+          }
           return { content: [{ type: "text", text: "Fixture tool completed." }], details: undefined };
         } });
     }],
@@ -100,7 +108,7 @@ async function fixture(t) {
     assert.ok(toolCalls, `Tool never started: ${JSON.stringify(session.messages)}`);
   })]);
   const journal = join(dirname(manager.getSessionFile()), "prompt-translations", basename(manager.getSessionFile()));
-  return { session, manager, requests, errors, timeline, journal, dir, running, releaseTool };
+  return { session, manager, requests, errors, timeline, journal, dir, running, releaseTool, secondStarted, releaseSecond };
 }
 
 for (const behavior of ["steer", "followUp"]) test(`real Pi ${behavior}: no original while a tool keeps the translated prompt queued; one card after each delivered user row`, options, async (t) => {
@@ -138,6 +146,28 @@ for (const behavior of ["steer", "followUp"]) test(`real Pi ${behavior}: no orig
   await f.session.reload();
   await f.session.prompt("Continue in English after reload.");
   assert.equal(cards(f.manager).length, after, "Reload does not replay old originals");
+  assert.deepEqual(f.errors, []);
+});
+
+// A steer delivered between two long tool calls gets its card when its row is
+// delivered, while the second tool still runs, as Claude Code draws the original
+// of a prompt folded into a long turn.
+test("real Pi steer into a long task: the card follows its delivered row while the next tool still runs", options, async (t) => {
+  const f = await fixture(t, { secondTool: true });
+  const original = "请检查排队的请求。";
+  assert.equal(await f.session.steer(original), "queued");
+  assert.equal(cards(f.manager).length, 0);
+  f.releaseTool.resolve();
+  await f.secondStarted.promise;
+  assert.equal(cards(f.manager).length, 1, "Published before the long task ends");
+  const [card] = cards(f.manager);
+  assert.equal(card.data.original, original);
+  const row = f.manager.getEntry(card.data.userMessageId);
+  assert.equal(textOf(row.message), "Please check the queued request.");
+  assert.equal(card.parentId, row.id);
+  f.releaseSecond.resolve();
+  await f.running;
+  assert.equal(cards(f.manager).length, 1, "One card, not drawn again when the task ends");
   assert.deepEqual(f.errors, []);
 });
 

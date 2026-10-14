@@ -34,6 +34,7 @@ const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply 
 const HANDLED = { plugin: 'translator', key: 'handled' }; // the last answer taken for translation
 const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSLATOR_NO_PERSIST=1
 const RECALL = { plugin: 'translator', key: 'recall' }; // original/translation pairs for editable history
+const FOLDED = { plugin: 'translator', key: 'folded' }; // folded prompts a remote surface's id is not known for yet
 const member = (sessionId) => `session:${sessionId}`;
 // This copy's own list of translated prompts waiting for their stored row.
 const waitingPrompts = new Map();
@@ -370,8 +371,8 @@ async function linkRow($, sessionId, requestId, row) {
 // transcript, and each one gets its row's display record; an answer's keeps the
 // row's text, since a block of the same message may answer to one of them. A row
 // the transcript does not hold yet is asked for again, up to `tries` asks in all.
-// False when the worker could not answer.
-async function shareRows($, sessionId, entries, tries = 1) {
+// `onShared` hears each row whose ids were saved. False when the worker could not answer.
+async function shareRows($, sessionId, entries, tries = 1, onShared) {
   for (let attempt = 1; entries.length; attempt++) {
     const result = await invoke($, { operation: 'ids', sessionId, rows: entries.map((entry) => entry.row) }, undefined, 10000);
     if (await $.session.id() !== sessionId) return true;
@@ -382,6 +383,7 @@ async function shareRows($, sessionId, entries, tries = 1) {
         if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${id}` }, { translated: entry.translated, text });
         else await $.state.set({ ...PROMPTS, id: `row:${id}` }, promptRecord(entry));
       }
+      if (entry && ids.length) await onShared?.(row);
     }
     const missing = new Set(result.missing);
     entries = entries.filter((entry) => missing.has(entry.row));
@@ -471,6 +473,36 @@ const takeWaiting = ($, sessionId, text) => serialized(waitingUpdates, sessionId
   if (found) await keepWaiting($, sessionId, entries.filter((entry) => entry !== found));
   return found;
 });
+// Prompts folded into a running turn whose id on a remote surface is not known
+// yet. The worker reads that id from the transcript, and the engine writes a
+// folded row there only when it next flushes, which a long step can put off for
+// minutes; until then such a row is drawn by the English it shows (UserMessage).
+// Like waiting prompts, each copy of this module mirrors its list to $.state.
+const foldedPrompts = new Map();
+const foldedUpdates = new Map();
+async function foldedFor($, sessionId) {
+  if (!foldedPrompts.has(sessionId)) {
+    let saved;
+    try { ({ value: saved } = await $.state.get({ ...FOLDED, id: member(sessionId) })); } catch { /* Display only. */ }
+    foldedPrompts.set(sessionId, Array.isArray(saved) ? saved.filter((entry) => typeof entry?.row === 'string') : []);
+  }
+  return foldedPrompts.get(sessionId);
+}
+const changeFolded = ($, sessionId, change) => serialized(foldedUpdates, sessionId, async () => {
+  foldedPrompts.set(sessionId, change(await foldedFor($, sessionId)).slice(-WAITING_LIMIT));
+  try { await $.state.set({ ...FOLDED, id: member(sessionId) }, foldedPrompts.get(sessionId)); } catch { /* Display only. */ }
+});
+const unfold = ($, sessionId) => (row) => changeFolded($, sessionId, (entries) => entries.filter((entry) => entry.row !== row));
+// When a step ends the engine has written its rows: ask again for folded rows' ids.
+const mapping = new Set();
+async function mapFolded($, sessionId) {
+  if (mapping.has(sessionId)) return;
+  mapping.add(sessionId);
+  try {
+    const entries = await foldedFor($, sessionId);
+    if (entries.length) await shareRows($, sessionId, entries.map((entry) => ({ direction: 'input', ...entry })), 2, unfold($, sessionId));
+  } finally { mapping.delete(sessionId); }
+}
 // Draw the original under the stored row that holds its translation.
 async function placePrompt($, e, next) {
   const stored = await next(e);
@@ -488,9 +520,11 @@ async function placeOriginal($, e, stored) {
   await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, record);
   await linkRow($, sessionId, entry.requestId, uuid);
   // Folded into a running turn, the prompt is drawn elsewhere under the id it was
-  // sent with, which the worker reads once the engine has written this row.
+  // sent with, which the worker reads once the engine has written this row; until
+  // then it is drawn by its English.
   if ((stored?.message?.type ?? e.message?.type) === 'attachment' && await drawnElsewhere($, sessionId)) {
-    void shareRows($, sessionId, [{ row: uuid, direction: 'input', ...record }], 8).catch(() => {});
+    await changeFolded($, sessionId, (entries) => [...entries.filter((entry) => entry.row !== uuid), { row: uuid, ...record }]);
+    void shareRows($, sessionId, [{ row: uuid, direction: 'input', ...record }], 8, unfold($, sessionId)).catch(() => {});
   }
 }
 // Draw a resumed session's display rows again from its journal.
@@ -652,7 +686,10 @@ export function register(on, options) {
         catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
       }
       return result;
-    } finally { if (stepRows === rows) stepRows = undefined; }
+    } finally {
+      if (stepRows === rows) stepRows = undefined;
+      if (!e.agentId) void mapFolded($, sessionId).catch(() => {});
+    }
   });
   on('session.append', { door: 'response' }, async ($, e, next) => {
     const stored = await next(e);
@@ -706,10 +743,17 @@ export function register(on, options) {
     await noteSurface($, e);
     let { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });
     if (typeof value?.original !== 'string' && PEOPLE.includes(e.props.origin?.kind) && typeof e.props.text === 'string') {
-      // A safety net for a row stored in a shape not recognized above: a prompt
-      // that shows exactly the English of a translation still waiting for its row.
-      const { value: waiting } = await $.state.get({ ...WAITING, id: member(await $.session.id()) });
-      value = Array.isArray(waiting) ? waiting.findLast((entry) => entry?.text?.trim() === e.props.text.trim()) : undefined;
+      // No record under this id yet: a row showing exactly the English, or the
+      // original, of a prompt still waiting for its row (a safety net for a row
+      // stored in a shape not recognized above), or of one folded into a running
+      // turn whose id here is not known yet. Identical English from different
+      // originals is ambiguous and draws none, as in Pi.
+      const id = member(await $.session.id());
+      const [{ value: waiting }, { value: folded }] = await Promise.all([$.state.get({ ...WAITING, id }), $.state.get({ ...FOLDED, id })]);
+      const shown = e.props.text.trim();
+      const matches = [waiting, folded].flatMap((list) => Array.isArray(list) ? list : [])
+        .filter((entry) => typeof entry?.original === 'string' && [entry.submitted ?? entry.text, entry.original].some((text) => text?.trim() === shown));
+      value = matches.every((entry) => entry.original === matches[0].original) ? matches.at(-1) : undefined;
     }
     if (typeof value?.original !== 'string') return next(e);
     const sent = value.submitted ?? value.text ?? value.translated;

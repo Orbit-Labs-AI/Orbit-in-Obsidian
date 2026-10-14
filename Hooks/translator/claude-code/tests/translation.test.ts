@@ -722,12 +722,15 @@ kitTest('with a remote surface attached, a prompt folded mid-turn and an answer 
   expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe(ENGLISH)
   await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
   await h.clock.settle()
-  // The first ask comes before the engine has written the row; the next finds it.
+  // The first ask comes before the engine has written the row, which is drawn by
+  // its English meanwhile; the next ask finds it.
   const queued = await appPrompt($, 'sent-id', ENGLISH)
-  expect(await queued.find({ text: '请检查' })).toBeUndefined()
+  expect(await queued.find({ text: '请检查' })).toBeDefined()
   await h.clock.advance(500)
   await queued.redraw()
   expect(await queued.find({ text: '请检查' })).toBeDefined()
+  // Its id is known now: another row showing the same English is somebody else's.
+  expect(await (await appPrompt($, 'other-id', ENGLISH)).find({ text: '请检查' })).toBeUndefined()
   await $.turn.start({ turnId: 'next-turn', text: '' })
   await $.session.append({ door: 'response', origin: { kind: 'model', model: 'claude-opus-5-5' }, uuid: 'reply-row',
     message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'Keep this answer.' }] } })
@@ -735,6 +738,51 @@ kitTest('with a remote surface attached, a prompt folded mid-turn and an answer 
   await h.clock.settle()
   expect((await (await appReply($, 'msg_a-t0', 'Keep this answer.')).find({ type: 'Markdown' }))?.props.text).toBe(TRANSLATED)
   expect(h.calls.filter((r) => r.operation === 'ids').map((r) => r.rows)).toEqual([['queued-row'], ['queued-row'], ['reply-row']])
+})
+
+// A long step can keep the engine from writing a folded row for minutes, past the
+// asks that follow its delivery: the row keeps its original, drawn by its English,
+// and gets its id when a step ends.
+kitTest('a prompt folded into a long step keeps its original until the transcript holds its row, then gets its id when a step ends', async ($, on) => {
+  const h = setup(on, { inputTranslated: true, surfaces: ['desktop'], storedAfter: 8, surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
+  mock.session(on)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [{ id: 'tool-1', name: 'Bash', input: {} }], stopReason: 'tool_use', usage: null }
+  })
+  await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  const queued = await appPrompt($, 'sent-id', ENGLISH)
+  expect(await queued.find({ text: '请检查' })).toBeDefined()
+  // Drawn from the app's own copy of what it sent, the row gets the English too.
+  const own = await appPrompt($, 'own-copy-id', '请检查')
+  expect(h.prompts.at(-1)).toBe(ENGLISH)
+  expect(await own.find({ text: '请检查' })).toBeDefined()
+  for (let ask = 1; ask < 8; ask++) await h.clock.advance(500)
+  await h.clock.settle()
+  expect(h.calls.filter((r) => r.operation === 'ids').length).toBe(8)
+  await queued.redraw()
+  expect(await queued.find({ text: '请检查' })).toBeDefined()
+  const stream = $.turn.step({ turnId: 'running-turn', index: 1, model: 'claude-opus-5-5', messageCount: 2 })
+  while (!(await stream.next()).done) { /* no chunks from this stub */ }
+  await h.clock.settle()
+  expect(h.calls.filter((r) => r.operation === 'ids').length).toBe(9)
+  await queued.redraw()
+  expect(await queued.find({ text: '请检查' })).toBeDefined()
+  expect(await (await appPrompt($, 'other-id', ENGLISH)).find({ text: '请检查' })).toBeUndefined()
+})
+
+kitTest('identical English folded from different originals draws no original under an id not known yet, as in Pi', async ($, on) => {
+  setup(on, { inputTranslated: true, surfaces: ['desktop'], storedAfter: 99 })
+  mock.session(on)
+  await $.prompt.submit({ ...prompt, text: '请检查甲', turnId: 'running-turn' })
+  await $.prompt.submit({ ...prompt, text: '请检查乙', turnId: 'running-turn' })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-a', message: folded(ENGLISH) })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-b', message: folded(ENGLISH) })
+  const app = await appPrompt($, 'sent-id', ENGLISH)
+  expect(await app.find({ text: '请检查甲' })).toBeUndefined()
+  expect(await app.find({ text: '请检查乙' })).toBeUndefined()
+  expect(await (await userRow($, 'queued-a', ENGLISH)).find({ text: '请检查甲' })).toBeDefined()
+  expect(await (await userRow($, 'queued-b', ENGLISH)).find({ text: '请检查乙' })).toBeDefined()
 })
 
 for (const [stored, surfaces] of [['its own row', ['desktop']], ['a folded row', ['terminal']]] as const) {

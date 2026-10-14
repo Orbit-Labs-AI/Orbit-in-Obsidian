@@ -217,3 +217,55 @@ test("real Claude, drawn as the desktop app draws: English prompt rows, Chinese 
     if (process.env.KEEP_TRANSLATION_TEST !== "1") rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A long step can keep the engine from writing a folded row to the transcript for
+// minutes, so the id the app draws a mid-turn prompt under cannot be read from
+// it in time. The original is drawn under that row as soon as the prompt is
+// folded in, while the turn's next, long step still runs.
+test("real Claude, drawn as the desktop app draws: a prompt folded into a long turn shows its original before the turn ends", {
+  skip: version.status !== 0 && "Claude Code not installed", timeout: 90000,
+}, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "translator-desktop-long-")));
+  for (const part of ["pi", "shared", "claude-code"]) {
+    cpSync(join(source, part), join(dir, "translator", part), { recursive: true, filter: (path) => !/\.claude-plugin\/types\/claude-code/.test(path) });
+  }
+  cpSync(join(source, "package.json"), join(dir, "translator", "package.json"));
+  const configPath = join(dir, "translator.json");
+  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: false, timeoutMs: 8000 }));
+  const notes = join(dir, "notes.txt");
+  writeFileSync(notes, "fixture file\n");
+  const f = await fixture();
+  const sessionId = randomUUID();
+  const env = {
+    ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "claude"), ANTHROPIC_API_KEY: "offline-fixture-only", ANTHROPIC_AUTH_TOKEN: "",
+    ANTHROPIC_BASE_URL: f.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
+    CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0", CLAUDE_CODE_USE_FOUNDRY: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
+    TRANSLATOR_CONFIG: configPath, TRANSLATOR_PI: "/no-pi-on-this-machine", TRANSLATOR_DISABLE: "0", TRANSLATOR_NO_PERSIST: "0",
+  };
+  const input = "Translator · Input · original · display only";
+  const app = session(dir, env, sessionId, ["--session-id", sessionId]);
+  try {
+    await app.attach();
+    // The prompt is folded in after the first tool step; the next step then holds
+    // the turn for eight seconds.
+    f.script.push({ delay: 2500, read: notes }, { delay: 8000, read: notes }, { text: "Long done." });
+    let ended = false;
+    const done = app.result("Long done.").then(() => { ended = true; });
+    app.send("请检查");
+    await sleep(800);
+    const inserted = app.send("插入的提示");
+    const drawn = await eventually(() => app.render("UserMessage", inserted, { text: "The inserted prompt.", origin: { kind: "sdk" }, isExpanded: true }),
+      (row) => row.lines.includes(input) || ended);
+    assert.ok(drawn.lines.includes("插入的提示"), `The original is drawn under the app's row before the turn ends; artifacts: ${dir}`);
+    assert.equal(ended, false, "Drawn while the long step still runs");
+    assert.equal(drawn.text, "The inserted prompt.");
+    await done;
+    const after = await app.render("UserMessage", inserted, { text: "The inserted prompt.", origin: { kind: "sdk" }, isExpanded: true });
+    assert.deepEqual(after.lines.filter((line) => line === "插入的提示"), ["插入的提示"], "Still drawn once after the turn");
+  } finally {
+    await app.close();
+    f.server.closeAllConnections();
+    await new Promise((resolve) => f.server.close(resolve));
+    if (process.env.KEEP_TRANSLATION_TEST !== "1") rmSync(dir, { recursive: true, force: true });
+  }
+});

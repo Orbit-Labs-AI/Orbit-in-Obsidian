@@ -517,7 +517,9 @@ instead of being silently accepted.
   `pi-input.test.mjs` covers exact image bytes, duplicate events, Input off and
   extension bypasses, session/branch invalidation, immediate failures and
   post-delivery display errors. Another real SDK regression steers input during
-  a running turn to check cancellation.
+  a running turn to check cancellation. A steer delivered between two delayed
+  tools gets its card while the second still runs, the behavior Claude Code's
+  desktop drawing now matches for a prompt folded into a long turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
 - 0.6.10 long-answer checks: each part needing translation gets one
@@ -668,11 +670,17 @@ never asks; rows restored with a remote surface attached get its ids then, with
 no second pass; a failed pass is tried again by a draw 30 seconds later; with a
 remote surface attached, a folded prompt and an answer are asked for as soon as
 they are linked, and again after 500 ms while the transcript does not hold the
-row, while a prompt stored as its own row is not asked for.
+row, while a prompt stored as its own row is not asked for. A folded prompt is
+drawn by its English, or from the app's Chinese copy, under an id not known yet;
+it keeps its original through eight asks that find no row, gets its id when a
+step ends, and from then on another row with the same English gets none; the
+same English folded from two originals draws none.
 `claude-desktop.test.mjs` runs the real binary in the SDK's stream-json form,
 attaches as `desktop` and asks for rows with the props and ids the app uses, live
 and after `--resume`, a folded prompt drawn both from the English and from the
-app's Chinese copy. On 0.6.5 it fails at its first check: the app's prompt row
+app's Chinese copy. A second case folds a prompt into a turn whose next step runs
+for eight seconds and requires its original under the app's id before the turn
+ends; 0.6.14 drew it only after. On 0.6.5 it fails at its first check: the app's prompt row
 comes back as the Chinese.
 
 The desktop app's slash menu for a session that has not started is tested at two
