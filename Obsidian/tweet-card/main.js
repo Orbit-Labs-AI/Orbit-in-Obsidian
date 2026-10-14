@@ -90,8 +90,8 @@ const STRINGS = {
     livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
     readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
     namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
-    width: 'Card width', widthDesc: 'Largest width in pixels; narrow panes shrink cards further. Default 550.',
-    mediaHeight: 'Media height limit', mediaHeightDesc: 'Taller images and videos are scaled down whole, never cropped. Default 440.',
+    width: 'Card width', widthDesc: (n) => `Largest width in pixels; narrow panes shrink cards further. Default ${n}.`,
+    mediaHeight: 'Media height limit', mediaHeightDesc: (n) => `Taller images and videos are scaled down whole, never cropped. Default ${n}.`,
     align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
     scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
     density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
@@ -101,8 +101,8 @@ const STRINGS = {
     blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
     showPreviews: 'Link previews, polls and articles', showNotes: 'Community Notes',
     showReplyTo: 'Reply context', showReplyToDesc: 'The “Replying to @…” line.', showMetrics: 'Reply and like counts',
-    refreshHours: 'Refresh counts after', refreshHoursDesc: 'Hours before a cached post is downloaded again in the background. Default 12.',
-    cacheSize: 'Posts kept on this device', cacheSizeDesc: 'Saved in the plugin’s data.json so text shows offline; 0 keeps nothing between sessions. Default 300.',
+    refreshHours: 'Refresh counts after', refreshHoursDesc: (n) => `Hours before a cached post is downloaded again in the background. Default ${n}.`,
+    cacheSize: 'Posts kept on this device', cacheSizeDesc: (n) => `Saved in the plugin’s data.json so text shows offline; 0 keeps nothing between sessions. Default ${n}.`,
     cached: (n) => `Cached posts: ${n}`, cachedDesc: 'Remove every cached post from this device.', clear: 'Clear',
     reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
   },
@@ -119,8 +119,8 @@ const STRINGS = {
     livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片。',
     readingView: '在阅读视图中显示卡片', readingViewDesc: '也包括嵌入、标注块和悬停预览。',
     namedLinks: '为带文字的链接生成卡片', namedLinksDesc: '单独成行的 [文字](帖子链接) 也显示为卡片。',
-    width: '卡片宽度', widthDesc: '最大宽度（像素），窄窗口中会继续缩小。默认 550。',
-    mediaHeight: '图片与视频的最大高度', mediaHeightDesc: '超出时整体等比缩小，绝不裁切。默认 440。',
+    width: '卡片宽度', widthDesc: (n) => `最大宽度（像素），窄窗口中会继续缩小。默认 ${n}。`,
+    mediaHeight: '图片与视频的最大高度', mediaHeightDesc: (n) => `超出时整体等比缩小，绝不裁切。默认 ${n}。`,
     align: '对齐', alignLeft: '左对齐', alignCenter: '居中',
     scheme: '配色', schemeAuto: '跟随主题', schemeLight: '始终浅色', schemeDark: '始终深色',
     density: '密度', comfortable: '舒适', compact: '紧凑',
@@ -130,8 +130,8 @@ const STRINGS = {
     blurSensitive: '模糊敏感内容', showQuotes: '引用的帖子',
     showPreviews: '链接预览、投票和文章', showNotes: '社区笔记',
     showReplyTo: '回复对象', showReplyToDesc: '“回复 @…”这一行。', showMetrics: '回复数和喜欢数',
-    refreshHours: '数字刷新间隔', refreshHoursDesc: '缓存的帖子超过这么多小时后会在后台重新下载。默认 12。',
-    cacheSize: '本机保留的帖子数', cacheSizeDesc: '保存在插件的 data.json 中，离线时也能显示文字；设为 0 则不跨会话保留。默认 300。',
+    refreshHours: '数字刷新间隔', refreshHoursDesc: (n) => `缓存的帖子超过这么多小时后会在后台重新下载。默认 ${n}。`,
+    cacheSize: '本机保留的帖子数', cacheSizeDesc: (n) => `保存在插件的 data.json 中，离线时也能显示文字；设为 0 则不跨会话保留。默认 ${n}。`,
     cached: (n) => `已缓存帖子：${n}`, cachedDesc: '从本设备删除所有缓存的帖子。', clear: '清除',
     reset: '恢复默认设置', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
   },
@@ -196,6 +196,9 @@ function safeUrl(value, hosts) {
   }
 }
 
+const statusUrl = (id, handle) => `https://x.com/${handle || 'i'}/status/${id}`;
+const profileUrl = (handle) => `https://x.com/${handle}`;
+
 const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
 const X_HOSTS = ['x.com', 'twitter.com'];
@@ -224,8 +227,7 @@ function syndicationToken(id) {
 async function fetchPost(id) {
   const response = await request(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`);
   if (response.status === 404) return { state: 'gone' };
-  let raw = response.status === 200 ? jsonOf(response) : null;
-  if (raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet) raw = raw.tweet;
+  const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
   // Rate limits and format changes fall back to the official oEmbed text.
@@ -235,7 +237,7 @@ async function fetchPost(id) {
 }
 
 async function fetchOEmbed(id) {
-  const target = encodeURIComponent(`https://x.com/i/status/${id}`);
+  const target = encodeURIComponent(statusUrl(id));
   const response = await request(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`);
   if (response.status === 404) return { state: 'gone' };
   const data = response.status === 200 ? jsonOf(response) : null;
@@ -250,7 +252,7 @@ async function fetchOEmbed(id) {
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
   const handle = /\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1] || '';
-  const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || `https://x.com/i/status/${id}`);
+  const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
   post.lang = paragraph.getAttribute('lang') || '';
   // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
   post.created = date && !isNaN(date)
@@ -267,6 +269,11 @@ const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;
 const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
 const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
 
+// X wraps posts with limited visibility in an envelope; the post is inside.
+function unwrap(raw) {
+  return raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw;
+}
+
 function emptyPost(id, url) {
   return {
     v: SCHEMA, id, url, lang: '', created: '',
@@ -281,6 +288,22 @@ function badgeOf(user) {
   if (user.verified_type === 'Business') return 'gold';
   if (user.verified_type === 'Government') return 'gray';
   return user.is_blue_verified || user.verified ? 'blue' : '';
+}
+
+// Plain and linked segments of the text between `start` and `end`. A mark is a
+// link range ({ from, to, href }); one that overlaps an earlier mark, or has no
+// href, stays plain. `plain(from, to)` reads text and `linked(mark)` builds a link.
+function splitAtMarks(marks, start, end, plain, linked) {
+  const segments = [];
+  let cursor = start;
+  for (const mark of marks.sort((a, b) => a.from - b.from)) {
+    if (mark.from < cursor || !mark.href) continue;
+    if (mark.from > cursor) segments.push({ text: plain(cursor, mark.from) });
+    segments.push(linked(mark));
+    cursor = mark.to;
+  }
+  if (end > cursor) segments.push({ text: plain(cursor, end) });
+  return segments;
 }
 
 // Splits the display text into plain and linked segments. Entity indices count
@@ -311,7 +334,7 @@ function textSegments(raw, hidden) {
     hidden: hidden(e),
   });
   collect(entities.user_mentions, (e, slice) => slice.slice(1).toLowerCase() === String(e.screen_name).toLowerCase() && {
-    text: slice, href: `https://x.com/${e.screen_name}`,
+    text: slice, href: profileUrl(e.screen_name),
   });
   collect(entities.hashtags, (e, slice) => slice.slice(1) === e.text && {
     text: slice, href: `https://x.com/hashtag/${encodeURIComponent(e.text)}`,
@@ -319,18 +342,8 @@ function textSegments(raw, hidden) {
   collect(entities.symbols, (e, slice) => slice.slice(1) === e.text && {
     text: slice, href: `https://x.com/search?q=%24${encodeURIComponent(e.text)}`,
   });
-  marks.sort((a, b) => a.from - b.from);
-
-  const segments = [];
-  const plain = (from, to) => { if (to > from) segments.push({ text: decodeText(chars.slice(from, to).join('')) }); };
-  let cursor = start;
-  for (const mark of marks) {
-    if (mark.from < cursor || !mark.href) continue;
-    plain(cursor, mark.from);
-    segments.push({ text: mark.text, href: mark.href, hidden: mark.hidden });
-    cursor = mark.to;
-  }
-  plain(cursor, end);
+  const segments = splitAtMarks(marks, start, end, (from, to) => decodeText(chars.slice(from, to).join('')),
+    (mark) => ({ text: mark.text, href: mark.href, hidden: mark.hidden }));
 
   // A trailing link that X shows as a preview, an article or a quoted post is
   // kept, tagged with that block, so it can stay in the text when the block is
@@ -458,16 +471,8 @@ function pruneCommunityNote(pivot) {
       marks.push({ from: points.slice(0, from).join('').length, to: points.slice(0, to).join('').length, href });
     }
   }
-  marks.sort((a, b) => a.from - b.from);
-  const segments = [];
-  let cursor = 0;
-  for (const mark of marks) {
-    if (mark.from < cursor) continue;
-    if (mark.from > cursor) segments.push({ text: text.slice(cursor, mark.from) });
-    segments.push({ text: text.slice(mark.from, mark.to), href: mark.href });
-    cursor = mark.to;
-  }
-  if (cursor < text.length) segments.push({ text: text.slice(cursor) });
+  const segments = splitAtMarks(marks, 0, text.length, (from, to) => text.slice(from, to),
+    (mark) => ({ text: text.slice(mark.from, mark.to), href: mark.href }));
   return {
     title: String(pivot.shorttitle || pivot.title || ''),
     href: safeUrl(pivot.destinationUrl, X_HOSTS),
@@ -479,9 +484,8 @@ function prunePost(raw, quoted) {
   const user = raw.user || {};
   const entities = raw.entities || {};
   const handle = String(user.screen_name || '');
-  const post = emptyPost(raw.id_str, `https://x.com/${handle || 'i'}/status/${raw.id_str}`);
-  let quotedRaw = !quoted && raw.quoted_tweet;
-  if (quotedRaw?.__typename === 'TweetWithVisibilityResults' && quotedRaw.tweet) quotedRaw = quotedRaw.tweet;
+  const post = emptyPost(raw.id_str, statusUrl(raw.id_str, handle));
+  const quotedRaw = !quoted && unwrap(raw.quoted_tweet);
   post.quote = quotedRaw ? (quotedRaw.user && quotedRaw.id_str ? prunePost(quotedRaw, true) : { unavailable: true }) : null;
   post.card = !quoted && raw.card ? pruneCard(raw.card, entities.urls || []) : null;
   post.article = pruneArticle(raw.article);
@@ -753,6 +757,10 @@ function avatar(parent, user) {
   return img;
 }
 
+function badge(parent, user) {
+  if (user.badge) icon(parent, 'badge', `tweet-card__badge tweet-card__badge--${user.badge}`, T.verified);
+}
+
 function renderSegments(parent, segments, linked) {
   for (const segment of segments) {
     if (!segment.href) parent.appendText(segment.text);
@@ -770,8 +778,7 @@ function playVideo(cell, media) {
   } else {
     video.controls = true;
   }
-  const started = video.play();
-  if (started) started.catch(() => { video.controls = true; });
+  video.play().catch(() => { video.controls = true; });
 }
 
 function renderMediaItem(row, media, post, interactive, opts, single) {
@@ -797,7 +804,7 @@ function renderMediaItem(row, media, post, interactive, opts, single) {
 function renderMedia(parent, post, interactive, opts) {
   const items = post.media;
   const layout = mediaLayout(items);
-  const box = parent.createDiv({ cls: 'tweet-card__media', attr: { 'data-count': items.length } });
+  const box = parent.createDiv({ cls: 'tweet-card__media' });
   box.style.setProperty('--tc-aspect', layout.aspect.toFixed(4));
   if (post.sensitive && opts.blurSensitive) {
     box.addClass('is-sensitive');
@@ -890,7 +897,7 @@ function renderQuote(parent, quote, opts) {
   const header = box.createDiv({ cls: 'tweet-card__quote-header' });
   avatar(header, quote.user);
   header.createSpan({ cls: 'tweet-card__quote-name', text: quote.user.name });
-  if (quote.user.badge) icon(header, 'badge', `tweet-card__badge tweet-card__badge--${quote.user.badge}`, T.verified);
+  badge(header, quote.user);
   header.createSpan({ cls: 'tweet-card__quote-handle', text: `@${quote.user.handle}` });
   const segments = visibleSegments(quote.segments, { article: Boolean(quote.article && opts.showPreviews) });
   if (segments.length) {
@@ -906,7 +913,7 @@ function renderQuote(parent, quote, opts) {
 function renderPost(host, post, opts) {
   host.empty();
   const { user } = post;
-  const profile = user.handle ? `https://x.com/${user.handle}` : post.url;
+  const profile = user.handle ? profileUrl(user.handle) : post.url;
   const card = host.createEl('article', {
     cls: 'tweet-card', attr: { 'data-tweet-id': post.id, 'aria-label': `${user.name} @${user.handle}` },
   });
@@ -916,7 +923,7 @@ function renderPost(host, post, opts) {
   const author = header.createDiv({ cls: 'tweet-card__author' });
   const name = link(author, profile, 'tweet-card__name');
   name.createSpan({ cls: 'tweet-card__name-text', text: user.name });
-  if (user.badge) icon(name, 'badge', `tweet-card__badge tweet-card__badge--${user.badge}`, T.verified);
+  badge(name, user);
   if (user.handle) link(author, profile, 'tweet-card__handle', `@${user.handle}`);
   icon(link(header, post.url, 'tweet-card__logo'), 'x', '', T.viewOnX);
 
@@ -924,7 +931,7 @@ function renderPost(host, post, opts) {
     const reply = card.createDiv({ cls: 'tweet-card__reply', text: `${T.replyingTo} ` });
     post.replyTo.forEach((handle, index) => {
       if (index) reply.appendText(' ');
-      link(reply, `https://x.com/${handle}`, 'tweet-card__entity', `@${handle}`);
+      link(reply, profileUrl(handle), 'tweet-card__entity', `@${handle}`);
     });
   }
 
@@ -948,7 +955,7 @@ function renderPost(host, post, opts) {
   if (post.communityNote && opts.showNotes) renderCommunityNote(card, post.communityNote, true);
   if (post.latest) {
     const notice = card.createDiv({ cls: 'tweet-card__notice' });
-    link(notice, `https://x.com/${user.handle || 'i'}/status/${post.latest}`, 'tweet-card__entity', T.newerVersion);
+    link(notice, statusUrl(post.latest, user.handle), 'tweet-card__entity', T.newerVersion);
   }
 
   const footer = card.createDiv({ cls: 'tweet-card__footer' });
@@ -1000,38 +1007,24 @@ function renderStatus(host, state, url, retry) {
 // Obsidian keeps detached until they scroll into view, hover previews and
 // canvases, and a CSS snippet can still override them on .tweet-card-host.
 // `null` removes them when the plugin unloads.
-const BODY_CLASSES = ['tweet-card-centered', 'tweet-card-compact', 'tweet-card-light', 'tweet-card-dark'];
+const BODY_VARIABLES = {
+  '--tweet-card-width': (settings) => `${settings.width}px`,
+  '--tweet-card-media-height': (settings) => `${settings.mediaHeight}px`,
+};
+const BODY_CLASSES = {
+  'tweet-card-centered': (settings) => settings.align === 'center',
+  'tweet-card-compact': (settings) => settings.density === 'compact',
+  'tweet-card-light': (settings) => settings.scheme === 'light',
+  'tweet-card-dark': (settings) => settings.scheme === 'dark',
+};
 
 function applyStyle(doc, settings) {
   const { body } = doc;
-  if (!settings) {
-    body.style.removeProperty('--tweet-card-width');
-    body.style.removeProperty('--tweet-card-media-height');
-    BODY_CLASSES.forEach((cls) => body.classList.remove(cls));
-    return;
+  for (const [name, value] of Object.entries(BODY_VARIABLES)) {
+    if (settings) body.style.setProperty(name, value(settings));
+    else body.style.removeProperty(name);
   }
-  body.style.setProperty('--tweet-card-width', `${settings.width}px`);
-  body.style.setProperty('--tweet-card-media-height', `${settings.mediaHeight}px`);
-  body.classList.toggle('tweet-card-centered', settings.align === 'center');
-  body.classList.toggle('tweet-card-compact', settings.density === 'compact');
-  body.classList.toggle('tweet-card-light', settings.scheme === 'light');
-  body.classList.toggle('tweet-card-dark', settings.scheme === 'dark');
-}
-
-const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
-  + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
-  + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
-
-// A local post for the settings preview; it makes no network requests.
-function samplePost() {
-  const post = emptyPost('0', 'https://x.com');
-  post.created = new Date().toISOString();
-  post.user = { name: T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' };
-  post.segments = [{ text: T.sampleText }];
-  post.media = [{ kind: 'photo', src: SAMPLE_IMAGE, href: '', alt: '', w: 1600, h: 900 }];
-  post.replies = 12;
-  post.likes = 345;
-  return post;
+  for (const [cls, on] of Object.entries(BODY_CLASSES)) body.classList.toggle(cls, Boolean(settings && on(settings)));
 }
 
 /* ---------- Live Preview ---------- */
@@ -1072,10 +1065,6 @@ class CardWidget extends WidgetType {
     });
     this.plugin.mount(host, this.id, this.url, () => { if (host.isConnected) view.requestMeasure(); }, true);
     return host;
-  }
-
-  ignoreEvent() {
-    return true;
   }
 }
 
@@ -1135,7 +1124,43 @@ function lineEdge(node, step) {
   return node;
 }
 
+// Replaces post links in rendered Markdown with cards: bare links (text equals the
+// URL) that stand on their own line, and named links when that setting is on.
+function renderLinks(plugin, el) {
+  if (!plugin.settings.readingView) return;
+  for (const anchor of el.querySelectorAll('a.external-link')) {
+    const href = anchor.getAttribute('href') || '';
+    const id = postIdOf(href);
+    if (!id || (postIdOf(anchor.textContent) !== id && !plugin.settings.namedLinks)) continue;
+    const parent = anchor.parentElement;
+    if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
+    const before = lineEdge(anchor, 'previousSibling');
+    const after = lineEdge(anchor, 'nextSibling');
+    if (!before || !after) continue;
+    const host = createDiv({ cls: 'tweet-card-host' });
+    anchor.replaceWith(host);
+    if (after.tagName === 'BR') after.remove();
+    plugin.mount(host, id, href);
+  }
+}
+
 /* ---------- Settings tab ---------- */
+
+const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'>"
+  + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
+  + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
+
+// A local post for the settings preview; it makes no network requests.
+function samplePost() {
+  const post = emptyPost('0', 'https://x.com');
+  post.created = new Date().toISOString();
+  post.user = { name: T.sample, handle: 'sample', avatar: '', square: false, badge: 'blue' };
+  post.segments = [{ text: T.sampleText }];
+  post.media = [{ kind: 'photo', src: SAMPLE_IMAGE, href: '', alt: '', w: 1600, h: 900 }];
+  post.replies = 12;
+  post.likes = 345;
+  return post;
+}
 
 class TweetCardSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -1152,9 +1177,9 @@ class TweetCardSettingTab extends PluginSettingTab {
     this.drawPreview();
 
     const heading = (name) => new Setting(containerEl).setName(name).setHeading();
-    const toggle = (key, name, desc, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
-      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value, apply)));
-    const slider = (key, name, desc, step, apply) => new Setting(containerEl).setName(name).setDesc(desc)
+    const toggle = (key, name, desc) => new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value)));
+    const slider = (key, name, desc, step, apply) => new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
       .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
         .setDynamicTooltip().onChange((value) => this.change(key, value, apply)));
     const dropdown = (key, name, desc, labels, apply) => new Setting(containerEl).setName(name).setDesc(desc || '')
@@ -1237,7 +1262,7 @@ module.exports = class TweetCardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
 
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el) => this.renderLinks(el));
+    this.registerMarkdownPostProcessor((el) => renderLinks(this, el));
     this.addCommand({ id: 'refresh-cards', name: T.refresh, callback: () => this.refreshViews(true) });
     this.addSettingTab(new TweetCardSettingTab(this.app, this));
   }
@@ -1274,25 +1299,6 @@ module.exports = class TweetCardPlugin extends Plugin {
     const load = () => { if (!settle || host.isConnected) this.store.load(id).then(show); };
     if (settle) setTimeout(load, 500);
     else load();
-  }
-
-  renderLinks(el) {
-    if (!this.settings.readingView) return;
-    for (const anchor of el.querySelectorAll('a.external-link')) {
-      const href = anchor.getAttribute('href') || '';
-      const id = postIdOf(href);
-      // Bare links (text equals the URL) that stand on their own line; named links if enabled.
-      if (!id || (postIdOf(anchor.textContent) !== id && !this.settings.namedLinks)) continue;
-      const parent = anchor.parentElement;
-      if (!parent || !['P', 'LI'].includes(parent.tagName)) continue;
-      const before = lineEdge(anchor, 'previousSibling');
-      const after = lineEdge(anchor, 'nextSibling');
-      if (!before || !after) continue;
-      const host = createDiv({ cls: 'tweet-card-host' });
-      anchor.replaceWith(host);
-      if (after.tagName === 'BR') after.remove();
-      this.mount(host, id, href);
-    }
   }
 
   // The main window and any pop-out windows.

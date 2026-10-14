@@ -8,7 +8,7 @@ All notable changes to Tweet Card, newest first. A routine release raises only t
 
 ### Changed
 
-- Cleaned up the plugin's code: optional values are read with optional chaining, the last item of a list with `at(-1)`, and a fallback that could never run was removed from the number formatter. Cards, settings and the post cache work as before.
+- Cleaned up the plugin's code. Optional values are read with optional chaining; x.com links, verified badges and X's visibility envelope each come from one helper; post text and Community Notes are split into links by the same function; and the descriptions of the four sliders take their "Default" values from the settings' defaults. Leftovers are gone: an unused `data-count` attribute, an event override that repeated CodeMirror's default, an unused parameter, a fallback that could never run, and six CSS declarations that repeated or always lost to other rules. Cards, settings and the post cache work as before.
 
 ## 0.0.2 — 2026-10-09
 
