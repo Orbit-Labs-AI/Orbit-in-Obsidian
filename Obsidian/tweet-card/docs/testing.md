@@ -1,6 +1,6 @@
 # Tweet Card test record
 
-What was tested for the current release, 0.0.2, and how. Automated tests run with `npm test`; the rest was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+What was tested for the current release, 0.0.3, and how. Automated tests run with `npm test`. The rendering comparison below shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
 ## Automated
 
@@ -9,17 +9,30 @@ What was tested for the current release, 0.0.2, and how. Automated tests run wit
 | File | Covers |
 |---|---|
 | `links.test.mjs` | Post URL recognition, look-alike hosts and non-ASCII digits, which lines become cards, URL safety, the syndication token |
-| `posts.test.mjs` | Text entities, replies, link and video previews, polls, quoted posts, video selection, long posts, X Articles, Community Notes in both index conventions and next to emoji and punctuation, unavailable and wrapped quotes, edits, links that return when their block is hidden, fetch outcomes, formatting |
+| `posts.test.mjs` | Text entities, replies, link and video previews, polls, quoted posts, video selection, long posts, X Articles, Community Notes in both index conventions and next to emoji and punctuation, unavailable and wrapped quotes, edits, links that return when their block is hidden, fetch outcomes, formatting, normalisation without `Array.prototype.at` (iOS 15.0 to 15.3) |
 | `layout.test.mjs` | Every row arrangement is considered; single items keep their ratio; familiar arrangements for common mixes; the box's aspect ratio |
 | `settings.test.mjs` | Defaults, unknown keys, clamping, valid choices, named links |
 | `store.test.mjs` | Shared requests, at most four at once, failure expiry, reload, cache schema and size, background refresh |
 | `release.test.mjs` | `manifest.json` and `package.json` agree, the version stays below 1.0.0, and both changelogs describe it |
 
-Result for 0.0.2 on 2026-10-09: 40 passed, 0 failed (Node.js 26.8 on macOS). An independent review also fuzzed post normalisation and rendering and simulated the media sizing; see the [development record](development.md#002--2026-10-09).
+Result for 0.0.3 on 2026-10-14: 41 passed, 0 failed (Node.js 26.8 on macOS). An independent review of 0.0.3 also fuzzed post normalisation and the link splitter against 0.0.2 and compared computed styles in headless Chrome; see the [development record](development.md#003--2026-10-14). For 0.0.2, an independent review also fuzzed post normalisation and rendering and simulated the media sizing; see the [development record](development.md#002--2026-10-09).
 
-## Manual, in Obsidian
+## Rendering comparison, 0.0.2 against 0.0.3
 
-Obsidian 1.14.4 on macOS (Electron 43, Chromium 150) with the Things theme. The Obsidian window was in a fullscreen Space that was not on screen, so it did not repaint: cards were rendered through Obsidian's own Markdown renderer and Live Preview editor, measured in the DOM, and photographed by loading the rendered cards with the theme's colour variables in headless Chrome.
+0.0.3 changes how `main.js` is written, not what it draws. To show that, the cards were rendered through both versions with a minimal stand-in for Obsidian's DOM helpers, and the resulting markup was compared:
+
+| Rendered | Result |
+|---|---|
+| Every test fixture, in English and Chinese, each with the default settings, every switch inverted, and date-only with inline playback off | Identical, apart from the `data-count` attribute 0.0.3 no longer writes |
+| The loading card, both status cards, the settings preview's sample post | Identical |
+| The settings page: each row's name, description and control values | Identical |
+| The body classes and variables for three settings combinations, and their removal | Identical |
+
+The one visible change, the letter avatar's accent background, was checked in Chromium by loading the sample card with each version's `styles.css` and light-theme colours: with 0.0.2 the initial is white on `rgb(246, 246, 246)`, with 0.0.3 white on the accent colour.
+
+## Manual, in Obsidian (0.0.2)
+
+These checks were made for 0.0.2 and not repeated for 0.0.3, which renders the same markup. Obsidian 1.14.4 on macOS (Electron 43, Chromium 150) with the Things theme. The Obsidian window was in a fullscreen Space that was not on screen, so it did not repaint: cards were rendered through Obsidian's own Markdown renderer and Live Preview editor, measured in the DOM, and photographed by loading the rendered cards with the theme's colour variables in headless Chrome.
 
 | Check | Result |
 |---|---|
@@ -30,4 +43,4 @@ Obsidian 1.14.4 on macOS (Electron 43, Chromium 150) with the Things theme. The 
 | Live Preview | Cards appear when a link is typed or pasted; the link text hides off the cursor line; clicking the card body moves the cursor to the line, clicking media does not; no cards in Source mode or in code, math and comments; named links become cards only when enabled |
 | Network | Real syndication responses, the oEmbed fallback, and 404 for a missing post |
 
-Not verified: Obsidian mobile, and pixel screenshots of the Live Preview editor itself.
+Not verified: Obsidian mobile, pixel screenshots of the Live Preview editor itself, and 0.0.3 inside Obsidian.

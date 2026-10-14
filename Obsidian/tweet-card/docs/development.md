@@ -12,8 +12,30 @@ How Tweet Card came about and how it changed, newest first: what was asked, what
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
+| 0.0.3 | 2026-10-14 | [#33](https://github.com/Orbit-Labs-AI/orbit-tools/pull/33) | `tweet-card-v0.0.3` | Simpler code, the same cards; letter avatars get their accent background |
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |
 | 0.0.1 | 2026-10-09 | [#6](https://github.com/Orbit-Labs-AI/orbit-tools/pull/6) | `tweet-card-v0.0.1` | First version; first copied into `team-hub` (`collab` c38af17) under the provisional label 1.0.0 |
+
+## 0.0.3 — 2026-10-14
+
+**Request (`yhyfhgs`).** Clean up redundant code, dead code and outdated implementations in each of the four Orbit Tools plugins while keeping all their current functionality; modernize their design for simplicity, readability and maintainability; then release them.
+
+**Decisions.**
+
+- *Same file, same behaviour.* Obsidian loads only `main.js`, so the cleanup stays inside it, and the names the tests load (`prunePost`, `PostStore` and the others) keep their names.
+- *One helper per repeated idea.* `statusUrl` and `profileUrl` build every x.com post and profile link, `unwrap` opens X's visibility envelope for posts and quoted posts, `badge` draws the verified badge, and `splitAtMarks` splits post text and Community Notes into links, which had two copies of the same loop. `applyStyle` walks one table of body variables and classes, both to apply and to remove them.
+- *Defaults defined once.* The four slider descriptions are built from `DEFAULTS`, so a "Default 550" can no longer drift from the real default.
+- *Remove what nothing uses.* The `data-count` attribute left over from 0.0.1's grid CSS; `CardWidget.ignoreEvent`, which repeated CodeMirror's default; the settings helper's unused `apply` argument; a guard for a `video.play()` that returns no Promise; and the `try` around the compact number formatter, whose locale `setLanguage` has already checked.
+- *Modern syntax where it reads better.* Optional chaining and `??` replace `a && a.b` chains. The last text segment is still found by index: `at(-1)` throws on iOS 15.0 to 15.3, which Obsidian mobile supports (1.13 raised its minimum to iOS 15), so the review below had it reverted.
+- *CSS.* Six declarations that repeated a broader rule, or always lost to the link reset `.tweet-card-host .tweet-card a { color: inherit }`, were removed. The colours they named are the inherited ones, so nothing looks different.
+
+**Found while cleaning.** The letter avatar, shown for posts without a profile picture (the settings preview and oEmbed fallback cards), never got its accent background: `.tweet-card__avatar-img.is-initial` (specificity 0,2,0) lost to `.tweet-card-host .tweet-card .tweet-card__avatar-img` (0,3,0), so the initial was drawn in the accent text colour, usually white, on the light placeholder. The selector now has the higher specificity. This is the release's one visible change.
+
+**Review.** A separate, read-only analysis of the 0.0.2 code found most of the items above, including the avatar selector. An independent review of the finished change fuzzed post normalisation and the link splitter against 0.0.2 and compared the computed styles of both versions in headless Chrome over Obsidian 1.14.4's own stylesheet. It found the `at(-1)` problem and two wording issues, all fixed before release, and three harmless differences: a `settings` value of `false` or `0` in `data.json` now yields the defaults (0.0.2 turned every switch off or set every number to its minimum), a poll without `counts_are_final` caches `final: false` instead of omitting it, and refreshing open notes no longer fails when a view's `getViewData()` returns `null`.
+
+**Verification.** `npm test`: 41 passed, including a test that normalises posts with `Array.prototype.at` removed. Every test fixture, in English and Chinese with three option sets, plus the loading and status cards, the sample post, the settings page and the body styles, was rendered through the 0.0.2 and 0.0.3 `main.js` with a minimal DOM stand-in: 85 renders, identical apart from the removed attribute. The avatar fix was checked in Chromium with the stylesheet and light-theme colours. See the [test record](testing.md).
+
+**Open.** Obsidian mobile is still untested, and 0.0.3 was not loaded in Obsidian itself.
 
 ## 0.0.2 — 2026-10-09
 
