@@ -17,7 +17,7 @@ function installedCopy(t, ...parts) {
   const home = join(dir, "home"), bin = join(dir, "bin"), sourceRoot = join(dir, ...parts);
   for (const path of [home, bin, ...["scripts", "shared", "pi", "claude-code/.claude-plugin", "claude-code/hooks"].map((p) => join(sourceRoot, p))]) mkdirSync(path, { recursive: true });
   for (const file of ["scripts/install.mjs", "shared/core.mjs", "shared/features.mjs", "shared/literals.mjs", "shared/file-update.mjs", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "config.example.json", "control.mjs"]) copyFileSync(join(root, file), join(sourceRoot, file));
-  for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
+  for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
   writeFileSync(join(bin, "claude"), "#!/bin/sh\nprintf '%s\\n' '2.1.292'\n", { mode: 0o755 });
   const cli = (args) => spawnSync(process.execPath, [join(sourceRoot, "scripts/install.mjs"), ...args], {
     env: { HOME: home, PATH: bin }, encoding: "utf8", timeout: 10000,
@@ -62,7 +62,7 @@ test("the npm package ships the runtime and documentation, never tests or person
   const paths = packed.files.map((file) => file.path);
   for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
     "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/features.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/settings.mjs", "pi/widget.mjs", "scripts/sync-shared.mjs",
-    "claude-code/bridge.mjs", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/hooks/settings.js",
+    "claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/hooks/hooks.json", "claude-code/hooks/register.js", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/hooks/settings.js",
     "claude-code/.claude-plugin/plugin.json", "claude-code/types/index.d.ts", "docs/architecture.md"]) {
     assert.ok(paths.includes(required), `The package must include ${required}`);
   }

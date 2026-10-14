@@ -61,7 +61,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 
 **设置**
 
-- **一个命令。** `/translator` 打开原生设置面板，包含 Input、Instruction、Output、Model 和 Thinking；`/translator output on` 等子命令可直接设置每一项。
+- **一个命令。** `/translator` 打开原生设置面板，包含 Input、Instruction、Output、Model 和 Thinking；`/translator output on` 等子命令可直接设置每一项。在 Claude Code 中，它像你自己的 skill 一样列出，在桌面应用中会话开始之前的菜单里也有。
 - **只作用于翻译器的模型与思考档位。** 翻译默认跟随会话模型，并使用自己的思考档位（`medium`）；也可以固定其他模型。两者都不影响主对话。
 - **按会话生效，另有默认值。** 设置作用于当前 Pi 分支或 Claude Code 会话；`translator` 命令设置新会话的默认值。
 - **统一名称。** 两个 agent 使用相同的名称：Input、Instruction 和 Output。
@@ -83,7 +83,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.12 已在 Pi 1.2.0 和 Claude Code 2.1.299 上测试。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294 和 2.1.296，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0612)（英文）。Claude Code 集成使用 Mods API。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.13 已在 Pi 1.2.0 和 Claude Code 2.1.299 上测试；其桌面应用相关测试还在桌面应用自带的 Claude Code 2.1.295 上运行过。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294 和 2.1.296，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0613)（英文）。Claude Code 集成使用 Mods API。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -523,7 +523,8 @@ node "$HOOK/cli.mjs" --help
 | 克隆目录切换到其他分支后翻译停止工作 | agent 直接从被链接的克隆加载 Translator，因此该分支中的版本（或缺少的文件）立即生效。把它切回去，并改用发布的 npm 包运行 agent，而不是会切换分支的 checkout；见[移动或更新仓库副本](#移动或更新仓库副本) |
 | Claude 工作期间发送的提示词下方没有原文 | 更新到 0.6.2 或更高版本；更早的版本只在 Claude 空闲时发送的提示词下方绘制原文 |
 | 在 Claude Code 桌面应用中，提示词显示了两遍中文，或者回答、Claude 工作期间发送的提示词下方没有中文 | 更新到 0.6.6 或更高版本，然后在该会话中执行 `/reload-plugins` 或新建一个会话：桌面应用的会话不会自行重新加载 mod。桌面应用根据自己的副本绘制各行，并按自己的方式命名它们；更早的版本只为终端中的行绘制。会话中已有的行会在桌面应用下次显示它们时重新绘制 |
-| 在 Claude Code 桌面应用中，新会话在发送第一条消息之前没有 Input、Instruction 和 Output 按钮行 | 对于项目会话，桌面应用要等第一条消息发送时才启动 Claude Code，mod 也随之启动。把 `/translator status` 或某个设置命令（例如 `/translator input off`）作为第一条消息发送：mod 会在不调用模型的情况下回答，按钮行随之出现。详见[在桌面应用中](claude-code/README.zh-CN.md#在桌面应用中) |
+| 在 Claude Code 桌面应用中，新会话在发送第一条消息之前没有 Input、Instruction 和 Output 按钮行 | 对于项目会话，桌面应用要等第一条消息发送时才启动 Claude Code，mod 也随之启动。从 `/` 菜单中选择 `/translator`，或把某个设置命令（例如 `/translator input off`）作为第一条消息发送：mod 会在不调用模型的情况下回答，按钮行随之出现。详见[在桌面应用中](claude-code/README.zh-CN.md#在桌面应用中) |
+| 在 Claude Code 桌面应用中，新会话的 `/` 菜单里没有 `/translator` | 桌面应用在关闭所有 hook 的情况下列出新会话的命令，而早期版本要等会话运行后才注册 `/translator`。请更新 Translator，然后过几分钟再新建会话，或重启桌面应用：它会把命令列表保留一段时间。只有通过安装器创建的 `skills/translator` 链接，该命令才会出现在那里；用 `--plugin-dir` 或 `CLAUDE_CODE_PLUGIN_DIRS` 加载的副本不会 |
 | 翻译变慢或超时 | 检查 `/translator status`，把文件中的 `timeoutMs` 设为 `null`（不设时限，即默认值）或调大，使用 `/translator thinking low`，或通过 `/translator model MODEL` 固定更快的翻译模型。指明某一部分的警告（`part 2 of 4`）来自[长回答](#长回答)中的一部分。在 Pi 中，0.6.7 之前的版本用一个请求发送整个回答，长回答会超时：请更新，然后执行 `/reload` |
 | Claude Code 报告完成标记不完整或缺失 | 回复可能被截断或格式不对。内容没有被提交；请拆分提示词或更换后端 |
 | 默认设置似乎不起作用 | 分支 / 会话设置优先；用 `/translator status` 检查。可用 `/translator model follow` 覆盖文件中的模型固定值 |
@@ -543,7 +544,7 @@ node "$HOOK/cli.mjs" --help
 - 预检的中文检测依据汉字，因此日文汉字也会被识别。它只在翻译之前运行。回复完成且非空、字面量完整，并不保证原意、翻译完整度或目标语言；保留的字面量内容从不触发语言拒绝。
 - 从不翻译隐藏推理、工具调用和未完成的回答。其他模板或插件在本工具之后添加的文本，不在其保证范围内。
 - classic `UserPromptSubmit` hook 无法安全地替换原始提示词（它的 `additionalContext` 只能追加文本），因此本工具不提供这种退路，也没有 Codex hook。
-- Claude Code 的 safe 和 bare 模式、已禁用的 hooks、未受信任的工作区或组织策略，都可能阻止插件加载。新安装后，请先用 `/translator status` 确认再依赖它。
+- Claude Code 的 safe 和 bare 模式、已禁用的 hooks、未受信任的工作区或组织策略，都可能阻止插件加载。禁用 hooks 时，`/translator` 只来自 mod 的 `SKILL.md`，模型会回复说 Translator 没有运行；safe 和 bare 模式还会跳过你的 skills，因此那里没有 `/translator`。新安装后，请先用 `/translator status` 确认再依赖它。
 - 在 Claude Code 中，transcript 里绘制的原文和中文回答在重启后只能从会话 journal 恢复，因此仅内存模式（`TRANSLATOR_NO_PERSIST=1`）只在 Claude Code 退出前显示它们。它们的通知仍在 transcript 视图中。
 - 正在运行的 Pi 只有在执行 `/reload` 或重启后才会应用代码更新：Pi 只允许命令重新加载扩展。
 - Claude Code 原生后端用一个请求翻译每个回答，因此很长的回答在那里耗时更长，提供方也会在约十分钟后结束单次回复；Pi 和 Pi 后端会把它分成[几部分](#长回答)翻译。
@@ -581,7 +582,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 终端界面；未安装 tmux 时会跳过并说明原因。
 
-[测试文档](docs/testing.md#verification-record-for-0612)（英文）记录了 0.6.12 通过的 1,013 项 Node 测试、48 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
+[测试文档](docs/testing.md#verification-record-for-0613)（英文）记录了 0.6.13 通过的 1,015 项 Node 测试、52 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
 
 ## 延伸阅读
 

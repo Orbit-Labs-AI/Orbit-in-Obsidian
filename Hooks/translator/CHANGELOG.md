@@ -4,6 +4,22 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.13 — 2026-10-14
+
+### Added
+
+- **`/translator` in the Claude Code desktop app's menu before a session starts.** The app lists a new session's slash commands from a short run of Claude Code with every hook off, so the command the mod registers when a session starts never appeared there, unlike skills and plugin commands. A `SKILL.md` beside the mod now lists `/translator` through the installer's `skills/` link without running anything. Picked on a new session's empty screen, it goes out as the first message: the session starts, the mod answers it without a model turn, the settings pane opens and the Input, Instruction and Output row appears. The app still starts Claude Code only when a session's first message is sent, so no mod can show the row before that.
+
+### Changed
+
+- **Through the `skills/` link, `/translator` is a skill the mod answers.** Claude Code reads `SKILL.md` as your own `/translator`, so it refuses the mod's registration of that name. The mod answers every run of the skill itself, failures included (`Translator: settings unavailable (…)`), so the skill's text never reaches the model, and the model is never offered the skill (`disable-model-invocation`). Typed in the terminal while Claude is working, `/translator` therefore runs when the turn ends, like other skills, instead of at once; the button row still works at any time. A `--plugin-dir` copy is unchanged: the manifest's `"skills": []` keeps Claude Code from reading `SKILL.md` there, and the mod registers `/translator` itself.
+- **With hooks disabled** (`disableAllHooks`), `/translator` is now listed as well, and the model replies that Translator is not running instead of the command being unknown. Safe and bare modes skip your skills too, so `/translator` stays unavailable there.
+
+### Notes
+
+- This is routine patch **0.6.13**; see its [verification record](docs/testing.md#verification-record-for-0613). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.12. Pi is unchanged.
+- Installation links do not change: the existing `skills/translator` link exposes `SKILL.md`. The installer now also requires `claude-code/SKILL.md` in the source. The desktop app keeps its command list for a while, so after updating, `/translator` can take a few minutes, or a restart of the app, to appear in a new session's menu.
+
 ## 0.6.12 — 2026-10-14
 
 ### Changed

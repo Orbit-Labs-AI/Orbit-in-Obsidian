@@ -14,6 +14,7 @@
 - **恢复后重新绘制。** 每处绘制都在会话的本地 journal 中关联到对应的 transcript 行，因此重启或恢复的会话会重新绘制。
 - **会话运行期间的更新。** mod 的文件变化时，Claude Code 会重新加载它，即使在轮次进行中。翻译不会中断：轮次跨越重新加载的回答也只翻译一次并完成绘制。
 - **设置面板。** `/translator` 打开一个每行都有热键的面板：`1` `2` `3` 切换 Input、Instruction 和 Output，`m` 和 `t` 切换模型和思考档位，`i` 编辑模型 ID，Esc 关闭。
+- **像你自己的 skill 一样列出。** 通过安装器创建的 `skills/` 链接，Claude Code 还会读取 mod 旁边的 `SKILL.md`，因此在任何 hook 运行之前，`/translator` 就已出现在斜杠菜单中，包括桌面应用中新会话的菜单。该命令仍由 mod 自己回答，也从不提供给模型。
 - **按钮行。** 输入框上方有 Input、Instruction 和 Output 按钮（按键 1–3）；翻译进行中还会出现 **Cancel translation**（按键 4）。
 - **安静的状态显示。** 输入框下方提示行的末尾显示简短状态，例如 `Translator · Input + Output` 或 `Translator · Input: translating…`。
 - **原生翻译。** 每次新执行的输入或输出翻译只调用一次隔离的 `$.model.complete`，没有工具、历史记录、第二个 Claude 进程、AI 审核或修复调用；结束标记用于检查完成边界。另可选用 Pi 后端，长回答中每个需要翻译的输出分段只进行一次 completion。
@@ -22,7 +23,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.12 已在 **2.1.299** 上测试，包括真实终端和桌面界面 fixture。早期记录覆盖 **2.1.293**、**2.1.294** 和 **2.1.296**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0612)（英文）。
+- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.13 已在 **2.1.299** 上测试，包括真实终端和桌面界面 fixture；桌面界面和 skill 菜单 fixture 还在桌面应用自带的 **2.1.295** 上运行过。早期记录覆盖 **2.1.293**、**2.1.294** 和 **2.1.296**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0613)（英文）。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -41,6 +42,7 @@
 然后启动新的 Claude Code 会话并检查：
 
 - `/translator status` 显示三个开关，以及翻译模型和思考档位；`/translator` 打开原生设置面板。
+- 输入 `/` 时会列出 `/translator`：Claude Code 把 mod 的 `SKILL.md` 当作你自己的一个 skill 读取。
 - `claude plugin details translator` 显示 `translator@skills-dir`。其中的“Hooks (0)”只统计 classic settings hooks；`claude plugin validate` 会列出 mod 的事件。
 
 无需修改其他任何设置：settings hooks、指令、权限规则、模型设置和快捷键都保持不变。
@@ -51,7 +53,7 @@
 claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ```
 
-每次只使用一种加载方式：账号已经通过 `skills/` 链接发现本插件时，不要再加 `--plugin-dir`。mod 运行它自身目录中的 worker `claude-code/bridge.mjs`，因此开发副本从不运行已安装副本的 worker。如果 worker 放在非常规位置，请把插件选项 `bridgePath` 设为它的绝对路径；旧的、指向原顶层 `bridge.mjs` 的非空 `bridgePath` 必须更新。
+每次只使用一种加载方式：账号已经通过 `skills/` 链接发现本插件时，不要再加 `--plugin-dir`。以这种方式加载时，该文件夹不属于你自己的 skills；清单中的 `"skills": []` 让 Claude Code 不把 `SKILL.md` 当作插件自身的 skill 读取，`/translator` 由 mod 自行注册。mod 运行它自身目录中的 worker `claude-code/bridge.mjs`，因此开发副本从不运行已安装副本的 worker。如果 worker 放在非常规位置，请把插件选项 `bridgePath` 设为它的绝对路径；旧的、指向原顶层 `bridge.mjs` 的非空 `bridgePath` 必须更新。
 
 ## 使用
 
@@ -67,6 +69,8 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 | ↑ ↓ · Enter · Esc | 在各行之间移动 · 按下当前行 · 关闭 |
 
 修改立即作用于后续翻译；快速连续按键时，会从已保存的值逐步切换。若无法放置面板，命令会报告原因并引导使用子命令。
+
+通过 `skills/` 链接安装时，`/translator` 是 `SKILL.md` 列出的 skill，由 mod 回答。Claude Code 像运行你的其他 skill 一样运行它：在 Claude 工作期间于终端中输入时，它会在当前轮次结束后运行。按钮行随时可用。使用 `--plugin-dir` 加载的副本会自行注册 `/translator`，作为立即运行的命令。
 
 ```text
 /translator
@@ -121,6 +125,15 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 输入缓存键为精确原文加扫描器 / 提示词契约。0.6.10 的契约升级会隔离旧的带版本条目。非空缓存候选（包括没有版本标记的旧记录）只须保留原文字面量的字节和出现次数，不重新检查其顺序、语言或语义。修改了字面量的候选会触发重新翻译。
 
 沙箱禁止导入插件外文件，因此导入从纯共享扫描器逐字节生成的 `hooks/literals.js`。修改源码后运行 `npm run sync:shared`，用 `npm run check:shared` 只读检查一致性。Node worker 直接使用共享源码。
+
+### 列出 `/translator`
+
+`/translator` 有两处声明，这样在没有任何 hook 运行时生成的命令列表里也有它：
+
+- **mod 的命令。** `session.start` 用 `$.command.register` 注册它（`hooks/settings.js` 中的 `COMMAND_SPEC`），在轮次进行中输入时立即运行。
+- **`SKILL.md`**，名称、描述和参数提示与上面相同（由测试保持一致），并设置 `disable-model-invocation: true`，因此从不提供给模型。Claude Code 通过 `skills/` 链接把它当作你自己的一个 skill 读取。若以插件方式加载（`--plugin-dir`），Claude Code 会把它当作插件自身的 skill `/translator:translator` 读取，并带有别名 `/translator`，从而占用命令名；清单中的 `"skills": []` 避免了这种情况。
+
+桌面应用需要这个文件：它在一次设置了 `disableAllHooks` 的简短 stream-json 运行中列出新会话的斜杠命令，而那里 `session.start` 从不运行。在列出该 skill 的会话中，Claude Code 会拒绝 mod 的注册（`it is the user's /translator`），`session.start` 则继续加载设置并恢复各行的绘制。`translator` 上的 `command.run` hook 回答每一次运行，因此引擎从不运行该 skill（否则其文本会发给模型）；出于同样的原因，它的 `.catch` 会以 `Translator: settings unavailable (…)` 回答失败。这段文本只在 Claude Code 读取你的 skills 却不运行 mod 时才有作用，例如禁用了 hooks（`disableAllHooks`）时：它要求模型说明 Translator 没有运行。safe 和 bare 模式同样会跳过你的 skills。
 
 ### 改写提交的提示词
 
@@ -218,7 +231,7 @@ Claude 桌面应用的 Code 标签页以无界面方式运行会话，并作为 
 
 **桌面应用运行期间的更新。** 根据 Claude Code 的 mod 参考文档，只有为桌面应用运行的会话设置了 `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` 时，它们才会监视 mod 的文件夹。更新之后，请在正在运行的会话中执行 `/reload-plugins`，或者新建一个会话。
 
-**在第一条提示词之前设置。** 对于项目文件夹中的会话，桌面应用要等你发送该会话的第一条消息时才启动 Claude Code。在此之前 mod 并未运行，因此新会话的空白界面上没有 Input、Instruction 和 Output 按钮行，任何 mod 都无法在那里绘制它。要在任何提示词被翻译之前选择设置，请把 `/translator status` 或某个设置命令（例如 `/translator input off`）作为第一条消息发送。mod 会自行回答，不调用模型，也不翻译；会话随之启动，按钮行出现，该设置对之后的提示词生效。要改变每个新会话的初始设置，请编辑文件默认值（`config.json`）。
+**第一条消息之前。** 对于项目文件夹中的会话，桌面应用要等你发送该会话的第一条消息时才启动 Claude Code；新会话的斜杠命令列表则来自一次关闭所有 hook 的简短 Claude Code 运行。第一条消息之前没有任何 mod 在运行，但 `SKILL.md` 让 `/translator` 出现在这个列表中。在新会话的空白界面上选择它（单独使用，或带上 `input off` 之类的设置），作为第一条消息发送：会话随之启动，mod 会自行回答，不调用模型，也不翻译。`/translator` 打开设置面板，设置命令对之后的提示词生效，Input、Instruction 和 Output 按钮行随之出现。在这条消息之前会话尚未运行，因此按钮行无法出现在空白界面上。桌面应用会把命令列表保留一段时间：更新后，`/translator` 可能要过几分钟或重启桌面应用才会出现。要改变每个新会话的初始设置，请编辑文件默认值（`config.json`）。
 
 ### 会话运行期间的更新
 
@@ -235,7 +248,7 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 
 ## 限制与信任
 
-- 在受支持的版本中，Mods 默认开启。`--safe-mode`、`--bare`、`disableAllHooks`、未受信任的工作区或受管理策略都可能禁用本插件；宿主拒绝加载时，插件无法强制执行翻译。新安装后，请先用 `/translator status` 确认再依赖它。不需要旧的早期访问开关 `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS`。
+- 在受支持的版本中，Mods 默认开启。`--safe-mode`、`--bare`、`disableAllHooks`、未受信任的工作区或受管理策略都可能禁用本插件；宿主拒绝加载时，插件无法强制执行翻译。禁用 hooks 时，`/translator` 只来自 `SKILL.md`，模型会回复说 Translator 没有运行；safe 和 bare 模式还会跳过你的 skills，因此那里没有 `/translator`。新安装后，请先用 `/translator status` 确认再依赖它。不需要旧的早期访问开关 `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS`。
 - 本 mod 可以启动固定的 Node worker、读写自身的本地翻译记录，并使用 Claude Code 的隔离 completion API（显式配置时也可使用 Pi 的服务商）。这不是沙箱。提示词以 JSON 形式通过标准输入传给 worker，从不经过 shell 插值或进程参数，主对话也从不传给 worker。
 - 使用 `--no-session-persistence` 时，还要设置 `TRANSLATOR_NO_PERSIST=1`，让 mod 不写入历史、日志和设置存储；mod 无法读取该命令行参数。无界面宿主自行决定如何显示通知；本地记录和主上下文隔离仍然有效。
 
@@ -258,7 +271,7 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 npm run check:shared
 claude plugin validate ./claude-code
 claude plugin test ./claude-code
-node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/claude-desktop.test.mjs test/corpus-hosts.test.mjs
+node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/claude-integration.test.mjs test/claude-cancellation.test.mjs test/claude-live-session.test.mjs test/claude-tui.test.mjs test/claude-desktop.test.mjs test/claude-skill.test.mjs test/corpus-hosts.test.mjs
 ```
 
 这些命令都不调用托管模型。最后一条命令让真实的 Claude Code 二进制在两种后端下访问 HTTP fixture：Pi 后端连接一个假 Pi 进程，原生后端使用 Claude Code 真实的 completion API，并刻意让 Pi 不可用。它检查通知、模型收到的英文、缓存复用、失败阻止以及恢复会话后的隔离。原生模式通过安装器在临时 home 中创建的 skills 链接发现插件，因此测试的始终是本克隆，而不是另一份已安装的副本。mod test kit 覆盖统一命令、原生五项设置面板、同步按钮行、仅待处理时显示的按键 4、提示行状态，以及译文回答的绘制。语料测试会把最难的中英混合提示词送入真实二进制。test kit 对 `$.session.append` 的限制由真实二进制的通知 / 恢复测试覆盖，而不是伪造 stub。详见[测试矩阵](../docs/testing.md)（英文）。
@@ -267,7 +280,9 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-desktop.test.mjs` 以桌面应用的方式驱动一个无界面会话：它作为 `desktop` 界面连接，并用桌面应用使用的 props 和 ID 请求绘制各行。它检查显示中文的提示词行会被交给英文，下方只绘制一次原文；中文回答绘制在 `<message id>-t<n>` 下，先思考再回答的消息也是如此，且不会绘制在其他块下；轮次进行中发送的提示词在它发送时的 ID 下绘制原文，桌面应用按自己的中文副本绘制它时也会得到英文；以及这些在 `--resume` 后都会重新出现。要测试其他 Claude Code 二进制（例如桌面应用自带的版本），把一个运行它的 `claude` 放在 `PATH` 最前面。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.12 验证记录](../docs/testing.md#verification-record-for-0612)（英文）报告 1,013 项 Node 测试和 48 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
+`claude-skill.test.mjs` 像安装器那样把 mod 链接进 skills 文件夹，并像桌面应用为新会话所做的那样在关闭所有 hook 的情况下列出命令：`/translator` 恰好出现一次，来自 `SKILL.md`，名称、描述和提示都与 mod 一致。作为新会话的第一条消息发送时，`/translator` 打开设置面板，按钮行显示文件中的设置，且没有模型请求；随后一条设置命令会改变按钮行；普通提示词的请求会向模型提供另一个 skill，但从不提供 `/translator`；会话的调试日志中没有 mod 被跳过的 hook。用 `--plugin-dir` 加载同一副本时，只列出 mod 自己的 `/translator`。一项 Node 检查确保 `SKILL.md` 与 `COMMAND_SPEC` 一致，并确保清单中的 `"skills": []` 仍在。
+
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.13 验证记录](../docs/testing.md#verification-record-for-0613)（英文）报告 1,015 项 Node 测试和 52 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 

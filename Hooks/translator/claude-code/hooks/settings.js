@@ -1,7 +1,14 @@
 // Pure validation shared by the sandbox controls and the Node bridge.
-import { DEFAULTS, FIELDS, featureSummary, LOCKED, THINKING_LEVELS } from './features.js';
+import { COMMAND, DEFAULTS, FIELDS, featureSummary, LOCKED, THINKING_LEVELS, TOOL } from './features.js';
 export { DEFAULTS };
 const KNOWN = new Set([...Object.values(FIELDS), 'thinkingLevel', 'translatorModel']);
+// The one slash command as the mod registers it. ../SKILL.md lists the same name,
+// description and hint before any hook runs; test/claude-skill.test.mjs keeps them equal.
+export const COMMAND_SPEC = Object.freeze({
+  name: COMMAND,
+  description: `${TOOL} settings: Input, Instruction, Output, model and thinking`,
+  argumentHint: '[status|help|input|instruction|output|model|thinking]',
+});
 export const HELP = [
   '/translator — open Translator settings (this session only)',
   '/translator status | help',
