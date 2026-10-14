@@ -53,7 +53,7 @@ export class PiRunner {
       '--extension', fileURLToPath(new URL('./pi-policy.mjs', import.meta.url)),
       '--wechat-model-source', this.config.modelSource || 'pi',
       '--extension', fileURLToPath(new URL('./pi-media-extension.ts', import.meta.url)),
-      '--wechat-media-dir', mediaDir, '--wechat-media-config', JSON.stringify({ ffmpegExecutable: this.config.ffmpegExecutable, ffprobeExecutable: this.config.ffprobeExecutable }),
+      '--wechat-media-dir', mediaDir, '--wechat-media-config', JSON.stringify({ ffmpegExecutable: this.config.ffmpegExecutable, ffprobeExecutable: this.config.ffprobeExecutable, sessionDir: path.resolve(this.sessionDir) }),
       '--extension', fileURLToPath(new URL('./pi-conversation-extension.ts', import.meta.url)),
       '--append-system-prompt', fileURLToPath(new URL('../instructions.md', import.meta.url)),
     ];

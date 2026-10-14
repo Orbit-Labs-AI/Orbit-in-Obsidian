@@ -11,7 +11,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 ### Fixed
 
 - `status.json` written while the gateway is offline or stopped now says `跟随 Pi 当前配置` when Pi chooses the model, as the running status does, instead of `undefined/undefined`.
-- Attachments also refuse Pi session transcripts in a relocated state directory: with `PI_WECHAT_STATE_DIR` set, its `sessions` folder was missing from the deny list, which only named the default location. Both are refused now.
+- Attachments refuse Pi session transcripts wherever the gateway keeps them. The deny list only named the default `sessions` folder, so transcripts in a state directory moved with `PI_WECHAT_STATE_DIR` could be attached. The Pi child now also receives the sessions folder the gateway actually uses, and that folder, the configured one, the default one and `~/.ssh` are checked both as given and with symbolic links resolved.
 
 ## 0.2.9 — 2026-10-12
 
