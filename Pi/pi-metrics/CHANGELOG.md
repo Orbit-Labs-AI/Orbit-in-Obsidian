@@ -4,11 +4,15 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.4 — 2026-10-14
 
 ### Changed
 
-- Simplified the extension's internals without changing what it measures or saves: requests and activities share one first-arrival tracker, sums and means use shared helpers, the branch reader finds activity summaries through one small helper and reads the branch's records once when restoring a session or answering `/metrics`, and the footer renders its header, performance and usage rows separately. Saved session entries keep their schema and fields, existing sessions read as before, and the footer and `/metrics` output are unchanged.
+- Simplified the extension's internals without changing what it measures or saves: requests and activities use the same first-arrival tracking code, sums and means use shared helpers, the branch reader finds activity summaries through one small helper and reads the branch's records once when restoring a session or answering `/metrics`, and the footer renders its header, performance and usage rows separately. Saved session entries keep their schema and fields, existing sessions read as before, and the footer and `/metrics` output are unchanged.
+
+### Notes
+
+- Routine patch release. No configuration or session change is needed. To use it, copy the release into a fresh directory and switch the package registration, as the README's **Updates** paragraph describes.
 
 ## 0.0.3 — 2026-10-10
 
