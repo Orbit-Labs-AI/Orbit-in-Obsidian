@@ -121,7 +121,10 @@ async function workerFile($) {
   }
   return bridgePath;
 }
-async function invoke($, payload, signal, timeoutMs = 125000) {
+// Worker calls without a signal (config and rows) end after this long. A
+// translation, finish included, passes its signal instead and has no fixed limit.
+const WORKER_CALL_MS = 125000;
+async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
   if (signal?.aborted) throw new Error('Translation cancelled');
   const file = await workerFile($);
   let stdout, exitCode;

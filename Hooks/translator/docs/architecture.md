@@ -41,7 +41,7 @@ translator/
 │   ├── README.md                     # English Pi registration, lifecycle, data boundaries
 │   ├── README.zh-CN.md               # Complete Simplified Chinese counterpart
 │   ├── index.ts                      # Extension entry; card renderer and event wiring
-│   ├── card.mjs                      # Translation card: only the Chinese, as Markdown
+│   ├── card.mjs                      # Translation card (only the Chinese, as Markdown); RPC/headless preview
 │   ├── input.mjs                     # input: replace/block; user lifecycle: delivered originals
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings

@@ -9,6 +9,11 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Changed
 
 - **No translation time limit by default.** `timeoutMs` now defaults to `null`, which sets no deadline: a long answer is no longer cut off after 30 seconds, and a translation runs until it finishes or you cancel it (**Cancel translation**, key **4**, in Claude Code; **Ctrl+Alt+C** in Pi). Claude Code's native backend sends no deadline with `$.model.complete`, and the mod no longer stops a translation worker after 125 seconds, so Pi-backend translations are not cut off either. The provider still ends a single native reply after about ten minutes. A number from `1` to `120000` still sets a deadline for each request. A configuration file that sets `"timeoutMs": 30000`, as `config.example.json` did, keeps that limit until you remove the field or set it to `null`.
+- **Simpler internals, same behavior.** Removed code left over from the post-translation review that 0.6.10 dropped: the scanner's offline inspection helpers (also from Claude Code's generated copy), the native continuation's unread model field and its repair-ticket check, and a no-op that cleared a status line no released mod ever pinned. Each translation runs its language gate once instead of twice, environment settings and the Pi entry type are read through one helper each, Pi input and output share their preview code, and host texts take their names and thinking levels from the shared feature definitions. Scanner rules, the cache contract, prompts, settings and stored records are unchanged, so existing caches and sessions keep working.
+
+### Fixed
+
+- `node cli.mjs --help` names the configuration file in use. It always printed `~/.agents/hooks/translator/config.json`, which is wrong for npm installs (they keep it in `~/.agents/translator/`) and when `TRANSLATOR_CONFIG` is set.
 
 ## 0.6.11 — 2026-10-14
 

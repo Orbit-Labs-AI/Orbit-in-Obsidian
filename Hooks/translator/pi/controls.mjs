@@ -8,7 +8,8 @@ export const STATE_TYPE = "translation-mode";
 const KEYS = { input: "ctrl+alt+t", instruction: "ctrl+alt+l", output: "ctrl+alt+y" };
 export const CONTROLS = FEATURES.map(({ id, field, label, description }) => ({ command: id, key: KEYS[id], field, label, description }));
 export const WIDGET_KEY = "translation-controls";
-const FIELDS = [...CONTROLS.map(({ field }) => field), "provider", "model", "thinkingLevel"];
+// Settings a branch state entry may patch.
+const PATCH_FIELDS = [...CONTROLS.map(({ field }) => field), "provider", "model", "thinkingLevel"];
 const HELP = [
   "/translator — open Translator settings (TUI)",
   "/translator status|help",
@@ -24,7 +25,7 @@ const HELP = [
 // always an atomic pair (including null/null to follow the current session).
 function statePatch(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid translation state");
-  const patch = Object.fromEntries(FIELDS.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
+  const patch = Object.fromEntries(PATCH_FIELDS.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
   if (Object.hasOwn(patch, "provider") !== Object.hasOwn(patch, "model")) throw new Error("Set both provider and model");
   return patch;
 }
