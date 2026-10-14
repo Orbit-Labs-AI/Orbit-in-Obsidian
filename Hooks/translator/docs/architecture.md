@@ -3,7 +3,9 @@
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
 prompt or an answer. The translation contract below is implemented in 0.6.10;
-see its [verification record](testing.md#verification-record-for-0610).
+see the [0.6.10 verification record](testing.md#verification-record-for-0610).
+0.6.12 keeps its scanner rules and cache contract and makes the time limit
+optional.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.
@@ -41,7 +43,7 @@ translator/
 │   ├── README.md                     # English Pi registration, lifecycle, data boundaries
 │   ├── README.zh-CN.md               # Complete Simplified Chinese counterpart
 │   ├── index.ts                      # Extension entry; card renderer and event wiring
-│   ├── card.mjs                      # Translation card: only the Chinese, as Markdown
+│   ├── card.mjs                      # Translation card (only the Chinese, as Markdown); RPC/headless preview
 │   ├── input.mjs                     # input: replace/block; user lifecycle: delivered originals
 │   ├── output.mjs                    # turn_end: display-only final-answer translation
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
@@ -310,8 +312,9 @@ quality: a result may still be untranslated, inaccurate or semantically wrong.
 
 ### Long answers
 
-A request takes longer the more it has to write, and `timeoutMs` bounds each
-request; Pi also awaits its `turn_end` handlers before it ends the turn. So
+A request takes longer the more it has to write, and a set `timeoutMs` (the
+default `null` sets none) bounds each request; Pi also awaits its `turn_end`
+handlers before it ends the turn. So
 `translateOutput` sends an answer whose masked text is longer than
 `OUTPUT_PART_LENGTH` (2,000 characters) in parts:
 
@@ -324,9 +327,9 @@ request; Pi also awaits its `turn_end` handlers before it ends the turn. So
 - Each part carries the placeholders it holds and goes out with the output
   system prompt, at most four at a time. Preflight inspects the source part before
   any completion; a part with no English prose, including a literal-only part,
-  is kept without a request. Each part needing translation gets one completion
-  with its own deadline and completed/nonempty response and exact-placeholder
-  requirements. A failure stops the translation rather than requesting a repair.
+  is kept without a request. Each part needing translation gets one completion,
+  with its own deadline when `timeoutMs` is set, and completed/nonempty response
+  and exact-placeholder requirements. A failure stops the translation rather than requesting a repair.
 - Each part's literals are restored once by `finishTranslation`, then the
   completed parts are joined with the original cuts. Neither a draft part nor
   the joined answer is checked for language or semantic quality, and there is
@@ -510,10 +513,12 @@ and completion validation are therefore split across the existing Node worker:
    need no model call for a bypass or valid hit. Otherwise the worker prepares
    masked text, records `started`, and returns `status: "prepared"` with:
    - `request`: effective `claudeModel` or the session model (input is blocked if
-     neither is available), one masked user prompt, translation system text, time limit,
-     translator `thinkingLevel` as requested effort, and output cap;
+     neither is available), one masked user prompt, translation system text, a
+     time limit only when `timeoutMs` is set, translator `thinkingLevel` as
+     requested effort, and output cap;
    - `continuation`: the core's serializable protection state, original source,
-     config snapshot, session/request IDs, contract version, expiry and end marker.
+     config snapshot, session/request IDs, contract version, expiry (`null`
+     without `timeoutMs`) and end marker.
 3. Mod calls **`$.model.complete` once**, not `$.model.fork`, through Claude's own client.
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
@@ -692,7 +697,8 @@ Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
 that. The source is stdin, never shell interpolation or process arguments. Only
 this explicitly chosen mode requires Pi on a Claude host. A long answer runs one
 Pi process per [part](#long-answers), at most four at a time, within that one
-worker call, which the mod stops after 125 seconds.
+worker call. The mod sets that call no time limit of its own; cancelling the
+translation closes it.
 
 ## 5. Installer transaction
 

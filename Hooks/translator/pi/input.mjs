@@ -2,14 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { needsTranslation } from "../shared/literals.mjs";
 import { loadConfig, submittedPrompt, translatePrompt } from "../shared/core.mjs";
 import { CONTRACT } from "../shared/history.mjs";
-import { sessionHistory } from "./history.mjs";
-import { formatPreview } from "../shared/preview.mjs";
+import { ENTRY_TYPE, sessionHistory } from "./history.mjs";
+import { showPreview } from "./card.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
+import { TOOL } from "../shared/features.mjs";
 
-// Stored in Pi session files since the first release: keep it, so earlier
-// records still render, import and serve as cache entries.
-export const ENTRY_TYPE = "prompt-translation";
+export { ENTRY_TYPE };
 
 // Match the complete user content, not a substring or image count. Pi may
 // normalize images after input: if bytes/text change, omit the card, never guess.
@@ -25,17 +24,6 @@ function contentKey(content) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 const inputKey = (text, images) => contentKey([{ type: "text", text }, ...(images || [])]);
-
-function showPreview(data, ctx) {
-  if (ctx.mode === "rpc" && ctx.hasUI) {
-    ctx.ui.notify(formatPreview(data), data.error ? "warning" : "info");
-  } else if (!ctx.hasUI) {
-    process.stderr.write(formatPreview(data) + "\n\n");
-  } else if (data.error) {
-    ctx.ui.notify(data.error, "warning");
-  }
-  // TUI's custom-entry renderer shows the original; the user row shows the English.
-}
 
 // Kept separate from TUI rendering so the hook can be tested without Pi.
 export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) {
@@ -146,7 +134,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
           thinkingLevel = options.reasoning ?? "off";
           started = true;
           pending++;
-          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, "Translator · Input: translating to English… (Ctrl+Alt+C to cancel)");
+          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, `${TOOL} · Input: translating to English… (Ctrl+Alt+C to cancel)`);
           return await ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });

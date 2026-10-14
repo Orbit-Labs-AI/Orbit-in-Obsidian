@@ -22,7 +22,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.10 已在 **2.1.296** 上测试，包括真实终端和桌面界面 fixture。早期记录覆盖 **2.1.293** 和 **2.1.294**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0610)（英文）。
+- **Claude Code 2.1.292 或更高版本**，这是安装器对本 mod 所用 Mods API 的最低要求。0.6.12 已在 **2.1.299** 上测试，包括真实终端和桌面界面 fixture。早期记录覆盖 **2.1.293**、**2.1.294** 和 **2.1.296**，但本补丁未重测这些旧版本；详见[验证记录](../docs/testing.md#verification-record-for-0612)（英文）。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -110,7 +110,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 - **`claudeBackend: "native"`**（默认）。worker 准备遮蔽后的请求和内存中的 continuation；mod 调用一次 `$.model.complete`，再把 `finish` 发回 worker，由 worker 检查完成边界和字面量恢复安全、恢复字面量并保存结果。`finish` 返回结果或失败，不会再准备另一次 completion。mod 每次请求都会读取 `$.session.model()`，因此翻译跟随当前模型，包括 `/model` 切换，除非文件中的 `claudeModel` 或会话的 `/translator model` 固定值覆盖它。显式的会话 `follow` 会清除实际使用的文件固定值，但不编辑文件。两者都不可用时，输入会被阻止。在会话模型更新（0.4.0）之前加载的 mod 不会发送模型，worker 会阻止其输入，并提示重启 Claude Code。`$.model.complete` 不带工具，也不带对话历史。**不要把它换成 `$.model.fork`**，后者会继承 transcript。
 - **`claudeBackend: "pi"`。** 改用隔离 Pi 子进程后端。只有这个模式需要 Pi。文件中的 `provider` / `model` 默认值可由会话命令 `/translator model provider/model` 覆盖；`follow` 清除这两个字段，改用 Pi 配置的默认模型。会话思考档位覆盖值作为 `--thinking` 传入。
 
-原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用），并使用配置的超时。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
+原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用）；除非设置了 `timeoutMs`，否则不设时限。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
 
 ### 字面量预检与回复安全
 
@@ -267,7 +267,7 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-desktop.test.mjs` 以桌面应用的方式驱动一个无界面会话：它作为 `desktop` 界面连接，并用桌面应用使用的 props 和 ID 请求绘制各行。它检查显示中文的提示词行会被交给英文，下方只绘制一次原文；中文回答绘制在 `<message id>-t<n>` 下，先思考再回答的消息也是如此，且不会绘制在其他块下；轮次进行中发送的提示词在它发送时的 ID 下绘制原文，桌面应用按自己的中文副本绘制它时也会得到英文；以及这些在 `--resume` 后都会重新出现。要测试其他 Claude Code 二进制（例如桌面应用自带的版本），把一个运行它的 `claude` 放在 `PATH` 最前面。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.10 验证记录](../docs/testing.md#verification-record-for-0610)（英文）报告 1,013 项 Node 测试和 48 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.12 验证记录](../docs/testing.md#verification-record-for-0612)（英文）报告 1,013 项 Node 测试和 48 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 

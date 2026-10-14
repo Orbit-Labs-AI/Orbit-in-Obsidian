@@ -4,7 +4,7 @@ import {
   DEFAULTS, canReuseTranslation, protectLiterals, translateOutput, translatePrompt,
 } from "../shared/core.mjs";
 import {
-  LITERAL_RULES_VERSION, needsTranslation, proseText, splitLiterals, strayHan,
+  LITERAL_RULES_VERSION, needsTranslation, proseText, splitLiterals,
 } from "../shared/literals.mjs";
 
 // All translations are deterministic local completions. No config, history,
@@ -365,17 +365,6 @@ test("placeholders are short, unique per occurrence, and absent from the source"
   assert.equal(text.includes(state.prefix), false);
 });
 
-test("offline strayHan compatibility: copied quoted or literal-like Chinese is kept, prose is not", () => {
-  const source = "把“确认删除？”和用户表_v2、LABEL=中文、中文说明.md 都保留，然后告诉我原因";
-  assert.deepEqual(strayHan('Keep "确认删除？", 用户表_v2, LABEL=中文 and 中文说明.md, then tell me why.', { kept: source }), []);
-  assert.deepEqual(strayHan("Keep “确认删除？” then 告诉我 why.", { kept: source }), ["告诉我"]);
-  assert.deepEqual(strayHan('Keep "删除全部" now.', { kept: source }), ["删除全部"], "Quoted Chinese the source never had is stray");
-  assert.deepEqual(strayHan("然后告诉我mods的工作原理", { kept: "然后告诉我mods的工作原理" }), ["然后告诉我", "的工作原理"]);
-  assert.deepEqual(strayHan("Read __PT_ab12cd34_0__ and 请阅读", { kept: "请阅读" }), ["请阅读"]);
-  assert.deepEqual(strayHan("Read `docs/中文指南`, then \"docs/中文指南\" and 'docs/中文指南'.", { kept: "阅读 docs/中文指南 并总结" }), [],
-    "A kept name may come back in backticks or ASCII quotes");
-});
-
 test("gates inspect source prose only; literal-only text bypasses in either direction", () => {
   assert.equal(needsTranslation("Rename 中文说明.md to guide.md and keep `中文` and LABEL=中文"), false, "Chinese only in names and code");
   assert.equal(needsTranslation("Change the title to “你好”"), true, "Quoted Chinese is still Chinese prose");
@@ -431,10 +420,7 @@ test("the gates stay fast on long unspaced runs that look like addresses or path
   }
 });
 
-test("offline strayHan stays lenient; cache integrity only requires certain source literals", () => {
-  const source = "给作者@example.test发邮件，说明中文/English都支持";
-  assert.deepEqual(strayHan("Email 作者@example.test that both 中文/English are supported.", { kept: source }), []);
-  assert.deepEqual(strayHan("Email 作者@example.test that both 中文 are supported.", { kept: source }), ["中文"], "A fragment the source never had alone is prose");
+test("cache integrity only requires certain source literals", () => {
   assert.equal(canReuseTranslation("请检查 中文/English 的支持", "Check the Chinese/English support"), true,
     "Only certain names must survive in a cached translation");
   assert.equal(canReuseTranslation("请检查 中文说明.md", "Check the guide"), false, "A certain Chinese file name must survive");

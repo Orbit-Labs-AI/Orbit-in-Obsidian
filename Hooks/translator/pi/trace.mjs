@@ -16,7 +16,6 @@ export function createTraceWriter(sessionManager, direction = "prompt") {
     : undefined;
   return {
     path,
-    sessionId,
     append(data) {
       if (!path) return;
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });

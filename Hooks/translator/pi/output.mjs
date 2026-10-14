@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { needsTranslation } from "../shared/literals.mjs";
 import { loadConfig, translateOutput } from "../shared/core.mjs";
 import { createTraceWriter } from "./trace.mjs";
-import { formatPreview } from "../shared/preview.mjs";
+import { showPreview } from "./card.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
+import { TOOL } from "../shared/features.mjs";
 
 // Stored in Pi session files; keep it, so earlier records still render.
 export const OUTPUT_ENTRY_TYPE = "output-translation";
@@ -40,9 +41,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
       writer.append(data);
       pi.appendEntry(OUTPUT_ENTRY_TYPE, data); // NEVER sendMessage or replace the assistant's message
-      if (ctx.mode === "rpc" && ctx.hasUI) ctx.ui.notify(formatPreview(data), data.error ? "warning" : "info");
-      else if (!ctx.hasUI) process.stderr.write(formatPreview(data) + "\n\n");
-      else if (data.error) ctx.ui.notify(data.error, "warning");
+      showPreview(data, ctx);
     };
     try {
       manager = ctx.sessionManager;
@@ -68,7 +67,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
           // A long answer may make several part requests; count the answer once.
           if (!started) pending++;
           started = true;
-          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, "Translator · Output: translating to Chinese… (Ctrl+Alt+C to cancel)");
+          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, `${TOOL} · Output: translating to Chinese… (Ctrl+Alt+C to cancel)`);
           return ctx.modelRegistry.streamSimple(model, context, options).result();
         },
       });

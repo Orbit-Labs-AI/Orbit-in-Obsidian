@@ -117,7 +117,7 @@ The switch is process-local and requires an updated Translator as well as a laun
 
 **Backend isolation.** The optional CLI subprocess explicitly passes `--append-system-prompt ""` to replace APPEND_SYSTEM discovery, in addition to disabling context files, tools, extensions, MCP and persistence.
 
-**Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation. An answer longer than 2,000 characters once literals are masked is cut into parts of about equal length, between paragraphs or lines and never inside masked code, and up to four parts are translated at once, each with its own deadline; see [Long answers](../README.md#long-answers).
+**Answers.** Answer translation ignores tool calls, hidden thinking, unfinished or aborted answers, and anything that is not an assistant message. Message IDs prevent duplicate translations on the active branch. A failure keeps the original answer, and switching sessions discards a pending translation. An answer longer than 2,000 characters once literals are masked is cut into parts of about equal length, between paragraphs or lines and never inside masked code, and up to four parts are translated at once, each with its own deadline when `timeoutMs` is set; see [Long answers](../README.md#long-answers).
 
 **Storage.** With `--no-session`, everything stays in memory. Settings use non-context `translation-mode` entries as field patches, not snapshots of file defaults: old boolean entries remain valid, model changes save an atomic `provider`/`model` pair, and `follow` saves `null`/`null`. Malformed patches are ignored atomically. Persistent sessions get write-ahead translation journals even before Pi has written its first native conversation row. The extension never edits the input editor or its history, and never changes messages the model can see.
 
@@ -146,11 +146,11 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.6.10 verification record](../docs/testing.md#verification-record-for-0610)
-reports the complete passing suite on Pi 1.1.0, including both-direction literal
+physical-terminal tests. The [0.6.12 verification record](../docs/testing.md#verification-record-for-0612)
+reports the complete passing suite on Pi 1.2.0, including both-direction literal
 masking/skips, single-completion response safety, long parts, cache integrity and
-real steer/follow-up delivery ordering. Pi 1.0.4 was tested for earlier releases,
-not retested for this patch.
+real steer/follow-up delivery ordering. Pi 1.0.4 and 1.1.0 were tested for earlier
+releases, not retested for this patch.
 
 See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 

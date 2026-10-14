@@ -8,5 +8,5 @@
   "claudeBackend": "native",
   "claudeModel": null,
   "thinkingLevel": "medium",
-  "timeoutMs": 30000
+  "timeoutMs": null
 }

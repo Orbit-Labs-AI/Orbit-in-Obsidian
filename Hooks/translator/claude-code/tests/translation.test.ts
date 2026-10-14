@@ -468,8 +468,7 @@ test('the short status rides on the prompt hint, never a pinned warning line', a
   await $.command.run({ command: 'translator', args: 'input off' })
   await $.command.run({ command: 'translator', args: 'output off' })
   expect(JSON.stringify(await hint.drawn())).toContain('? for shortcuts  Translator · off"')
-  expect(h.statuses.length).toBeGreaterThan(0)
-  expect(h.statuses.every(text => text === undefined)).toBe(true)
+  expect(h.statuses).toEqual([])
   await hint.unmount()
 })
 

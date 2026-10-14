@@ -1,6 +1,6 @@
 import { needsTranslation } from './literals.js';
 import { createRecall } from './recall.js';
-import { compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
+import { COMMAND, compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
 // Tested on Claude Code 2.1.292 and later, in the terminal and as the desktop app
@@ -121,7 +121,10 @@ async function workerFile($) {
   }
   return bridgePath;
 }
-async function invoke($, payload, signal, timeoutMs = 125000) {
+// Worker calls without a signal (config and rows) end after this long. A
+// translation, finish included, passes its signal instead and has no fixed limit.
+const WORKER_CALL_MS = 125000;
+async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
   if (signal?.aborted) throw new Error('Translation cancelled');
   const file = await workerFile($);
   let stdout, exitCode;
@@ -132,6 +135,8 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
   } else {
     // 2.1.292 supports stream.return(), not a process.run signal. Closing it
     // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
+    // No fixed time limit: a set timeoutMs bounds each model request, and
+    // cancelling the translation closes the worker.
     const stream = $.process.spawn({ argv: ['node', file], input: JSON.stringify(payload) });
     stream.result.catch(() => {});
     const stop = new AbortController();
@@ -139,7 +144,6 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
     const abort = () => stop.abort();
     signal.addEventListener('abort', abort, { once: true });
     stop.signal.addEventListener('abort', close, { once: true });
-    const timer = $.clock.after(125000, () => stop.abort());
     stdout = '';
     let ended = false;
     try {
@@ -151,7 +155,6 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
         if (stdout.length > 4 * 1024 * 1024) throw new Error('Translation worker output exceeded its limit');
       }
     } finally {
-      timer.cancel();
       signal.removeEventListener('abort', abort);
       stop.signal.removeEventListener('abort', close);
       if (!ended) close();
@@ -240,7 +243,6 @@ async function showRecord($, data, task) {
   ].join('\n\n');
   const kept = await $.session.append({ message: { type: 'system', content: [{ type: 'text', text }] } });
   if (kept.deny) throw new Error('Translation notice was refused');
-  return kept.uuid;
 }
 async function refreshFor($, sessionId) {
   if (await $.session.id() !== sessionId) return;
@@ -536,8 +538,7 @@ async function translateAnswer($, answer, turnId, { sessionId, signal, rows = []
 export function register(on, options) {
   if (options?.bridgePath) bridgePath = options.bridgePath;
   on('session.start', async ($, e, next) => {
-    await $.ui.status(undefined); // Clear a line pinned by an older version; the prompt hint shows the status.
-    await $.command.register({ name: 'translator', description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
+    await $.command.register({ name: COMMAND, description: `${TOOL} settings: Input, Instruction, Output, model and thinking`, argumentHint: '[status|help|input|instruction|output|model|thinking]', immediate: true });
     await refresh($);
     void restoreRows($).catch(() => {});
     return next(e);
@@ -547,7 +548,7 @@ export function register(on, options) {
     void restoreRows($).catch(() => {});
     return next(e);
   });
-  on('command.run', { command: 'translator' }, ($, e) => command($, e.args));
+  on('command.run', { command: COMMAND }, ($, e) => command($, e.args));
   on('prompt.edit', async ($, e, next) => {
     const result = await next(e);
     recallFor(await $.session.id()).edited(result.text);

@@ -83,7 +83,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.10 was tested on Pi 1.1.0 and Claude Code 2.1.296. Earlier desktop-surface records also cover Claude Code 2.1.293 and 2.1.294; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0610). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.12 was tested on Pi 1.2.0 and Claude Code 2.1.299. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0612). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -270,13 +270,13 @@ Pi and the shared worker use `shared/literals.mjs`. Claude's sandbox uses a gene
 
 ### Long answers
 
-A translation request takes longer the more it has to write, and `timeoutMs` bounds each request. In Pi, and with Claude Code's Pi backend, an answer longer than 2,000 characters once literals are masked is therefore translated in parts of about equal length, up to four at a time: a 7,000-character answer takes about as long as a 2,000-character one. Pi ends the turn only after its `turn_end` handlers, this translation included, so this also keeps that wait short.
+A translation request takes longer the more it has to write. In Pi, and with Claude Code's Pi backend, an answer longer than 2,000 characters once literals are masked is therefore translated in parts of about equal length, up to four at a time: a 7,000-character answer takes about as long as a 2,000-character one. Pi ends the turn only after its `turn_end` handlers, this translation included, so this also keeps that wait short. A `timeoutMs` you set bounds each part separately.
 
 - Parts are cut between paragraphs, or between lines inside a block too long for one part, never inside masked code. A single line longer than 2,000 characters stays whole. The Chinese is joined back in order, with the original spacing and indentation.
-- Each part needing translation gets exactly one completion with its own deadline, a completed/nonempty response requirement and exact placeholder restoration checks. Preflight keeps parts with no English prose, including literal-only parts, without a request. Neither a part nor the joined answer is rechecked for language, and there is no audit or repair call.
+- Each part needing translation gets exactly one completion (with its own deadline when `timeoutMs` is set), a completed/nonempty response requirement and exact placeholder restoration checks. Preflight keeps parts with no English prose, including literal-only parts, without a request. Neither a part nor the joined answer is rechecked for language, and there is no audit or repair call.
 - If a part fails, the others stop, a warning names the part, for example `Translation timed out (part 2 of 4)`, and the answer stays as it is. Cancelling stops every part.
 - Each part is translated without the others, so a term may be worded differently in two parts.
-- Claude Code's native backend translates an answer in one request, so a very long answer can still time out there; raise `timeoutMs` or use the Pi backend.
+- Claude Code's native backend translates an answer in one request, so a very long answer takes longer there. Without `timeoutMs` the request has no deadline of its own, though the provider still ends a single reply after about ten minutes; the Pi backend translates in parts.
 
 ### Translation reuse
 
@@ -302,7 +302,7 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
   "claudeBackend": "native",
   "claudeModel": null,
   "thinkingLevel": "medium",
-  "timeoutMs": 30000
+  "timeoutMs": null
 }
 ```
 
@@ -316,7 +316,7 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
 | `claudeBackend` | `"native"` or `"pi"`, `"native"` | Claude Code translates with its own completion API, or with an installed Pi |
 | `claudeModel` | non-empty string or `null`, `null` | Claude Code translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins that model, subject to Claude's model allowlist |
 | `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`, `"medium"` | Thinking level for translations, independent of the session's own: effort in Claude Code, reasoning level in Pi |
-| `timeoutMs` | integer from `1` to `120000`, `30000` | Deadline for each translation request, including start-up time for the Pi subprocess backend. Each part of a [long answer](#long-answers) is a request of its own |
+| `timeoutMs` | `null` or an integer from `1` to `120000`, `null` | `null` sets no deadline: a translation runs until it finishes or you cancel it. A number is the deadline in milliseconds for each translation request, including start-up time for the Pi subprocess backend. Each part of a [long answer](#long-answers) is a request of its own |
 
 Settings are applied in this order, later ones winning: built-in defaults, the configuration file, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart. Code updates reach Claude Code by themselves and Pi at `/reload` (see [Moving or updating your clone](#moving-or-updating-your-clone)); **registration changes need a restart**.
 
@@ -524,7 +524,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | No original under a prompt sent while Claude was working | Update to 0.6.2 or later; earlier versions drew the original only under prompts sent while Claude was idle |
 | In the Claude Code desktop app, a prompt shows the Chinese twice, or an answer or a prompt sent while Claude was working has no Chinese under it | Update to 0.6.6 or later, then run `/reload-plugins` in the session or start a new one: the app's sessions do not reload mods by themselves. The app draws rows from its own copy and names them its own way; earlier versions drew only for the terminal's rows. Rows already in a session are drawn again when the app next shows them |
 | In the Claude Code desktop app, a new session has no Input, Instruction and Output row until its first message | The app starts Claude Code, and with it the mod, only when a project session's first message is sent. Send `/translator status`, or a setting such as `/translator input off`, as the first message: the mod answers it without a model turn and the row appears. See [In the desktop app](claude-code/README.md#in-the-desktop-app) |
-| Translations are slow or time out | Check `/translator status`, raise the file's `timeoutMs`, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL`. A warning that names a part (`part 2 of 4`) comes from one part of a [long answer](#long-answers). In Pi, long answers time out before 0.6.7, which sent each answer in one request: update, then `/reload` |
+| Translations are slow or time out | Check `/translator status`, set the file's `timeoutMs` to `null` (no limit, the default) or raise it, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL`. A warning that names a part (`part 2 of 4`) comes from one part of a [long answer](#long-answers). In Pi, long answers time out before 0.6.7, which sent each answer in one request: update, then `/reload` |
 | Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |
 | Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty composer or a focused button row. Use `/translator` for settings; cancellation uses the controls below, not a slash command |
@@ -545,7 +545,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 - Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. A new installation should check `/translator status` before relying on it.
 - In Claude Code, the originals and Chinese answers drawn in the transcript come back after a restart only from the session journal, so memory-only mode (`TRANSLATOR_NO_PERSIST=1`) shows them only until Claude Code exits. Their notices remain in the transcript view.
 - A running Pi picks up a code update only at `/reload` or a restart: Pi lets only commands reload extensions.
-- Claude Code's native backend translates each answer in one request, so a very long answer can exceed `timeoutMs` there; Pi and the Pi backend translate it in [parts](#long-answers).
+- Claude Code's native backend translates each answer in one request, so a very long answer takes longer there, and the provider ends a single reply after about ten minutes; Pi and the Pi backend translate it in [parts](#long-answers).
 - A few rare Claude Code turns finish without a regular model step. Their answers are translated through a de-duplicated fallback, and whether its transcript notice is saved depends on the host; see the [Claude Code adapter guide](claude-code/README.md).
 
 ## Uninstalling
@@ -580,7 +580,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
-The [testing guide](docs/testing.md#verification-record-for-0610) records the 1,013 passing Node tests, 48 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.10.
+The [testing guide](docs/testing.md#verification-record-for-0612) records the 1,013 passing Node tests, 48 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.12.
 
 ## Further reading
 

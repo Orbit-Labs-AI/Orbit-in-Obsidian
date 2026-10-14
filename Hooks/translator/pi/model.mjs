@@ -22,7 +22,7 @@ export function translationReasoning(model, level) {
   const index = LEVELS.indexOf(level);
   const clamped = supported.includes(level) ? level
     : LEVELS.slice(index + 1).find((candidate) => supported.includes(candidate)) ??
-      LEVELS.slice(0, index).reverse().find((candidate) => supported.includes(candidate));
+      LEVELS.slice(0, index).findLast((candidate) => supported.includes(candidate));
   return clamped === "off" ? undefined : clamped;
 }
 

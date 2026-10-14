@@ -5,7 +5,7 @@
 // Claude's optional Pi backend): its configured default, or --provider/--model.
 //
 //   node scripts/eval-corpus.mjs [--provider P --model M] [--thinking low] [--only id,id]
-import { DEFAULTS, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
 import { splitLiterals } from "../shared/literals.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 import { INPUT_CASES, OUTPUT_CASES } from "../test/fixtures/hard-prompts.mjs";
@@ -13,7 +13,7 @@ import { INPUT_CASES, OUTPUT_CASES } from "../test/fixtures/hard-prompts.mjs";
 const args = process.argv.slice(2);
 const option = (name) => { const index = args.indexOf(`--${name}`); return index >= 0 ? args[index + 1] : undefined; };
 const only = option("only")?.split(",");
-const config = validateConfig({ ...DEFAULTS, cacheEnabled: false, timeoutMs: 120000,
+const config = validateConfig({ cacheEnabled: false, timeoutMs: 120000,
   provider: option("provider") ?? null, model: option("model") ?? null, thinkingLevel: option("thinking") ?? "low" });
 
 const rows = [];

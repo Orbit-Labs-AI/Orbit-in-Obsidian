@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { isMainModule } from "./shared/file-update.mjs";
-import { translatePrompt } from "./shared/core.mjs";
+import { configPath, translatePrompt } from "./shared/core.mjs";
 import { formatPreview } from "./shared/preview.mjs";
 import { completeWithPi } from "./pi/backend.mjs";
 export { completeWithPi, finalResponse } from "./pi/backend.mjs";
@@ -16,7 +16,7 @@ export async function main(args = process.argv.slice(2)) {
       "Failure: exit 1, NO prompt on stdout (JSON mode emits status without text).",
       "Use before submitting to an agent, NOT as a Claude/Codex context-only hook.",
       "Backend: installed Pi (Claude's native backend is available only inside its plugin).",
-      "Configuration: ~/.agents/hooks/translator/config.json",
+      `Configuration: ${configPath()}`,
       "",
     ].join("\n"));
     return;

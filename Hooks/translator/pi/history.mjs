@@ -1,5 +1,9 @@
 import { CONTRACT, createHistory, historyPath } from "../shared/history.mjs";
 
+// Stored in Pi session files since the first release: keep it, so earlier
+// records still render, import and serve as cache entries.
+export const ENTRY_TYPE = "prompt-translation";
+
 // Only reuse entries on the active branch, not abandoned session state.
 export function sessionHistory(ctx, stores) {
   const path = ctx.sessionManager.getSessionFile() ? historyPath() : undefined;
@@ -9,13 +13,10 @@ export function sessionHistory(ctx, stores) {
   return {
     get(text) {
       const branch = ctx.sessionManager.getBranch?.() || [];
-      for (let i = branch.length - 1; i >= 0; i--) {
-        const e = branch[i];
-        if (e.type === "custom" && e.customType === "prompt-translation" && // ENTRY_TYPE in input.mjs
-          e.data?.status === "translated" && e.data.original === text && e.data.translated &&
-          (!e.data.contract || e.data.contract === CONTRACT)) return e.data;
-      }
-      return store.get(text);
+      const entry = branch.findLast((e) => e.type === "custom" && e.customType === ENTRY_TYPE &&
+        e.data?.status === "translated" && e.data.original === text && e.data.translated &&
+        (!e.data.contract || e.data.contract === CONTRACT));
+      return entry ? entry.data : store.get(text);
     },
     put: store.put,
   };

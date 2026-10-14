@@ -1,3 +1,5 @@
+import { TOOL } from "../shared/features.mjs";
+
 // Pi supplies terminal-width helpers through index.ts; no host dependency is
 // imported here, so the component can also be exercised without an installed Pi.
 export function createToggleWidget(tui, theme, { controls, onToggle }, { visibleWidth, truncateToWidth }) {
@@ -20,7 +22,7 @@ export function createToggleWidget(tui, theme, { controls, onToggle }, { visible
       if (renderedWidth !== width) pressed = undefined;
       renderedWidth = width;
       if (disposed || width < 1) return [];
-      if (!state) return [theme.fg("warning", truncateToWidth("Translator controls unavailable; check config", width))];
+      if (!state) return [theme.fg("warning", truncateToWidth(`${TOOL} controls unavailable; check config`, width))];
 
       const padding = width > 1 ? 1 : 0;
       const lines = [];

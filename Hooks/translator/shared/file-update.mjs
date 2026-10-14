@@ -3,7 +3,8 @@ import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, 
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const info = (path) => {
+// lstat, or undefined when nothing exists at the path.
+export const pathStat = (path) => {
   try { return lstatSync(path); }
   catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
 };
@@ -22,7 +23,7 @@ export function canonicalPath(path, links = 0) {
   catch (error) { if (error.code !== "ENOENT" || dirname(path) === path) throw error; }
   const parent = canonicalPath(dirname(path), links);
   const candidate = join(parent, basename(path));
-  return info(candidate)?.isSymbolicLink()
+  return pathStat(candidate)?.isSymbolicLink()
     ? canonicalPath(resolve(parent, readlinkSync(candidate)), links + 1) : candidate;
 }
 
@@ -43,9 +44,9 @@ function acquireLock(path, deadline) {
   try { writeFileSync(ownerPath, owner, { flag: "wx", mode: 0o600 }); }
   catch (error) { try { rmdirSync(path); } catch { /* Never recursively remove an unowned lock. */ } throw error; }
   const assertOwned = () => {
-    const current = info(path);
+    const current = pathStat(path);
     if (!current?.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino ||
-        !info(ownerPath)?.isFile() || readFileSync(ownerPath, "utf8") !== owner) {
+        !pathStat(ownerPath)?.isFile() || readFileSync(ownerPath, "utf8") !== owner) {
       throw new Error(`File lock ownership changed: ${path}`);
     }
   };
@@ -83,11 +84,11 @@ export function withFileLock(path, fn, { lockAliases = [], timeoutMs = 5000 } = 
 
 const fingerprint = (stat) => [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
 export function readFileSnapshot(path) {
-  const stat = info(path);
+  const stat = pathStat(path);
   if (!stat) return null;
   if (!stat.isFile()) throw new Error(`Not a regular file: ${path}`);
   const bytes = readFileSync(path, "utf8");
-  const after = info(path);
+  const after = pathStat(path);
   if (!after || fingerprint(stat) !== fingerprint(after)) throw new Error(`Path changed while reading: ${path}`);
   return { bytes, mode: stat.mode & 0o777, fingerprint: fingerprint(stat) };
 }
@@ -109,5 +110,5 @@ export function atomicWrite(path, content, { mode = 0o600, createOnly = false, b
     beforeCommit?.();
     if (createOnly) linkSync(temp, path);
     else renameSync(temp, path);
-  } finally { if (info(temp)) unlinkSync(temp); }
+  } finally { if (pathStat(temp)) unlinkSync(temp); }
 }

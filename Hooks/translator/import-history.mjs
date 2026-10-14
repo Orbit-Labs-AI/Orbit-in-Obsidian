@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMainModule } from "./shared/file-update.mjs";
 import { createHistory, historyPath, readRecords } from "./shared/history.mjs";
+import { ENTRY_TYPE } from "./pi/history.mjs";
 
 export function importHistory(root, history = createHistory(historyPath())) {
   let imported = 0;
@@ -15,8 +16,8 @@ export function importHistory(root, history = createHistory(historyPath())) {
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
         for (const record of readRecords(path)) {
-          // Pi custom entries (ENTRY_TYPE in pi/input.mjs) and Pi journal records.
-          const data = record.type === "custom" && record.customType === "prompt-translation" ? record.data
+          // Pi custom entries and Pi journal records.
+          const data = record.type === "custom" && record.customType === ENTRY_TYPE ? record.data
             : record.type === "prompt_translation" ? record : undefined;
           if (!data || data.error || (data.status && data.status !== "translated") ||
             typeof data.original !== "string" || typeof data.translated !== "string" || !data.translated.trim()) continue;

@@ -15,7 +15,8 @@ export const DEFAULTS = Object.freeze({
   claudeBackend: "native",
   claudeModel: null,
   thinkingLevel: "medium",
-  timeoutMs: 30000,
+  // No deadline: a translation runs until it finishes or is cancelled.
+  timeoutMs: null,
 });
 // Levels both hosts accept: Claude's effort values, a subset of Pi's thinking levels.
 export const THINKING_LEVELS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);

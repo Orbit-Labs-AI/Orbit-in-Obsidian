@@ -6,7 +6,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
-import { finishTranslation, loadConfig, prepareTranslation, reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
+import { finishTranslation, inputLocked, loadConfig, prepareTranslation, reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
 import { appendRecord, CONTRACT, createHistory, historyPath, readRecords } from "../shared/history.mjs";
 import { completeWithPi } from "../pi/backend.mjs";
 import { applySettings } from "./hooks/settings.js";
@@ -54,18 +54,19 @@ function nativeRequest(model, systemPrompt, prompt, config) {
   return { endMarker, request: {
     model, prompt,
     system: `${systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
-    effort: config.thinkingLevel, maxTokens: MAX_TOKENS, timeoutMs: config.timeoutMs,
+    effort: config.thinkingLevel, maxTokens: MAX_TOKENS,
+    // Without timeoutMs, model.complete sets no deadline of its own.
+    ...(config.timeoutMs !== null && { timeoutMs: config.timeoutMs }),
   } };
 }
 
 function finishNative(input) {
   const ticket = input.continuation;
   if (ticket?.version !== 1 || ticket.contract !== CONTRACT || ticket.prepared?.status !== "prepared" ||
-    ticket.attempt !== undefined ||
     ticket.prepared.original !== ticket.trace?.original ||
     ticket.prepared.output !== (ticket.trace?.direction === "output") ||
     !/^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarker) ||
-    !Number.isFinite(ticket.expiresAt)) throw new Error("Invalid or obsolete translation continuation");
+    !(ticket.config?.timeoutMs === null ? ticket.expiresAt === null : Number.isFinite(ticket.expiresAt))) throw new Error("Invalid or obsolete translation continuation");
   checkSession(input.sessionId);
   if (input.sessionId !== ticket.trace.sessionId) throw new Error("Session changed while translating");
   const config = validateConfig(ticket.config);
@@ -74,7 +75,7 @@ function finishNative(input) {
   const store = storage(config, persistent, trace);
   let result;
   try {
-    if (Date.now() > ticket.expiresAt) throw new Error("Translation timed out");
+    if (ticket.expiresAt !== null && Date.now() > ticket.expiresAt) throw new Error("Translation timed out");
     const response = input.response;
     if (!response?.isAnswered) {
       const reason = ["aborted", "api-error", "empty-reply"].includes(response?.reason) ? response.reason : "unavailable";
@@ -101,11 +102,11 @@ function finishNative(input) {
 // are saved with the session's journal and never sent to a model.
 const ROW = /^[A-Za-z0-9_-]{1,128}$/u;
 function link(input) {
-  journalPath(input.sessionId);
+  const path = journalPath(input.sessionId);
   if (typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/u.test(input.requestId) ||
     typeof input.row !== "string" || !ROW.test(input.row)) throw new Error("Invalid display link");
   if (process.env.TRANSLATOR_NO_PERSIST === "1") return { status: "linked", persisted: false };
-  appendRecord(journalPath(input.sessionId), { schemaVersion: 2, host: "claude-code", sessionId: input.sessionId,
+  appendRecord(path, { schemaVersion: 2, host: "claude-code", sessionId: input.sessionId,
     requestId: input.requestId, linkedRow: input.row, linkedAt: new Date().toISOString() });
   return { status: "linked", persisted: true };
 }
@@ -216,10 +217,10 @@ export async function runBridge(input, { complete, signal } = {}) {
   if (input.operation === "ids") return surfaceIds(input);
   if (input.operation === "finish") return finishNative(input);
   const config = validateConfig(applySettings(loadConfig(), input.modes));
-  const inputLocked = process.env.TRANSLATOR_DISABLE === "1";
-  if (inputLocked) config.enabled = false;
+  const locked = inputLocked();
+  if (locked) config.enabled = false;
   const persistent = process.env.TRANSLATOR_NO_PERSIST !== "1";
-  if (input.operation === "config") return { status: "config", config, persistent, inputLocked };
+  if (input.operation === "config") return { status: "config", config, persistent, inputLocked: locked };
   if (!["input", "output"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
   checkSession(input.sessionId);
   const output = input.operation === "output";
@@ -277,7 +278,8 @@ export async function runBridge(input, { complete, signal } = {}) {
     const { endMarker, request } = nativeRequest(model, prepared.context.systemPrompt, prepared.context.messages[0].content[0].text, config);
     return {
       status: "prepared", request,
-      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, model, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 },
+      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, endMarker,
+        expiresAt: config.timeoutMs === null ? null : Date.now() + config.timeoutMs + 5000 },
     };
   } catch (error) {
     return saveResult({ status: signal?.aborted ? "cancelled" : "failed", error: error.message }, config, trace, store);
