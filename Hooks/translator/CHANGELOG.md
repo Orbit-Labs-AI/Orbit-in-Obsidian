@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.15 — 2026-10-15
+
+### Fixed
+
+- **The original of a prompt sent while Claude works no longer disappears in the Claude Code desktop app.** A prompt you send mid-turn is translated when Claude reads it at the next tool boundary; the app then shows the English, and the Chinese you typed vanished from the bubble. The original was drawn under it only once Claude Code had written that prompt's row to the session file, which a long step puts off, often until the turn ended. It is now drawn as soon as the prompt is read, while the task keeps running, and stays after the turn. As in Pi, the prompt is recognized by exactly the text it shows; when the same English came from two different originals, neither is drawn rather than guessing. Pi already showed the original as soon as its row was delivered and is unchanged; a new real Pi test checks that this holds during a long task.
+
+### Notes
+
+- This is routine patch **0.6.15**; see its [verification record](docs/testing.md#verification-record-for-0615). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. The desktop app's sessions do not reload mods by themselves: after updating the installed copy, start a new session or run `/reload-plugins` in one still running 0.6.14. Pi is unchanged.
+
 ## 0.6.14 — 2026-10-14
 
 ### Fixed

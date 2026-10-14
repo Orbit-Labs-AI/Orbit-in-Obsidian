@@ -83,7 +83,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.14 已在 Pi 1.2.0 和 Claude Code 2.1.299 上测试；其桌面应用相关测试还在桌面应用自带的 Claude Code 2.1.295 上运行过。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294 和 2.1.296，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0614)（英文）。Claude Code 集成使用 Mods API。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.15 已在 Pi 1.2.0 和 Claude Code 2.1.299 上测试；其桌面应用相关测试还在桌面应用自带的 Claude Code 2.1.295 上运行过。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294 和 2.1.296，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0615)（英文）。Claude Code 集成使用 Mods API。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -522,6 +522,7 @@ node "$HOOK/cli.mjs" --help
 | Claude Code 显示 `reload failed, the previous version stays loaded` | 更新后的文件有错误，或更新进行到一半时被读取。之前的版本会继续翻译；文件完整后，Claude Code 会在它们下次变化时重新加载 mod，也可以执行 `/reload-plugins` |
 | 克隆目录切换到其他分支后翻译停止工作 | agent 直接从被链接的克隆加载 Translator，因此该分支中的版本（或缺少的文件）立即生效。把它切回去，并改用发布的 npm 包运行 agent，而不是会切换分支的 checkout；见[移动或更新仓库副本](#移动或更新仓库副本) |
 | Claude 工作期间发送的提示词下方没有原文 | 更新到 0.6.2 或更高版本；更早的版本只在 Claude 空闲时发送的提示词下方绘制原文 |
+| 在 Claude Code 桌面应用中，Claude 工作期间发送的提示词在 Claude 读取后中文消失，英文下方直到本轮结束都没有原文 | 更新到 0.6.15 或更高版本，然后在会话中执行 `/reload-plugins` 或新建会话。早期版本要等 Claude Code 把这条提示词的行写入会话文件后才绘制原文，而耗时较长的步骤会推迟这次写入 |
 | 在 Claude Code 桌面应用中，提示词显示了两遍中文，或者回答、Claude 工作期间发送的提示词下方没有中文 | 更新到 0.6.6 或更高版本，然后在该会话中执行 `/reload-plugins` 或新建一个会话：桌面应用的会话不会自行重新加载 mod。桌面应用根据自己的副本绘制各行，并按自己的方式命名它们；更早的版本只为终端中的行绘制。会话中已有的行会在桌面应用下次显示它们时重新绘制 |
 | 在 Claude Code 桌面应用中，新会话在发送第一条消息之前没有 Input、Instruction 和 Output 按钮行 | 对于项目会话，桌面应用要等第一条消息发送时才启动 Claude Code，mod 也随之启动。从 `/` 菜单中选择 `/translator`，或把某个设置命令（例如 `/translator input off`）作为第一条消息发送：mod 会在不调用模型的情况下回答，按钮行随之出现。详见[在桌面应用中](claude-code/README.zh-CN.md#在桌面应用中) |
 | 在 Claude Code 桌面应用中，新会话的 `/` 菜单里没有 `/translator` | 桌面应用在关闭所有 hook 的情况下列出新会话的命令，而早期版本要等会话运行后才注册 `/translator`。请更新 Translator，然后过几分钟再新建会话，或重启桌面应用：它会把命令列表保留一段时间。只有通过安装器创建的 `skills/translator` 链接，该命令才会出现在那里；用 `--plugin-dir` 或 `CLAUDE_CODE_PLUGIN_DIRS` 加载的副本不会 |
@@ -582,7 +583,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 终端界面；未安装 tmux 时会跳过并说明原因。
 
-[测试文档](docs/testing.md#verification-record-for-0614)（英文）记录了 0.6.14 通过的 1,022 项 Node 测试、54 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
+[测试文档](docs/testing.md#verification-record-for-0615)（英文）记录了 0.6.15 通过的 1,024 项 Node 测试、56 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
 
 ## 延伸阅读
 

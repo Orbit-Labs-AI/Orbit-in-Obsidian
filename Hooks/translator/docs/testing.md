@@ -1,5 +1,48 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.15
+
+Local run: **2026-10-15**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
+Code **2.1.299**, tmux **3.7c**. `npm run test:all`: **1,024 Node tests passed,
+0 failed, 0 skipped**, followed by **56 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+`npm run test:coverage` passed all **1,024 tests**, with no failures/skips:
+**96.98% lines, 90.44% branches, 93.77% functions** for its configured file set.
+A first coverage run of the same code also passed every test but reported far
+fewer covered lines for two unchanged Pi files (`widget.mjs` 10.67%, branches
+and functions unchanged); it did not recur, like the coverage report failure
+noted for 0.6.13. A local documentation checker passed **243 relative
+links/anchors** across the Translator and repository guides. `npm pack
+--dry-run` includes **46 files**. Release-policy unit tests: **24 passed**;
+`bash -n install.sh` and `git diff --check` passed.
+
+0.6.15 draws the original of a prompt folded into a long turn in the desktop app
+at once. Beyond the suite above:
+
+- The failure was traced with the desktop harness on Claude Code **2.1.295**, the
+  build the app bundles, and a fixture turn whose steps hold it for seconds. The
+  engine's debug log showed the prompt translated only when it was folded in at
+  the tool boundary, then the worker asking for its row's ids while the step ran
+  and finding none; the original came under the app's id only after the turn
+  ended. The app's renderer (Claude desktop 2.37337.1, read from its locally
+  cached code) asks for a `UserMessage` row only once the prompt is no longer
+  queued, under the id it sent it with, with `origin` `sdk`.
+- The new tests fail without the change: two plugin cases and the new real-binary
+  desktop case against 0.6.14's `register.js`. The case with the same English from
+  two originals passes on both, as 0.6.14 drew no original under such an id.
+- `claude-skill.test.mjs` and `claude-desktop.test.mjs`, including the new
+  long-turn case, passed against Claude Code **2.1.295** through a `claude` first
+  on `PATH`: **4 passed**.
+- The new real Pi case (a steer delivered between two delayed tools gets its card
+  while the second still runs) passes with Pi's code unchanged.
+
+Not checked by hand: the desktop app's own painting of the restored original. Pi
+1.0.4 and 1.1.0 and Claude Code 2.1.292 to 2.1.296 were not retested, except
+2.1.295 as stated above.
+
 ## Verification record for 0.6.14
 
 Local run: **2026-10-14**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
@@ -517,7 +560,9 @@ instead of being silently accepted.
   `pi-input.test.mjs` covers exact image bytes, duplicate events, Input off and
   extension bypasses, session/branch invalidation, immediate failures and
   post-delivery display errors. Another real SDK regression steers input during
-  a running turn to check cancellation.
+  a running turn to check cancellation. A steer delivered between two delayed
+  tools gets its card while the second still runs, the behavior Claude Code's
+  desktop drawing now matches for a prompt folded into a long turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
   aborted/unfinished turns, duplicate delivery or original-answer mutation.
 - 0.6.10 long-answer checks: each part needing translation gets one
@@ -668,11 +713,17 @@ never asks; rows restored with a remote surface attached get its ids then, with
 no second pass; a failed pass is tried again by a draw 30 seconds later; with a
 remote surface attached, a folded prompt and an answer are asked for as soon as
 they are linked, and again after 500 ms while the transcript does not hold the
-row, while a prompt stored as its own row is not asked for.
+row, while a prompt stored as its own row is not asked for. A folded prompt is
+drawn by its English, or from the app's Chinese copy, under an id not known yet;
+it keeps its original through eight asks that find no row, gets its id when a
+step ends, and from then on another row with the same English gets none; the
+same English folded from two originals draws none.
 `claude-desktop.test.mjs` runs the real binary in the SDK's stream-json form,
 attaches as `desktop` and asks for rows with the props and ids the app uses, live
 and after `--resume`, a folded prompt drawn both from the English and from the
-app's Chinese copy. On 0.6.5 it fails at its first check: the app's prompt row
+app's Chinese copy. A second case folds a prompt into a turn whose next step runs
+for eight seconds and requires its original under the app's id before the turn
+ends; 0.6.14 drew it only after. On 0.6.5 it fails at its first check: the app's prompt row
 comes back as the Chinese.
 
 The desktop app's slash menu for a session that has not started is tested at two

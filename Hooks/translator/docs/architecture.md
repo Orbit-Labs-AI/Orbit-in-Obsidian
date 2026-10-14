@@ -7,7 +7,8 @@ see the [0.6.10 verification record](testing.md#verification-record-for-0610).
 0.6.12 keeps its scanner rules and cache contract and makes the time limit
 optional. 0.6.13 keeps them too and lists Claude Code's `/translator` before any
 hook runs. 0.6.14 keeps them as well and asks another model once for a native
-Claude Code reply cut short before its end marker.
+Claude Code reply cut short before its end marker. 0.6.15 keeps them too and draws the
+original of a prompt folded into a long turn in the desktop app at once.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.
@@ -629,7 +630,15 @@ The mod writes the row's display record under each such id (`row:<id>`, still an
 id of the row that shows it, never a text key) right after linking an answer or a
 folded prompt while a remote surface is attached (`$.session.surfaces()`, or one
 has drawn in this copy), asking up to eight times, 500 ms apart, while the row is
-missing. Once per session in this copy it does the same for all linked rows,
+missing. The engine writes a folded row to the transcript only when it next saves
+the session, which a long step can put off until the turn ends, past those asks.
+Until the row's ids are saved, the folded prompt stays in a short list in
+`$.state` (`folded`, the last 20), and the `UserMessage` hook draws a row with no
+record under its id by its text: one showing exactly the English, or the
+original, of an entry there or of a prompt still waiting for its row. Matches
+with different originals are ambiguous and draw none, as Pi's content-key match
+is. Whenever a main-loop step ends the mod asks again for the listed rows, and an
+entry leaves the list once its ids are saved. Once per session in this copy it does the same for all linked rows,
 prompt rows included: as `rows` restores them with a remote surface attached, or
 when one first draws, which also covers a resume and a reload. A pass that fails is
 tried again by a later draw 30 seconds on. Memory-only mode has no journal, so
