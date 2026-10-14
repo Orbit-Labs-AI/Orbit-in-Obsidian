@@ -35,11 +35,14 @@ test("SKILL.md lists /translator as the mod registers it, for the person only", 
 });
 
 // Claude Code in the SDK's stream-json form, as the desktop app runs it, with the
-// mod found through the skills folder as the installer links it.
-function session(dir, env, args, sessionId = randomUUID()) {
+// mod found through the skills folder as the installer links it, or loaded as a
+// plugin from `pluginDir`.
+function session(dir, env, args, { sessionId = randomUUID(), pluginDir } = {}) {
+  const debugFile = join(dir, `debug-${randomUUID()}.log`);
+  const loading = pluginDir ? ["--setting-sources", "", "--plugin-dir", pluginDir] : ["--setting-sources", "user"];
   const child = spawn("claude", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--session-id", sessionId, ...args,
-    "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "Skill",
-    "--system-prompt", "You are the offline test fixture.", "--model", "claude-sonnet-4-6", "--debug-file", join(dir, `debug-${randomUUID()}.log`)],
+    ...loading, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "Skill",
+    "--system-prompt", "You are the offline test fixture.", "--model", "claude-sonnet-4-6", "--debug-file", debugFile],
   { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
   const events = [], waiters = [];
   let buffer = "", stderr = "", asks = 0;
@@ -72,6 +75,8 @@ function session(dir, env, args, sessionId = randomUUID()) {
   };
   return {
     events, control,
+    // A hook of the mod that failed is skipped, and the debug log says so.
+    skippedHooks: () => readFileSync(debugFile, "utf8").split("\n").filter((line) => /hook failed[^\n]*translator|translator: \S+ hook skipped/.test(line)),
     // The answer a prompt or command sent as a user message ends with.
     ask: async (text) => {
       write({ type: "user", uuid: randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: { role: "user", content: text } });
@@ -125,8 +130,10 @@ test("real Claude, as the desktop app lists and starts a new session: /translato
     res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // A parent session started with --bare or --safe-mode would hand these down.
+  const { CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE, ...inherited } = process.env;
   const env = {
-    ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "claude"), ANTHROPIC_API_KEY: "offline-fixture-only", ANTHROPIC_AUTH_TOKEN: "",
+    ...inherited, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "claude"), ANTHROPIC_API_KEY: "offline-fixture-only", ANTHROPIC_AUTH_TOKEN: "",
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1",
     DISABLE_ERROR_REPORTING: "1", CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0", CLAUDE_CODE_USE_FOUNDRY: "0", CLAUDE_CODE_PLUGIN_DIRS: "",
     TRANSLATOR_CONFIG: configPath, TRANSLATOR_PI: "/no-pi-on-this-machine", TRANSLATOR_DISABLE: "0", TRANSLATOR_NO_PERSIST: "0",
@@ -153,6 +160,7 @@ test("real Claude, as the desktop app lists and starts a new session: /translato
     assert.match(await app.ask("/translator instruction off"), /Translator: Input ON · Instruction OFF · Output OFF/);
     assert.deepEqual(await app.buttons(), ["Input: ON", "Instruction: OFF", "Output: OFF"]);
     assert.equal(requests.length, 0, "Neither command reached a model");
+    assert.deepEqual(app.skippedHooks(), [], "The refused registration skips no hook of the mod");
 
     // The skill is the person's command only: never offered to the model.
     await app.ask("Hello.");
@@ -160,6 +168,17 @@ test("real Claude, as the desktop app lists and starts a new session: /translato
     assert.equal(main.length, 1, `One main request; artifacts: ${dir}`);
     assert.match(JSON.stringify(main[0]), /Fixture skill offered to the model\./);
     assert.ok(!JSON.stringify(main[0]).includes(COMMAND_SPEC.description), "/translator is not listed for the model");
+    await app.close();
+
+    // Loaded as a plugin, the manifest's "skills": [] keeps SKILL.md out: the mod's
+    // own /translator is the only entry, and it answers without a model turn.
+    app = session(dir, env, [], { pluginDir: join(dir, "translator", "claude-code") });
+    const plugin = (await app.control({ subtype: "initialize" })).commands.filter((command) => command.name.includes("translator"));
+    assert.deepEqual(plugin.map((command) => command.name), [COMMAND_SPEC.name], `--plugin-dir entries: ${JSON.stringify(plugin)}`);
+    assert.equal(plugin[0].description, COMMAND_SPEC.description);
+    assert.match(await app.ask("/translator status"), /Translator: Input ON · Instruction ON · Output OFF/);
+    assert.equal(requests.length, 1, "Only the earlier prompt reached a model");
+    assert.deepEqual(app.skippedHooks(), []);
   } finally {
     await app?.close();
     server.closeAllConnections();

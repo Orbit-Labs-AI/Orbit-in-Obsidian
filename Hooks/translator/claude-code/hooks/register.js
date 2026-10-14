@@ -541,8 +541,10 @@ export function register(on, options) {
     // ../SKILL.md lists /translator before any hook runs, as the desktop app's menu
     // for a new session needs. Where Claude Code reads that file as the user's own
     // skill, the name is taken and this registration is refused; the command.run
-    // hook below answers /translator either way.
-    try { await $.command.register({ ...COMMAND_SPEC, immediate: true }); } catch { /* Listed by SKILL.md. */ }
+    // hook below answers /translator either way. Any other failure is logged.
+    try { await $.command.register({ ...COMMAND_SPEC, immediate: true }); } catch (error) {
+      if (!/\brefused\b/.test(error?.message)) $.ui.log(`${TOOL}: /translator was not registered: ${error?.message ?? error}`, { to: 'debug' });
+    }
     await refresh($);
     void restoreRows($).catch(() => {});
     return next(e);
@@ -555,7 +557,7 @@ export function register(on, options) {
   // A failure is answered here too: under SKILL.md, the engine's own run of
   // /translator would hand that file's fallback text to the model.
   on('command.run', { command: COMMAND }, ($, e) => command($, e.args))
-    .catch(($, e, next) => ({ text: `${TOOL}: settings unavailable (${next.error.message || next.error.kind}); nothing was sent to the model. Try /translator status again.` }));
+    .catch(($, e, next) => ({ text: `${TOOL}: settings unavailable (${next.error.message || next.error.kind}).` }));
   on('prompt.edit', async ($, e, next) => {
     const result = await next(e);
     recallFor(await $.session.id()).edited(result.text);

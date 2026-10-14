@@ -585,15 +585,18 @@ The desktop app's slash menu for a session that has not started is tested at two
 levels. Native kit cases refuse the mod's `$.command.register`, as Claude Code
 does where `SKILL.md` is the user's own `/translator`, and check on the terminal
 and `desktop` surfaces that `session.start` still loads the session's settings
-(the band shows them) and restores rows; a failing `/translator` is answered by
+(the band shows them) and restores rows; any other registration failure goes to
+the debug log while settings still load; a failing `/translator` is answered by
 the mod's `.catch`, never by the run beneath it that stands for the skill.
 `claude-skill.test.mjs` links a copy into a skills folder and asks the real binary
 for its commands with `disableAllHooks`, as the app does: `/translator` is listed
 once, with `COMMAND_SPEC`'s name, description and hint. Sent as a new session's
 first message over stream-json with the `desktop` surface attached, `/translator`
 opens the settings pane and the band shows the file's settings; a setting changes
-the band; neither calls a model; and an ordinary prompt's request lists another
-user skill but not `/translator`. A Node check keeps `SKILL.md`'s frontmatter equal
+the band; neither calls a model; the debug log names no skipped hook of the mod;
+and an ordinary prompt's request lists another user skill but not `/translator`.
+Loaded with `--plugin-dir`, the same copy lists only the mod's own `/translator`,
+which answers without a model request. A Node check keeps `SKILL.md`'s frontmatter equal
 to `COMMAND_SPEC` and the manifest's `"skills": []` in place: without it,
 `--plugin-dir` reads `SKILL.md` as `/translator:translator`, aliased `/translator`,
 and `claude-tui.test.mjs`'s `/translator status` reaches the model.

@@ -13,7 +13,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Changed
 
 - **Through the `skills/` link, `/translator` is a skill the mod answers.** Claude Code reads `SKILL.md` as your own `/translator`, so it refuses the mod's registration of that name. The mod answers every run of the skill itself, failures included (`Translator: settings unavailable (…)`), so the skill's text never reaches the model, and the model is never offered the skill (`disable-model-invocation`). Typed in the terminal while Claude is working, `/translator` therefore runs when the turn ends, like other skills, instead of at once; the button row still works at any time. A `--plugin-dir` copy is unchanged: the manifest's `"skills": []` keeps Claude Code from reading `SKILL.md` there, and the mod registers `/translator` itself.
-- **Where the mod cannot run**, under safe or bare mode, with hooks disabled, in an untrusted workspace or under a policy, `/translator` is now listed as well, and the model replies that Translator is not running instead of the command being unknown.
+- **With hooks disabled** (`disableAllHooks`), `/translator` is now listed as well, and the model replies that Translator is not running instead of the command being unknown. Safe and bare modes skip your skills too, so `/translator` stays unavailable there.
 
 ### Notes
 

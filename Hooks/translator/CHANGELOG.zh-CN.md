@@ -13,7 +13,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ### 变更
 
 - **通过 `skills/` 链接，`/translator` 成为由 mod 回答的 skill。** Claude Code 把 `SKILL.md` 当作你自己的 `/translator` 读取，因此会拒绝 mod 对同名命令的注册。mod 自己回答该 skill 的每一次运行，包括失败的情况（`Translator: settings unavailable (…)`），因此 skill 的文本从不会发给模型，模型也从不会获得该 skill（`disable-model-invocation`）。因此，在 Claude 工作期间于终端中输入的 `/translator` 会像其他 skill 一样在当前轮次结束后运行，而不再立即运行；按钮行仍随时可用。`--plugin-dir` 副本保持不变：清单中的 `"skills": []` 让 Claude Code 在那里不读取 `SKILL.md`，`/translator` 由 mod 自行注册。
-- **在 mod 无法运行的情况下**（safe 或 bare 模式、已禁用 hooks、未受信任的工作区或策略限制），`/translator` 现在也会列出，模型会回复说 Translator 没有运行，而不是提示命令不存在。
+- **禁用 hooks 时**（`disableAllHooks`），`/translator` 现在也会列出，模型会回复说 Translator 没有运行，而不是提示命令不存在。safe 和 bare 模式还会跳过你的 skills，因此那里仍然没有 `/translator`。
 
 ### 说明
 

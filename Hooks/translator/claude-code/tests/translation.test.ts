@@ -8,9 +8,9 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 // failing; `surfaceIds` the transcript's ids for rows (absent: not stored yet),
 // `storedAfter` how many asks miss them first.
 type SurfaceIds = Record<string, { ids: string[]; text?: string }>
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[]; registerRefused?: boolean } = {}) {
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[]; registerDeny?: string } = {}) {
   const clock = mock.clock(on)
-  const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], store = new Map()
+  const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], logs = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
   let configFailed = false, storeFailed = false, idAsks = 0, rowAsks = 0
   on('session.id', () => ({ value: id }))
@@ -25,8 +25,8 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
   })
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('ui.toast', () => options.toastThrows ? { deny: 'UI unavailable' } : { value: undefined })
-  // Refused as Claude Code refuses it where SKILL.md is read as the user's own /translator.
-  on('command.register', (_, e) => { registered.push(e.name); return options.registerRefused ? { deny: '"/translator" refused: it is the user\'s /translator' } : { value: { command: e.name } } })
+  on('ui.log', (_, e) => { logs.push(e); return { value: undefined } })
+  on('command.register', (_, e) => { registered.push(e.name); return options.registerDeny ? { deny: options.registerDeny } : { value: { command: e.name } } })
   on('ui.open', (_, e) => { opened.push(e); return { value: { isPlaced: true } } })
   on('ui.close', () => ({ value: undefined }))
   on('session.start', () => ({ cwd: '/work' }))
@@ -70,7 +70,7 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
   })
   on('prompt.submit', (_, e) => { entered.push(e); return { text: e.text } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { clock, calls, entered, reads, registered, opened, statuses, store, prompts, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
+  return { clock, calls, entered, reads, registered, opened, statuses, logs, store, prompts, switchSession: (next = 'session-b') => { id = next }, switchModel: (next: string) => { model = next } }
 }
 const prompt = { text: '请检查', wait: false, origin: { kind: 'composer' } } as const
 const TRANSLATED = '保留这个回答。'
@@ -303,7 +303,7 @@ for (const failure of [{ configFailureOnce: true }, { configFailureOnce: true, n
     const second = $.command.run({ command: 'translator', args: 'output on' })
     await h.clock.settle()
     release.resolve()
-    expect((await first).text).toMatch(/^Translator: settings unavailable \(.+\); nothing was sent to the model\./)
+    expect((await first).text).toMatch(/^Translator: settings unavailable \(.+\)\.$/)
     const result = await second
     expect(result.text).toContain('Input ON')
     expect(result.text).toContain('Output ON')
@@ -426,8 +426,9 @@ test('a failing /translator answers for itself and never reaches the engine run 
 
 // SKILL.md lists /translator in the desktop app's menu for a session that has not
 // started; once it runs, Claude Code refuses the mod's own registration of that name.
+const REFUSED = '"/translator" refused: it is the user\'s /translator'
 for (const surface of ['terminal', 'desktop'] as const) test(`${surface}: under SKILL.md's /translator, a refused registration still loads settings and restores rows`, async ($, on) => {
-  const h = setup(on, { registerRefused: true, surfaces: surface === 'desktop' ? ['desktop'] : [] })
+  const h = setup(on, { registerDeny: REFUSED, surfaces: surface === 'desktop' ? ['desktop'] : [] })
   h.store.set('modes:session-a', { outputEnabled: true })
   await $.session.start({ cwd: '/work', surface, isInteractive: surface === 'terminal' })
   await h.clock.settle()
@@ -439,7 +440,19 @@ for (const surface of ['terminal', 'desktop'] as const) test(`${surface}: under 
   expect((await $.command.run({ command: 'translator', args: 'status' })).text).toContain('Translator: Input ON · Instruction OFF · Output ON')
   await $.command.run({ command: 'translator', args: '' })
   expect(h.opened.map(pane => pane.id)).toEqual(['translation-settings'])
+  expect(h.logs).toEqual([])
   await band.unmount()
+})
+
+test('any other failed registration goes to the debug log, and settings still load', async ($, on) => {
+  const h = setup(on, { registerDeny: 'fixture: command registry unavailable' })
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await h.clock.settle()
+  expect(h.calls.map(r => r.operation)).toEqual(['config', 'rows'])
+  expect(h.logs).toHaveLength(1)
+  expect(h.logs[0].to).toBe('debug')
+  expect(h.logs[0].text).toContain('Translator: /translator was not registered: ')
+  expect(h.logs[0].text).toContain('fixture: command registry unavailable')
 })
 
 test('only /translator is registered; its native Pane and band immediately reflect each other', async ($, on) => {

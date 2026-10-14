@@ -385,7 +385,8 @@ hook, whose `.catch` answers too, takes every run: the engine never hands the
 skill's text to the model. The manifest's `"skills": []` keeps plugin loading
 (`--plugin-dir`) from reading the file as `/translator:translator`, aliased
 `/translator`; there the mod's registration stands. The skill's text tells a
-session without the mod that Translator is not running.
+session that reads skills but runs no hooks (`disableAllHooks`) that Translator
+is not running; `--safe-mode` and `--bare` skip skills as well.
 
 These are branch/session overrides over validated file defaults, not edits to
 the shared config or the main model/thinking. Explicit `follow` masks a file pin;
