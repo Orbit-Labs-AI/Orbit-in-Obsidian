@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+### 新增
+
+- **在 Claude Code 桌面应用中，于第一条提示词之前设置。** 对于项目会话，桌面应用要等第一条消息发送时才启动 Claude Code，因此 mod 无法在新会话的空白界面上绘制 Input、Instruction 和 Output 按钮行。Claude Code 指南和故障排查表现在说明了这一点及应对方法：把 `/translator status` 或某个设置命令（例如 `/translator input off`）作为第一条消息发送。mod 会在不调用模型的情况下回答，按钮行随之出现。Translator 的行为没有变化。
+
 ## 0.6.10 — 2026-10-12
 
 ### 修复
