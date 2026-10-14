@@ -511,10 +511,12 @@ and completion validation are therefore split across the existing Node worker:
    need no model call for a bypass or valid hit. Otherwise the worker prepares
    masked text, records `started`, and returns `status: "prepared"` with:
    - `request`: effective `claudeModel` or the session model (input is blocked if
-     neither is available), one masked user prompt, translation system text, time limit,
-     translator `thinkingLevel` as requested effort, and output cap;
+     neither is available), one masked user prompt, translation system text, a
+     time limit only when `timeoutMs` is set, translator `thinkingLevel` as
+     requested effort, and output cap;
    - `continuation`: the core's serializable protection state, original source,
-     config snapshot, session/request IDs, contract version, expiry and end marker.
+     config snapshot, session/request IDs, contract version, expiry (`null`
+     without `timeoutMs`) and end marker.
 3. Mod calls **`$.model.complete` once**, not `$.model.fork`, through Claude's own client.
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
