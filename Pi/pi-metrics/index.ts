@@ -2,59 +2,94 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatRate, formatTime, renderFooter } from "./footer.ts";
 import {
-  branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, REFRESH_MS,
+  branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
   RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
   type Measurement, type MetricRecord, type RequestRecord, type RunRecord,
 } from "./metrics.ts";
 
+interface RequestIdentity { requestId: string; runId: string; requestIndex: number; requestStartOffsetMs: number | null }
+const SAVE_FAILED = "Pi Metrics could not save measurements.";
+// Trace kinds Pi Metrics writes, besides request and activity records.
+type TraceKind = "samples" | "request_start" | "first_observation" | "response_checkpoint" | "request_interrupted" | "tool_start" | "tool_end";
+
+/** The `/metrics` summary of the active branch. */
+function branchSummary(ctx: ExtensionContext): string {
+  const branch = ctx.sessionManager.getBranch(), summary = summarize(branchRecords(branch)), runs = branchRuns(branch);
+  return [
+    `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities`,
+    `Mean activity TTFT(obs) ${formatTime(mean(runs.map(run => run.ttftMs)))} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}`,
+    `Effective TPS ${formatRate(summary.outputTps)} · usage/duration coverage ${summary.measuredRequests}/${summary.requests} requests`,
+    "Effective TPS estimates decode speed: reported output / first-observed-token-to-completion time; TTFT and tool time are excluded.",
+    "Output includes reported reasoning; hidden reasoning and buffering can skew this estimate. Not exact server decode speed.",
+    "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.",
+    "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.",
+    "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.",
+  ].join("\n");
+}
+
 /** Observe only. Records are numerical session metadata, never model-visible messages. */
 export default function metricsExtension(pi: ExtensionAPI): void {
   let context: ExtensionContext;
-  let meter: RequestMeter | undefined;
+  // The current activity (agent_start through agent_settled) and its request.
   let run: RunMeter | undefined;
-  let latestRun: RunRecord | undefined;
+  let meter: RequestMeter | undefined;
+  let identity: RequestIdentity | undefined;
+  // The request's sample batches saved so far.
+  let samples = { chunks: 0, saved: 0, complete: true };
+  // A finished response still waiting for its durable turn_end record.
   let completed: Measurement | undefined;
-  let identity: { requestId: string; runId: string; requestIndex: number; requestStartOffsetMs: number | null } | undefined;
-  let sampleChunks = 0, samplesSaved = 0, samplingComplete = true;
+  // What the footer shows between activities.
   let latest: MetricRecord | undefined;
+  let latestRun: RunRecord | undefined;
   let retainedEffectiveTps: number | null = null;
+  let saved = new Set<string>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let detachAbort: (() => void) | undefined;
   let redraw: (() => void) | undefined;
   let footerEnabled = true, recordingError = false;
-  let saved = new Set<string>();
   let stats: { key: string; totals: ReturnType<typeof sessionTotals>; context: ReturnType<typeof snapshotContext> } | undefined;
 
   pi.registerFlag("metrics-no-footer", { description: "Record Pi Metrics without replacing the footer", type: "boolean", default: false });
+
   function stopTimer(): void {
     if (timer) clearInterval(timer);
-    timer = undefined; detachAbort?.(); detachAbort = undefined;
+    timer = undefined;
+    detachAbort?.();
+    detachAbort = undefined;
   }
   function persist(type: string, data: unknown, ctx: ExtensionContext, throwOnError = true): boolean {
-    try { pi.appendEntry(type, data); return true; }
-    catch {
-      if (!recordingError && ctx.hasUI) ctx.ui.notify("Pi Metrics could not save measurements.", "warning");
+    try {
+      pi.appendEntry(type, data);
+      return true;
+    } catch {
+      if (!recordingError && ctx.hasUI) ctx.ui.notify(SAVE_FAILED, "warning");
       recordingError = true;
       if (run) run.recordingComplete = false;
       redraw?.();
       // Never throw out of a timer callback. Handler failures reach Pi's error reporter.
-      if (throwOnError) throw new Error("Pi Metrics could not save measurements.");
+      if (throwOnError) throw new Error(SAVE_FAILED);
       return false;
     }
   }
+  const trace = (kind: TraceKind, data: object, ctx: ExtensionContext, throwOnError = true) =>
+    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind, ...data }, ctx, throwOnError);
   function getStats(ctx: ExtensionContext) {
     const key = `${ctx.sessionManager.getSessionId()}/${ctx.sessionManager.getLeafId()}/${ctx.model?.provider}/${ctx.model?.id}`;
-    if (!stats || stats.key !== key) stats = { key, totals: sessionTotals(ctx.sessionManager.getEntries()), context: snapshotContext(ctx.getContextUsage()) };
+    if (stats?.key !== key) stats = { key, totals: sessionTotals(ctx.sessionManager.getEntries()), context: snapshotContext(ctx.getContextUsage()) };
     return stats;
   }
   function installFooter(ctx: ExtensionContext): void {
     if (ctx.mode !== "tui" || !footerEnabled) return;
     ctx.ui.setFooter((tui, _theme, footerData) => {
-      const request = () => tui.requestRender(); redraw = request;
+      const request = () => tui.requestRender();
+      redraw = request;
       const unsubscribe = footerData.onBranchChange(request);
       return {
         invalidate() { stats = undefined; },
-        dispose() { unsubscribe(); if (redraw === request) redraw = undefined; },
+        dispose() {
+          unsubscribe();
+          if (redraw === request) redraw = undefined;
+        },
         render(width) {
           const current = getStats(context);
           return renderFooter({
@@ -67,44 +102,89 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       };
     });
   }
+  /** Rebuilds the display state from the active branch, after a start, resume or navigation. */
   function restore(ctx: ExtensionContext): void {
-    stopTimer(); context = ctx; meter = undefined; run = undefined; completed = undefined; identity = undefined; stats = undefined; recordingError = false;
+    stopTimer();
+    context = ctx;
+    endActivity();
+    stats = undefined;
+    recordingError = false;
     const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
     latest = records.at(-1);
     retainedEffectiveTps = lastEffectiveRate(records);
     latestRun = branchRuns(branch).at(-1);
     // A saved running checkpoint is history, not a clock that keeps ticking after resume.
     if (latestRun?.state === "running") latestRun = { ...latestRun, state: "interrupted", effectiveTps: null, recordingComplete: false };
-    saved = new Set(records.map(record => record.messageEntryId)); redraw?.();
+    saved = new Set(records.map(record => record.messageEntryId));
+    redraw?.();
+  }
+  function endActivity(): void {
+    run = undefined;
+    meter = undefined;
+    completed = undefined;
+    identity = undefined;
   }
   function ensureRun(ctx: ExtensionContext, knownStart = false): RunMeter {
     if (!run) {
-      run = new RunMeter(knownStart); latestRun = undefined;
+      run = new RunMeter(knownStart);
+      latestRun = undefined;
       persist(RUN_ENTRY_TYPE, run.view(), ctx);
     }
     return run;
   }
+  /** Starts measuring a request; its start is unknown when no context_with_system preceded the response. */
+  function startRequest(currentRun: RunMeter, ctx: ExtensionContext, knownStart: boolean): RequestMeter {
+    const requestId = randomUUID();
+    identity = { requestId, runId: currentRun.id, requestIndex: currentRun.startRequest(requestId),
+      requestStartOffsetMs: knownStart ? currentRun.offset() : null };
+    meter = knownStart ? new RequestMeter(ctx.getContextUsage()) : new RequestMeter(undefined, undefined, undefined, false);
+    samples = { chunks: 0, saved: 0, complete: true };
+    return meter;
+  }
+  function startSampling(ctx: ExtensionContext): void {
+    const signal = ctx.signal;
+    if (signal?.aborted) return;
+    timer = setInterval(() => {
+      meter?.sample();
+      flushSamples(ctx, false, false);
+      redraw?.();
+    }, REFRESH_MS);
+    timer.unref();
+    if (signal) {
+      const onAbort = () => {
+        stopTimer();
+        redraw?.();
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      detachAbort = () => signal.removeEventListener("abort", onAbort);
+    }
+  }
+  /** Saves pending samples in batches of SAMPLE_CHUNK_SIZE, or all of them when forced. */
   function flushSamples(ctx: ExtensionContext, force = false, throwOnError = true): void {
     if (!meter || !identity || (!force && meter.pendingSampleCount < SAMPLE_CHUNK_SIZE) || !meter.pendingSampleCount) return;
-    const samples = meter.pendingSamples();
-    const success = persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "samples", runId: identity.runId, requestId: identity.requestId,
-      chunkIndex: sampleChunks, firstSampleIndex: samplesSaved, samples }, ctx, throwOnError);
-    if (success) { meter.acknowledgeSamples(samples.length); samplesSaved += samples.length; sampleChunks++; }
-    else {
-      samplingComplete = false; stopTimer(); // Bound unsaved memory if the session store fails.
+    const pending = meter.pendingSamples();
+    const success = trace("samples", { runId: identity.runId, requestId: identity.requestId,
+      chunkIndex: samples.chunks, firstSampleIndex: samples.saved, samples: pending }, ctx, throwOnError);
+    if (success) {
+      meter.acknowledgeSamples(pending.length);
+      samples.saved += pending.length;
+      samples.chunks++;
+    } else {
+      samples.complete = false;
+      stopTimer(); // Bound unsaved memory if the session store fails.
     }
   }
   function checkpointInterrupted(ctx: ExtensionContext, reason: "shutdown" | "superseded-context"): void {
     if (!meter || !identity) return;
-    meter.finish(); flushSamples(ctx, true, false);
+    meter.finish();
+    flushSamples(ctx, true, false);
     if (run) run.recordingComplete = false;
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "request_interrupted", ...identity, reason,
-      measurement: meter.view(true), run: run?.view("interrupted") ?? null }, ctx);
+    trace("request_interrupted", { ...identity, reason, measurement: meter.view(true), run: run?.view("interrupted") ?? null }, ctx);
     meter = undefined;
   }
   function attachRecordDetails(record: RequestRecord): void {
-    record.sampleChunks = sampleChunks;
-    record.samplesComplete = samplingComplete && samplesSaved + record.samples.length === record.sampleCount;
+    record.sampleChunks = samples.chunks;
+    record.samplesComplete = samples.complete && samples.saved + record.samples.length === record.sampleCount;
     run?.completeRequest(record);
     record.run = run?.view() ?? null;
     // Retain only authoritative estimates. The running activity itself displays
@@ -113,7 +193,11 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     if (record.messageEntryId) retainedEffectiveTps = record.run?.effectiveTps ?? retainedEffectiveTps;
   }
 
-  pi.on("session_start", (_event, ctx) => { restore(ctx); footerEnabled = !pi.getFlag("metrics-no-footer"); installFooter(ctx); });
+  pi.on("session_start", (_event, ctx) => {
+    restore(ctx);
+    footerEnabled = !pi.getFlag("metrics-no-footer");
+    installFooter(ctx);
+  });
   pi.on("session_tree", (_event, ctx) => restore(ctx));
   pi.on("session_shutdown", (_event, ctx) => {
     stopTimer();
@@ -123,7 +207,12 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         if (completed) run.recordingComplete = false;
         persist(RUN_ENTRY_TYPE, run.view("interrupted"), ctx);
       }
-    } finally { meter = undefined; run = undefined; completed = undefined; redraw = undefined; }
+    } finally {
+      meter = undefined;
+      run = undefined;
+      completed = undefined;
+      redraw = undefined;
+    }
   });
   pi.on("agent_start", (_event, ctx) => {
     context = ctx;
@@ -132,84 +221,75 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     redraw?.();
   });
   pi.on("context_with_system", (_event, ctx) => {
-    context = ctx; stopTimer();
+    context = ctx;
+    stopTimer();
     checkpointInterrupted(ctx, "superseded-context");
     const currentRun = ensureRun(ctx);
     if (completed) currentRun.recordingComplete = false; // A previous request missed its durable boundary.
-    const requestId = randomUUID();
-    identity = { requestId, runId: currentRun.id, requestIndex: currentRun.startRequest(requestId), requestStartOffsetMs: currentRun.offset() };
-    meter = new RequestMeter(ctx.getContextUsage()); completed = undefined; sampleChunks = 0; samplesSaved = 0; samplingComplete = true; stats = undefined;
-    meter.sample(true);
-    if (!ctx.signal?.aborted) {
-      timer = setInterval(() => { meter?.sample(); flushSamples(ctx, false, false); redraw?.(); }, REFRESH_MS);
-      timer.unref();
-      const signal = ctx.signal;
-      if (signal) {
-        const onAbort = () => { stopTimer(); redraw?.(); };
-        signal.addEventListener("abort", onAbort, { once: true });
-        detachAbort = () => signal.removeEventListener("abort", onAbort);
-      }
-    }
-    const initial = meter.view();
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "request_start", ...identity,
-      startedAt: initial.startedAt, requestContext: initial.requestContext,
+    const request = startRequest(currentRun, ctx, true);
+    completed = undefined;
+    stats = undefined;
+    request.sample(true);
+    startSampling(ctx);
+    const initial = request.view();
+    trace("request_start", { ...identity, startedAt: initial.startedAt, requestContext: initial.requestContext,
       observation: { basis: initial.observedRateBasis, intervalMs: initial.sampleIntervalMs, windowMs: initial.observedWindowMs, bucketMs: initial.observedBucketMs },
       provider: ctx.model?.provider ?? null, model: ctx.model?.id ?? null, thinkingLevel: ctx.thinkingLevel }, ctx);
     redraw?.();
   });
   pi.on("message_update", (event, ctx) => {
     const delta = event.assistantMessageEvent;
-    if (meter && isDeltaKind(delta.type) && "delta" in delta) {
-      const observedAt = performance.now();
-      const firstOfKind = meter.observe(delta.type, delta.delta, observedAt);
-      run?.observe(delta.type, delta.delta, observedAt);
-      if (firstOfKind) persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "first_observation", ...identity,
-        measurement: meter.view(), run: run?.view() ?? null }, ctx);
-    }
+    if (!meter || !isDeltaKind(delta.type) || !("delta" in delta)) return;
+    const observedAt = performance.now();
+    const firstOfKind = meter.observe(delta.type, delta.delta, observedAt);
+    run?.observe(delta.type, delta.delta, observedAt);
+    if (firstOfKind) trace("first_observation", { ...identity, measurement: meter.view(), run: run?.view() ?? null }, ctx);
   });
   pi.on("message_end", (event, ctx) => {
     if (event.message.role !== "assistant") return;
-    context = ctx; stopTimer();
+    context = ctx;
+    stopTimer();
     const currentRun = ensureRun(ctx);
-    if (!meter) {
-      const requestId = randomUUID();
-      identity = { requestId, runId: currentRun.id, requestIndex: currentRun.startRequest(requestId), requestStartOffsetMs: null };
-      meter = new RequestMeter(undefined, undefined, undefined, false);
-      sampleChunks = 0; samplesSaved = 0; samplingComplete = true;
-    }
-    meter.finish();
+    const request = meter ?? startRequest(currentRun, ctx, false);
+    request.finish();
     // Persist the final sample batch now, before possibly long-running tools. A failed
     // batch remains in the request's inline samples instead of being silently dropped.
     flushSamples(ctx, true, false);
-    completed = meter.view(true);
+    completed = request.view(true);
     latest = makeRecord(completed, event.message, "", undefined, getStats(ctx).totals, identity);
     attachRecordDetails(latest);
     meter = undefined;
     // Provisional: later message_end transformers may still change the reported usage.
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "response_checkpoint", record: latest }, ctx);
+    trace("response_checkpoint", { record: latest }, ctx);
     redraw?.();
   });
   pi.on("tool_execution_start", (event, ctx) => {
     if (!run) return; // Idle command tools must not create a clock for the next agent activity.
-    context = ctx; run.startTool(event.toolCallId, event.toolName, event.parentToolCallId, identity?.requestId);
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "tool_start", runId: run.id, tool: run.toolTiming(event.toolCallId, identity?.requestId) }, ctx);
+    context = ctx;
+    run.startTool(event.toolCallId, event.toolName, event.parentToolCallId, identity?.requestId);
+    trace("tool_start", { runId: run.id, tool: run.toolTiming(event.toolCallId, identity?.requestId) }, ctx);
   });
   pi.on("tool_execution_end", (event, ctx) => {
     if (!run) return;
-    context = ctx; run.endTool(event.toolCallId, event.isError, identity?.requestId);
+    context = ctx;
+    run.endTool(event.toolCallId, event.isError, identity?.requestId);
     const tool = run.toolTiming(event.toolCallId, identity?.requestId);
     if (!tool) run.recordingComplete = false;
     // Record each tool once per boundary, without duplicating an ever-growing list.
     // No arguments/results are copied. Parallel/nested wall time is unioned later.
-    persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind: "tool_end", runId: run.id, toolCallId: event.toolCallId, tool }, ctx);
+    trace("tool_end", { runId: run.id, toolCallId: event.toolCallId, tool }, ctx);
   });
   pi.on("turn_end", (event, ctx) => {
     if (event.message.role !== "assistant" || !completed || saved.has(event.messageEntryId)) return;
-    context = ctx; stats = undefined;
+    context = ctx;
+    stats = undefined;
     latest = makeRecord(completed, event.message, event.messageEntryId, ctx.getContextUsage(), getStats(ctx).totals, identity);
     attachRecordDetails(latest);
     persist(ENTRY_TYPE, latest, ctx);
-    saved.add(event.messageEntryId); completed = undefined; stats = undefined; redraw?.();
+    saved.add(event.messageEntryId);
+    completed = undefined;
+    stats = undefined;
+    redraw?.();
   });
   pi.on("agent_end", (_event, ctx) => {
     stopTimer();
@@ -221,10 +301,12 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     // Pi 1.1 can emit this notification after direct SDK disposal invalidated the
     // runtime. Do not try to append to or notify that disposed context. Earlier
     // trace entries remain partial; unrelated getter/storage errors still surface.
-    try { void ctx.mode; }
-    catch (error) {
+    try {
+      void ctx.mode;
+    } catch (error) {
       if (!(error instanceof Error) || !error.message.startsWith("This extension ctx is stale after session replacement or reload.")) throw error;
-      run = undefined; meter = undefined; completed = undefined; identity = undefined; redraw = undefined;
+      endActivity();
+      redraw = undefined;
       return;
     }
     context = ctx;
@@ -233,10 +315,18 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       latestRun = run.view("settled", event.aborted);
       persist(RUN_ENTRY_TYPE, latestRun, ctx);
     }
-    run = undefined; meter = undefined; completed = undefined; identity = undefined; redraw?.();
+    endActivity();
+    redraw?.();
   });
-  const refresh = (_event: unknown, ctx: ExtensionContext) => { context = ctx; stats = undefined; redraw?.(); };
-  pi.on("model_select", refresh); pi.on("thinking_level_select", refresh); pi.on("session_compact", refresh); pi.on("session_info_changed", refresh);
+  const refresh = (_event: unknown, ctx: ExtensionContext) => {
+    context = ctx;
+    stats = undefined;
+    redraw?.();
+  };
+  pi.on("model_select", refresh);
+  pi.on("thinking_level_select", refresh);
+  pi.on("session_compact", refresh);
+  pi.on("session_info_changed", refresh);
 
   pi.registerCommand("metrics", {
     description: "Show branch performance summary, or /metrics footer on|off",
@@ -252,20 +342,9 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         }
         return;
       }
-      if (action) { if (ctx.hasUI) ctx.ui.notify("Usage: /metrics [footer on|off]", "warning"); return; }
-      const branch = ctx.sessionManager.getBranch(), summary = summarize(branchRecords(branch));
-      const runs = branchRuns(branch), latencies = runs.flatMap(r => r.ttftMs === null ? [] : [r.ttftMs]);
-      const meanRunTtft = latencies.length ? latencies.reduce((sum, n) => sum + n, 0) / latencies.length : null;
-      if (ctx.hasUI) ctx.ui.notify(
-        `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities\n`
-        + `Mean activity TTFT(obs) ${formatTime(meanRunTtft)} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}\n`
-        + `Effective TPS ${formatRate(summary.outputTps)} · usage/duration coverage ${summary.measuredRequests}/${summary.requests} requests\n`
-        + "Effective TPS estimates decode speed: reported output / first-observed-token-to-completion time; TTFT and tool time are excluded.\n"
-        + "Output includes reported reasoning; hidden reasoning and buffering can skew this estimate. Not exact server decode speed.\n"
-        + "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.\n"
-        + "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.\n"
-        + "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.", "info",
-      );
+      if (!ctx.hasUI) return;
+      if (action) ctx.ui.notify("Usage: /metrics [footer on|off]", "warning");
+      else ctx.ui.notify(branchSummary(ctx), "info");
     },
   });
 }
