@@ -17,13 +17,13 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 - **Listed like your own skills.** Through the installer's `skills/` link, Claude Code also reads the `SKILL.md` beside the mod, so `/translator` is in the slash menu before any hook runs, including the desktop app's menu for a new session. The mod still answers the command itself, and the model is never offered it.
 - **Button row.** Input, Instruction and Output buttons (keys 1–3) sit above the prompt, joined by **Cancel translation** (key 4) while a translation runs.
 - **Quiet status.** A short status at the end of the hint line under the prompt, such as `Translator · Input + Output` or `Translator · Input: translating…`.
-- **Native translation.** Each fresh input or output translation uses one isolated `$.model.complete`, with no tools, history, second Claude process, AI audit or repair call; an end marker guards completion framing. An optional Pi backend is available, with one completion per translated output part for long answers.
+- **Native translation.** Each fresh input or output translation uses one isolated `$.model.complete`, with no tools, history, second Claude process, AI audit or repair call; an end marker guards completion framing, and a reply cut short before it is asked once more of another model. An optional Pi backend is available, with one completion per translated output part for long answers.
 - **Shared preflight.** Before either direction calls a model, the shared scanner identifies certain literals, including bare Chinese filenames, paths, identifiers/settings and mentions, and checks the remaining prose. Literal-only input/output skips with no translation call or log. Quoted Chinese prose remains translatable; plain `OK` output translates.
 - **Records.** Each translation also produces a transcript notice that the model never reads and a line in the local journal. Claude Code's existing synchronized prompt-row/original display is unchanged.
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. Version 0.6.13 was tested on **2.1.299**, including its real terminal and desktop-surface fixtures; the desktop-surface and skill-menu fixtures also ran on **2.1.295**, the build the desktop app bundles. Earlier records cover **2.1.293**, **2.1.294** and **2.1.296**, not retested for this patch; see the [verification record](../docs/testing.md#verification-record-for-0613).
+- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. Version 0.6.14 was tested on **2.1.299**, including its real terminal and desktop-surface fixtures; the desktop-surface and skill-menu fixtures also ran on **2.1.295**, the build the desktop app bundles. Earlier records cover **2.1.293**, **2.1.294** and **2.1.296**, not retested for this patch; see the [verification record](../docs/testing.md#verification-record-for-0614).
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -139,7 +139,7 @@ cancel binding.
 
 ### Translation backends
 
-- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete` once, and the mod then sends `finish` back to the worker, which checks completion framing and literal restoration, restores literals and saves the result. `finish` returns the result or a failure, not another prepared completion. The mod reads `$.session.model()` for every request, so translation follows the current model, including `/model` switches, unless a file `claudeModel` or session `/translator model` pin overrides it. An explicit session `follow` clears the effective file pin without editing that file. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
+- **`claudeBackend: "native"`** (the default). The worker prepares a masked request and an in-memory continuation, the mod calls `$.model.complete` once, and the mod then sends `finish` back to the worker, which checks completion framing and literal restoration, restores literals and saves the result. `finish` returns the result or a failure. The one exception is a reply without its end marker, which was cut short (by the output limit, or by the model's safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway): `finish` then prepares the same masked request once more for another model family (Sonnet, or Haiku when the translator already is a Sonnet model), and the mod makes that second completion. Its answer is final; the mod refuses a third. The record names the model that translated as `model` and the one cut short as `fallbackFrom`. The mod reads `$.session.model()` for every request, so translation follows the current model, including `/model` switches, unless a file `claudeModel` or session `/translator model` pin overrides it. An explicit session `follow` clears the effective file pin without editing that file. If neither is available, input is blocked. A mod loaded before the session-model update (0.4.0) sends no model, and the worker blocks its input with a message to restart Claude Code. `$.model.complete` has no tools and no conversation history. **Do not replace it with `$.model.fork`**, which would inherit the transcript.
 - **`claudeBackend: "pi"`.** Uses the isolated Pi subprocess backend instead. Only this mode needs Pi. Its file `provider` / `model` defaults can be overridden with a session `/translator model provider/model` pin; `follow` clears both fields and uses Pi's configured default. The session thinking override is passed as `--thinking`.
 
 Native completions run at the effective translator `thinkingLevel` effort (file default `medium`, or `/translator thinking`; never the main session's own effort), with a 32,000-token limit shared with thinking, and no deadline unless `timeoutMs` is set. The pane/status reports the requested thinking; the host handles model support and omits effort for models that take none. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this was checked on 2.1.292 against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
@@ -161,7 +161,7 @@ capitalized words or a Chinese-character ratio; real English prose and plain
 `OK` output still translate. See [local language detection](../README.md#local-language-detection)
 and [what is protected locally](../README.md#what-is-protected-locally).
 
-After the single completion, the worker requires a completed/nonempty response,
+After the completion (or its one fallback), the worker requires a completed/nonempty response,
 a terminal marker in native mode and exact placeholder counts, plus protected
 code-block order for input, before restoring source bytes. A failure blocks input
 or leaves the original answer intact. There is no post-translation language or
@@ -345,8 +345,8 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host abort fixture verifies output cancellation in both backends. No paid
-model calls are made by these fixtures. The [0.6.13 verification record](../docs/testing.md#verification-record-for-0613)
-reports 1,015 passing Node tests and 52 passing native plugin tests, with none
+model calls are made by these fixtures. The [0.6.14 verification record](../docs/testing.md#verification-record-for-0614)
+reports 1,022 passing Node tests and 54 passing native plugin tests, with none
 skipped, including preflight, one-completion safety, original-history recall and
 replay, literal integrity and unchanged synchronized transcript display.
 

@@ -8,11 +8,11 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 // failing; `surfaceIds` the transcript's ids for rows (absent: not stored yet),
 // `storedAfter` how many asks miss them first.
 type SurfaceIds = Record<string, { ids: string[]; text?: string }>
-function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[]; registerDeny?: string } = {}) {
+function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[]; registerDeny?: string; fallbacks?: number } = {}) {
   const clock = mock.clock(on)
   const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], logs = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
-  let configFailed = false, storeFailed = false, idAsks = 0, rowAsks = 0
+  let configFailed = false, storeFailed = false, idAsks = 0, rowAsks = 0, finishes = 0
   on('session.id', () => ({ value: id }))
   on('session.surfaces', () => ({ value: options.surfaces ?? [] }))
   on('session.model', () => { reads.push('model'); return options.noModel ? { deny: 'model unavailable' } : { value: model } })
@@ -47,6 +47,10 @@ function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncat
     const config = applySettings(DEFAULTS, req.modes)
     const result = req.operation === 'config' ? { status: 'config', config, persistent: !options.noPersist }
       : options.native && ['input', 'output'].includes(req.operation) ? { status: 'prepared', request: { model: config.claudeModel || req.model, prompt: 'masked source', system: 'isolated rules', effort: config.thinkingLevel, timeoutMs: 5000, maxTokens: 32000 }, continuation: { fixture: true } }
+      // `fallbacks`: how many finishes ask again, on another model, before one translates.
+      : options.fallbacks !== undefined && req.operation === 'finish' ? (++finishes <= options.fallbacks
+        ? { status: 'prepared', request: { model: 'sonnet', prompt: 'masked source', system: 'isolated rules', effort: config.thinkingLevel, maxTokens: 32000 }, continuation: { fixture: finishes } }
+        : { status: 'translated', text: ENGLISH, data: { direction: 'input', sessionId: req.sessionId, original: '请检查', translated: ENGLISH, requestId: INPUT_TRACE } })
       : options.failure || req.operation === 'finish' ? { status: 'failed', error: 'offline' }
       : options.unknown ? { status: 'unexpected' }
       : options.translated && req.operation === 'output' ? { status: 'translated', text: TRANSLATED, data: { direction: 'output', sessionId: req.sessionId, turnId: req.turnId, original: req.text, translated: TRANSLATED, requestId: 'trace-1' } }
@@ -352,6 +356,27 @@ test('native completion uses the isolated model API and failures still block inp
   expect(requests[0].prompt).toBe('masked source')
   expect(requests[0].system).toBe('isolated rules')
   expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish'])
+})
+
+// The worker asks again once, on another model, for a reply cut short; a third
+// request (the fixture's second ask) is refused and the prompt is not sent.
+for (const fallbacks of [1, 2]) test(`a native reply cut short is asked once more of the fallback model, never a third time (${fallbacks} asks)`, async ($, on) => {
+  const h = setup(on, { native: true, fallbacks })
+  const requests = []
+  on('model.complete', (_, e) => {
+    requests.push(e)
+    return { value: { isAnswered: true, text: 'Please che', usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+  })
+  const result = await $.prompt.submit(prompt)
+  expect(requests.map(r => r.model)).toEqual(['claude-opus-5-5', 'sonnet'])
+  expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish', 'finish'])
+  if (fallbacks === 1) {
+    expect(result.text).toBe(ENGLISH)
+    expect(h.entered.map(e => e.text)).toEqual([ENGLISH])
+  } else {
+    expect(result.drop).toContain('Prompt NOT sent')
+    expect(h.entered).toEqual([])
+  }
 })
 
 test('reply rendering ignores legacy text keys, including another answer sharing its last row', async ($, on) => {

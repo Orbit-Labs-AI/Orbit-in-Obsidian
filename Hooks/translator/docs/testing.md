@@ -1,5 +1,50 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.14
+
+Local run: **2026-10-14**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
+Code **2.1.299**, tmux **3.7c**. `npm run test:all`: **1,022 Node tests passed,
+0 failed, 0 skipped**, followed by **54 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response in the suite came from a synthetic local fixture.
+
+`npm run test:coverage` also passed all **1,022 tests**, with no failures/skips:
+**95.66% lines, 90.37% branches, 93.77% functions** for its configured file set.
+A local documentation checker passed **241 relative links/anchors** across the
+Translator and repository guides. `npm pack --dry-run` includes **46 files**.
+Release-policy unit tests: **24 passed**; `bash -n install.sh` and
+`git diff --check` passed.
+
+0.6.14 asks another model once for a native Claude Code reply cut short before
+its end marker. Beyond the suite above:
+
+- The failure was reproduced on the maintainer's machine before the change,
+  outside the suite and with real model calls: an English prompt naming a few
+  Chinese files, translated by Opus 5.5 at medium effort through
+  `$.model.complete` on Claude Code 2.1.295, came back cut short in all 10
+  attempts at the whole prompt (after 220 to 652 characters), with or without
+  literal masking, the end-marker instruction or the untrusted-input sentence. A
+  request holding only its one line with Chinese was cut short once in two
+  attempts. Sonnet 5.5 completed the whole prompt 3 of 3 times, and Haiku 5.5
+  once. Run through the main loop instead, one attempt stopped with stop reason
+  `refusal` and the notice that Opus 5.5's safeguards had stopped the response.
+  The prompt itself is not recorded.
+- `$.model.complete` in Claude Code 2.1.295 and 2.1.299 returns a reply's text
+  without its stop reason (read from the engine's code), so a stopped reply
+  arrives as a normal answer and only the missing end marker reveals it.
+- With the change, the same prompt on Claude Code 2.1.295: Opus 5.5 was cut short
+  after 231 characters, Sonnet completed it, the prompt was sent, and the record
+  named `claude-code/sonnet` with `fallbackFrom: claude-code/claude-opus-5-5`.
+- The new tests fail without the change: eight bridge cases against 0.6.13's
+  `bridge.mjs` and both new plugin cases against its `register.js`.
+- `claude-skill.test.mjs` and `claude-desktop.test.mjs` passed against Claude
+  Code **2.1.295**, the build the desktop app bundles, through a `claude` first on
+  `PATH`: **3 passed**.
+
+Not checked by hand: the desktop app's own display of a fallback translation. Pi
+is unchanged; Pi 1.0.4 and 1.1.0 and Claude Code 2.1.292 to 2.1.296 were not
+retested, except 2.1.295 as stated above.
+
 ## Verification record for 0.6.13
 
 Local run: **2026-10-14**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
@@ -350,7 +395,7 @@ expectations. Unchanged host scenarios below describe the existing fixture scope
 | Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
 | Literal-only input and output, including certain bare Chinese filenames, paths, identifiers/settings/mentions, skip without translation calls or logs; English input that only names Chinese resources passes through; quoted Chinese prose remains translatable | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs`, adapter/native tests and real-host fixtures |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
-| One completion per input/output part; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, native Claude tests and both real-host integrations |
+| One completion per input/output part; a native Claude reply cut short before its end marker is asked once of a fallback model family (Sonnet, or Haiku after Sonnet) and never a third time; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, native Claude tests and both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
 | Preflight skips output with no English prose to translate, including literal-only output; English prose, including slash-joined words and `_emphasis_`, still translates; acronyms, camelCase names, flags, versions, dotfiles, mentions, links/paths and exact technical labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not make an otherwise Chinese answer English; plain `OK`, `Mermaid` or `Token` output still translates; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
 | Synthetic Chinese artifact deliveries and storage summaries, including Markdown links/tables, labels, CRLF, long text and punctuation, skip with no completion/config/history/trace/UI work; exact spelling only, no arbitrary Titlecase or Chinese-ratio shortcut; appended English still translates; both modes enabled in real Pi and both Claude backend fixtures, with unchanged English input, unchanged Chinese output and byte-identical journals; Claude's last-row fallback does not retry a skipped answer whose last row alone reads as English | `language-gates.test.mjs`, `fixtures/language-gates.mjs`, adapter tests, native Claude tests and both real-host integrations |

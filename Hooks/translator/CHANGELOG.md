@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.6.14 — 2026-10-14
+
+### Fixed
+
+- **Claude Code no longer blocks prompts whose translation reply is cut short.** Since 2026-10-14, Opus 5.5's safeguards stop some translation replies partway, even on ordinary prompts: an English prompt naming a few Chinese files failed every time with `Translation incomplete: missing completion marker`, and some answers were left without their Chinese. Claude Code's `$.model.complete` returns such a reply as a normal answer and does not say why it stopped, so only the missing end marker shows it. The same masked request now goes once more to another model family (Sonnet, or Haiku when the translator already is a Sonnet model), and that answer is final. A translation that finishes on the first reply still makes one model call; there is still no audit or repair call. The record names the model that translated as `model` and the one cut short as `fallbackFrom`, and `usage` covers both replies. If the fallback is cut short too, nothing is sent, and the message names both models: `Translation incomplete: the reply stopped before its completion marker (claude-opus-5-5, then sonnet)`. The Pi backend is unchanged.
+
+### Notes
+
+- This is routine patch **0.6.14**; see its [verification record](docs/testing.md#verification-record-for-0614). Scanner rules, prompts and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.13: in a session still running the old mod, a fallback the new worker asks for blocks the prompt as before. Pi is unchanged.
+
 ## 0.6.13 — 2026-10-14
 
 ### Added

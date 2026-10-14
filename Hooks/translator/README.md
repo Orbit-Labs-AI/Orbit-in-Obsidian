@@ -50,7 +50,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 **Precision**
 
 - **Shared preflight masking.** In both directions, one scanner identifies certain code, math, URLs, emails, filenames (including bare Chinese filenames), paths, literal-like identifiers/settings/mentions and Markdown link targets before translation. These spans are masked and restored byte for byte; ambiguous prose stays visible to the translator.
-- **Structural safety, not a language audit.** A response must be completed and nonempty, and every placeholder must return exactly once with protected input blocks in order. Each fresh input translation or output part needing translation gets one completion, with no AI audit or repair call. Translation results are not checked again for language or semantic quality.
+- **Structural safety, not a language audit.** A response must be completed and nonempty, and every placeholder must return exactly once with protected input blocks in order. Each fresh input translation or output part needing translation gets one completion, with no AI audit or repair call; only a Claude Code reply cut short before its end marker is asked once more, of another model. Translation results are not checked again for language or semantic quality.
 - **Small requests.** Short placeholders, and code that never reaches the translator, keep translation requests cheap.
 
 **Safety**
@@ -83,7 +83,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.13 was tested on Pi 1.2.0 and Claude Code 2.1.299; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0613). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.14 was tested on Pi 1.2.0 and Claude Code 2.1.299; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0614). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -254,7 +254,7 @@ After the single completion, only response and restoration safety is checked loc
 
 - **Completed, nonempty response.** Incomplete, empty or failed responses are rejected. Native Claude also requires its unique terminal marker before accepting a response.
 - **Every placeholder comes back exactly once.** Placeholders are short (`__PT_` and 8 random hex digits, never present in your text) to keep token use low. Input word order may move an inline literal; protected fenced code blocks keep their relative order. A display-only answer translation may move any literal. Exact source bytes are restored only after these checks.
-- **No AI audit or repair call.** Each fresh input translation or output part needing translation gets one completion. A response or placeholder failure blocks input or leaves the original answer unchanged, without a second model call.
+- **No AI audit or repair call.** Each fresh input translation or output part needing translation gets one completion. A response or placeholder failure blocks input or leaves the original answer unchanged, without a second model call. The one exception is a Claude Code native reply cut short before its end marker: it is asked once more of another model, as [described under Configuration](#configuration).
 
 There is **no post-translation language or semantic check**: input is not rejected for remaining Chinese, and output is not required to contain Han characters. This also applies to restored literals and joined long-answer parts. Literal content cannot cause language rejection. A structurally accepted result may still be untranslated, inaccurate or otherwise poor; Translator makes no semantic quality guarantee.
 
@@ -322,7 +322,7 @@ Settings are applied in this order, later ones winning: built-in defaults, the c
 
 The Pi `provider` and `model` override changes only the model used for Pi translations. The standalone command-line tool and Claude Code's Pi backend have no Pi session model, so they use **Pi's global default model** or the file override; Claude's Pi backend can also use a session `provider/model` pin. They pass `thinkingLevel` as `--thinking`. Claude Code's native backend ignores Pi model defaults, uses its effective `claudeModel` (including a session pin or explicit `follow`), and never reads Pi's configuration or credentials. With the Pi backend, Pi manages its own login. The installer does not check model logins, so confirm that your agent itself works after installing.
 
-Claude Code's native translations run without tools or history, at `thinkingLevel` effort, with a 32,000-token output limit that thinking shares. Because the API does not report why a reply stopped, each request asks for a unique end marker, and a reply without it is rejected, so a truncated translation never reaches the model. The marker is removed before anything is shown or cached. A very long prompt may fail to translate; split it or use the Pi backend. A partial translation is never submitted.
+Claude Code's native translations run without tools or history, at `thinkingLevel` effort, with a 32,000-token output limit that thinking shares. Because the API does not report why a reply stopped, each request asks for a unique end marker, and a reply without it is never used, so a truncated translation never reaches the model. A reply without the marker was cut short: by the output limit, or by the model's safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway, even of ordinary prompts. Translator then sends the same masked request once more to another model family (Sonnet, or Haiku when the translator already is a Sonnet model), and that answer is final. The journal records the model that translated as `model`, the one cut short as `fallbackFrom`, and both replies in `usage`. The marker is removed before anything is shown or cached. A very long prompt may fail to translate on both models; split it or use the Pi backend. A partial translation is never submitted.
 
 ### The language instruction
 
@@ -526,7 +526,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | In the Claude Code desktop app, a new session has no Input, Instruction and Output row until its first message | The app starts Claude Code, and with it the mod, only when a project session's first message is sent. Pick `/translator` from the `/` menu, or send a setting such as `/translator input off`, as the first message: the mod answers it without a model turn and the row appears. See [In the desktop app](claude-code/README.md#in-the-desktop-app) |
 | In the Claude Code desktop app, `/translator` is missing from a new session's `/` menu | The app lists a new session's commands with every hook off, and earlier versions registered `/translator` only once a session ran. Update Translator, then open a new session a few minutes later or restart the app: it keeps its list for a while. The command is listed there through the installer's `skills/translator` link only, not for a copy loaded with `--plugin-dir` or `CLAUDE_CODE_PLUGIN_DIRS` |
 | Translations are slow or time out | Check `/translator status`, set the file's `timeoutMs` to `null` (no limit, the default) or raise it, use `/translator thinking low`, or pin a faster translator with `/translator model MODEL`. A warning that names a part (`part 2 of 4`) comes from one part of a [long answer](#long-answers). In Pi, long answers time out before 0.6.7, which sent each answer in one request: update, then `/reload` |
-| Claude Code reports an incomplete or missing completion marker | The reply may have been cut off or badly formatted. Nothing was submitted; split the prompt or switch backends |
+| Claude Code reports `Translation incomplete: the reply stopped before its completion marker` | Both the translator model and its fallback (named in the message) stopped before the end: the output limit, or both models' safeguards, cut them short. Nothing was submitted; split the prompt, pin another model with `/translator model MODEL`, or switch backends. Earlier versions, without the fallback, reported `missing completion marker` |
 | The default settings seem to have no effect | Branch/session settings take precedence; check `/translator status`. Use `/translator model follow` to override a file model pin |
 | Shortcuts do nothing | Pi depends on your terminal reporting the key combination; Claude Code needs an empty composer or a focused button row. Use `/translator` for settings; cancellation uses the controls below, not a slash command |
 | A mostly Chinese answer is still translated | Update to 0.6.9 and reload if only `Markdown`, `Mermaid`, `Downloads` or `Token`/`Tokens` caused it. Other English prose or an unrecognized plain-word name still triggers translation; the gate does not skip merely because most characters are Chinese. Wrap exact literal names in backticks when appropriate |
@@ -581,7 +581,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
-The [testing guide](docs/testing.md#verification-record-for-0613) records the 1,015 passing Node tests, 52 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.13.
+The [testing guide](docs/testing.md#verification-record-for-0614) records the 1,022 passing Node tests, 54 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.14.
 
 ## Further reading
 

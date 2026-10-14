@@ -169,7 +169,6 @@ for (const [name, response] of [
   ["cancellation", { isAnswered: false, reason: "aborted" }],
   ["empty reply", { isAnswered: false, reason: "empty-reply" }],
   ["missing response", {}],
-  ["truncation without sentinel", { isAnswered: true, text: "Incomplete translation" }],
 ]) {
   test(`native ${name} blocks submission and caching`, async (t) => {
     const f = setup(t);
@@ -179,6 +178,54 @@ for (const [name, response] of [
     assert.equal(result.text, undefined);
     assert.equal(existsSync(f.cache), false);
     assert.equal(readRecords(f.journal).at(-1).status, result.status);
+  });
+}
+
+// A reply without its end sentinel was cut short (a model's safeguards can stop
+// one partway, and model.complete hides why): it is asked once more of another
+// model family, and that answer is final.
+const cutShort = (p, usage = { input_tokens: 5, output_tokens: 3 }) => runBridge({ operation: "finish", sessionId: "session-a",
+  continuation: JSON.parse(JSON.stringify(p.continuation)), response: { isAnswered: true, text: "Please che", usage } });
+
+for (const operation of ["input", "output"]) test(`native ${operation} cut short asks a fallback model once, which translates`, async (t) => {
+  const f = setup(t, { outputEnabled: true, timeoutMs: 20000 });
+  const p = await runBridge({ ...input, operation, text: operation === "input" ? input.text : "Read 报告.md." });
+  const retry = await cutShort(p);
+  assert.equal(retry.status, "prepared", "A reply without its marker is asked again");
+  assert.equal(retry.request.model, "sonnet", "Another model family answers it");
+  assert.equal(retry.request.prompt, p.request.prompt, "The same masked source");
+  assert.equal(retry.request.effort, p.request.effort);
+  assert.equal(retry.request.timeoutMs, 20000, "The retry has its own deadline");
+  assert.ok(retry.continuation.expiresAt >= p.continuation.expiresAt);
+  assert.notEqual(retry.continuation.endMarker, p.continuation.endMarker, "A fresh end sentinel");
+  assert.ok(retry.request.system.endsWith(`${retry.continuation.endMarker} exactly once, as the final text.`));
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started"], "Nothing is recorded until the answer is final");
+  const result = await finish(retry, operation === "input" ? translated(retry) : retry.request.prompt, { usage: { input_tokens: 7, output_tokens: 11 } });
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.data.model, "claude-code/sonnet", "The record names the model that translated");
+  assert.equal(result.data.fallbackFrom, "claude-code/claude-opus-5-5");
+  assert.deepEqual(result.usage, { input_tokens: 12, output_tokens: 14 }, "Usage counts both replies");
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated"]);
+  if (operation === "input") assert.equal(readRecords(f.cache).at(-1).model, "claude-code/sonnet");
+});
+
+test("a fallback cut short as well fails without a third request, naming both models", async (t) => {
+  const f = setup(t);
+  const retry = await cutShort(await runBridge(input));
+  const result = await cutShort(retry);
+  assert.equal(result.status, "failed");
+  assert.equal(result.request, undefined, "One fallback at most");
+  assert.equal(result.error, "Translation incomplete: the reply stopped before its completion marker (claude-opus-5-5, then sonnet)");
+  assert.equal(result.text, undefined);
+  assert.equal(existsSync(f.cache), false);
+  assert.deepEqual(readRecords(f.journal).map((r) => [r.status, r.model, r.fallbackFrom]),
+    [["started", "claude-code/claude-opus-5-5", undefined], ["failed", "claude-code/sonnet", "claude-code/claude-opus-5-5"]]);
+});
+
+for (const [model, fallback] of [["sonnet", "haiku"], ["claude-sonnet-5-5[1m]", "haiku"], ["haiku", "sonnet"], ["claude-haiku-5-5", "sonnet"], ["us.anthropic.claude-opus-5-5-v1:0", "sonnet"]]) {
+  test(`a ${model} reply cut short falls back to ${fallback}`, async (t) => {
+    setup(t);
+    assert.equal((await cutShort(await runBridge({ ...input, model, modes: {} }))).request.model, fallback);
   });
 }
 
