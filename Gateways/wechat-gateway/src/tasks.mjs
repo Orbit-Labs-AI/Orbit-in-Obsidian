@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { MAX_MEDIA_COUNT } from './media.mjs';
-import { taskCode, taskLabel, taskTitle, statusName } from './presentation.mjs';
+import { cronCode, taskCode, taskLabel, taskTitle, statusName } from './presentation.mjs';
 import { recentTaskReplies } from './reply-context.mjs';
+import { addColumns, bindingOwner, UserInputError } from './util.mjs';
 
 export const TASK_HELP = `并行任务与协作
 直接发消息创建任务；引用原消息或结果继续聊天。
@@ -19,10 +20,9 @@ export const TASK_HELP = `并行任务与协作
 /task merge T1 T2 | 目标：汇总结果
 /stop：停止全部当前及等待任务（不暂停定时计划）`;
 
-const ACTIVE = "'queued','running','cancel_requested'";
 const TERMINAL = "'done','failed','cancelled','interrupted'";
 const MAX_INPUT = 32000;
-class TaskInputError extends Error {}
+class TaskInputError extends UserInputError {}
 const invalid = message => new TaskInputError(message);
 
 export function pipelineConfig(config) {
@@ -50,14 +50,10 @@ export class Tasks {
       source_job TEXT UNIQUE NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
       created INTEGER NOT NULL, delivered_job TEXT
     );`);
-    const taskColumns = new Set(this.db.prepare('PRAGMA table_info(tasks)').all().map(row => row.name));
-    if (!taskColumns.has('display_no')) this.db.exec('ALTER TABLE tasks ADD COLUMN display_no INTEGER');
+    addColumns(this.db, 'tasks', { display_no: 'INTEGER' });
     this.db.exec('UPDATE tasks SET display_no=rowid WHERE display_no IS NULL; CREATE UNIQUE INDEX IF NOT EXISTS tasks_number ON tasks(display_no)');
-    const columns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    for (const [name, type] of Object.entries({ task_id: 'TEXT', task_mode: "TEXT NOT NULL DEFAULT 'write'", task_input: 'TEXT',
-      task_kind: "TEXT NOT NULL DEFAULT 'user'", merged_into: 'TEXT', not_before: 'INTEGER NOT NULL DEFAULT 0', reply_task_id: 'TEXT', reply_suppressed: 'TEXT' })) {
-      if (!columns.has(name)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
-    }
+    addColumns(this.db, 'jobs', { task_id: 'TEXT', task_mode: "TEXT NOT NULL DEFAULT 'write'", task_input: 'TEXT',
+      task_kind: "TEXT NOT NULL DEFAULT 'user'", merged_into: 'TEXT', not_before: 'INTEGER NOT NULL DEFAULT 0', reply_task_id: 'TEXT', reply_suppressed: 'TEXT' });
     this.db.exec('CREATE INDEX IF NOT EXISTS jobs_task ON jobs(task_id, status); CREATE INDEX IF NOT EXISTS jobs_merged ON jobs(merged_into);');
     // Preserve access to the gateway's old conversation without making it the
     // shared writable session of all new parallel tasks. No other sessions read.
@@ -65,7 +61,7 @@ export class Tasks {
     if (binding && session && this.db.prepare('SELECT 1 FROM jobs WHERE session_id=? AND task_id IS NULL AND cron_id IS NULL LIMIT 1').get(session)
         && !this.db.prepare('SELECT 1 FROM tasks WHERE session_id=?').get(session)) {
       this.db.prepare('INSERT INTO tasks(id,binding,sender,title,session_id,mode,created,updated) VALUES (?,?,?,?,?,?,?,?)')
-        .run(randomUUID(), binding, JSON.parse(binding)[1], '升级前微信对话', session, 'write', Date.now(), Date.now());
+        .run(randomUUID(), binding, bindingOwner(binding), '升级前微信对话', session, 'write', Date.now(), Date.now());
     }
     this.db.exec(`UPDATE tasks SET display_no=rowid WHERE display_no IS NULL;
       UPDATE jobs SET task_id=(SELECT t.id FROM tasks t WHERE t.session_id=jobs.session_id AND t.sender=jobs.sender)
@@ -166,12 +162,12 @@ export class Tasks {
     } catch (error) {
       this.db.exec('ROLLBACK TO task_command; RELEASE task_command');
       delete job.replyTaskId;
-      if (error instanceof TaskInputError) return error.message;
+      if (error instanceof UserInputError) return error.message;
       throw error;
     }
   }
   command(job, options) {
-    if (JSON.parse(this.store.get('binding') || '[]')[1] !== job.sender) throw invalid('只有当前绑定者可以管理任务。');
+    if (this.store.owner() !== job.sender) throw invalid('只有当前绑定者可以管理任务。');
     const match = /^\/task(?:\s+(\S+))?(?:\s+([\s\S]*))?$/i.exec(job.text.trim());
     const action = (match?.[1] || 'list').toLowerCase(), rest = (match?.[2] || '').trim();
     const split = () => {
@@ -210,7 +206,6 @@ export class Tasks {
       }
       const mail = this.db.prepare("SELECT COUNT(*) AS n FROM task_mail WHERE target_task=? AND state='pending'").get(task.id).n;
       const counts = this.db.prepare('SELECT status,COUNT(*) AS n FROM jobs WHERE task_id=? GROUP BY status').all(task.id);
-      job.replyTaskId = task.id;
       return `${taskLabel(task)}\n${task.title}\n${statusName(task.state)}\n轮次：${counts.map(row => `${statusName(row.status)} ${row.n}`).join('，') || '暂无'}\n待接收协作答复：${mail}\n最近进度：${statusName(latest?.status)}${latest?.result ? `\n\n${latest.result.slice(0, 3000)}${latest.result.length > 3000 ? `\n（结果节选，完整结果：/task result ${taskCode(task)}）` : ''}` : ''}\n\n引用本条回复，即可继续此任务。`;
     }
     if (action === 'mode') {
@@ -258,7 +253,7 @@ export class Tasks {
   decorate(job) {
     if (!job.task_id) {
       const plan = job.cron_id && this.db.prepare('SELECT display_no,prompt FROM cron_schedules WHERE id=?').get(job.cron_id);
-      return plan ? { ...job, cron_code: `P${plan.display_no}`, task_label: `计划 P${plan.display_no}｜${taskTitle(plan.prompt)}` } : job;
+      return plan ? { ...job, cron_code: cronCode(plan), task_label: `计划 ${cronCode(plan)}｜${taskTitle(plan.prompt)}` } : job;
     }
     const inputs = this.db.prepare('SELECT id,task_input,media_json,created FROM jobs WHERE id=? OR merged_into=? ORDER BY rowid').all(job.id, job.id);
     const references = this.db.prepare(`SELECT t.display_no,t.title,j.status,j.result FROM task_dependencies d JOIN jobs j ON j.id=d.source_job_id

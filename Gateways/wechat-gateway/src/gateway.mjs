@@ -8,7 +8,7 @@ import { MediaManager, MediaError } from './media.mjs';
 import { taskLabel, toolLabel } from './presentation.mjs';
 import { uploadStaged, OutboundMediaError } from './outbound-media.mjs';
 import { ILink, trustedBase } from './ilink.mjs';
-import { privateDir, readJson, writeJson, sleep, log, errorCode } from './util.mjs';
+import { privateDir, readJson, writeJson, sleep, log, errorCode, isAlive } from './util.mjs';
 
 export function validateCredentials(value) {
   if (!value) return null;
@@ -255,9 +255,7 @@ export function acquireLock(dir) {
     if (error.code !== 'EEXIST') throw error;
     const owner = readJson(path.join(lock, 'owner.json'));
     if (!owner) throw new Error('Gateway lock has no owner; inspect it locally before removing');
-    let alive = true;
-    try { process.kill(owner.pid, 0); } catch (e) { alive = e.code === 'EPERM'; }
-    if (alive) throw new Error(`Gateway already running (PID ${owner.pid})`);
+    if (isAlive(owner.pid)) throw new Error(`Gateway already running (PID ${owner.pid})`);
     fs.rmSync(lock, { recursive: true });
     fs.mkdirSync(lock, { mode: 0o700 });
   }

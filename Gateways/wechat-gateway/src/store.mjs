@@ -11,6 +11,7 @@ import { Memories } from './memory.mjs';
 import { feedbackInput } from './feedback-policy.mjs';
 import { GatewayControl } from './control.mjs';
 import { normalizeItems, initializeMedia } from './media.mjs';
+import { addColumns, bindingOwner } from './util.mjs';
 
 export const HELP = `直接发送文字、图片、视频、语音或文件即可。\n引用原消息或结果，继续同一任务。\n\n/task list：任务列表\n/task show T1：查看进度\n/task result T1：重发结果及附件\n/task help：任务与协作\n/status：运行情况\n/stop：停止当前和等待中的任务\n/last：重发最近结果及附件\n/cron help：定时任务（也可直接告诉我时间和内容）\n/memory：查看与管理长期记忆\n/help：此说明`;
 
@@ -49,12 +50,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created);
       CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(sent, seq);`);
     initializeMedia(this.db);
-    const jobColumns = new Set(this.db.prepare('PRAGMA table_info(jobs)').all().map(row => row.name));
-    if (!jobColumns.has('result_media_json')) this.db.exec("ALTER TABLE jobs ADD COLUMN result_media_json TEXT NOT NULL DEFAULT '[]'");
-    const outboxColumns = new Set(this.db.prepare('PRAGMA table_info(outbox)').all().map(row => row.name));
-    for (const [name, type] of Object.entries({ media_json: 'TEXT', upload_json: 'TEXT', failed: 'INTEGER' })) {
-      if (!outboxColumns.has(name)) this.db.exec(`ALTER TABLE outbox ADD COLUMN ${name} ${type}`);
-    }
+    addColumns(this.db, 'jobs', { result_media_json: "TEXT NOT NULL DEFAULT '[]'" });
+    addColumns(this.db, 'outbox', { media_json: 'TEXT', upload_json: 'TEXT', failed: 'INTEGER' });
     this.cron = new CronJobs(this);
     if (!this.get('session')) this.set('session', randomUUID());
     this.tasks = new Tasks(this);
@@ -64,6 +61,7 @@ export class Store {
     this.control = new GatewayControl(this);
   }
   close() { this.db.close(); }
+  owner() { return bindingOwner(this.get('binding')); }
   get(key) { return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value || ''; }
   set(key, value) {
     this.db.prepare('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(value));
