@@ -362,7 +362,8 @@ export class RunMeter {
     this.startedAt = knownStart ? new Date(wallNow()).toISOString() : null;
   }
   nextLoop(): void { this.loops++; }
-  offset(): number | null { return since(this.start, this.now()); }
+  // The clock is read only when the start is known.
+  offset(): number | null { return this.start === null ? null : this.now() - this.start; }
   startRequest(id: string): number { this.requests.push(id); return this.requests.length; }
   observe(kind: DeltaKind, delta: string, now = this.now()): void {
     if (delta) this.arrivals.note(kind, now);

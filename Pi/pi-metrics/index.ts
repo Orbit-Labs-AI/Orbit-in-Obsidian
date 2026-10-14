@@ -212,7 +212,9 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         persist(RUN_ENTRY_TYPE, run.view("interrupted"), ctx);
       }
     } finally {
-      endActivity();
+      meter = undefined;
+      run = undefined;
+      completed = undefined;
       redraw = undefined;
     }
   });
