@@ -4,6 +4,12 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
+## Unreleased
+
+### 变更
+
+- **默认不再限制翻译时长。** `timeoutMs` 的默认值改为 `null`，即不设时限：长回答不会再在 30 秒后被中断，翻译会一直运行到完成或被你取消（Claude Code 中按 **Cancel translation**，快捷键 **4**；Pi 中按 **Ctrl+Alt+C**）。Claude Code 原生后端调用 `$.model.complete` 时不再附带时限，mod 也不再在 125 秒后停止翻译 worker，因此 Pi 后端的翻译同样不会被中断。提供方仍会在约十分钟后结束单次原生回复。填写 `1` 到 `120000` 的数字仍可为每个请求设置时限。配置文件中若写有 `"timeoutMs": 30000`（`config.example.json` 原先如此），会继续沿用该时限，直到删除该字段或改为 `null`。
+
 ## 0.6.11 — 2026-10-14
 
 ### 新增

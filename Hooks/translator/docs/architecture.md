@@ -310,8 +310,9 @@ quality: a result may still be untranslated, inaccurate or semantically wrong.
 
 ### Long answers
 
-A request takes longer the more it has to write, and `timeoutMs` bounds each
-request; Pi also awaits its `turn_end` handlers before it ends the turn. So
+A request takes longer the more it has to write, and a set `timeoutMs` (the
+default `null` sets none) bounds each request; Pi also awaits its `turn_end`
+handlers before it ends the turn. So
 `translateOutput` sends an answer whose masked text is longer than
 `OUTPUT_PART_LENGTH` (2,000 characters) in parts:
 
@@ -324,9 +325,9 @@ request; Pi also awaits its `turn_end` handlers before it ends the turn. So
 - Each part carries the placeholders it holds and goes out with the output
   system prompt, at most four at a time. Preflight inspects the source part before
   any completion; a part with no English prose, including a literal-only part,
-  is kept without a request. Each part needing translation gets one completion
-  with its own deadline and completed/nonempty response and exact-placeholder
-  requirements. A failure stops the translation rather than requesting a repair.
+  is kept without a request. Each part needing translation gets one completion,
+  with its own deadline when `timeoutMs` is set, and completed/nonempty response
+  and exact-placeholder requirements. A failure stops the translation rather than requesting a repair.
 - Each part's literals are restored once by `finishTranslation`, then the
   completed parts are joined with the original cuts. Neither a draft part nor
   the joined answer is checked for language or semantic quality, and there is
@@ -692,7 +693,8 @@ Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
 that. The source is stdin, never shell interpolation or process arguments. Only
 this explicitly chosen mode requires Pi on a Claude host. A long answer runs one
 Pi process per [part](#long-answers), at most four at a time, within that one
-worker call, which the mod stops after 125 seconds.
+worker call. The mod sets that call no time limit of its own; cancelling the
+translation closes it.
 
 ## 5. Installer transaction
 

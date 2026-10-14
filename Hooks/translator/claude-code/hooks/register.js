@@ -132,6 +132,8 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
   } else {
     // 2.1.292 supports stream.return(), not a process.run signal. Closing it
     // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
+    // No fixed time limit: a set timeoutMs bounds each model request, and
+    // cancelling the translation closes the worker.
     const stream = $.process.spawn({ argv: ['node', file], input: JSON.stringify(payload) });
     stream.result.catch(() => {});
     const stop = new AbortController();
@@ -139,7 +141,6 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
     const abort = () => stop.abort();
     signal.addEventListener('abort', abort, { once: true });
     stop.signal.addEventListener('abort', close, { once: true });
-    const timer = $.clock.after(125000, () => stop.abort());
     stdout = '';
     let ended = false;
     try {
@@ -151,7 +152,6 @@ async function invoke($, payload, signal, timeoutMs = 125000) {
         if (stdout.length > 4 * 1024 * 1024) throw new Error('Translation worker output exceeded its limit');
       }
     } finally {
-      timer.cancel();
       signal.removeEventListener('abort', abort);
       stop.signal.removeEventListener('abort', close);
       if (!ended) close();

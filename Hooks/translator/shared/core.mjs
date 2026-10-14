@@ -69,8 +69,8 @@ export function validateConfig(overrides) {
   for (const key of ["enabled", "cacheEnabled", "appendLanguageInstruction", "outputEnabled"]) {
     if (typeof config[key] !== "boolean") throw new Error(`${key} must be boolean`);
   }
-  if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000) {
-    throw new Error("timeoutMs must be between 1 and 120000");
+  if (config.timeoutMs !== null && (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000)) {
+    throw new Error("timeoutMs must be null (no limit) or between 1 and 120000");
   }
   for (const key of ["provider", "model", "claudeModel"]) {
     if (config[key] !== null && (typeof config[key] !== "string" || !config[key].trim())) {
@@ -179,11 +179,12 @@ async function completeOnce(prepared, complete, config, signal) {
 }
 
 // A long answer goes out in parts. A request takes longer the more it has to
-// write and timeoutMs bounds each request, so one request for a long answer
-// cannot finish in time, and Pi waits for the translation before it ends the
-// turn. Parts are cut between blocks, at blank lines, and between lines only
-// inside a block too long for one part. A masked literal holds no line break,
-// so no cut falls inside one. Each cut keeps its whitespace, indentation too.
+// write, Pi waits for the translation before it ends the turn, and a set
+// timeoutMs bounds each request, so one request for a long answer would hold
+// the turn or outlast that deadline. Parts are cut between blocks, at blank
+// lines, and between lines only inside a block too long for one part. A masked
+// literal holds no line break, so no cut falls inside one. Each cut keeps its
+// whitespace, indentation too.
 export const OUTPUT_PART_LENGTH = 2000;
 const OUTPUT_PARTS_AT_ONCE = 4;
 const BLOCK_BREAK = /[ \t\r]*\n(?:[ \t\r]*\n)+[ \t]*/gu;
@@ -238,7 +239,8 @@ function addUsage(total, usage) {
   return sum;
 }
 
-// Translate the parts a few at a time, with one deadline/completion per part.
+// Translate the parts a few at a time, with one completion (and deadline, when
+// timeoutMs is set) per part.
 // Source-only gates skip parts with no English prose. Each translated part gets
 // its literals restored once; joining results performs no language review.
 // The first failure stops the other parts.
@@ -299,7 +301,8 @@ export async function translateOutput(text, { complete, config, signal, onStart 
 async function withDeadline(run, timeoutMs, parentSignal) {
   const controller = new AbortController();
   const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(new Error("Translation timed out")), timeoutMs);
+  // A null timeoutMs sets no deadline; only the caller's signal stops the request.
+  const timer = timeoutMs === null ? undefined : setTimeout(() => controller.abort(new Error("Translation timed out")), timeoutMs);
   let onAbort;
   try {
     signal.throwIfAborted();

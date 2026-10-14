@@ -264,6 +264,19 @@ test("deadline resolves even if a provider ignores AbortSignal", async () => {
   assert.equal(requestSignal.aborted, true);
 });
 
+test("a null timeoutMs, the default, sets no deadline", async () => {
+  assert.equal(DEFAULTS.timeoutMs, null);
+  let requestSignal;
+  const result = await translate("请检查", async (_context, { signal }) => {
+    requestSignal = signal;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return answer("Please check");
+  }, { config: { ...config, timeoutMs: null } });
+  assert.equal(result.status, "translated");
+  assert.equal(result.text, "Please check");
+  assert.equal(requestSignal.aborted, false);
+});
+
 test("explicit caller cancellation is distinguished from timeout", async () => {
   const controller = new AbortController();
   controller.abort();
@@ -280,10 +293,12 @@ test("configuration validates types and requires a complete model override", (t)
   const path = join(dir, "config.json");
   try {
     assert.deepEqual(loadConfig(path), DEFAULTS);
-    for (const value of [{ enabled: "yes" }, { timeoutMs: 0 }, { provider: "openai" }, { model: "x" }, null]) {
+    for (const value of [{ enabled: "yes" }, { timeoutMs: 0 }, { timeoutMs: 120001 }, { timeoutMs: "30000" }, { provider: "openai" }, { model: "x" }, null]) {
       writeFileSync(path, JSON.stringify(value));
       assert.throws(() => loadConfig(path));
     }
+    writeFileSync(path, JSON.stringify({ timeoutMs: null }));
+    assert.equal(loadConfig(path).timeoutMs, null);
     writeFileSync(path, JSON.stringify({ provider: "example", model: "translator", timeoutMs: 5000 }));
     assert.equal(loadConfig(path).model, "translator");
   } finally {

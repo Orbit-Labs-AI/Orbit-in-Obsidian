@@ -29,7 +29,8 @@ test("native worker protects literals, records before completion, restores exact
   assert.equal(prepared.request.model, "claude-opus-5-5", "The session's current model translates");
   assert.equal(prepared.request.effort, "medium");
   assert.equal(prepared.request.maxTokens, 32000);
-  assert.equal(prepared.request.timeoutMs, DEFAULTS.timeoutMs);
+  assert.equal(Object.hasOwn(prepared.request, "timeoutMs"), false, "No deadline unless timeoutMs is set");
+  assert.equal(prepared.continuation.expiresAt, null);
   assert.equal(prepared.request.tools, undefined);
   assert.equal(prepared.request.messages, undefined);
   assert.ok(!prepared.request.prompt.includes("tyop/中文.ts"));
@@ -329,13 +330,18 @@ test("surface ids come from the session transcript: answer blocks by message id,
 });
 
 test("obsolete, expired, cross-session, and malformed continuations are rejected", async (t) => {
-  setup(t);
+  setup(t, { timeoutMs: 5000 });
   const p = await runBridge(input);
+  assert.equal(p.request.timeoutMs, 5000, "A set timeoutMs bounds the native request");
   p.continuation.expiresAt = Date.now() - 1;
   assert.match((await finish(p)).error, /timed out/);
   p.continuation.contract = "old";
   await assert.rejects(finish(p), /obsolete/);
   const valid = await runBridge(input);
+  // Only a ticket whose config set no deadline may omit its expiry.
+  const unlimited = { ...valid.continuation, config: { ...valid.continuation.config, timeoutMs: null } };
+  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-a", continuation: unlimited }), /obsolete/);
+  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-a", continuation: { ...valid.continuation, expiresAt: null } }), /obsolete/);
   await assert.rejects(runBridge({ operation: "finish", sessionId: "session-b", continuation: valid.continuation }), /Session changed/);
   await assert.rejects(runBridge({ operation: "finish" }), /continuation/);
 });

@@ -54,7 +54,9 @@ function nativeRequest(model, systemPrompt, prompt, config) {
   return { endMarker, request: {
     model, prompt,
     system: `${systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
-    effort: config.thinkingLevel, maxTokens: MAX_TOKENS, timeoutMs: config.timeoutMs,
+    effort: config.thinkingLevel, maxTokens: MAX_TOKENS,
+    // Without timeoutMs, model.complete sets no deadline of its own.
+    ...(config.timeoutMs !== null && { timeoutMs: config.timeoutMs }),
   } };
 }
 
@@ -65,7 +67,7 @@ function finishNative(input) {
     ticket.prepared.original !== ticket.trace?.original ||
     ticket.prepared.output !== (ticket.trace?.direction === "output") ||
     !/^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarker) ||
-    !Number.isFinite(ticket.expiresAt)) throw new Error("Invalid or obsolete translation continuation");
+    !(ticket.config?.timeoutMs === null ? ticket.expiresAt === null : Number.isFinite(ticket.expiresAt))) throw new Error("Invalid or obsolete translation continuation");
   checkSession(input.sessionId);
   if (input.sessionId !== ticket.trace.sessionId) throw new Error("Session changed while translating");
   const config = validateConfig(ticket.config);
@@ -74,7 +76,7 @@ function finishNative(input) {
   const store = storage(config, persistent, trace);
   let result;
   try {
-    if (Date.now() > ticket.expiresAt) throw new Error("Translation timed out");
+    if (ticket.expiresAt !== null && Date.now() > ticket.expiresAt) throw new Error("Translation timed out");
     const response = input.response;
     if (!response?.isAnswered) {
       const reason = ["aborted", "api-error", "empty-reply"].includes(response?.reason) ? response.reason : "unavailable";
@@ -277,7 +279,8 @@ export async function runBridge(input, { complete, signal } = {}) {
     const { endMarker, request } = nativeRequest(model, prepared.context.systemPrompt, prepared.context.messages[0].content[0].text, config);
     return {
       status: "prepared", request,
-      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, model, endMarker, expiresAt: Date.now() + config.timeoutMs + 5000 },
+      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, model, endMarker,
+        expiresAt: config.timeoutMs === null ? null : Date.now() + config.timeoutMs + 5000 },
     };
   } catch (error) {
     return saveResult({ status: signal?.aborted ? "cancelled" : "failed", error: error.message }, config, trace, store);
