@@ -74,7 +74,8 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
   writeFileSync(configurableFake, readFileSync(fake, 'utf8').replace('"medium", "Default translation thinking level"',
     'process.env.TRANSLATION_FIXTURE_THINKING || "medium", "Expected translation thinking level"'), { mode: 0o755 });
   const configPath = join(dir, "translate.json");
-  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, timeoutMs: 5000, claudeBackend: backend }));
+  // Native requests run with the default (no deadline) on the real host; the Pi backend keeps a limit.
+  writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, appendLanguageInstruction: true, claudeBackend: backend, ...(backend === "pi" && { timeoutMs: 5000 }) }));
   // Test this checkout, not whichever translator the developer installed in HOME.
   // The same compatibility symlink used by Orbit Tools is exercised end to end.
   const hooksDir = join(dir, ".agents", "hooks");
