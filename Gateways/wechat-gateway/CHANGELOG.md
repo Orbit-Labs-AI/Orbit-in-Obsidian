@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.10 — 2026-10-14
 
 ### Changed
 
@@ -12,6 +12,10 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - `status.json` written while the gateway is offline or stopped now says `跟随 Pi 当前配置` when Pi chooses the model, as the running status does, instead of `undefined/undefined`.
 - Attachments refuse Pi session transcripts wherever the gateway keeps them. The deny list only named the default `sessions` folder, so transcripts in a state directory moved with `PI_WECHAT_STATE_DIR` could be attached. The Pi child now also receives the sessions folder the gateway actually uses, and that folder, the configured one, the default one and `~/.ssh` are checked both as given and with symbolic links resolved.
+
+### Notes
+
+- Routine patch release with no new runtime dependency and no database change: a fresh database gets the same schema as before, and existing databases need no migration. Install Translator 0.6.8 or later first, as for 0.2.9. Publication does not deploy, restart or modify private settings.
 
 ## 0.2.9 — 2026-10-12
 
