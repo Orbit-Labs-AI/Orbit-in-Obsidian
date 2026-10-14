@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.6.13 — 2026-10-14
 
 ### Added
 
@@ -17,6 +17,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
+- This is routine patch **0.6.13**; see its [verification record](docs/testing.md#verification-record-for-0613). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.12. Pi is unchanged.
 - Installation links do not change: the existing `skills/translator` link exposes `SKILL.md`. The installer now also requires `claude-code/SKILL.md` in the source. The desktop app keeps its command list for a while, so after updating, `/translator` can take a few minutes, or a restart of the app, to appear in a new session's menu.
 
 ## 0.6.12 — 2026-10-14

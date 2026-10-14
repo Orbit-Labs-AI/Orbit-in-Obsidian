@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.13 — 2026-10-14
 
 ### 新增
 
@@ -17,6 +17,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
+- 这是常规补丁 **0.6.13**，详见其[验证记录](docs/testing.md#verification-record-for-0613)（英文）。翻译行为、扫描规则和缓存契约均不变，现有缓存和设置继续有效。更新实际安装副本后，新建 Claude Code 会话，或在仍运行 0.6.12 的会话中执行 `/reload-plugins`。Pi 部分没有变化。
 - 安装链接无需更改：现有的 `skills/translator` 链接就会让 `SKILL.md` 生效。安装器现在也要求源码中存在 `claude-code/SKILL.md`。桌面应用会把命令列表保留一段时间，因此更新后，`/translator` 可能要过几分钟或重启桌面应用，才会出现在新会话的菜单中。
 
 ## 0.6.12 — 2026-10-14

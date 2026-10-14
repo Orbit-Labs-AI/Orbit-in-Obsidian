@@ -1,5 +1,54 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.13
+
+Local run: **2026-10-14**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
+Code **2.1.299**, tmux **3.7c**. `npm run test:all`: **1,015 Node tests passed,
+0 failed, 0 skipped**, followed by **52 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+`npm run test:coverage` also passed all **1,015 tests**, with no failures/skips:
+**96.41% lines, 90.39% branches, 93.73% functions** for its configured file set.
+An earlier coverage run of the same code also passed every test but could not
+report coverage: Node found one child process's coverage file empty. It did not
+recur in two later full runs. A local documentation checker passed **233 relative
+links/anchors** across the Translator and repository guides. `npm pack --dry-run`
+includes **46 files**. Release-policy unit tests: **24 passed**; `bash -n
+install.sh` and `git diff --check` passed.
+
+0.6.13 lists `/translator` in the Claude Code desktop app's menu for a session
+that has not started. Beyond the suite above:
+
+- How the app builds that menu was read from its own code (Claude desktop
+  2.37337.1): a short stream-json Claude Code run with `disableAllHooks`, whose
+  `initialize` commands it caches per folder. A project session's process starts
+  only with a first message, and its band or pane is drawn only for a running
+  process. `claude-skill.test.mjs` replays the menu query.
+- `claude-skill.test.mjs` and `claude-desktop.test.mjs` also passed against
+  Claude Code **2.1.295**, the build the desktop app bundles, through a `claude`
+  first on `PATH`.
+- The new tests fail without the change: seven native cases against 0.6.12's
+  `register.js`, both `claude-skill.test.mjs` cases without `SKILL.md`, and its
+  real-binary case without the `session.start` try/catch or without the
+  manifest's `"skills": []`. Before that field was added, a full run failed
+  `claude-integration.test.mjs` (Pi backend) and `claude-tui.test.mjs`, where
+  `--plugin-dir` read `SKILL.md` as `/translator:translator`.
+- In a real terminal with the skills-folder install, `/translator status` typed
+  mid-turn ran when the turn ended, answered by the mod, with no model request.
+  With hooks disabled, the skill's text and arguments reach the model; under
+  `--safe-mode` and `--bare` the skill is not loaded at all. No real model's reply
+  was requested.
+- An independent read-only review found no blocking defect. Its findings
+  corrected the safe and bare mode claims, narrowed the registration catch and
+  extended `claude-skill.test.mjs`; it also ran the new behavior on Claude Code
+  2.1.293 and 2.1.295.
+
+Not checked by hand: the desktop app's own painting of the menu, the settings
+pane and the button row. Pi 1.0.4 and 1.1.0 and Claude Code 2.1.292 to 2.1.296
+were not retested, except as stated above.
+
 ## Verification record for 0.6.12
 
 Local run: **2026-10-14**, macOS, Node **26.8.2**, Pi **1.2.0**, Claude Code

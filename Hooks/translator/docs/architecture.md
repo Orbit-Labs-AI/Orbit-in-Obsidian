@@ -5,7 +5,8 @@ dependency rules, what the installer creates, and how each agent translates a
 prompt or an answer. The translation contract below is implemented in 0.6.10;
 see the [0.6.10 verification record](testing.md#verification-record-for-0610).
 0.6.12 keeps its scanner rules and cache contract and makes the time limit
-optional.
+optional. 0.6.13 keeps them too and lists Claude Code's `/translator` before any
+hook runs.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.

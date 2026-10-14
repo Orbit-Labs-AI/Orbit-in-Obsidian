@@ -1,6 +1,6 @@
 {
   "name": "translator",
-  "version": "0.6.12",
+  "version": "0.6.13",
   "description": "Isolated prompt translation and display-only Chinese answers with local bilingual records",
   "author": { "name": "yhyfhgs", "url": "https://github.com/yhyfhgs" },
   "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Hooks/translator/claude-code",
