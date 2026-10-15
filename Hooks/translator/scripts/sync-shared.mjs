@@ -3,7 +3,7 @@
 // generated copies of host-neutral modules, never separate implementations.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const COPIES = [["literals.mjs", "literals.js"], ["features.mjs", "features.js"]];
+const COPIES = [["literals.mjs", "literals.js"], ["features.mjs", "features.js"], ["recall.mjs", "recall.js"]];
 if (process.argv.slice(2).some((arg) => arg !== "--check")) throw new Error("Usage: sync-shared.mjs [--check]");
 for (const [from, to] of COPIES) {
   const source = new URL(`../shared/${from}`, import.meta.url);

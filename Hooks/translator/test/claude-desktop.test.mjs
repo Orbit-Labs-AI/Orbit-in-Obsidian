@@ -16,7 +16,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // A local Messages API fixture: translations answer at once; main requests follow
 // a script, so a turn can be held open while the test types into it.
 async function fixture() {
-  const script = [];
+  // `requests`: every main-model request, as sent.
+  const script = [], requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -34,6 +35,7 @@ async function fixture() {
         : text.replace("插入的提示", "The inserted prompt.").replace("请检查", "Please check.");
       content = [{ type: "text", text: `${translated}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0]}` }];
     } else if (system.includes("offline test fixture")) {
+      requests.push(JSON.stringify(input));
       const step = script.shift() || { text: "Result ready." };
       if (step.delay) await sleep(step.delay);
       content = step.read ? [{ type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "").slice(0, 24)}`, name: "Read", input: { file_path: step.read } }]
@@ -57,7 +59,7 @@ async function fixture() {
     res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { script, server, url: `http://127.0.0.1:${server.address().port}` };
+  return { script, requests, server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
 // A headless session in the SDK's form, as Claude Code Desktop runs it: the app
@@ -176,8 +178,12 @@ test("real Claude, drawn as the desktop app draws: English prompt rows, Chinese 
     await sleep(800);
     const inserted = app.send("插入的提示");
     await app.result("Saw both.");
-    const folded = transcript().find((row) => row.attachment?.type === "queued_command" && row.attachment.prompt === "The inserted prompt.");
-    assert.equal(folded?.attachment.source_uuid, inserted, "The app's id for a folded prompt is the queued_command's source_uuid");
+    const folded = transcript().find((row) => row.attachment?.type === "queued_command" && row.attachment.source_uuid === inserted);
+    assert.ok(folded, "The app's id for a folded prompt is the queued_command's source_uuid");
+    assert.deepEqual(f.requests.filter((body) => /\p{Script=Han}/u.test(body)), [], "No main-model request carries the Chinese");
+    // The queue keeps what was typed; the row's rendering, which the model reads, is the English.
+    assert.equal(folded.attachment.prompt, "插入的提示");
+    assert.match(JSON.stringify(folded.rendered), /The inserted prompt\./);
     const original = await eventually(() => app.render("UserMessage", inserted, { text: "The inserted prompt.", origin: { kind: "sdk" }, isExpanded: true }),
       (drawn) => drawn.lines.includes("插入的提示"));
     assert.ok(original.lines.includes("插入的提示"), `The original is drawn under the app's mid-turn row; artifacts: ${dir}`);

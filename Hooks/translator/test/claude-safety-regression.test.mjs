@@ -16,10 +16,11 @@ const deferred = () => {
 
 // Exercise the actual hook, including the response door missing from Claude
 // 2.1.292's native test kit. This is not a replacement for the real-host tests.
-async function harness({ noPersist = false, native = false, backend = 'native', locked = false } = {}) {
+// `surfaces`: what draws the session; with one, an answer is translated after its turn.
+async function harness({ noPersist = false, native = false, backend = 'native', locked = false, surfaces } = {}) {
   const { register } = await import(`../claude-code/hooks/register.js?safety=${++instance}`);
   let hooks = [];
-  const h = { sessionId: "session-a", calls: [], completions: [], entered: [], registered: [], opened: [], invalidations: 0, spawnClosed: 0,
+  const h = { sessionId: "session-a", calls: [], completions: [], entered: [], rows: [], registered: [], opened: [], toasts: [], invalidations: 0, spawnClosed: 0,
     store: new Map(), storeReads: [], storeWrites: [], states: new Map(), notices: [], statuses: [] };
   const on = (event, match, run) => {
     if (typeof match === "function") { run = match; match = {}; }
@@ -36,6 +37,7 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     session: {
       id: async () => h.sessionId,
       model: async () => "offline-model",
+      ...(surfaces && { surfaces: async () => surfaces }),
       append: async ({ message }) => { await h.beforeNotice?.(); h.notices.push(message); return { uuid: `notice-${h.notices.length}`, message }; },
     },
     store: {
@@ -46,16 +48,18 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
       get: async (ref) => ({ value: h.states.get(stateKey(ref)), version: 0 }),
       set: async (ref, value) => {
         if (DISPLAY.includes(ref.key)) await h.beforeState?.();
+        if (ref.key === 'memory') await h.beforeStore?.(ref, value);
         h.states.set(stateKey(ref), value);
         return { isSet: true, version: 1 };
       },
     },
-    command: { register: async (spec) => { h.registered.push(spec); } },
-    clock: { after: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return { cancel: () => clearTimeout(timer) }; } },
+    command: { register: async (spec) => { h.registered.push(spec); }, list: async () => { if (!h.commands) throw new Error('no list'); return h.commands; } },
+    clock: { after: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return { cancel: () => clearTimeout(timer) }; },
+      now: async () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
     model: { complete: async (request, options) => { h.completions.push({ request, signal: options.signal }); return await h.completeModel?.(request, options) || { isAnswered: false, reason: 'api-error' }; } },
     ui: {
       status: async (text) => { h.statuses.push({ sessionId: h.sessionId, text }); },
-      invalidate: () => { h.invalidations++; }, toast: async () => {},
+      invalidate: () => { h.invalidations++; }, toast: async (text) => { h.toasts.push(text); },
       open: async (pane) => { h.opened.push(pane); return { isPlaced: true }; }, close: async () => {},
       resolve: () => Object.fromEntries(["Box", "Text", "Markdown", "Button", "Select", "Input"].map((type) => [type, (props) => ({ type, props })])),
     },
@@ -93,6 +97,8 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     };
   };
   register(on, { bridgePath: "/fixture-bridge.mjs" });
+  h.$ = $;
+  h.handler = handler;
   h.drawn = () => [...h.states.keys()].filter((key) => DISPLAY.includes(JSON.parse(key)[2])).length;
   // Claude Code reloads the module when its files change: a fresh copy with empty
   // variables takes every later event, sharing the host and its $.state, while
@@ -111,7 +117,9 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
     return submit.run($, { text, origin: { kind: 'composer' }, turnId: 'running-turn' }, next);
   };
   // The engine stores a row: the prompt as its own turn, or folded into a running turn.
-  h.append = (event) => handler('session.append', event)($, event, async () => ({ uuid: event.uuid, message: event.message }));
+  // `h.rows` holds each row as stored: what the model reads.
+  h.append = (event) => handler('session.append', event)($, event, async (row) => { h.rows.push(row); return { uuid: event.uuid, message: row.message }; });
+  h.read = () => h.rows.at(-1).message.content.map((block) => block.text).join('\n');
   h.storedPrompt = (uuid, text) => h.append({ door: 'prompt', uuid, origin: { kind: 'composer' },
     message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } });
   h.folded = (uuid, text) => h.append({ door: 'delivery', uuid, origin: { kind: 'composer' },
@@ -119,8 +127,16 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
       text: `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>` }] } });
   h.command = (subcommand = '', arg = '') => handler('command.run', { command: 'translator' })($, { command: 'translator', args: `${subcommand} ${arg}`.trim() });
   h.start = () => handler('session.start', {})($, {}, async () => ({}));
-  h.resume = () => handler('classic.SessionStart', { source: 'resume' })($, { source: 'resume' }, async () => ({}));
-  h.abort = (turnId) => handler('turn.abort', {})($, { turnId }, async () => ({}));
+  h.resume = () => handler('classic.SessionStart', { source: 'resume' })($, { source: 'resume', session_id: h.sessionId,
+    transcript_path: `/fixture/projects/-work/${h.sessionId}.jsonl` }, async () => ({}));
+  h.hasHook = (event) => hooks.some((hook) => hook.event === event);
+  h.classic = (e) => handler('classic.SessionStart', { source: e.source })($, e, async () => ({}));
+  // Any prompt event: by default the person's, typed while Claude is idle, never stored.
+  h.submit = (e) => {
+    const submit = hooks.find((hook) => hook.event === 'prompt.submit');
+    const next = Object.assign(async (input) => { next.called = true; h.entered.push(input); return { text: input.text }; }, { called: false });
+    return submit.run($, { origin: { kind: 'composer' }, ...e }, next);
+  };
   h.prompt = async (signal) => {
     const hook = hooks.find((hook) => hook.event === 'prompt.submit');
     const next = Object.assign(async (e) => { next.called = true; h.entered.push(e); return { text: e.text }; }, { signal, called: false });
@@ -129,29 +145,30 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
   };
   h.band = () => handler("ui.render", { component: "AbovePrompt" })($, { component: "AbovePrompt", props: {} }, async () => ({}));
   h.pane = () => handler('ui.render', { component: 'Pane', requestId: 'translation-settings' })($, { component: 'Pane', requestId: 'translation-settings', props: {} });
-  h.renderPrompt = (uuid, text, origin = { kind: 'composer' }) => handler('ui.render', { component: 'UserMessage' })($, {
-    component: 'UserMessage', requestId: uuid, props: { text, origin, isExpanded: false },
+  h.renderPrompt = (uuid, text, origin = { kind: 'composer' }, surface = 'terminal') => handler('ui.render', { component: 'UserMessage' })($, {
+    component: 'UserMessage', surface, requestId: uuid, props: { text, origin, isExpanded: false },
   }, async () => ({ type: 'original', props: { text } }));
-  // The engine stores the submitted prompt as a row while the dispatch runs.
-  h.submitStored = async (uuid, text = '请检查') => {
+  // The engine stores the submitted prompt as a row while the dispatch runs; `below`
+  // is what hooks below this one make of its text.
+  h.submitStored = async (uuid, text = '请检查', below = (entered) => entered) => {
     const submit = hooks.find((hook) => hook.event === 'prompt.submit');
     const append = handler('session.append', { door: 'prompt' });
     const next = Object.assign(async (e) => {
       next.called = true;
       h.entered.push(e);
-      const message = { type: 'user', role: 'user', content: [{ type: 'text', text: e.text }] };
-      await append($, { door: 'prompt', uuid, message, origin: { kind: 'composer' } }, async () => ({ uuid, message }));
+      const message = { type: 'user', role: 'user', content: [{ type: 'text', text: below(e.text) }] };
+      await append($, { door: 'prompt', uuid, message, origin: { kind: 'composer' } }, async (row) => { h.rows.push(row); return { uuid, message: row.message }; });
       return { text: e.text };
     }, { called: false });
     return submit.run($, { text, origin: { kind: 'composer' } }, next);
   };
-  h.hint = async () => (await handler('ui.render', { component: 'PromptHint' })($, { component: 'PromptHint', props: { hint: '? for shortcuts', isDraft: false, isWorking: false } }, async (e) => e)).props.tail;
+  h.hint = async () => (await handler('ui.render', { component: 'PromptHint' })($, { component: 'PromptHint', surface: 'terminal', props: { hint: '? for shortcuts', isDraft: false, isWorking: false } }, async (e) => e)).props.tail;
   h.render = (uuid, text, props = {}) => handler("ui.render", { component: "AssistantMessage" })($, {
-    component: "AssistantMessage", requestId: uuid, props: { text, isFirstOfReply: true, ...props },
+    component: "AssistantMessage", surface: "terminal", requestId: uuid, props: { text, isFirstOfReply: true, ...props },
   }, async () => ({ type: "original", props: { text } }));
-  h.step = async (turnId, rows, signal, { beforeRows } = {}) => {
+  h.step = async (turnId, rows, signal, { beforeRows, stopReason = "end_turn", index = 0 } = {}) => {
     const answer = rows.map((row) => row.text).join("\n");
-    const e = { turnId, index: 0 };
+    const e = { turnId, index };
     const stream = handler("turn.step", e)($, e, Object.assign(async function* () {
       await beforeRows?.();
       for (const { uuid, text } of rows) {
@@ -159,7 +176,7 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
         const stored = await handler("session.append", event)($, event, async () => ({ uuid, message: event.message }));
         assert.deepEqual(stored, { uuid, message: event.message }, "The original response is never rewritten");
       }
-      return { answer, stopReason: "end_turn", toolUses: [] };
+      return { answer, stopReason, toolUses: [] };
     }, { signal }));
     let step = await stream.next();
     while (!step.done) step = await stream.next();
@@ -235,16 +252,17 @@ for (const noPersist of [false, true]) {
     release.resolve();
     await Promise.all([first, second]);
     assert.match((await h.command("status")).text, /Input ON/);
-    assert.equal(h.calls.filter((req) => req.modes.enabled === false).length, 2, "Refresh and next toggle both see the first toggle's OFF value");
+    assert.equal(h.calls.filter((req) => req.modes.enabled === false).length, 1, "The next toggle sees the first toggle's OFF value");
   });
 
-  for (const failure of noPersist ? ["config", "refresh"] : ["config", "store", "refresh"]) {
+  // A toggle reads the configuration once and shows the result of its own change.
+  for (const failure of noPersist ? ["config"] : ["config", "store"]) {
     test(`Claude queued controls recover after ${failure} failure (memory=${noPersist})`, async () => {
       const h = await harness({ noPersist });
       const started = deferred(), release = deferred();
       let calls = 0;
       h.beforeWorker = async () => {
-        if (++calls === (failure === "refresh" ? 2 : 1)) {
+        if (++calls === 1) {
           started.resolve();
           await release.promise;
           if (failure !== "store") throw new Error("Fixture failure");
@@ -260,7 +278,7 @@ for (const noPersist of [false, true]) {
       await first;
       await second;
       const status = await h.command("status");
-      assert.match(status.text, failure === "refresh" ? /Input OFF/ : /Input ON/);
+      assert.match(status.text, /Input ON/);
       assert.match(status.text, /Output ON/);
       assert.ok(h.calls.every((req) => req.operation === "config"), "Recovery never starts a model turn");
     });
@@ -290,15 +308,13 @@ for (const noPersist of [false, true]) {
     if (noPersist) assert.deepEqual([h.storeReads, h.storeWrites], [[], []]);
   });
 
-  test(`Claude a late refresh never overwrites the active session's band (memory=${noPersist})`, { timeout: 5000 }, async () => {
+  test(`Claude a late update never overwrites the active session's band (memory=${noPersist})`, { timeout: 5000 }, async () => {
     const h = await harness({ noPersist });
     const started = deferred(), release = deferred();
-    let calls = 0;
-    h.beforeWorker = async (req) => {
-      if (req.sessionId === "session-a" && ++calls === 2) { started.resolve(); await release.promise; }
-    };
+    let held = false;
+    h.beforeStore = async () => { if (!held) { held = true; started.resolve(); await release.promise; } };
     const first = h.command("input", "off");
-    await started.promise; // The OFF value is committed; its refresh is suspended.
+    await started.promise; // The OFF value is being saved when the session switches.
     h.sessionId = "session-b";
     const next = await h.command("output", "on");
     release.resolve();
@@ -339,8 +355,9 @@ for (const noPersist of [false, true]) test(`Claude menu, commands, and buttons 
   assert.equal(shown(await h.pane(), 'settings-thinking'), 'xhigh');
   assert.equal(shown(await h.pane(), 'settings-model'), 'claude-sonnet-4-6[1m]');
   assert.deepEqual(elements(await h.pane()).filter((node) => node.type === 'Select'), [], 'The pane has no dropdowns');
+  // No hotkeys: a digit typed into an empty prompt box would press them.
   assert.deepEqual(elements(await h.band()).filter((node) => node.type === 'Button').map((node) => [node.props.label, node.props.hotkey]),
-    [['Input: OFF', '1'], ['Instruction: ON', '2'], ['Output: ON', '3']]);
+    [['Input: OFF', undefined], ['Instruction: ON', undefined], ['Output: ON', undefined]]);
   assert.ok(h.invalidations > invalidations, 'All mounted render sites are invalidated after each update');
   assert.ok(h.calls.every((call) => ['config', 'rows'].includes(call.operation)), 'Only settings reads and the display restore; never a translation');
   if (noPersist) assert.deepEqual([h.storeReads, h.storeWrites], [[], []]);
@@ -409,9 +426,10 @@ for (const direction of ['input', 'output']) for (const phase of ['worker', 'mod
     };
     const running = direction === 'input' ? h.prompt() : h.step('cancelled-turn', [{ uuid: 'cancelled-row', text: 'Original answer.' }]);
     await started.promise;
-    const band = await h.band();
-    assert.equal(element(band, 'translation-cancel').hotkey, '4');
-    assert.deepEqual(elements(band).filter((node) => node.type === 'Button').slice(0, 3).map((node) => node.props.hotkey), ['1', '2', '3']);
+    let band = await h.band();
+    // The worker's first step shows Cancel after a moment; a model call shows it at once.
+    for (let tries = 0; tries < 50 && !element(band, 'translation-cancel'); tries++) { await new Promise((resolve) => setTimeout(resolve, 20)); band = await h.band(); }
+    assert.equal(element(band, 'translation-cancel').hotkey, undefined);
     await element(band, 'translation-cancel').onPress();
     const result = await running;
     if (direction === 'input') assert.match(result.drop, /NOT sent.*cancelled/);
@@ -463,7 +481,9 @@ for (const phase of ['state', 'notice']) test(`Claude stops advertising cancella
   }
 });
 
-for (const source of ['signal', 'turn.abort', 'session']) test(`Claude ${source} cancellation reaches both input and output controllers`, { timeout: 5000 }, async () => {
+// An interrupt stops both where the turn waits for the answer (no surface draws);
+// a session change stops the prompt's translation, never the answer's.
+for (const source of ['signal', 'session']) test(`Claude ${source} cancellation reaches the input controller, and the output one only for an interrupt`, { timeout: 5000 }, async () => {
   const h = await harness({ native: true });
   const first = deferred(), second = deferred(), release = deferred();
   let calls = 0;
@@ -478,16 +498,16 @@ for (const source of ['signal', 'turn.abort', 'session']) test(`Claude ${source}
   const output = h.step('active-turn', [{ uuid: 'row', text: 'Original answer.' }], stop.signal);
   await second.promise;
   if (source === 'signal') stop.abort();
-  else if (source === 'turn.abort') await h.abort('active-turn');
   else { h.sessionId = 'session-b'; await h.resume(); }
   assert.match((await input).drop, /NOT sent.*cancelled/);
+  if (source === 'session') release.resolve();
   assert.equal(await output, 'Original answer.');
-  assert.ok(h.completions.every((call) => call.signal.aborted));
+  assert.deepEqual(h.completions.map((call) => call.signal.aborted), [true, source === 'signal']);
   release.resolve();
   await setImmediate();
   assert.deepEqual(h.entered, []);
-  assert.deepEqual(h.notices, []);
-  assert.equal(h.drawn(), 0);
+  assert.deepEqual(h.notices, [], 'No notice lands in another session');
+  assert.equal(h.drawn(), source === 'signal' ? 0 : 1, "A session change keeps the answer's Chinese");
   assert.equal(element(await h.band(), 'translation-cancel'), undefined);
 });
 
@@ -509,7 +529,8 @@ test('Claude draws the original Chinese under the English prompt row, display on
   h.workerResult = (req) => req.operation === 'input' ? { status: 'translated', text: 'Please check.',
     data: { direction: 'input', sessionId: req.sessionId, original: '请检查', translated: 'Please check.', requestId } } : undefined;
   await h.submitStored('prompt-row-1');
-  assert.deepEqual(h.entered.map((e) => e.text), ['Please check.'], 'The model receives only the English');
+  assert.deepEqual(h.entered.map((e) => e.text), ['请检查'], "The typed text enters, so Claude Code's own prompt history keeps it");
+  assert.equal(h.read(), 'Please check.', 'The stored row, all the model reads, is the English');
   const drawn = JSON.stringify(await h.renderPrompt('prompt-row-1', 'Please check.'));
   assert.ok(drawn.includes('请检查') && drawn.includes('Translator · Input · original · display only'), drawn);
   assert.equal((await h.renderPrompt('another-row', 'Please check.')).type, 'original', 'Only the stored row gets the drawing');
@@ -524,7 +545,7 @@ test('Claude rebuilds prompt and answer displays from the session journal on res
     { row: 'a-1', direction: 'output', original: 'Done.', translated: '完成。' },
   ] } : undefined;
   await h.resume();
-  for (let i = 0; i < 5; i++) await setImmediate();
+  await settle();
   assert.ok(JSON.stringify(await h.renderPrompt('u-1', 'Please check.')).includes('请检查'));
   assert.ok(JSON.stringify(await h.render('a-1', 'Done.')).includes('完成。'));
 });
@@ -535,7 +556,7 @@ test('Claude rebuilds prompt and answer displays from the session journal on res
 // next turn's own prompt row.
 const inputResult = (requestId, original = '请检查', translated = 'Please check.') => (req) => req.operation === 'input'
   ? { status: 'translated', text: translated, data: { direction: 'input', sessionId: req.sessionId, original, translated, requestId } } : undefined;
-const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+const settle = async () => { for (let i = 0; i < 40; i++) await setImmediate(); };
 const shows = async (h, uuid, text, origin) => JSON.stringify(await h.renderPrompt(uuid, text, origin));
 const outputCalls = (h) => h.calls.filter((c) => c.operation === 'output').length;
 
@@ -543,9 +564,10 @@ test('Claude draws the original under a prompt folded into the running turn, and
   const h = await harness();
   const requestId = randomUUID();
   h.workerResult = inputResult(requestId);
-  assert.deepEqual(await h.queue(), { text: 'Please check.' });
+  assert.deepEqual(await h.queue(), { text: '请检查' }, 'The queue holds the typed text');
   assert.equal(h.drawn(), 0, 'Nothing is stored while the prompt waits in the queue');
-  await h.folded('folded-row', 'Please check.');
+  await h.folded('folded-row', '请检查');
+  assert.ok(h.read().includes('\nPlease check.\n') && !h.read().includes('请检查'), 'The folded row the model reads holds the English');
   const drawn = await shows(h, 'folded-row', 'Please check.');
   assert.ok(drawn.includes('请检查') && drawn.includes('Translator · Input · original · display only'), drawn);
   await settle();
@@ -559,7 +581,8 @@ test('Claude draws the original under a prompt queued behind a turn and stored a
   const requestId = randomUUID();
   h.workerResult = inputResult(requestId, '排队的提示', 'The queued prompt.');
   await h.queue('排队的提示');
-  await h.storedPrompt('next-turn-row', 'The queued prompt.');
+  await h.storedPrompt('next-turn-row', '排队的提示');
+  assert.equal(h.read(), 'The queued prompt.');
   assert.ok((await shows(h, 'next-turn-row', 'The queued prompt.')).includes('排队的提示'));
   await settle();
   assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'next-turn-row' && c.requestId === requestId));
@@ -569,10 +592,12 @@ test('Claude matches a waiting translation only on whole lines of a stored row',
   const h = await harness();
   h.workerResult = inputResult(randomUUID());
   await h.queue();
-  await h.storedPrompt('longer-row', 'Please check. Then summarize the logs.');
-  await h.folded('quoted-row', 'Never "Please check." again');
+  await h.storedPrompt('longer-row', '请检查 Then summarize the logs.');
+  await h.folded('quoted-row', 'Never "请检查" again');
   assert.equal(h.drawn(), 0, 'Part of another prompt is not this prompt');
-  await h.storedPrompt('exact-row', '  Please check.  \n\nA context block the engine added.');
+  assert.ok(h.rows.every((row) => !row.message.content[0].text.includes('Please check.')), 'and is never rewritten');
+  await h.storedPrompt('exact-row', '  请检查  \n\nA context block the engine added.');
+  assert.equal(h.read(), '  Please check.  \n\nA context block the engine added.');
   assert.ok((await shows(h, 'exact-row', 'Please check.')).includes('请检查'));
 });
 
@@ -604,9 +629,10 @@ test('Claude forgets a translated prompt that was never stored', async () => {
   h.dropNext = true;
   assert.ok((await h.queue()).drop, 'A plugin below dropped the prompt');
   await settle();
-  await h.storedPrompt('english-row', 'Please check.');
+  await h.storedPrompt('later-row', '请检查');
+  assert.equal(h.read(), '请检查', 'A prompt dropped below leaves nothing to rewrite a later row with');
   assert.equal(h.drawn(), 0);
-  assert.equal((await h.renderPrompt('english-row', 'Please check.')).type, 'original');
+  assert.equal((await h.renderPrompt('later-row', '请检查')).type, 'original');
 });
 
 test("Claude keeps a mid-turn prompt's original through a reload of the module", async () => {
@@ -615,7 +641,8 @@ test("Claude keeps a mid-turn prompt's original through a reload of the module",
   h.workerResult = inputResult(requestId);
   await h.queue();
   await h.reload(); // The translator was updated while the prompt waited in the queue.
-  await h.folded('row-after-reload', 'Please check.');
+  await h.folded('row-after-reload', '请检查');
+  assert.ok(h.read().includes('\nPlease check.\n'), 'The new copy rewrites the row');
   assert.ok((await shows(h, 'row-after-reload', 'Please check.')).includes('请检查'));
   await settle();
   assert.ok(h.calls.some((c) => c.operation === 'link' && c.row === 'row-after-reload' && c.requestId === requestId));
@@ -662,4 +689,319 @@ test('Claude keeps memory-only session settings through a reload of the module',
   await h.reload();
   assert.match((await h.command('status')).text, /Output ON/);
   assert.deepEqual([h.storeReads, h.storeWrites], [[], []], 'Memory-only settings never touch the persistent store');
+});
+
+test('Claude has no turn.abort hook: an abort of any turn never cancels a translation', async () => {
+  const h = await harness();
+  assert.equal(h.hasHook('turn.abort'), false);
+});
+
+test('Claude translates an answer after its turn where a surface draws it: the turn ends at once, an interrupt leaves it, and it is drawn when done', { timeout: 5000 }, async () => {
+  const h = await harness({ surfaces: ['terminal'] });
+  await h.command('output', 'on');
+  const translating = deferred(), release = deferred();
+  h.beforeWorker = async (req) => { if (req.operation === 'output') { translating.resolve(); await release.promise; } };
+  const stop = new AbortController();
+  const answer = await h.step('detached-turn', [{ uuid: 'detached-row', text: 'Original answer.' }], stop.signal);
+  assert.equal(answer, 'Original answer.', 'The step returns its result unchanged');
+  assert.equal(outputCalls(h), 0, 'It starts once the turn completes, whose dispatch an interrupt does not end');
+  await h.complete('detached-turn', 'Original answer.');
+  await translating.promise;
+  stop.abort(); // The person interrupts, or a later turn starts.
+  assert.equal(h.drawn(), 0, 'Not drawn yet');
+  release.resolve();
+  await settle();
+  assert.deepEqual(markdown(await h.render('detached-row', 'Original answer.')), [TRANSLATED]);
+  assert.equal(h.notices.length, 1);
+  assert.deepEqual(h.states.get(JSON.stringify(['session-a', 'translator', 'pending', 'session:session-a'])), [], 'Nothing left pending');
+});
+
+test('Claude Cancel still stops an answer translated after its turn', { timeout: 5000 }, async () => {
+  const h = await harness({ surfaces: ['terminal'], native: true });
+  const asked = deferred(), release = deferred();
+  h.completeModel = async () => { asked.resolve(); await release.promise; return { isAnswered: true, text: 'Late success' }; };
+  await h.step('cancel-turn', [{ uuid: 'cancel-row', text: 'Original answer.' }]);
+  await h.complete('cancel-turn', 'Original answer.');
+  await asked.promise;
+  await element(await h.band(), 'translation-cancel').onPress();
+  release.resolve();
+  await settle();
+  assert.equal(h.drawn(), 0);
+  assert.deepEqual(h.notices, []);
+  assert.equal(element(await h.band(), 'translation-cancel'), undefined);
+});
+
+test('Claude resumes an answer whose translation a reload ended', { timeout: 5000 }, async () => {
+  const h = await harness({ surfaces: ['terminal'] });
+  await h.command('output', 'on');
+  const never = deferred();
+  h.beforeWorker = async (req) => { if (req.operation === 'output' && !h.reloaded) await never.promise; };
+  await h.step('reload-turn', [{ uuid: 'pending-row', text: 'Original answer.' }]);
+  await h.complete('reload-turn', 'Original answer.');
+  await settle();
+  h.reloaded = true; // The old copy's work ended with it; the new copy runs session.start.
+  await h.reload();
+  await settle();
+  assert.deepEqual(markdown(await h.render('pending-row', 'Original answer.')), [TRANSLATED]);
+  assert.equal(h.calls.filter((c) => c.operation === 'output' && c.row === 'pending-row').length, 2, 'Asked again by the new copy');
+});
+
+test('Claude in-process /resume loads the session it switches to, once its id is current', { timeout: 5000 }, async () => {
+  const h = await harness();
+  h.workerResult = (req) => req.operation === 'rows' ? { status: 'rows', rows: req.sessionId === 'session-b'
+    ? [{ row: 'b-1', direction: 'output', translated: '完成。' }] : [] } : undefined;
+  await h.start();
+  // classic.SessionStart runs while $.session.id() still names the old session.
+  const e = { source: 'resume', session_id: 'session-b', transcript_path: '/fixture/projects/-work/session-b.jsonl' };
+  await h.classic(e);
+  setTimeout(() => { h.sessionId = 'session-b'; }, 50);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await settle();
+  assert.ok(h.calls.some((c) => c.operation === 'rows' && c.sessionId === 'session-b'), 'The switched-to session is restored');
+  assert.ok(JSON.stringify(await h.render('b-1', 'Done.')).includes('完成。'));
+  assert.equal(await h.hint(), '  Translator · Input', "The band and hint show the new session's settings");
+});
+
+// A hook of the harness's current copy, and its $, for events the helpers do not raise.
+const handler = (h, event, match = {}) => h.handler(event, match);
+const $ = (h) => h.$;
+const translations = { '请检查': 'Please check.', '请检查日志': 'Please check the logs.', '/tmp/日志.txt 里有错误': 'There is an error in /tmp/日志.txt' };
+const translateAll = (req) => req.operation === 'input' ? { status: 'translated', text: translations[req.text] ?? 'Translated.',
+  data: { direction: 'input', sessionId: req.sessionId, original: req.text, translated: translations[req.text] ?? 'Translated.', requestId: randomUUID() } } : undefined;
+const HAN = /[一-鿿]/u;
+
+test('Claude stores a row the engine joined from two queued prompts in English, and draws both originals in the order sent', async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  await h.queue('请检查');
+  await h.queue('请检查日志');
+  await h.folded('joined-row', '请检查\n请检查日志');
+  assert.ok(h.read().includes('\nPlease check.\nPlease check the logs.\n') && !HAN.test(h.read()), h.read());
+  const drawn = await shows(h, 'joined-row', 'Please check.\nPlease check the logs.');
+  assert.ok(drawn.includes('请检查\\n\\n请检查日志'), drawn);
+});
+
+test("Claude stores an idle prompt's row in English even when a hook below changed its text", async () => {
+  for (const [below, stored] of [[(text) => `Re: ${text} (urgent)`, 'Re: Please check. (urgent)'],
+    [(text) => `${text}\n\nSent from my phone`, 'Please check.\n\nSent from my phone'],
+    [(text) => `${text} /tmp/日志.txt`, 'Please check. /tmp/日志.txt'],
+    // Chinese prose would remain around the swapped text: all of it gives way.
+    [() => '请检查一下', 'Please check.']]) {
+    const h = await harness();
+    h.workerResult = translateAll;
+    await h.submitStored('changed-row', '请检查', below);
+    assert.deepEqual(h.entered.map((e) => e.text), ['请检查']);
+    assert.equal(h.read(), stored);
+    assert.ok((await shows(h, 'changed-row', h.read())).includes('请检查'));
+    assert.deepEqual(h.toasts, []);
+  }
+});
+
+test('Claude warns when the stored row of an idle prompt took no English, and only then', async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  await h.submitStored('context-row', '请检查', () => '<system-reminder>Only context.</system-reminder>');
+  assert.equal(h.toasts.length, 1);
+  assert.match(h.toasts[0], /could not be stored in English; the model may read it as typed/);
+  // A copy that did not store the row (a reload during the translation) never warns.
+  assert.deepEqual(await h.submit({ text: '请检查' }), { text: '请检查' });
+  assert.equal(h.toasts.length, 1);
+});
+
+test("Claude translates only the person's words of a prompt the desktop app wrapped in context blocks", async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  const head = '<system-reminder>\nToday is 2026-10-15. 中文提醒\n</system-reminder>\n', tail = '\n<widget_context_hint>宽度 400</widget_context_hint>';
+  await h.submitStored('wrapped-row', `${head}请检查${tail}`);
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'input').map((c) => c.text), ['请检查']);
+  assert.equal(h.read(), `${head}Please check.${tail}`, 'Context blocks stay as the app wrote them');
+});
+
+test('Claude passes command lines, meta prompts and prompts not of the person through as typed', async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  for (const e of [{ text: '/review 请检查' }, { text: '/translator 中文' }, { text: '请检查', isMeta: true }, { text: '请检查', command: 'review' },
+    { text: '请检查', origin: { kind: 'task-notification' } }, { text: '请检查', origin: { kind: 'plugin', asUser: false } }]) {
+    assert.deepEqual(await h.submit(e), { text: e.text }, JSON.stringify(e));
+  }
+  assert.equal(h.calls.filter((c) => c.operation === 'input').length, 0);
+  // A path is not a command; a plugin's prompt sent as the person's own is the person's.
+  for (const e of [{ text: '/tmp/日志.txt 里有错误' }, { text: '请检查', origin: { kind: 'plugin', asUser: true } }]) await h.submit(e);
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'input').map((c) => c.text), ['/tmp/日志.txt 里有错误', '请检查']);
+});
+
+test('Claude translates an answer cut at the output cap with its continuation, once, under its last row', async () => {
+  const h = await harness();
+  await h.command('output', 'on');
+  await h.turnStart('cut-turn');
+  await h.step('cut-turn', [{ uuid: 'part-1', text: 'First half' }], undefined, { stopReason: 'max_tokens' });
+  assert.equal(outputCalls(h), 0, 'A cut answer waits for its continuation');
+  await h.step('cut-turn', [{ uuid: 'part-2', text: 'second half.' }], undefined, { index: 1 });
+  await h.complete('cut-turn', 'second half.');
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'output').map((c) => [c.text, c.row]), [['First half\nsecond half.', 'part-2']]);
+  // A turn that ends on the cut shows what came.
+  await h.turnStart('cut-only');
+  await h.step('cut-only', [{ uuid: 'only-row', text: 'Cut answer' }], undefined, { stopReason: 'model_context_window_exceeded' });
+  await h.complete('cut-only', 'Cut answer');
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'output').at(-1).row, 'only-row');
+  assert.equal(outputCalls(h), 2);
+});
+
+test('Claude skips a refused step and translates each answer of a turn a Stop hook continues', async () => {
+  const h = await harness();
+  await h.command('output', 'on');
+  await h.turnStart('stop-turn');
+  await h.step('stop-turn', [{ uuid: 'refused-row', text: 'I cannot continue.' }], undefined, { stopReason: 'refusal' });
+  assert.equal(outputCalls(h), 0);
+  await h.step('stop-turn', [{ uuid: 'answer-1', text: 'Done.' }], undefined, { index: 1 });
+  await h.step('stop-turn', [{ uuid: 'answer-2', text: 'Done.' }], undefined, { index: 2 }); // A Stop hook continued the turn.
+  await h.complete('stop-turn', 'Done.');
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'output').map((c) => c.row), ['answer-1', 'answer-2'], 'turn.complete adds nothing');
+});
+
+test('Claude ties a fork that names no parent to the session whose rows it draws, and takes its settings', { timeout: 5000 }, async () => {
+  const h = await harness();
+  h.store.set('modes:session-old', { outputEnabled: true });
+  h.workerResult = (req) => req.operation !== 'rows' ? undefined : req.seen?.includes('parent-row')
+    ? { status: 'rows', parent: 'session-old', rows: [{ row: 'parent-row', direction: 'input', original: '请检查', translated: 'Please check.' },
+      { row: 'parent-answer', direction: 'output', translated: '完成。' }] }
+    : { status: 'rows', rows: [], orphan: true };
+  await h.classic({ source: 'fork', session_id: h.sessionId, transcript_path: `/fixture/projects/-work/${h.sessionId}.jsonl` });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await settle();
+  // The rows drawn together without a drawing are asked about in one call.
+  await h.renderPrompt('unrelated-row', 'Hello.');
+  await h.renderPrompt('parent-row', 'Please check.');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settle();
+  const asks = () => h.calls.filter((c) => c.operation === 'rows' && c.seen);
+  assert.deepEqual(asks().map((c) => [c.seen, c.workspace, c.fork]), [[['unrelated-row', 'parent-row'], '-work', true]]);
+  assert.ok((await shows(h, 'parent-row', 'Please check.')).includes('请检查'));
+  assert.deepEqual(markdown(await h.render('parent-answer', 'Done.')), ['完成。']);
+  assert.match((await h.command('status')).text, /Output ON/, 'The fork takes the settings of the session it continues');
+  await h.renderPrompt('later-row', 'More.');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(asks().length, 1, 'Once tied, no more asks');
+
+  // An ordinary session never asks.
+  const plain = await harness();
+  await plain.start();
+  await plain.renderPrompt('some-row', 'Hello.');
+  await plain.render('some-answer', 'Hi.');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(plain.calls.filter((c) => c.seen).length, 0);
+});
+
+test('Claude sends the English down for a prompt with an image typed while a turn runs, and still draws its original', async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  const submit = (attachments) => new Promise((resolve) => {
+    const next = Object.assign(async (input) => { next.called = true; h.entered.push(input); return { text: input.text }; }, { called: false });
+    resolve(handler(h, 'prompt.submit')($(h), { text: '请检查', origin: { kind: 'composer' }, turnId: 'running', attachments }, next));
+  });
+  await submit([{ type: 'image', mediaType: 'image/png' }]);
+  assert.equal(h.entered.at(-1).text, 'Please check.', 'The engine keeps no rewrite of a folded row that carries media');
+  await h.folded('image-row', 'Please check.');
+  assert.ok((await shows(h, 'image-row', 'Please check.')).includes('请检查'));
+  await submit([{ type: 'document', mediaType: 'application/pdf' }]);
+  assert.equal(h.entered.at(-1).text, '请检查', 'A document keeps the typed text: its folded row takes the rewrite');
+});
+
+test("Claude warns, and draws nothing, when the engine kept no rewrite of a prompt's row", async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  await h.queue();
+  const event = { door: 'delivery', uuid: 'kept-row', origin: { kind: 'composer' },
+    message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text: '请检查' }] } };
+  await handler(h, 'session.append', event)($(h), event, async () => ({ uuid: 'kept-row', message: event.message }));
+  assert.match(h.toasts.at(-1), /could not be stored in English/);
+  assert.equal(h.drawn(), 0);
+});
+
+test('Claude loads a session again on every visit: the engine empties $.state when a session ends', { timeout: 5000 }, async () => {
+  const h = await harness();
+  h.workerResult = (req) => req.operation === 'rows' ? { status: 'rows', rows: [{ row: 'a-1', direction: 'output', translated: '完成。' }] } : undefined;
+  await h.start();
+  await settle();
+  const rowsAsks = () => h.calls.filter((c) => c.operation === 'rows').length;
+  assert.equal(rowsAsks(), 1);
+  await handler(h, 'session.end', {})($(h), {}, async () => ({}));
+  h.states.clear(); // What the engine does at a session end.
+  await h.resume();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await settle();
+  assert.equal(rowsAsks(), 2, '/clear then /resume back, or /branch then /resume back, restores it again');
+  assert.deepEqual(markdown(await h.render('a-1', 'Done.')), ['完成。']);
+});
+
+test('Claude passes only lines the engine runs as commands through untranslated', async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  h.commands = [{ name: 'review' }, { name: 'skill:fix' }];
+  for (const text of ['/review 请检查', '/skill:fix 请修复']) assert.deepEqual(await h.submit({ text }), { text });
+  assert.equal(h.calls.filter((c) => c.operation === 'input').length, 0);
+  for (const text of ['/tmp 下面有什么文件？', '/看看这个目录', '/revew 请检查一下']) await h.submit({ text });
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'input').map((c) => c.text), ['/tmp 下面有什么文件？', '/看看这个目录', '/revew 请检查一下']);
+});
+
+test('Claude hands a queued prompt an interrupt abandoned mid-translation back down instead of dropping it', { timeout: 5000 }, async () => {
+  const h = await harness();
+  const started = deferred();
+  h.beforeWorker = async (req) => { if (req.operation === 'input') { started.resolve(); await new Promise(() => {}); } };
+  const stop = new AbortController();
+  const next = Object.assign(async (input) => { next.called = true; h.entered.push(input); return { text: input.text }; }, { signal: stop.signal, called: false });
+  const pending = handler(h, 'prompt.submit')($(h), { text: '请检查', origin: { kind: 'composer' }, turnId: 'running' }, next);
+  await started.promise;
+  stop.abort(); // Stop, or Send now
+  assert.deepEqual(await pending, { text: '请检查' }, 'The engine keeps it queued and submits it again');
+  // Cancel drops it as before.
+  const own = await harness();
+  const asked = deferred();
+  own.beforeWorker = async (req) => { if (req.operation === 'input') { asked.resolve(); await new Promise(() => {}); } };
+  const dropped = own.queue();
+  await asked.promise;
+  await new Promise((resolve) => setTimeout(resolve, 300)); // The button shows after a moment.
+  await element(await own.band(), 'translation-cancel').onPress();
+  assert.match((await dropped).drop, /NOT sent/);
+});
+
+test("Claude's settings UserPromptSubmit hooks read the English the model reads; the typed text enters", async () => {
+  const h = await harness();
+  h.workerResult = translateAll;
+  let seen;
+  const next = Object.assign(async (input) => {
+    next.called = true;
+    h.entered.push(input);
+    await handler(h, 'classic.UserPromptSubmit', {})($(h), { hook_event_name: 'UserPromptSubmit', prompt: input.text }, async (e) => { seen = e.prompt; return {}; });
+    return { text: input.text };
+  }, { called: false });
+  await handler(h, 'prompt.submit')($(h), { text: '请检查', origin: { kind: 'composer' } }, next);
+  assert.deepEqual([h.entered[0].text, seen], ['请检查', 'Please check.']);
+});
+
+test("Claude stores an SDK prompt whose words span several text blocks as one block of English", async () => {
+  const h = await harness();
+  h.workerResult = (req) => req.operation === 'input' ? { status: 'translated', text: 'Please check the queued prompt.',
+    data: { direction: 'input', sessionId: req.sessionId, original: req.text, translated: 'Please check the queued prompt.', requestId: randomUUID() } } : undefined;
+  const append = handler(h, 'session.append', { door: 'prompt' });
+  const next = Object.assign(async (input) => {
+    next.called = true;
+    const message = { type: 'user', role: 'user', content: [{ type: 'text', text: '请检查' }, { type: 'image' }, { type: 'text', text: '排队的提示' }] };
+    await append($(h), { door: 'prompt', uuid: 'spread-row', message, origin: { kind: 'sdk' } }, async (row) => { h.rows.push(row); return { uuid: 'spread-row', message: row.message }; });
+    return { text: input.text };
+  }, { called: false });
+  await handler(h, 'prompt.submit')($(h), { text: '请检查\n排队的提示', origin: { kind: 'sdk' } }, next);
+  assert.deepEqual(h.rows.at(-1).message.content, [{ type: 'image' }, { type: 'text', text: 'Please check the queued prompt.' }]);
+});
+
+test('Claude in memory-only mode gives a branch the settings set earlier in the same process', { timeout: 5000 }, async () => {
+  const h = await harness({ noPersist: true });
+  await h.command('output', 'on');
+  h.workerResult = (req) => req.operation === 'rows' && req.sessionId === 'session-b' ? { status: 'rows', rows: [], parent: 'session-a' } : undefined;
+  h.sessionId = 'session-b';
+  await h.classic({ source: 'resume', session_id: 'session-b', transcript_path: '/fixture/projects/-work/session-b.jsonl' });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await settle();
+  assert.match((await h.command('status')).text, /Output ON/);
+  assert.deepEqual([h.storeReads, h.storeWrites], [[], []]);
 });

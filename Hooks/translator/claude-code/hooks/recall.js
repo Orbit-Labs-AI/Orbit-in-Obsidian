@@ -1,36 +1,35 @@
-// Pure history-draft matching. The adapter uses only the public composer API;
-// history files and model-facing prompts are never rewritten here.
-export function createRecall() {
-  const originals = new Map();
-  let typed = '', revision = 0, selected;
+// Generated from shared/recall.mjs; run npm run sync:shared. Do not edit.
+// Prompt history keeps what the person typed; the model reads the English. These
+// pairs map a stored row's English that a host puts back in the prompt box to its
+// original (never text the person's own last edit left, never ambiguous English),
+// and an unchanged original the person did not type there to its saved record.
+// Pure: Claude uses a generated in-plugin copy.
+export function createRecall(limit = 1000) {
+  const byOriginal = new Map(), byEnglish = new Map();
+  let typed;
+  const keep = (map, key, value) => {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size > limit) map.delete(map.keys().next().value);
+  };
   return {
-    pending: undefined,
-    busy: false,
-    hasRecords() { return originals.size > 0; },
-    remember(record) {
-      if (typeof record?.original !== 'string') return;
-      for (const text of [record.submitted, record.translated]) {
-        if (typeof text !== 'string' || !text || text === record.original) continue;
-        const previous = originals.get(text);
-        originals.set(text, previous === undefined || previous?.original === record.original ? record : null);
+    // `replay` false: the pair only maps a stored English back (another session's).
+    remember(record, { replay = true } = {}) {
+      if (typeof record?.original !== "string" || !record.original.trim()) return;
+      if (replay) keep(byOriginal, record.original, record);
+      for (const text of new Set([record.submitted, record.translated])) {
+        if (typeof text !== "string" || !text.trim() || text === record.original) continue;
+        const previous = byEnglish.get(text);
+        keep(byEnglish, text, previous === undefined || previous?.original === record.original ? record : null);
       }
-      while (originals.size > 1000) originals.delete(originals.keys().next().value);
     },
-    edited(text) {
-      typed = text;
-      revision++;
-      if (selected?.original !== text) selected = undefined;
-    },
-    recalled(ticket) { selected = ticket.record; },
+    hasEnglish() { return byEnglish.size > 0; },
+    edited(text) { typed = text; },
+    originalOf(text) { return (text !== typed && byEnglish.get(text)) || undefined; },
     takeReplay(text) {
-      const record = selected;
-      selected = undefined;
-      return record?.original === text ? record : undefined;
+      const record = text !== typed ? byOriginal.get(text) : undefined;
+      typed = undefined;
+      return record;
     },
-    candidate(text) {
-      const record = originals.get(text);
-      return record && text !== typed ? { text, original: record.original, record, revision } : undefined;
-    },
-    current(ticket, text) { return revision === ticket.revision && text === ticket.text; },
   };
 }

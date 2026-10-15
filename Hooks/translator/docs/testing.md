@@ -438,7 +438,7 @@ expectations. Unchanged host scenarios below describe the existing fixture scope
 | Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
 | Literal-only input and output, including certain bare Chinese filenames, paths, identifiers/settings/mentions, skip without translation calls or logs; English input that only names Chinese resources passes through; quoted Chinese prose remains translatable | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs`, adapter/native tests and real-host fixtures |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
-| One completion per input/output part; a native Claude reply cut short before its end marker is asked once of a fallback model family (Sonnet, or Haiku after Sonnet) and never a third time; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, native Claude tests and both real-host integrations |
+| One completion per input/output part; a native Claude reply cut short before its end marker, or one a rate-limited, overloaded or unavailable model could not give (an API error without a status, 429, 5xx or 404, an empty reply), is asked once of a fallback model family (Sonnet, or Haiku after Sonnet), for that part alone, and never a third time; a Pi reply its provider reports as a refusal is asked once of the newest model of another family from that provider; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, `pi-output.test.mjs`, native Claude tests and both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
 | Preflight skips output with no English prose to translate, including literal-only output; English prose, including slash-joined words and `_emphasis_`, still translates; acronyms, camelCase names, flags, versions, dotfiles, mentions, links/paths and exact technical labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not make an otherwise Chinese answer English; plain `OK`, `Mermaid` or `Token` output still translates; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
 | Synthetic Chinese artifact deliveries and storage summaries, including Markdown links/tables, labels, CRLF, long text and punctuation, skip with no completion/config/history/trace/UI work; exact spelling only, no arbitrary Titlecase or Chinese-ratio shortcut; appended English still translates; both modes enabled in real Pi and both Claude backend fixtures, with unchanged English input, unchanged Chinese output and byte-identical journals; Claude's last-row fallback does not retry a skipped answer whose last row alone reads as English | `language-gates.test.mjs`, `fixtures/language-gates.mjs`, adapter tests, native Claude tests and both real-host integrations |
@@ -451,7 +451,7 @@ expectations. Unchanged host scenarios below describe the existing fixture scope
 | Missing, duplicated or damaged literal markers, reordered code blocks, identical repeated literals, Unicode/escape mutations and fabricated markers; inline literals may move for English word order | `core.test.mjs`, `literals.test.mjs`, `bridge.test.mjs` |
 | Empty, incomplete, tool-only or failed responses are rejected; remaining Chinese in input or missing Han in output alone is not a failure | `core.test.mjs`, `bridge.test.mjs` |
 | Deadlines and cancellation, including providers ignoring AbortSignal | `core.test.mjs`, `pi-output.test.mjs`, `output-parts.test.mjs`, `backend.test.mjs` |
-| Long answers use up to four concurrent parts, each needing translation gets one completion/deadline; short answers keep one untrimmed request; cuts preserve blocks, lines, masked literals, spacing and indentation; preflight skips source parts with no English prose, including literal-only parts; response/placeholder failure stops siblings and names the part without repair; cancellation stops all parts; joined output has restoration safety but no language/semantic requirement or audit call; usage adds up | `output-parts.test.mjs`, `pi-output.test.mjs`, real Pi SDK and Claude Pi-backend fixtures |
+| Long answers use up to four concurrent parts, each needing translation gets one completion/deadline; short answers keep one untrimmed request; cuts preserve blocks, lines, masked literals, spacing and indentation; preflight skips source parts with no English prose, including literal-only parts; response/placeholder failure stops siblings and names the part without repair; cancellation stops all parts; joined output has restoration safety but no language/semantic requirement or audit call; usage adds up; Claude Code's native path prepares the same parts as separate requests and names a failing part | `output-parts.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, real Pi SDK and Claude Pi-backend fixtures |
 | Config types/ranges/model pairs/backend selection/thinking levels | `core.test.mjs`, `bridge.test.mjs` |
 | Translator follows the current session or a branch/session/file pin; independent thinking applies to both directions; explicit follow clears file pins; a missing model blocks uncached input | `bridge.test.mjs`, `claude-code/tests/translation.test.ts`, `pi-input.test.mjs`, `pi-output.test.mjs`, `backend.test.mjs`, both real-host integrations |
 | No source execution, tools, main history or hidden thinking in translation | Core assertions, backend tests and both real-host integrations |
@@ -564,7 +564,33 @@ instead of being silently accepted.
   tools gets its card while the second still runs, the behavior Claude Code's
   desktop drawing now matches for a prompt folded into a long turn.
 - Complete output only: no tool chatter, hidden thinking, non-assistant messages,
-  aborted/unfinished turns, duplicate delivery or original-answer mutation.
+  aborted/unfinished turns, duplicate delivery or original-answer mutation; an
+  answer cut at the output limit (`length`) is translated.
+- In the TUI, the `turn_end` handler holds the turn only until the person
+  interrupts (`ctx.signal`) or queues more (`hasPendingMessages`); the translation
+  goes on, and its card, landing after a later row, names its answer
+  (`answerStart`), a failed one too. Without a UI the run waits and its abort
+  cancels. Navigation and reload record a `cancelled` card before invalidating.
+  An unreadable configuration warns once and adds no card; a nested run is left
+  alone (`pi-output.test.mjs`, `pi-card.test.mjs`).
+- A translated prompt waiting in Pi's queue shows its original above the editor
+  until delivery. A run that stops while a queued prompt is translated gives the
+  prompt back to the TUI editor, after the draft there, while Ctrl+Alt+C gives
+  nothing back. Esc or Alt+Up puts the queue back as the originals and clears the
+  queue line. The skill and template lines `pi.getCommands()` lists and nested
+  runs go out as typed, while a path, an unknown skill, an extension command's
+  name and a `!` line sent with Alt+Enter are translated (`pi-input.test.mjs`).
+- Pi's editor history maps refilled English rows, and a switched-to session's
+  file, back to exact, unambiguous originals during a refill only (English typed
+  and submitted stays as typed), with one wrapper per process
+  (`pi-history.test.mjs`). After a refusal, the fallback is the newest model of
+  the other family by the version after the family word
+  (`claude-sonnet-4-5-20250929` over `claude-sonnet-4-20250514`), and a long answer
+  whose parts fell back in part names the fallback model whichever part finished
+  last (`pi-input.test.mjs`, `pi-output.test.mjs`). Neither Pi's real refill nor
+  the nested-run marker `index.ts` reads (`TRANSLATOR_PI_PARENT`) is exercised
+  through the real SDK; the real-SDK tests load the changed entry, which mounts
+  the terminal-input listener.
 - 0.6.10 long-answer checks: each part needing translation gets one
   isolated completion, with one record for the answer and a cleared status when
   it ends (`pi-output.test.mjs`, `pi-integration.test.mjs`). Parts reach the local
@@ -602,7 +628,7 @@ instead of being silently accepted.
   Focused evidence is on the installed 1.1.0 SDK; neither test establishes
   physical Escape-key behavior.
 
-Files: `pi-input.test.mjs`, `pi-output.test.mjs`, `pi-integration.test.mjs`,
+Files: `pi-input.test.mjs`, `pi-output.test.mjs`, `pi-history.test.mjs`, `pi-integration.test.mjs`,
 `pi-controls.test.mjs`, `pi-settings.test.mjs`, `pi-widget-integration.test.mjs`, `features.test.mjs`,
 `trace.test.mjs`, `pi-lifecycle-regression.test.mjs`, `pi-queue-regression.test.mjs`.
 
@@ -616,7 +642,7 @@ Two real-host end-to-end paths are tested:
    completion API makes isolated HTTP requests and the plugin is discovered
    through the **installer-created user skills link**, not `--plugin-dir`.
 
-Both verify prompt rewriting, native system-notice persistence, unchanged main
+Both verify prompt translation with the stored row in English, native system-notice persistence, unchanged main
 answers, independently enabled output, cache reuse after resume, failure blocking,
 slash-command behavior and absence of bilingual notices from main wire context.
 Native requests contain one source message and no tools/history. Default-follow
@@ -634,21 +660,33 @@ environment-lock precedence. They also cover fail-closed input without any model
 a restart message for a mod loaded before the update, the original translator
 recorded on cache reuse, preparation/finalization, JSON-round-tripped literal
 state, per-request terminal markers, missing/duplicate markers, native
-API failure/cancellation, expiry, obsolete contracts, wrong sessions, no-persist,
-cache-off and global-disable precedence. The 0.6.10 cases additionally
-assert one native completion followed by a final `finish` result or failure,
-with no second prepared request, language audit or repair call; literal-only
-cache integrity must accept nonempty candidates regardless of language.
+API failure/cancellation, obsolete continuations, wrong sessions, no-persist,
+cache-off and global-disable precedence. Each request gets one native completion,
+and `finish` returns a result or failure, or once a fallback round for the parts
+whose replies were cut short or could not be given, never a third round, a
+language audit or a repair call. A long answer's parts are separate requests,
+joined in order, and a failing part is named. Literal-only cache integrity must
+accept nonempty candidates regardless of language. `rows` follows forks: a
+branch's `forkedFrom`, a copy's session ID and a parent's `continued-in` record
+name the parent; a fork that names none is tied to the session whose journal
+linked a row it draws, never to a session written since; memory-only mode still
+names a parent; a branch of a branch follows its lineage, nearest ancestor first,
+and a copy of a copy names the copy; an ancestor's journal that cannot be read and
+a project file that cannot be stat'ed lend nothing without failing the session's
+own rows; an invalid workspace name reads nothing. It returns 500 rows at
+most to a mod of 0.6.15 and the newest translated prompts as `recall`; a
+continuation of the 0.6.15 worker still finishes, as one part.
 
 Claude-native test-kit cases cover malformed/truncated/nonzero worker output,
 unknown statuses, six fail-closed input paths, session-model forwarding (including
 a switch and an unavailable model), unified command validation, per-session
 settings, memory-only settings, subagent/interruption bypass, the native five-option
-Pane and its alias/full-ID input, all three retained button actions and declared
+Pane and its alias/full-ID input, all three button actions, which carry no
 hotkeys, native completion dispatch, and output failure with an unavailable UI.
 The pane, commands and band are exercised together for immediate synchronization,
-model follow and invalid-input rejection without any main-model turn. Pending-only
-key 4 is tested on native input and output completions, rejecting late replies
+model follow and invalid-input rejection without any main-model turn. The Cancel
+button, shown only while a translation runs (key 4 in the pane), is tested on
+native input and output completions, rejecting late replies
 without invoking finish or publishing a translation. Output warnings are
 best-effort: even a failed toast cannot break or retry the completed answer.
 
@@ -677,15 +715,44 @@ active session's status or settings through a stale pane/band callback. Evidence
 `claude-safety-regression.test.mjs`, native test kit and real integration.
 
 Cancellation Node regressions cover input/output during worker preparation,
-native completion and finish, plus host dispatch signals, `turn.abort` and session
-refresh. They check signal propagation, closed worker streams, discarded late
-results, no submitted input or drawn/appended output, and no fallback retry.
-`claude-cancellation.test.mjs` adds real **2.1.294** output-abort fixtures for both
-backends: a test mod calls the supported `$.turn.abort` API while translation is
-pending. The original answer remains, no translated output is published, the
+native completion and finish, plus host dispatch signals and session refresh.
+They check signal propagation, closed worker streams, discarded late results, no
+submitted input or drawn/appended output, and no fallback retry. Where a surface
+draws the session, an answer is translated after its turn: the step returns at
+once, an interrupt leaves the translation, Cancel stops it, and a reload resumes
+it. The mod has no `turn.abort` hook. `claude-cancellation.test.mjs` adds real
+**2.1.294** output-abort fixtures for both backends: in a `-p` run, where the step
+waits for the answer's translation, a test mod calls the supported
+`$.turn.abort` API while it is pending. The original answer remains, no translated output is published, the
 native HTTP exchange closes, and the optional Pi child exits when its bridge
 stream closes. This tests native abort integration, not physical key routing or
 real-host input-stage Escape behavior. No custom global Ctrl binding is installed.
+
+Claude Code's own prompt history is tested end to end. `claude-tui.test.mjs`
+checks on the real TUI that its `history.jsonl` holds only the typed text, for
+prompts typed, recalled, edited, folded into a turn and queued; that Up/Down show
+the Chinese; that an unchanged recalled prompt replays its saved translation with
+the cache off while typed English is left alone; and that a resumed and a new
+session map older English entries to their originals. Node regressions check
+that the typed text enters while the stored row the model reads is English: a
+whole block or whole lines, a row the engine joined from two queued prompts
+(originals drawn in the order sent), a prompt a hook below changed (around a
+path, or entirely when Chinese prose would remain), context blocks the desktop
+app adds kept as they are, a toast when no row took the English, and command
+lines, meta prompts and other origins passed through as typed. Answer steps are
+covered too: a cut at the output cap translated with its continuation, or alone
+when the turn ends on it; a refused step skipped; each answer of a turn a Stop
+hook continues translated. A fork that names no parent asks once about the rows
+it draws without a drawing, then draws the found session's rows and takes its
+settings, while an ordinary session never asks. Further cases: a prompt with an
+image typed mid-turn goes down in English (a document's does not), a stored row
+that kept no rewrite gets the warning and no drawing, a session is loaded again
+after a session end empties `$.state`, only lines `$.command.list()` lists pass as
+commands, an interrupt hands a queued prompt back down while Cancel drops it,
+settings `UserPromptSubmit` hooks read the English, an SDK prompt spread over
+text blocks is stored as one English block, a session change lets an answer's
+translation finish, and memory-only settings come along to a branch
+(`claude-safety-regression.test.mjs`).
 
 The native test kit's `$.session.append` stub gap was documented on 2.1.292;
 real-binary HTTP integration tests cover actual notices and resume instead.
@@ -831,8 +898,9 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
   Escape-key cancellation in either host. Pi cancellation evidence invokes the
   registered Ctrl+Alt+C handler against the real SDK and routes programmatic keys
   through its native panel. Claude evidence includes native button actions for
-  input/output and real-host `turn.abort` during output in both backends, not a
-  guarantee that a physical key reaches an abort in every UI/dispatch phase.
+  input/output and real-host `turn.abort` of a waiting `-p` output in both
+  backends, not a guarantee that a physical key reaches an abort in every
+  UI/dispatch phase.
   Bare Pi SDK disposal blocks late writes but may leave the translator running
   until completion/timeout.
 - Claude's special synthetic no-provider-step transcript flush edge case. The

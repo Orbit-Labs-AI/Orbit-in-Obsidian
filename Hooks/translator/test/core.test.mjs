@@ -312,10 +312,15 @@ test("slash-template arguments translate while preserving the command token", as
   assert.equal(result.text, "/review Please check");
 });
 
-test("Chinese shell-style text cannot fall through to a main turn", async () => {
-  const result = await translate("!echo 你好", () => assert.fail());
-  assert.equal(result.status, "failed");
-  assert.equal(result.text, undefined);
+test("a prompt starting with ! is ordinary text to the core; hosts pass their own shell lines through", async () => {
+  const calls = [];
+  const result = await translate("!请检查", (context) => {
+    calls.push(context);
+    return answer(context.messages[0].content[0].text.replace("请检查", "Please check"));
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(result.status, "translated");
+  assert.equal(result.text, "!Please check");
 });
 
 test("response extraction ignores reasoning and rejects unfinished responses", () => {

@@ -16,7 +16,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // A local Messages API fixture: translations answer at once; main requests follow
 // a script, so a turn can be held open while the test types into it.
 async function fixture() {
-  const script = [];
+  // `requests`: every main-model request, as sent.
+  const script = [], requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -34,6 +35,7 @@ async function fixture() {
         : text.replace("插入的提示", "The inserted prompt.").replace("排队的提示", "The queued prompt.").replace("请检查", "Please check.");
       content = [{ type: "text", text: `${translated}\n${system.match(/__TRANSLATION_END_[a-f0-9]{32}__/)[0]}` }];
     } else if (system.includes("offline test fixture")) {
+      requests.push(JSON.stringify(input));
       const step = script.shift() || { text: "Result ready." };
       if (step.delay) await sleep(step.delay);
       content = step.read ? [{ type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "").slice(0, 24)}`, name: "Read", input: { file_path: step.read } }]
@@ -59,7 +61,7 @@ async function fixture() {
     res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { script, server, url: `http://127.0.0.1:${server.address().port}` };
+  return { script, requests, server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
 // One long-lived headless session (the SDK's form) on a copy of this checkout,
@@ -142,7 +144,10 @@ test("real Claude long-lived session: originals under mid-turn prompts, and tran
     const folded = await linkedRow("插入的提示");
     assert.equal(folded.type, "attachment");
     assert.equal(folded.attachment.type, "queued_command");
-    assert.equal(folded.attachment.prompt, "The inserted prompt.", "The model reads only the English");
+    // The queue keeps what was typed, as the prompt history does; the model reads the English.
+    assert.deepEqual(f.requests.filter((body) => /\p{Script=Han}/u.test(body)), [], "No main-model request carries the Chinese");
+    assert.equal(folded.attachment.prompt, "插入的提示");
+    assert.match(JSON.stringify(folded.rendered), /The inserted prompt\./, "Its rendering, which the model reads, is the English");
 
     // Typed while a turn without tools runs: stored when it runs as its own turn.
     f.script.push({ delay: 2500, text: "Second answer." });

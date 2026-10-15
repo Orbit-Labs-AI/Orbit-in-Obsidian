@@ -213,9 +213,8 @@ test('band keyboard buttons toggle without a model call or editing the prompt', 
   await ui.press({ key: 'translation-instruction' })
   expect(h.store.get('modes:session-a').appendLanguageInstruction).toBe(true)
   expect(h.entered.length).toBe(0)
-  expect((await ui.find({ key: 'translation-input' })).props.hotkey).toBe('1')
-  expect((await ui.find({ key: 'translation-instruction' })).props.hotkey).toBe('2')
-  expect((await ui.find({ key: 'translation-output' })).props.hotkey).toBe('3')
+  // No hotkeys: a digit typed into an empty prompt box would press them.
+  for (const key of ['translation-input', 'translation-instruction', 'translation-output']) expect((await ui.find({ key })).props.hotkey).toBeUndefined()
   await ui.unmount()
 })
 
@@ -371,8 +370,9 @@ for (const fallbacks of [1, 2]) test(`a native reply cut short is asked once mor
   expect(requests.map(r => r.model)).toEqual(['claude-opus-5-5', 'sonnet'])
   expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish', 'finish'])
   if (fallbacks === 1) {
-    expect(result.text).toBe(ENGLISH)
-    expect(h.entered.map(e => e.text)).toEqual([ENGLISH])
+    // The typed text enters, so the prompt history keeps it; its stored row is the English.
+    expect(result.text).toBe('请检查')
+    expect(h.entered.map(e => e.text)).toEqual(['请检查'])
   } else {
     expect(result.drop).toContain('Prompt NOT sent')
     expect(h.entered).toEqual([])
@@ -551,7 +551,7 @@ for (const direction of ['input', 'output']) test(`band key 4 cancels a pending 
   await started.promise
   const band = await $.ui.mount({ plugin: 'translator', component: 'AbovePrompt', surface: 'terminal',
     props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 115, scroll: { offset: 0, bodyRows: 10 }, view: {} }, viewport: { columns: 120, rows: 40 } })
-  expect((await band.find({ key: 'translation-cancel' })).props.hotkey).toBe('4')
+  expect((await band.find({ key: 'translation-cancel' })).props.hotkey).toBeUndefined()
   await band.press({ key: 'translation-cancel' })
   const result = await pending
   if (direction === 'input') expect(result.drop).toContain('Prompt NOT sent')
@@ -614,7 +614,8 @@ test("an answer under a remote surface's own id is drawn only under the block sh
     expect(await other.find({ type: 'Markdown' })).toBeUndefined()
     await other.unmount()
   }
-  expect(reads.every((id) => id.startsWith('row:'))).toBe(true)
+  // Drawing reads a row's record by its id only, never by text; a remote surface's first draw also loads the session.
+  expect(reads.every((id) => id.startsWith('row:') || id.startsWith('session:'))).toBe(true)
 })
 
 test('a failed pass for a remote surface is tried again by a later draw, 30 seconds on, and a pass that ran is not repeated', async ($, on) => {
@@ -666,8 +667,10 @@ test('the first row a remote surface draws gives the rows linked so far the ids 
 for (const door of ['delivery', 'attachment'] as const) kitTest(`a prompt typed mid-turn shows its original under its queued_command row (door ${door})`, async ($, on) => {
   const h = setup(on, { inputTranslated: true })
   mock.session(on)
-  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe(ENGLISH)
-  await $.session.append({ door, origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe('请检查')
+  // The queue holds the typed text; the row it is folded into reaches the model in English.
+  const stored = await $.session.append({ door, origin: { kind: 'composer' }, uuid: 'queued-row', message: folded('请检查') })
+  expect(stored.message.content[0].text).toBe(folded(ENGLISH).content[0].text)
   const row = await userRow($, 'queued-row', ENGLISH)
   expect(await row.find({ text: '请检查' })).toBeDefined()
   expect(await row.find({ text: 'Translator · Input · original · display only' })).toBeDefined()
@@ -680,7 +683,8 @@ kitTest('a prompt queued behind a turn shows its original under the prompt row s
   const h = setup(on, { inputTranslated: true })
   mock.session(on)
   await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
-  await $.session.append({ door: 'prompt', origin: { kind: 'composer' }, uuid: 'next-turn-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: ENGLISH }] } })
+  const stored = await $.session.append({ door: 'prompt', origin: { kind: 'composer' }, uuid: 'next-turn-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: '请检查' }] } })
+  expect(stored.message.content[0].text).toBe(ENGLISH)
   expect(await (await userRow($, 'next-turn-row', ENGLISH)).find({ text: '请检查' })).toBeDefined()
   expect(h.calls.filter(r => r.operation === 'link').map(r => r.row)).toEqual(['next-turn-row'])
 })
@@ -719,8 +723,8 @@ kitTest('with a remote surface attached, a prompt folded mid-turn and an answer 
   mock.session(on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   await $.command.run({ command: 'translator', args: 'output on' })
-  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe(ENGLISH)
-  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe('请检查')
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded('请检查') })
   await h.clock.settle()
   // The first ask comes before the engine has written the row, which is drawn by
   // its English meanwhile; the next ask finds it.
@@ -750,7 +754,7 @@ kitTest('a prompt folded into a long step keeps its original until the transcrip
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [{ id: 'tool-1', name: 'Bash', input: {} }], stopReason: 'tool_use', usage: null }
   })
   await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
-  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded('请检查') })
   const queued = await appPrompt($, 'sent-id', ENGLISH)
   expect(await queued.find({ text: '请检查' })).toBeDefined()
   // Drawn from the app's own copy of what it sent, the row gets the English too.
@@ -776,8 +780,8 @@ kitTest('identical English folded from different originals draws no original und
   mock.session(on)
   await $.prompt.submit({ ...prompt, text: '请检查甲', turnId: 'running-turn' })
   await $.prompt.submit({ ...prompt, text: '请检查乙', turnId: 'running-turn' })
-  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-a', message: folded(ENGLISH) })
-  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-b', message: folded(ENGLISH) })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-a', message: folded('请检查甲') })
+  await $.session.append({ door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-b', message: folded('请检查乙') })
   const app = await appPrompt($, 'sent-id', ENGLISH)
   expect(await app.find({ text: '请检查甲' })).toBeUndefined()
   expect(await app.find({ text: '请检查乙' })).toBeUndefined()
@@ -791,8 +795,8 @@ for (const [stored, surfaces] of [['its own row', ['desktop']], ['a folded row',
     mock.session(on)
     await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
     await $.session.append(stored === 'a folded row'
-      ? { door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded(ENGLISH) }
-      : { door: 'prompt', origin: { kind: 'composer' }, uuid: 'queued-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: ENGLISH }] } })
+      ? { door: 'delivery', origin: { kind: 'composer' }, uuid: 'queued-row', message: folded('请检查') }
+      : { door: 'prompt', origin: { kind: 'composer' }, uuid: 'queued-row', message: { type: 'user', role: 'user', content: [{ type: 'text', text: '请检查' }] } })
     await h.clock.settle()
     expect(h.calls.filter((r) => r.operation === 'link').map((r) => r.row)).toEqual(['queued-row'])
     expect(h.calls.some((r) => r.operation === 'ids')).toBe(false)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +104,8 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
   const under = (english, original) => new RegExp(`❯ ${english.replaceAll(".", "\\.")}\\s*\\n\\s+Translator · Input · original · display only\\s*\\n\\s+${original}`);
   const outputs = (original) => readRecords(join(dir, "claude-sessions", `${sessionId}.jsonl`))
     .filter((record) => record.direction === "output" && record.status === "translated" && record.original === original);
+  // Claude Code's own prompt history: what Up/Down and Ctrl+R show.
+  const history = () => readFileSync(join(dir, "claude", "history.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).display);
   try {
     tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", sessionId]));
     socketPath = tm("display-message", "-p", "#{socket_path}").trim();
@@ -113,6 +115,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     await waitScreen(/【中文】Result ready\./);
     assert.match(screen(), under("Please check.", "请检查"));
     assert.equal(inputCalls, 1);
+    assert.deepEqual(history(), ["请检查"], "The prompt history keeps what was typed, so Up never shows the English first");
     writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, cacheEnabled: false, timeoutMs: 8000 }));
     keys("Up");
     await waitScreen(/❯\s+请检查\s*\n/);
@@ -194,6 +197,8 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     assert.match(screen(), /translator: reloaded/, "The mod reloaded while the turn ran");
     assert.equal(screen().split("【中文】Answer across a reload.").length - 1, 1, "Drawn once");
     assert.equal(outputs("Answer across a reload.").length, 1, "Translated once, not once per copy of the mod");
+    assert.ok(!history().some((text) => /Please check|The inserted prompt|The queued prompt/.test(text)),
+      `Prompts recalled, edited, folded into a turn and queued are kept as typed: ${JSON.stringify(history())}`);
 
     // A new process on the same session draws everything again from the journal.
     tm("kill-session", "-t", "t");

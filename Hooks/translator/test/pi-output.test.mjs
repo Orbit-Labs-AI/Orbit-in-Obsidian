@@ -29,7 +29,7 @@ test("Pi output ignores unfinished/tool/non-assistant/empty answers and disabled
   const h = harness();
   for (const event of [
     { ...h.event, outcome: "aborted" }, { ...h.event, message: { ...answer, role: "user" } },
-    ...["length", "error", "toolUse"].map((stopReason) => ({ ...h.event, message: { ...answer, stopReason } })),
+    ...["error", "toolUse"].map((stopReason) => ({ ...h.event, message: { ...answer, stopReason } })),
     { ...h.event, message: { ...answer, content: [{ type: "text", text: "\n" }] } },
     { ...h.event, message: { ...answer, content: [...answer.content, { type: "toolCall" }] } },
   ]) await h.handle(event, h.ctx);
@@ -38,6 +38,13 @@ test("Pi output ignores unfinished/tool/non-assistant/empty answers and disabled
   const off = harness({ outputEnabled: false });
   await off.handle(off.event, off.ctx);
   assert.deepEqual(off.calls, []);
+});
+
+test("Pi output translates an answer cut at the token limit: it is the answer the person sees", async () => {
+  const h = harness();
+  await h.handle({ ...h.event, message: { ...answer, stopReason: "length" } }, h.ctx);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.entries.length, 1);
 });
 
 test("entirely Chinese Pi output skips before config, history, model, trace and UI work", async () => {
@@ -208,6 +215,7 @@ test("output timeout and active cancellation are bounded even for a provider ign
 
 test("Pi owned output cancellation discards a provider's late result and leaves later translations usable", async () => {
   const h = harness();
+  h.ctx.mode = "tui"; // Ctrl+Alt+C is the TUI's.
   const started = Promise.withResolvers(), response = Promise.withResolvers();
   let signal;
   h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
@@ -257,9 +265,124 @@ for (const boundary of ["getters", "identity", "id", "tree", "dispose"]) {
     if (["tree", "dispose"].includes(boundary)) assert.equal(signal.aborted, true);
     response.resolve({ stopReason: "stop", content: [{ type: "text", text: "迟到的译文。" }] });
     await assert.doesNotReject(pending);
-    assert.deepEqual(h.entries, []);
-    assert.deepEqual(h.notices, []);
+    if (["tree", "dispose"].includes(boundary)) {
+      // Pi's own navigation or reload stopped it: its card says so, once, and nothing comes late.
+      assert.deepEqual(h.entries.map((e) => [e.data.status, /stopped by/.test(e.data.error)]), [["cancelled", true]]);
+      assert.equal(h.notices.length, 1);
+    } else {
+      assert.deepEqual(h.entries, []);
+      assert.deepEqual(h.notices, []);
+    }
     assert.equal(h.statuses.length, statuses);
     assert.deepEqual(h.event.message, answer);
   });
 }
+
+test("with a UI, Pi's turn waits for an answer's translation only until the person interrupts or sends more; the card follows", async () => {
+  for (const release of ["interrupt", "queued"]) {
+    const h = harness();
+    const controller = new AbortController(), response = Promise.withResolvers();
+    let queued = false, signal;
+    Object.assign(h.ctx, { mode: "tui", signal: controller.signal, hasPendingMessages: () => queued });
+    h.entries.push({ type: "message", id: "message-1" });
+    h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+      signal = options.signal;
+      return { result: () => response.promise };
+    };
+    let returned = false;
+    const pending = h.handle(h.event, h.ctx).then(() => { returned = true; });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(returned, false, "The turn waits while nothing else is waiting");
+    if (release === "interrupt") controller.abort(); else queued = true;
+    await pending;
+    assert.equal(signal.aborted, false, `${release}: the translation goes on`);
+    h.entries.push({ type: "message", id: "message-2" }); // The next prompt's row.
+    response.resolve({ stopReason: "stop", content: [{ type: "text", text: "公开回答译文。" }] });
+    for (let i = 0; i < 20 && !h.entries.some((e) => e.type === "custom"); i++) await new Promise((resolve) => setImmediate(resolve));
+    const card = h.entries.find((e) => e.type === "custom");
+    assert.equal(card.data.status, "translated");
+    assert.equal(card.data.answerStart, "Public final answer.", "A card after later rows names its answer");
+  }
+});
+
+test("without a UI the run waits for an answer's translation, and its abort cancels it", async () => {
+  const h = harness();
+  const controller = new AbortController(), started = Promise.withResolvers();
+  Object.assign(h.ctx, { mode: "print", hasUI: false, signal: controller.signal });
+  h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    started.resolve();
+    return { result: () => new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason))) };
+  };
+  const write = process.stderr.write;
+  process.stderr.write = () => true;
+  try {
+    const pending = h.handle(h.event, h.ctx);
+    await started.promise;
+    controller.abort();
+    await pending;
+  } finally { process.stderr.write = write; }
+  assert.equal(h.entries.at(-1).data.status, "cancelled");
+  assert.deepEqual(h.event.message, answer);
+});
+
+test("a configuration Pi cannot read warns once and adds no card to any answer", async () => {
+  const h = harness();
+  const handle = createOutputHandler(h.pi, { getConfig: () => { throw new Error("bad config"); } });
+  await handle(h.event, h.ctx);
+  await handle({ ...h.event, messageEntryId: "message-2" }, h.ctx);
+  assert.deepEqual(h.entries, []);
+  assert.equal(h.notices.length, 1);
+  assert.match(h.notices[0][0], /bad config/);
+});
+
+test("a reply Pi's provider reports as a refusal is asked once of the newest model of another family from that provider", async () => {
+  const h = harness();
+  h.ctx.model = { provider: "host", id: "claude-opus-5-5" };
+  h.ctx.modelRegistry.getAvailable = () => [{ provider: "host", id: "claude-sonnet-4-5" }, { provider: "host", id: "claude-sonnet-4-6" },
+    { provider: "other", id: "claude-sonnet-9" }, { provider: "host", id: "claude-haiku-4-5" }];
+  const replies = [{ stopReason: "error", rawStopReason: "refusal", content: [] }, { stopReason: "stop", content: [{ type: "text", text: "公开回答译文。" }] }];
+  h.ctx.modelRegistry.streamSimple = (model, context, options) => {
+    h.calls.push({ model, context, options });
+    const reply = replies.shift();
+    return { result: async () => reply };
+  };
+  await h.handle(h.event, h.ctx);
+  assert.deepEqual(h.calls.map((call) => call.model.id), ["claude-opus-5-5", "claude-sonnet-4-6"]);
+  assert.equal(h.calls[1].context.messages[0].content[0].text, h.calls[0].context.messages[0].content[0].text);
+  assert.equal(h.entries[0].data.status, "translated");
+  assert.equal(h.entries[0].data.model, "host/claude-sonnet-4-6");
+  assert.equal(h.entries[0].data.fallbackFrom, "host/claude-opus-5-5");
+
+  // Only a refusal falls back, and only once; with no other family it says why.
+  const lone = harness();
+  lone.ctx.model = { provider: "host", id: "claude-opus-5-5" };
+  lone.ctx.modelRegistry.getAvailable = () => [{ provider: "host", id: "claude-opus-5-5" }];
+  lone.ctx.modelRegistry.streamSimple = () => ({ result: async () => ({ stopReason: "error", rawStopReason: "refusal", content: [] }) });
+  await lone.handle(lone.event, lone.ctx);
+  assert.match(lone.entries[0].data.error, /no sonnet model of host is available/);
+});
+
+test("a run another Pi started for itself is left untranslated", async () => {
+  const h = harness();
+  h.handle.nested = () => true;
+  await h.handle(h.event, h.ctx);
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.entries, []);
+});
+
+test("a long answer whose parts fell back in part names the fallback model, whichever part finished last", async () => {
+  const h = harness();
+  h.ctx.model = { provider: "host", id: "claude-opus-5-5" };
+  h.ctx.modelRegistry.getAvailable = () => [{ provider: "host", id: "claude-sonnet-4-6" }];
+  const long = Array.from({ length: 5 }, (_, i) => `Paragraph ${i + 1}.` + " The reason and the result.".repeat(60)).join("\n\n");
+  let refused = false;
+  h.ctx.modelRegistry.streamSimple = (model, context) => ({ result: async () => {
+    // The first part is refused at once; the others answer later, after its fallback.
+    if (!refused && model.id === "claude-opus-5-5") { refused = true; return { stopReason: "error", rawStopReason: "refusal", content: [] }; }
+    await new Promise((resolve) => setTimeout(resolve, model.id === "claude-opus-5-5" ? 20 : 0));
+    return { stopReason: "stop", content: [{ type: "text", text: context.messages[0].content[0].text }] };
+  } });
+  await h.handle({ ...h.event, message: { ...answer, content: [{ type: "text", text: long }] } }, h.ctx);
+  assert.equal(h.entries[0].data.status, "translated");
+  assert.deepEqual([h.entries[0].data.model, h.entries[0].data.fallbackFrom], ["host/claude-sonnet-4-6", "host/claude-opus-5-5"]);
+});

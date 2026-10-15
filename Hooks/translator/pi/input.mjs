@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { needsTranslation } from "../shared/literals.mjs";
-import { loadConfig, submittedPrompt, translatePrompt } from "../shared/core.mjs";
+import { failureDetail, loadConfig, submittedPrompt, translatePrompt } from "../shared/core.mjs";
 import { CONTRACT } from "../shared/history.mjs";
 import { ENTRY_TYPE, sessionHistory } from "./history.mjs";
 import { showPreview } from "./card.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
-import { TOOL } from "../shared/features.mjs";
+import { displayLabel, TOOL } from "../shared/features.mjs";
 
 export { ENTRY_TYPE };
+// Above the editor: the originals of translated prompts waiting in Pi's queue,
+// which shows only their English until they are delivered.
+export const QUEUE_KEY = "translation-queue";
 
 // Match the complete user content, not a substring or image count. Pi may
 // normalize images after input: if bytes/text change, omit the card, never guess.
@@ -24,6 +27,16 @@ function contentKey(content) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 const inputKey = (text, images) => contentKey([{ type: "text", text }, ...(images || [])]);
+// A skill (/skill:name, up to the first space) or prompt-template (/name) line Pi
+// expands after this hook, splitting a template's arguments itself: it goes out as
+// typed, as in Claude Code. Any other line that starts with a slash (a path, a typo)
+// is the person's prompt.
+function expands(pi, text) {
+  if (!text.startsWith("/")) return false;
+  const space = text.indexOf(" "), skill = text.slice(1, space < 0 ? undefined : space), word = /^\/(\S+)/u.exec(text)[1];
+  try { return pi.getCommands().some(({ source, name }) => source === "skill" ? name === skill : source === "prompt" && name === word); }
+  catch { return false; }
+}
 
 // Kept separate from TUI rendering so the hook can be tested without Pi.
 export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) {
@@ -35,11 +48,37 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
   const seen = new WeakSet();
   const current = (item, ctx) => !disposed && item.owner === generation &&
     ctx.sessionManager === item.sessionManager && item.sessionManager.getSessionId() === item.sessionId;
+  const showQueue = (ctx) => {
+    try {
+      if (!ctx.hasUI) return;
+      const lines = waiting.filter((item) => item.data && !item.ambiguous && current(item, ctx))
+        .map((item) => `${displayLabel("input")}: ${item.data.original.trim().split("\n")[0].slice(0, 120)}`);
+      ctx.ui.setWidget(QUEUE_KEY, lines.length ? lines.slice(-3) : undefined, { placement: "aboveEditor" });
+    } catch { /* Display only. */ }
+  };
+  // Pi puts its queue back in the editor as the English it holds (Esc while the run
+  // streams, Alt+Up): once the queue is empty, the originals take their place.
+  const giveBack = (ctx) => {
+    try {
+      if (!waiting.length || ctx.mode !== "tui" || !ctx.hasUI || ctx.hasPendingMessages()) return;
+      let text = ctx.ui.getEditorText();
+      const before = text;
+      waiting = waiting.filter((item) => {
+        const at = item.data && !item.ambiguous && current(item, ctx) ? text.indexOf(item.data.submitted) : -1;
+        if (at < 0) return true;
+        text = text.slice(0, at) + item.data.original + text.slice(at + item.data.submitted.length);
+        return false;
+      });
+      if (text !== before) { ctx.ui.setEditorText(text); showQueue(ctx); }
+    } catch { /* Display only. */ }
+  };
   const prune = (ctx) => {
     waiting = waiting.filter((item) => current(item, ctx));
     // Only inspect queue presence BEFORE input, not at message_start: Pi has
-    // already removed the delivered item from its queue by that event.
-    if (ctx.hasPendingMessages?.() === false) waiting = [];
+    // already removed the delivered item from its queue by that event. A run
+    // that is starting (compaction, other extensions) has not delivered its
+    // prompt yet, though the queues are empty.
+    if (ctx.hasPendingMessages?.() === false && ctx.isIdle?.() !== false) waiting = [];
   };
   const bypass = (event, ctx) => {
     // Extension-generated, disabled and otherwise bypassed inputs must never
@@ -58,12 +97,12 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     const receivedAt = new Date().toISOString();
     const owner = generation;
     let started = false;
-    let modelName;
+    let modelName, fallbackFrom;
     let thinkingLevel;
     let writer;
     let trace;
     let journalStarted = false;
-    let sessionManager, sessionId, controller;
+    let sessionManager, sessionId, controller, hostSignal;
 
     const assertCurrent = () => {
       // Read the live getter: Pi invalidates it on reload/disposal. Check the
@@ -95,7 +134,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     };
     const saveOutcome = (outcome) => {
       startTrace();
-      const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
+      const data = { ...trace, ...outcome, model: modelName, ...(fallbackFrom && { fallbackFrom }), thinkingLevel, completedAt: new Date().toISOString() };
       // Write before allowing the main turn to start, including on a new session
       // with no on-disk Pi conversation file yet. Never write Pi's file directly.
       writer.append(data);
@@ -108,43 +147,50 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     try {
       // Chinese inside resources/code is not prose and needs no translation.
       if (waiting.length) prune(ctx);
-      if (event.source === "extension" || !needsTranslation(event.text)) return bypass(event, ctx);
+      // A '!' line Enter runs goes to the shell before this hook; one Pi sends the
+      // model (Alt+Enter) is a prompt. A run another Pi started is not the person's.
+      if (event.source === "extension" || expands(pi, event.text) || handler.nested?.(ctx) || !needsTranslation(event.text)) return bypass(event, ctx);
       sessionManager = ctx.sessionManager;
       sessionId = sessionManager.getSessionId();
       assertCurrent();
       const config = getConfig(ctx);
-      const history = config.cacheEnabled ? sessionHistory(ctx, stores) : undefined;
+      const history = config.cacheEnabled ? sessionHistory(ctx, stores, (error) => {
+        try { if (ctx.hasUI) ctx.ui.notify(`${TOOL}: translation cache unavailable (${failureDetail(error?.message)}); prompts still translate.`, "warning"); } catch { /* No UI. */ }
+      }) : undefined;
       controller = new AbortController();
       active.add(controller);
       // Pi 1.0.4 has no operation signal during idle input preprocessing.
       // Own cancellation independently; a host turn signal still cancels queued input.
-      const hostSignal = ctx.signal;
+      hostSignal = ctx.signal;
       const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
+      const ask = (fallback) => async (context, { signal, config }) => {
+        assertCurrent();
+        signal.throwIfAborted();
+        const model = translationModel(ctx, config, fallback);
+        const options = translationOptions(model, config, signal);
+        if (fallback) fallbackFrom ??= modelName;
+        if (fallback || !fallbackFrom) [modelName, thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
+        if (!started) pending++;
+        started = true;
+        if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, `${TOOL} · Input: translating to English…${ctx.mode === "tui" ? " (Ctrl+Alt+C to cancel)" : ""}`);
+        return await ctx.modelRegistry.streamSimple(model, context, options).result();
+      };
       let result = await translatePrompt(event.text, {
-        config, history,
-        source: event.source,
-        signal,
-        onStart: startTrace,
-        complete: async (context, { signal, config }) => {
-          assertCurrent();
-          signal.throwIfAborted();
-          const model = translationModel(ctx, config);
-          const options = translationOptions(model, config, signal);
-          modelName = `${model.provider}/${model.id}`;
-          thinkingLevel = options.reasoning ?? "off";
-          started = true;
-          pending++;
-          if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, `${TOOL} · Input: translating to English… (Ctrl+Alt+C to cancel)`);
-          return await ctx.modelRegistry.streamSimple(model, context, options).result();
-        },
+        config, history, source: event.source, signal, onStart: startTrace, complete: ask(false), fallback: ask(true),
       });
       assertCurrent();
       if (signal.aborted) result = { status: "cancelled", error: "translation cancelled" };
       if (result.status === "skipped") return bypass(event, ctx);
       if (result.status === "cancelled" || result.status === "failed") {
+        // Stopping the run cancels a prompt still being translated for its queue:
+        // in the TUI it goes back to the editor, after what Pi restores there.
+        const returned = hostSignal?.aborted && !controller.signal.aborted && ctx.mode === "tui" && ctx.hasUI;
+        if (returned) giveBack(ctx);
+        if (returned) ctx.ui.setEditorText([ctx.ui.getEditorText(), event.text].filter((text) => text?.trim()).join("\n\n"));
         const data = saveOutcome({
           status: result.status,
-          error: `Prompt NOT sent: ${result.error || "translation cancelled"}`,
+          error: returned ? "Prompt NOT sent: the run stopped while it was being translated; it is back in the editor."
+            : `Prompt NOT sent: ${result.error || "translation cancelled"}`,
         });
         showPreview(data, ctx);
         return { action: "handled" };
@@ -166,16 +212,18 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       const ambiguous = matches.some((item) => item.ambiguous || item.data?.original !== data.original);
       if (ambiguous) for (const item of matches) item.ambiguous = true;
       waiting.push({ key, data, ambiguous, owner, sessionManager, sessionId, readyAt: Date.now() });
+      if (event.streamingBehavior) showQueue(ctx);
       return { action: "transform", text: submitted, images: event.images };
-    } catch {
+    } catch (error) {
       // Pi otherwise catches hook exceptions and continues with the ORIGINAL
       // prompt. Catch journal, UI, and runtime failures so we always fail closed.
-      const error = "Prompt NOT sent: translation trace or preview failed.";
-      try { saveOutcome({ status: "failed", error }); } catch { /* Storage may be unavailable. */ }
+      const reason = failureDetail(error?.message);
+      const message = `Prompt NOT sent: translation failed${reason && ` (${reason})`}.`;
+      try { saveOutcome({ status: "failed", error: message }); } catch { /* Storage may be unavailable. */ }
       try {
         assertCurrent();
-        if (ctx.hasUI) ctx.ui.notify(error, "warning");
-        else process.stderr.write(`[Translator] ${error}\n`);
+        if (ctx.hasUI) ctx.ui.notify(message, "warning");
+        else process.stderr.write(`[${TOOL}] ${message}\n`);
       } catch { /* An invalidated UI must not cause the input hook to throw. */ }
       return { action: "handled" };
     } finally {
@@ -207,6 +255,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
         if (!row || row !== rows.at(-1) || row.message.role !== "user" || contentKey(row.message.content) !== item.key) continue;
         const data = { ...item.data, userMessageId: row.id, deliveredAt: new Date().toISOString() };
         pi.appendEntry(ENTRY_TYPE, data);
+        handler.onDelivered?.(data);
         showPreview(data, ctx);
       } catch {
         // Submission already happened: a display error is NOT "Prompt NOT sent".
@@ -232,6 +281,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       if (index < 0) return;
       const [item] = waiting.splice(index, 1);
       if (!item.ambiguous) starts.set(message, { ...item, message, leaf: ctx.sessionManager.getLeafId() });
+      showQueue(ctx);
     } catch { /* Invalidated contexts cannot publish a stale original. */ }
   };
   handler.messageEnd = (event) => {
@@ -240,27 +290,32 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
     starts.delete(event.message);
     if (contentKey(event.message.content) === item.key) delivered.push(item);
   };
+  // After Pi has handled a key (Alt+Up, Esc), and when a run settles.
+  handler.afterKey = (ctx) => { if (waiting.length) setImmediate(() => giveBack(ctx)); };
   handler.settled = (_event, ctx) => {
     handler.flush(ctx);
+    giveBack(ctx);
     // A settled run cannot deliver abandoned queue records. Retain them only
     // when the host explicitly reports queued work (for example after abort).
     try { if (!ctx.hasPendingMessages()) waiting = []; } catch { waiting = []; }
+    showQueue(ctx);
   };
   handler.cancel = () => {
     const count = active.size;
     for (const controller of active) controller.abort(new Error("Prompt translation cancelled"));
     return count;
   };
-  handler.invalidate = () => {
+  handler.invalidate = (ctx) => {
     generation++;
     waiting = [];
     delivered = [];
     starts = new WeakMap();
     handler.cancel();
+    if (ctx) showQueue(ctx);
   };
-  handler.dispose = () => {
+  handler.dispose = (ctx) => {
     disposed = true;
-    handler.invalidate();
+    handler.invalidate(ctx);
     stores.clear();
   };
   return handler;

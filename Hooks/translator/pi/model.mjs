@@ -1,13 +1,27 @@
 import { randomUUID } from "node:crypto";
+import { fallbackFamily } from "../shared/core.mjs";
 
 // Pi's thinking levels, lowest first, as Pi orders them when clamping.
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-// The configured provider/model override, else the session's current model.
-export function translationModel(ctx, config) {
+// The configured provider/model override, else the session's current model; for a
+// reply its safeguards stopped (`fallback`), the newest model of another family
+// (fallbackFamily) from the same provider.
+export function translationModel(ctx, config, fallback = false) {
   const model = config.model ? ctx.modelRegistry.find(config.provider, config.model) : ctx.model;
   if (!model) throw new Error("No translation model available");
-  return model;
+  if (!fallback) return model;
+  // Same provider and API, same route or region before the family word (eu., an
+  // OpenRouter vendor), no variant (:batch); newest by the version after the family
+  // word (4-5-20250929 is 4.5: a date is no minor), then the shorter ID.
+  const family = fallbackFamily(model.id), at = model.id.search(/opus|sonnet|haiku|fable/iu);
+  const stem = (at < 0 ? "" : model.id.slice(0, at)).toLowerCase() + family;
+  const version = (id) => id.slice(stem.length).match(/^[-.]?(\d+)(?:[-.](\d{1,2})(?!\d))?/u)?.slice(1).map((n) => Number(n ?? 0));
+  const other = ctx.modelRegistry.getAvailable().filter((m) => m.provider === model.provider && m.api === model.api &&
+    m.id.toLowerCase().startsWith(stem) && !/:[a-z]+$/iu.test(m.id) && version(m.id))
+    .sort((a, b) => { const [x, y] = [version(a.id), version(b.id)]; return y[0] - x[0] || y[1] - x[1] || a.id.length - b.id.length; })[0];
+  if (!other) throw new Error(`${model.provider}/${model.id} stopped the translation (refusal), and no ${family} model of ${model.provider} is available to ask instead`);
+  return other;
 }
 
 // Clamp the configured level to what the model supports, as Pi clamps a session's

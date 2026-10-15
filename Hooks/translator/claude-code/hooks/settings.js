@@ -16,7 +16,7 @@ export const HELP = [
   '/translator model [follow|value]',
   `/translator thinking [${THINKING_LEVELS.join('|')}]`,
   'Native model: follow the current session, or use an alias/full model ID. Pi backend: follow uses Pi’s configured default, or specify provider/model.',
-  'Cancel active input/output translation with band key 4: an empty composer, or Ctrl+X, Tab then 4. Escape cancels when the host aborts the dispatch/turn; it closes the settings pane when that pane has focus.',
+  'Cancel a running translation with the Cancel translation button above the prompt (Ctrl+X, Tab, then Enter) or key 4 in the settings pane. Interrupting Claude stops a prompt’s translation, never an answer’s.',
   'These controls never change the main conversation model or shared configuration.',
 ].join('\n');
 
@@ -51,24 +51,28 @@ function validateModel(value, backend) {
 
 // A key this version does not know was saved by an older or newer copy of the
 // mod (sessions outlive updates): it is ignored, never a reason to stop translating.
-export function applySettings(base, modes = {}) {
+// So is a saved value the configuration no longer accepts (a native model pin
+// after a switch to the Pi backend); only a new change (`strict`) is refused.
+export function applySettings(base, modes = {}, { strict = false } = {}) {
   if (!modes || typeof modes !== 'object' || Array.isArray(modes)) throw new Error('Session settings must be an object.');
   const config = { ...base };
   for (const key of Object.keys(modes).filter((name) => KNOWN.has(name))) {
-    if (Object.values(FIELDS).includes(key)) {
-      if (typeof modes[key] !== 'boolean') throw new Error(`${key} must be boolean.`);
-      config[key] = modes[key];
-    } else if (key === 'thinkingLevel') {
-      if (!THINKING_LEVELS.includes(modes[key])) throw new Error(`Thinking must be one of: ${THINKING_LEVELS.join(', ')}.`);
-      config.thinkingLevel = modes[key];
-    } else if (key === 'translatorModel') {
-      const value = validateModel(modes[key], config.claudeBackend);
-      if (config.claudeBackend === 'pi') {
-        const slash = value.indexOf('/');
-        config.provider = value === 'follow' ? null : value.slice(0, slash);
-        config.model = value === 'follow' ? null : value.slice(slash + 1);
-      } else config.claudeModel = value === 'follow' ? null : value;
-    }
+    try {
+      if (Object.values(FIELDS).includes(key)) {
+        if (typeof modes[key] !== 'boolean') throw new Error(`${key} must be boolean.`);
+        config[key] = modes[key];
+      } else if (key === 'thinkingLevel') {
+        if (!THINKING_LEVELS.includes(modes[key])) throw new Error(`Thinking must be one of: ${THINKING_LEVELS.join(', ')}.`);
+        config.thinkingLevel = modes[key];
+      } else if (key === 'translatorModel') {
+        const value = validateModel(modes[key], config.claudeBackend);
+        if (config.claudeBackend === 'pi') {
+          const slash = value.indexOf('/');
+          config.provider = value === 'follow' ? null : value.slice(0, slash);
+          config.model = value === 'follow' ? null : value.slice(slash + 1);
+        } else config.claudeModel = value === 'follow' ? null : value;
+      }
+    } catch (error) { if (strict) throw error; }
   }
   return config;
 }

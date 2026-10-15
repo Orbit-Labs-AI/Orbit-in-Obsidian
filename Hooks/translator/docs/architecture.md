@@ -8,7 +8,10 @@ see the [0.6.10 verification record](testing.md#verification-record-for-0610).
 optional. 0.6.13 keeps them too and lists Claude Code's `/translator` before any
 hook runs. 0.6.14 keeps them as well and asks another model once for a native
 Claude Code reply cut short before its end marker. 0.6.15 keeps them too and draws the
-original of a prompt folded into a long turn in the desktop app at once.
+original of a prompt folded into a long turn in the desktop app at once. The
+changes under `Unreleased` in the changelog keep them as well: Claude Code stores
+a prompt's row in English while its prompt history keeps the typed text,
+translates answers after their turn, and sends a long native answer in parts.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.
@@ -37,6 +40,7 @@ translator/
 │   │                                 # preparation/finalization, deadlines, failures,
 │   │                                 # long answers in parts
 │   ├── literals.mjs                  # Canonical pure literal scanner and prose gates
+│   ├── recall.mjs                    # Original/translation pairs for prompt history and replay
 │   ├── features.mjs                  # Names, wording, defaults, thinking levels, on/off parsing
 │   ├── history.mjs                   # Versioned input cache and durable JSONL helpers
 │   ├── file-update.mjs               # Canonical locks, checked writes, safe CLI detection
@@ -52,7 +56,7 @@ translator/
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
 │   ├── settings.mjs                  # Native five-option panel, model search, thinking feedback
 │   ├── widget.mjs                    # Below-editor toggle bar + native mouse hit testing
-│   ├── history.mjs                   # Pi active-branch / in-memory history adapter
+│   ├── history.mjs                   # Pi active-branch cache adapter; editor-history originals
 │   ├── trace.mjs                     # Pi-session sidecar write-ahead logs
 │   ├── model.mjs                     # Translator model + clamped thinking level
 │   └── backend.mjs                   # Optional tool-less Pi CLI subprocess backend
@@ -72,7 +76,7 @@ translator/
 │   │   ├── hooks.json                # Module registration
 │   │   ├── literals.js               # GENERATED scanner mirror; shipped, not hand-edited
 │   │   ├── features.js               # GENERATED feature-name mirror; shipped, not hand-edited
-│   │   ├── recall.js                 # Pure original/history matching and replay selection
+│   │   ├── recall.js                 # GENERATED mirror of shared/recall.mjs; shipped, not hand-edited
 │   │   ├── settings.js               # Pure command/settings validation shared with bridge
 │   │   └── register.js               # Sandboxed Mods events, controls, native completion
 │   └── tests/
@@ -110,6 +114,7 @@ translator/
 │   ├── package.test.mjs              # npm data directory, npx refusal, tarball contents
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
+│   ├── pi-history.test.mjs           # Pi editor history: refilled English rows mapped to originals
 │   ├── output-parts.test.mjs         # Long answers: cuts, parts at once, deadlines, stops
 │   ├── pi-card.test.mjs              # Card content, details, sanitizing; real Pi Markdown
 │   ├── pi-integration.test.mjs       # Real Pi SDK + installer paths + HTTP fixture
@@ -118,6 +123,8 @@ translator/
 │   ├── pi-widget-integration.test.mjs # Real SDK + fullscreen renderer + raw SGR mouse
 │   ├── claude-integration.test.mjs   # Real Claude + native/Pi backends + resume
 │   ├── claude-live-session.test.mjs  # Real long-lived Claude session: mid-turn prompts, hot reload
+│   ├── claude-desktop.test.mjs       # Real headless session drawn as the desktop app draws it
+│   ├── claude-recall.test.mjs        # Prompt-history pairs, ambiguity, replay; mirror check
 │   ├── claude-tui.test.mjs           # Real Claude terminal via tmux: Ctrl+X Ctrl+S, mid-turn reload, resume
 │   ├── claude-skill.test.mjs         # Real Claude via a skills link: hook-less menu, /translator sent first
 │   ├── preview.test.mjs              # Full bilingual display and terminal safety
@@ -318,10 +325,10 @@ quality: a result may still be untranslated, inaccurate or semantically wrong.
 ### Long answers
 
 A request takes longer the more it has to write, and a set `timeoutMs` (the
-default `null` sets none) bounds each request; Pi also awaits its `turn_end`
-handlers before it ends the turn. So
-`translateOutput` sends an answer whose masked text is longer than
-`OUTPUT_PART_LENGTH` (2,000 characters) in parts:
+default `null` sets none) bounds each request. So an answer whose masked text is
+longer than `OUTPUT_PART_LENGTH` (2,000 characters) is translated in parts: by
+`translateOutput` for Pi, the Pi backend and the command-line tool, and through
+`prepareTranslation` with `split` for Claude Code's native path:
 
 - `outputParts` cuts the trimmed masked text between blocks (blank lines) and,
   inside a block longer than the limit, between lines. A placeholder holds no
@@ -335,6 +342,10 @@ handlers before it ends the turn. So
   is kept without a request. Each part needing translation gets one completion,
   with its own deadline when `timeoutMs` is set, and completed/nonempty response
   and exact-placeholder requirements. A failure stops the translation rather than requesting a repair.
+  The only second request is for that part alone: in `translateOutput` and
+  `translatePrompt`, a reply the provider reports as a refusal
+  (`rawStopReason: "refusal"`) is asked once of the caller's `fallback`; Claude
+  Code's native path has its own fallback round (below).
 - Each part's literals are restored once by `finishTranslation`, then the
   completed parts are joined with the original cuts. Neither a draft part nor
   the joined answer is checked for language or semantic quality, and there is
@@ -344,8 +355,9 @@ handlers before it ends the turn. So
   reported as `cancelled`.
 
 An answer within the limit, or one that cannot be cut, keeps its single
-request. Claude Code's native path prepares one request per answer and does
-not split it.
+request, byte for byte. Claude Code's native path prepares the same parts when the
+mod asks with `parts: true` and sends them four at a time; a mod copy from before
+parts gets one request per answer.
 
 ### Input cache contract
 
@@ -414,26 +426,45 @@ support the marker; old launchers or old installed packages do not gain it from
 a configuration change alone.
 
 1. `input` skips when no Chinese remains in the residual, for extension-generated
-   inputs, or for explicitly disabled translation.
+   inputs, the skill and prompt-template lines `pi.getCommands()` lists (Pi expands
+   them after this hook: `/skill:name` up to the first space, a template by its
+   first word), a nested run (below), or explicitly disabled translation. Any
+   other slash line is translated, and so is a `!` line Pi sends to the model; a
+   `!` line Enter runs goes to the shell before this hook.
 2. Write the original to the sidecar before any model call. Check the active
    branch/shared exact cache when enabled.
 3. Request only the masked current prompt through `ctx.modelRegistry.streamSimple`,
    on the effective branch/file `provider` / `model` pin or the current session
    model when following. Use the translator's branch/file `thinkingLevel`, clamped
-   to the model's supported levels, never the session's own thinking level.
+   to the model's supported levels, never the session's own thinking level. A
+   reply the provider reports as a refusal (`rawStopReason: "refusal"`, which
+   pi-ai reports as an error) is asked once of `translationModel(ctx, config,
+   true)`: the newest available model of `fallbackFamily` from the same provider.
 4. Check completed/nonempty response and literal marker counts/block order.
    Restore exact bytes; do not recheck language or call a reviewer/repair model.
 5. Save the result in the write-ahead journal and enabled cache before returning
    `transform` with the English and original images. Do not append a successful
    custom entry or show a preview yet. Failure returns `handled` and immediately
-   appends/displays its original and error; there will be no delivered user row.
-6. `turn_end` independently translates only complete, final public assistant text.
+   appends/displays its original and error, naming the reason; there will be no
+   delivered user row. A queued prompt whose translation the run's own abort
+   (`ctx.signal`) cancelled goes back to the TUI editor, after what Pi restores
+   there.
+6. `turn_end` independently translates only complete, final public assistant text
+   (stop reason `stop`, or `length` for an answer cut at the output limit).
    An answer without English prose to translate, including literal-only text,
    skips before config/history reads or trace creation; remaining English prose
    makes it eligible for translation. It never replaces the answer, submits
    another turn, or forwards thinking/tools. A long answer goes out in
    [parts](#long-answers), one completion per part needing translation; the
-   handler counts the answer once and clears its status when it ends.
+   handler counts the answer once and clears its status when it ends. Pi awaits
+   `turn_end` handlers before it reads its queues or ends the run, so in the TUI
+   the handler returns once `ctx.signal` aborts or `hasPendingMessages()` is true
+   (checked every 100 ms): the translation keeps its own controller, and its entry
+   follows with `answerStart`, the answer's first line, when later message rows
+   came first. Elsewhere `ctx.signal` also cancels (RPC has no key to cancel
+   with), and without a UI the run waits. Navigation, a session switch, `/reload`
+   or shutdown first records a `cancelled` card for each running job. A config
+   error warns once and adds no card.
 
 Successful input display has a separate delivery lifetime. A live in-memory
 queue matches exact submitted text and image bytes at public `message_start`,
@@ -445,21 +476,26 @@ message. The display-only custom entry records `userMessageId` and `deliveredAt`
 after that row, before another row can bury it. RPC/stderr previews follow the
 same timing. There is no timer, message injection, context edit or extra turn.
 Post-delivery display failure warns that the prompt was sent, not "NOT sent".
+While translated steering or follow-up input waits, the first lines of the last
+three originals are shown above the editor (`setWidget("translation-queue", …,
+{ placement: "aboveEditor" })`); delivery, settlement and invalidation update it.
 
 Pi exposes no input-to-queue ID or queue-removal event to extensions. Identical
 originals consume separate occurrences; repeated lifecycle objects cannot produce
 duplicate cards. Different originals with indistinguishable pending submissions
 or a conflicting bypass (including disabled/extension input) are suppressed, not
 matched by guessed FIFO across steering/follow-up queues. Host image normalization
-or later input transformations can also omit a card. Input and final settlement
-prune waiting records when the host reports no queued messages; navigation,
+or later input transformations can also omit a card. Input (while `ctx.isIdle()` is
+not false: a run that is starting has not delivered its prompt yet) and final
+settlement prune waiting records when the host reports no queued messages; navigation,
 reload and session replacement invalidate them. Pending displays are never
 reconstructed from journals or cache. Previously delivered entries persist in
 order, including legacy cards whose historical placement is not rewritten. A
 missing/ambiguous display does not remove its write-ahead result or enabled cache.
 
-Input and output each own AbortControllers, combined with `ctx.signal` when
-available. Ctrl+Alt+C cancels all pending controllers in both directions, including
+Input and output each own AbortControllers. Input combines its controller with
+`ctx.signal` when available; output does so only without a UI, so Esc ends Pi's
+wait for an answer's translation, not the translation. Ctrl+Alt+C cancels all pending controllers in both directions, including
 while the settings panel owns focus. Input returns `handled` rather than sending
 either original or translation; output retains the completed original answer.
 Cancellation does not change settings. Each handler verifies a generation, live
@@ -476,6 +512,28 @@ disposal blocks late results but may leave a network request running until
 completion or timeout. Focused evidence uses Pi 1.1.0's real SDK and registered
 shortcut handler, not physical Escape-key delivery. No private host API or
 host-core patch is used.
+
+Pi's editor history keeps typed text, but Pi refills it from the stored user
+rows, which hold the English: at startup, `pi -c`, after `/tree` and on a session
+switch, through `InteractiveMode.renderSessionEntries(…, { populateHistory: true })`.
+`originalsInHistory` wraps that method and `Editor.prototype.addToHistory` once
+per process, on the classes Pi shares with extensions (a `Symbol.for` marker
+prevents a second wrap; the pairs live on `globalThis`, so a `/reload` keeps one
+wrapper). During a refill only, it swaps in the original of an exact, unambiguous
+translated or submitted text from `shared/recall.mjs`, so English the person
+submits stays as typed. When Esc or Alt+Up puts Pi's queue back in the editor (a
+terminal-input listener checks after each key, and settlement once more), the
+English of each waiting translation there gives way to its original. Pairs come from the session's
+`prompt-translation` entries at `session_start`, from the target session file at
+`session_before_switch`, which precedes the refill, and from each delivered
+prompt. Another editor class or module instance keeps Pi's behaviour.
+
+A TUI Pi exports its process ID as `TRANSLATOR_PI_PARENT` at `session_start`. A
+JSON-mode Pi whose inherited marker names its direct parent process (read once
+per process, so a `/reload` that sets the marker for this process does not change
+it) is a nested run, a subagent tool's `pi -p` child: both handlers leave it
+untranslated, since nobody reads its translations and they would change what the
+parent's tool returns. A `pi -p` the person runs (text mode) translates.
 
 The `session_start` handler mounts `translation-controls` with
 `ctx.ui.setWidget(..., { placement: "belowEditor" })` only in TUI mode. The entry
@@ -518,85 +576,223 @@ The sandbox cannot directly import Node's filesystem/crypto modules. Preparation
 and completion validation are therefore split across the existing Node worker:
 
 1. Mod applies the local language gate before model/mode reads or worker startup.
-   For output, mark a skipped step as handled so `turn.complete` cannot translate
-   a last row that alone reads as English (`OK`). Non-bypassed `input`
-   / `output` goes to the worker on **JSON stdin**, with the current model from
-   `$.session.model()` and the session settings, read per request.
+   For output, a skipped step still counts as taken, so `turn.complete` cannot
+   translate a last row that alone reads as English (`OK`). Non-bypassed `input`
+   / `output` goes to the worker on **JSON stdin** with `parts: true`, the model
+   (`$.session.model()`; for an answer, the step's `TurnStepInput.model`) and the
+   session settings, read per request.
 2. Worker loads file defaults and applies validated session overrides via the
    same pure `hooks/settings.js` helper used by the controls, then reapplies the
    input environment lock. `modes` retains the existing three boolean fields and
-   adds `translatorModel` and `thinkingLevel`. In native mode a pin overrides
+   adds `translatorModel` and `thinkingLevel`; a saved value the configuration no
+   longer accepts is ignored, field by field. In native mode a pin overrides
    `claudeModel`; `follow` sets it to `null`. Preparation and safe-cache checks
    need no model call for a bypass or valid hit. Otherwise the worker prepares
    masked text, records `started`, and returns `status: "prepared"` with:
-   - `request`: effective `claudeModel` or the session model (input is blocked if
-     neither is available), one masked user prompt, translation system text, a
-     time limit only when `timeoutMs` is set, translator `thinkingLevel` as
-     requested effort, and output cap;
-   - `continuation`: the core's serializable protection state, original source,
-     config snapshot, session/request IDs, contract version, expiry (`null`
-     without `timeoutMs`) and end marker.
-3. Mod calls **`$.model.complete` once** (twice at most, see step 5), not `$.model.fork`, through Claude's own client.
+   - `requests`: one per asked part, a prompt being one part and an answer
+     longer than `OUTPUT_PART_LENGTH` several ([Long answers](#long-answers)).
+     Each names the effective `claudeModel` or the session model (input is
+     blocked if neither is available) and carries one masked user prompt,
+     translation system text with the part's own end marker, a time limit only
+     when `timeoutMs` is set, translator `thinkingLevel` as requested effort, and
+     a 32,000-token cap. `request` repeats the first for a mod copy that asks one
+     at a time;
+   - `continuation`: protocol `version: 2`, the core's serializable preparation
+     (parts and protection state), config snapshot, session/request IDs,
+     contract version, each asked part's end marker, the parts still `pending`,
+     the replies kept so far, and the answer's `row` when the mod named one.
+3. Mod calls **`$.model.complete`** for each request, four at a time (one more
+   round at most, see step 5), not `$.model.fork`, through Claude's own client.
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
-   blocks submission. A cancelled native response is never sent to `finish`.
-4. Mod sends `finish`, the same session ID, continuation and completion response
-   back to the worker. Continuations remain in memory/stdin, not ticket files.
-5. Worker checks the contract, session, expiry, completion marker, nonempty
-   response and literal marker counts/block order. It restores literals, stores
-   an accepted input cache entry and saves the final record. `finish` returns a
-   final result or failure, with one exception: a reply without its end marker
-   was cut short (by the output limit, or by the model's safeguards, which since
-   2026-10-14 stop some Opus 5.5 translations partway, a stop `$.model.complete`
-   does not report). `finish` then returns `prepared` once more: the same masked
-   prompt for another model family (`sonnet`, or `haiku` when the translator
-   already is a Sonnet model), a fresh end marker and expiry, and a continuation
-   whose trace names the fallback model and `fallbackFrom`. The mod makes that
-   second completion and sends its `finish`; that answer is final, the worker
-   never prepares a third, and the mod refuses one. `usage` sums both replies.
-   No language or semantic check or other additional completion follows. Storage paths are recomputed;
+   blocks submission. A cap the model refuses before sending ("can produce in
+   one reply (N)") is asked again with N. A request its own deadline ended
+   returns `aborted` while the task is live; the mod passes it on as `timeout`.
+   A cancelled native response is never sent to `finish`.
+4. Mod sends `finish`, the same session ID, continuation and the responses, in
+   request order, back to the worker. Continuations remain in memory/stdin, not
+   ticket files.
+5. Worker checks the protocol version, contract and session, then each pending
+   part: its completion marker, a nonempty response and literal marker
+   counts/block order. It restores literals, joins the parts, stores an accepted
+   input cache entry and saves the final record, with a `linkedRow` record for
+   the answer's row (`linked: true` tells the mod not to link it again).
+   `finish` returns a final result or failure, with one exception: a reply
+   without its end marker was cut short (by the output limit, or by the model's
+   safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway, a
+   stop `$.model.complete` does not report), and a reply the model could not
+   give (`api-error` without a status, 429, 5xx or 404, or `empty-reply`) is
+   treated alike. `finish` then returns `prepared` once more for those parts only: the
+   same masked prompts for another model family (`sonnet`, or `haiku` when the
+   translator already is a Sonnet model) with fresh end markers, and a
+   continuation that keeps the parts already translated and whose trace names
+   the fallback model and `fallbackFrom`. The mod makes that round and sends its
+   `finish`; its answers are final, the worker never prepares a third round, and
+   the mod refuses one. `usage` sums every reply, and the record names the
+   fallback model as `model` even when only some parts needed it. A version 1
+   continuation, which the 0.6.15 worker prepared for one request while the
+   files were updated, is finished as a one-part version 2. Any other failure names its
+   part (`… (part 2 of 4)`) when there are several: a timeout is `Translation
+   timed out`, an API error carries its status and type. No language or semantic
+   check or other additional completion follows. Storage paths are recomputed;
    the worker never writes to a `traceFile` supplied by a continuation.
-6. Mod appends a native **system notice** (display-only), then forwards only the
-   translated input with unchanged attachments/context/origin/queue flags. Failure
-   drops the input. Output translation never changes the answer: the mod draws the
-   Chinese under the answer's row (a `ui.render` hook on `AssistantMessage` reading
-   the session `$.state` family `answers`) and appends a notice. The terminal shows
-   such `info` notices only in its transcript view, which is why the drawing exists.
+6. Mod appends a native **system notice** (display-only). For input it then
+   lets the typed text enter, with unchanged attachments/context/origin/queue
+   flags, and stores its row in English (below); failure drops the input.
+   Output translation never changes the answer: the mod draws the Chinese under
+   the answer's row (a `ui.render` hook on `AssistantMessage` reading the session
+   `$.state` family `answers`) and appends a notice. The terminal shows such
+   `info` notices only in its transcript view, which is why the drawing exists.
 
 `model.complete` does not expose a provider stop reason. Each request therefore
 requires a random terminal marker. Missing/duplicate markers fail closed rather
 than accepting max-token truncation. The marker is removed before display,
 submission, literal restoration or caching. A complete response can still be
-semantically wrong: this framing is not a translation-quality proof.
+semantically wrong: this framing is not a translation-quality proof. A mod copy
+from before parts sends no `parts`, gets one request per answer and finishes
+with a single `response`, which the worker still accepts.
+
+`prompt.submit` translates the person's prompts: origin `composer`, `sdk`,
+`bridge` (remote control) or `scheduled-trigger`, and a plugin's prompt sent
+`asUser`. Other plugins, peers, notifications and subagents pass through, as do
+`e.isMeta`, `e.command` (2.1.300) and a line whose `/name` `$.command.list()`
+lists (2.1.295 raises prompt-type skills without `e.command`): Claude Code never
+applies a rewrite of a command's line. Any other slash line, a path or a typo,
+is the person's prompt. Context blocks the desktop app adds
+around a prompt (`system-reminder`, `widget_context_hint`, `session-mentions`
+and the like) are peeled from its start and end before the gate and the
+translation.
+
+`turn.step` wraps every main-loop provider step. A step with text, no tool calls
+and a stop reason is an answer, unless the reason is `refusal`, which the engine
+continues. `max_tokens` and `model_context_window_exceeded` mark a cut the engine
+also continues: the text and reply rows carry into the next step and are
+translated with it, or by `turn.complete` when the turn ends without it (reason
+`answer` or `error`). Each step is claimed once, by turn ID and step index, in
+the module and in `$.state` (`handled`): a reload's two copies translate it once,
+and a turn a Stop hook continues still gets its next answer translated.
+`turn.complete`'s own fallback (no step) claims a turn only when no step of it
+was claimed.
+
+Where `$.session.surfaces()` lists a surface, a claimed answer joins `$.state`
+(`pending`, the last 20, unowned) while the step returns its result at once:
+queued prompts and notifications go on, and an interrupt has nothing to cancel.
+`turn.complete`, whose dispatch an interrupt does not end (a job started inside the
+step's dispatch dies with it), takes the jobs no live copy owns and translates
+them in the background, one at a time per session; `session.start` does the same
+after a reload, which ends the old copy's work. A session change stops only
+prompt translations: an answer's goes on, its drawing lands in whatever session is
+open (a `/branch` shows the same rows) and its journal link redraws it later, but
+its notice and warnings appear only in its own session. With no surface (`-p`, an SDK host that attaches none) the process would
+exit first, so the step awaits the translation under its own `next.signal`.
 
 Display state is keyed only by the last stored response UUID, never by a text
 hash. A synthetic fallback without a stored UUID keeps the native notice only;
 repeated last rows cannot attach a whole answer's translation to another answer.
 
-The original prompt is drawn the same way. Before calling `next` with the English,
-`prompt.submit` keeps the translation waiting for its row (per session, in the
-module and in the `$.state` family `waiting`). `next` resolves when the prompt
-entered or was queued, so the row may be stored much later: a prompt sent during
-a turn is folded into it as a `queued_command` row (door `delivery` on 2.1.294),
-or stored as the next turn's prompt row (door `prompt`). A `session.append` hook on
-door `prompt`, and one on any row named `queued_command`, matches a waiting
-translation whose English fills whole lines of the row's text, writes
-`{ original, translated, submitted }` to the `$.state` family `prompts` under `row:<uuid>`, and
-relays the row unchanged; `ui.render` on `UserMessage` draws the engine's row and
-then the original, dimly labelled, display only. A person's prompt row showing
-exactly the English of a still-waiting translation is drawn too, as a safety net
-for a row shape not recognized. Neither drawing changes a stored row or a request.
-This existing synchronized Claude display is unchanged; Pi's delayed-display fix
-makes its delivered user row and original appear together too.
+### Claude prompt rows and history
 
-`$.state` lasts for the running process only. Each drawn row is therefore linked
-to its translation in the session journal (worker op `link`, awaited: a `linkedRow`
-record beside the bilingual record), and `session.start` / `classic.SessionStart`
-call worker op `rows`, which pairs links with translated records and returns up
-to 500 display rows to redraw, plus up to 500 recent successful shared-input
-records for original-history recall. Recall records are not filtered by cache
-contract age; explicit replay checks their source literals. Memory-only mode
-reads neither journal links nor shared history.
+The person's prompt enters as typed. `prompt.submit` translates it, keeps
+`{ text, original, translated, requestId }` waiting for its row (per session, in
+the module and in the `$.state` family `waiting`, the last 20), and calls
+`next(e)` unchanged, so Claude Code's own prompt history (`history.jsonl`)
+records the typed text. `session.append` hooks on door `prompt` and on rows named
+`queued_command` (door `delivery` on 2.1.294) rewrite the row before it is stored
+(`next({ ...e, message })`; content rewrites are "stored and sent after"): a text
+block that is exactly a waiting original becomes its English, and originals that
+fill whole lines of a block (a `queued_command` frames its prompt; the engine can
+join several queued prompts into one row) are swapped longest first. While an
+idle prompt's own `next` runs, the mod knows which entry is being stored
+(`submitting`): if no block matched, that entry's original is swapped wherever
+the row holds it, or the row's first block of the person's own text is replaced,
+so a hook below that changed the text cannot let the Chinese through. A queued
+prompt that a hook below rewrote is re-keyed to the text that entered. An SDK
+message whose words span several text blocks, which the engine joined into the
+prompt with newlines, becomes one block of English after its other blocks. The
+copy that stores a row decides the warning: an idle prompt's own row that took no
+English, or a stored row that still shows an original (the engine keeps no
+rewrite of some rows), raises a toast and gets no drawing. The model and the
+transcript read English; a `queued_command` keeps the typed text in
+`attachment.prompt`, as the queue shows it, and the English in its rendering.
+
+The engine keeps no rewrite of a `queued_command` row that carries media, so for
+a prompt with an image (not a document) typed while a turn runs, `prompt.submit`
+passes the English down itself, keeping the context blocks around it, and the
+waiting entry records that the row holds the English (`stored`); Claude Code's
+history then keeps that English, which the box maps back. A
+`classic.UserPromptSubmit` hook gives settings `UserPromptSubmit` hooks the
+English the same way. An interrupt (Stop, Send now) that abandons a prompt typed
+while a turn runs before it went down hands it down untranslated instead of
+dropping it: 2.1.295 keeps it queued and submits it again, 2.1.300 keeps it
+itself. Cancel and a session change still drop it.
+
+The rewritten row is keyed to its original in the `$.state` family `prompts`
+under `row:<uuid>` (originals joined when the engine joined several), and
+`ui.render` on `UserMessage` draws the engine's row and then the original, dimly
+labelled, display only. A person's row with no record under its id that shows
+exactly the English or the original of a waiting entry (or, on a remote surface,
+of a folded entry not mapped yet) is drawn too, unless different originals
+match, as Pi's content-key match is.
+
+The prompt history needs no restoring: Up/Down and Ctrl+R show what was typed.
+The engine still refills the box with a sent prompt's stored English after Esc
+cancels it, after a rewind, and for entries saved by earlier releases. On the
+terminal `PromptHint` render that turns the box from empty to a draft, the mod
+reads it once (`prompt.read`) and, when `shared/recall.mjs` maps the text to
+exactly one original, fills that original (`prompt.fill`, replace). The fill is
+let through only while the box still holds the English it read; a person's edit
+(`prompt.edit`) or another plugin's fill marks its text as theirs. No timer,
+keyboard binding, history-file write, model call or transcript rewrite is
+involved. Pairs come from the session's translations, its restored display rows,
+the newest prompts of the input cache (`recall`) and the per-session `recall`
+state (the last 250, kept across a reload, memory-only mode included). Submitting an unchanged recalled original that the
+person did not type sends its record as an explicit `replay`: the worker applies
+the current Input gate, checks exact source and source-literal integrity, and
+records/reuses the translation without a completion, even with automatic cache
+off or an older contract, applying the current language suffix once. Edits
+follow the regular translation path; unknown or ambiguous originals are never
+guessed.
+
+### Claude journal links, restore and forks
+
+`$.state` lasts for the running process only, and each session has its own. Each
+drawn row is therefore linked to its translation in the session journal (a
+`linkedRow` record beside the bilingual record): a prompt's by worker op `link`,
+written off the way to the model and awaited before a main-loop step ends and at
+`session.end`; an answer's by the worker with its result. A session's settings
+and rows are loaded on every visit, since the engine empties every plugin's
+`$.state` when a session ends (`session.end` forgets what this copy loaded): at
+`session.start`, at
+`classic.SessionStart` (sources `clear`, `resume`, `fork`) once `$.session.id()`
+names the session it carries, since in-process `/resume` and `/branch` run it
+before the ID switches, or at the first `PromptHint` or remote draw of a session
+not loaded yet. Worker op `rows` pairs links with translated records and returns
+the display rows within 3 MiB, newest first (500 at most for a mod of 0.6.15,
+which sends every row to `ids`), and `recall`: the newest translated prompts of
+the input cache's 8 MiB window, 500 or 512 KiB at most, so another session's
+history, which earlier releases saved in English, maps to its originals. Both
+fill the recall pairs. A restore that fails is retried by a later draw, 30
+seconds on. Memory-only mode reads no journal links or cache.
+
+Row UUIDs survive forks, so `rows` adds the rows of the sessions a conversation
+continues, as its transcript names them at the session's own first row: that
+row's `forkedFrom.sessionId` (a `/branch`), else the session of the rows copied
+before it (the desktop app's Fork; a copy of a copy names the copy), else the
+parent's `continuedInSessionId` record after `← for agents`. The lineage is
+followed up to eight sessions; the nearest ancestor's rows win over farther ones
+and the session's own over all, and an ancestor's journal that cannot be read
+lends nothing. A source `fork`
+(`--fork-session`, including `← for agents` and the desktop app's Rewind) whose
+transcript names nothing (it is written only at the fork's first new message)
+comes back `orphan`. The mod then sends the rows it draws without a drawing,
+person prompts and answers, to `rows` as `seen`, those drawn together in one ask
+and three asks at most. The worker reads the journals of the project's sessions,
+newest first (50 sessions or 64 MiB at most), for a `linkedRow` of one of them:
+that session is the parent. Time never stands in for lineage, so a fork of an
+older session is tied to it and no unrelated session lends its settings. The
+named or found session is returned as `parent`; it lends its rows, and the
+session takes its settings when it has none of its own, memory-only mode
+included, where a parent the transcript names is still returned.
 
 Claude Code Desktop is a remote surface (`e.surface` `desktop`): it runs the
 session headless, attaches over the SDK stream (`ui_attach`) and asks the session
@@ -617,36 +813,37 @@ terminal, both seen on the app's engine (2.1.293) and in its logs:
   `source_uuid`. Neither the API message id nor `source_uuid` reaches a hook, so the
   worker reads them from the session's transcript (op `ids`): found by session ID
   under `$CLAUDE_CONFIG_DIR/projects/*/` (the newest copy, links followed), read
-  only, never a path from the mod. It streams the file and parses only assistant
-  rows, which the counts need, and lines naming a row it was asked about. For each
-  linked row it returns those ids, or reports the row missing while the transcript
-  does not hold it. The app's way of counting `n` is not documented, so an answer
-  gets both counts, its message's text blocks and all its blocks, each with the
-  row's text; the `AssistantMessage` hook draws a record that has a `text` only
-  under a block whose trimmed text equals it, so the other count cannot name
-  another block of the same message.
+  only, never a path from the mod. It reads the file a chunk at a time, joins a
+  long line's pieces once, and parses only assistant rows, which the counts need,
+  and lines naming a row it was asked about. For each linked row it returns those
+  ids, or reports the row missing while the transcript does not hold it. The
+  app's way of counting `n` is not documented, so an answer gets both counts, its
+  message's text blocks and all its blocks, each with the row's text; the
+  `AssistantMessage` hook draws a record that has a `text` only under a block
+  whose trimmed text equals it, so the other count cannot name another block of
+  the same message.
 
-The mod writes the row's display record under each such id (`row:<id>`, still an
-id of the row that shows it, never a text key) right after linking an answer or a
-folded prompt while a remote surface is attached (`$.session.surfaces()`, or one
-has drawn in this copy), asking up to eight times, 500 ms apart, while the row is
-missing. The engine writes a folded row to the transcript only when it next saves
-the session, which a long step can put off until the turn ends, past those asks.
-Until the row's ids are saved, the folded prompt stays in a short list in
-`$.state` (`folded`, the last 20), and the `UserMessage` hook draws a row with no
-record under its id by its text: one showing exactly the English, or the
-original, of an entry there or of a prompt still waiting for its row. Matches
-with different originals are ambiguous and draw none, as Pi's content-key match
-is. Whenever a main-loop step ends the mod asks again for the listed rows, and an
-entry leaves the list once its ids are saved. Once per session in this copy it does the same for all linked rows,
-prompt rows included: as `rows` restores them with a remote surface attached, or
-when one first draws, which also covers a resume and a reload. A pass that fails is
-tried again by a later draw 30 seconds on. Memory-only mode has no journal, so
-only rows linked live get the app's ids. The desktop app's sessions are headless
-and, per Claude Code's mod reference, watch a mod's folder only under
-`CLAUDE_CODE_PLUGIN_DIR_WATCH=1`, so an update reaches them through
+Linked rows wait in the module (the last 500 per session) until their ids are
+found, and the mod then writes each row's display record under every such id
+(`row:<id>`, still an id of the row that shows it, never a text key). It asks
+right after linking an answer or a folded prompt, up to eight times 500 ms apart,
+whenever a main-loop turn starts (a Rewind's kept rows reach the fork's transcript
+then) or step ends, and when a remote surface draws (at most every 30
+seconds); a request made while one runs follows it. It asks only while a remote
+surface is attached (`$.session.surfaces()`, or one has drawn in this copy), so
+rows linked while the app was detached are found when it attaches again. Restored
+rows join the list, which covers a resume, a fork and a reload. A row still
+missing after ten asks, such as another session's row lent to a fork, is dropped.
+The engine writes a folded row to the transcript only when it next saves the
+session, which a long step can put off until the turn ends, so until its ids are
+found a folded prompt is drawn by its text, as above. Memory-only mode has no
+journal, so only rows linked live get the app's ids. The desktop app's sessions
+are headless and, per Claude Code's mod reference, watch a mod's folder only
+under `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`, so an update reaches them through
 `/reload-plugins` or a new session. How the app paints the result, and the mobile
-app and VS Code, are not verified.
+app and VS Code, are not verified. The app recalls prompts from its own message
+list, which no mod reaches: after it reloads a conversation, prompts sent while
+Claude was idle recall the English.
 
 The app starts a project session's process only once its first message is sent
 (its start request requires one) and draws a remote surface's band or pane only
@@ -659,35 +856,44 @@ sooner when a command or tool the plugin registered is about to run. The old cop
 finishes the hooks it is running while a fresh copy, with empty variables, takes
 every later event; the worker runs from disk for every request either way. What
 both copies need is kept in the session's `$.state`, one `session:<id>` member
-each: `waiting` prompts, the turn's last `reply` row (cleared at `turn.start`), the
-answer `handled` last (so a step in the old copy and `turn.complete` in the new one
-translate it once) and, under `TRANSLATOR_NO_PERSIST=1`, the session settings
-(`memory`). Reads of `$.state` in one dispatch see the moment of its first read,
-so `turn.step` reads nothing before the step ends. The mod runs the worker beside
-it (`$.plugin.root`), unless `bridgePath` names another, and the worker accepts
-requests from older copies: a refused reload leaves the previous copy translating,
-and a session setting saved by another version is ignored.
+each: `waiting` prompts, the turn's last `reply` row (cleared at a main-loop
+`turn.start`), the answer steps `handled` (so a step in the old copy and
+`turn.complete` in the new one translate it once), answers `pending`
+translation, the `recall` pairs and, under `TRANSLATOR_NO_PERSIST=1`, the session
+settings (`memory`). Reads of `$.state` in one dispatch see the moment of its
+first read, so `turn.step` reads nothing before the step ends. The mod runs the
+worker beside it (`$.plugin.root`), unless `bridgePath` names another, and the
+worker accepts requests from older copies: a refused reload leaves the previous
+copy translating, and a session setting saved by another version is ignored.
 
 The native settings `Pane` is keyboard-first: each setting is a row with a plain
 hotkey `Button` (`1`/`2`/`3` toggle the switches, `m` and `t` step the model and
 thinking, `i` focuses the model-ID `Input`), so it needs no Tab ring. Steps are
 computed inside the serialized queue from the committed value. The short status is
-a `tail` on the `PromptHint` line, not a pinned `$.ui.status` line.
-Its five settings and the original AbovePrompt buttons (keys 1/2/3) share serialized
-per-session reads/updates/refreshes with failure recovery and stale-session checks;
-this is not cross-process locking. Overrides live under `modes:<session-id>` in
+a `tail` on the `PromptHint` line, not a pinned `$.ui.status` line. The
+AbovePrompt buttons carry no hotkeys: the engine presses a band button for a
+digit typed into an empty prompt box after a short pause, which let `1`, `2` or
+`3` at the start of a prompt switch a feature off for the session.
+Its five settings and the AbovePrompt buttons share serialized per-session
+reads/updates/refreshes with failure recovery and stale-session checks; this is
+not cross-process locking. Overrides live under `modes:<session-id>` in
 `$.store`, or memory with `TRANSLATOR_NO_PERSIST=1`. The native model chooser
 offers follow, common aliases and a full-ID input; validation is syntactic, with
 availability/allowlists left to the backend's completion. The status/pane reports
 requested thinking, not a locally computed Claude capability clamp.
 
-Pending input/output tasks add a conditional Cancel translation button, native
-hotkey 4, to the above-prompt band and open pane. The keyboard path is an empty
-composer or Ctrl+X, Tab, then 4; no arbitrary Ctrl shortcut is intercepted.
-The mod owns per-task controllers, observes dispatch `next.signal` and
-`turn.abort`, and cancels old-session tasks on refresh. Translation worker calls
-use `$.process.spawn` streams; cancellation closes them with `stream.return()`.
-The bridge's SIGTERM handler aborts its optional Pi child. Config-only calls use
+A running translation adds a Cancel translation button to the above-prompt band
+(Ctrl+X, Tab reaches it) and to an open pane (key 4). A task shows once its first
+model call is due, or after 250 ms, so a bypass, a cache hit or a switched-off
+direction never flashes it. No arbitrary Ctrl shortcut is intercepted. The mod
+owns per-task controllers: a prompt's also follows its dispatch `next.signal`,
+which an interrupt aborts, while an answer translated after its turn follows none
+(with no surface, the waiting step's `next.signal`). There is no `turn.abort`
+hook. Old-session prompt tasks are cancelled on refresh. The worker's reply limit
+grows with the request (4 MiB plus eight times its input), since a long answer's
+parts come back several times over. Translation worker calls use
+`$.process.spawn` streams; cancellation closes them with `stream.return()`. The
+bridge's SIGTERM handler aborts its optional Pi child. Config-only calls use
 `$.process.run` and do not initiate translations. Cancelled input is dropped;
 cancelled output cannot draw/append a late translation or retry via the fallback.
 Once a complete result is ready for publication, its task leaves the cancellable
@@ -695,34 +901,12 @@ set before any asynchronous state/notice write. Those irreversible host writes
 are not advertised as cancellable or rolled back. The host dispatch signal still
 guards input submission after recording; cancellation is not an undo action.
 
-Native-kit/Node tests cover button actions in both directions and host-signal/
-session invalidation. Real Claude 2.1.294 fixtures verify `turn.abort` for pending
-output with native HTTP closure and optional Pi-child termination. This is not a
-physical Escape-key claim: the focused pane may consume Escape to close itself.
-
-### Claude terminal history
-
-Claude's transcript/prompt submission remains translated, but editable history
-should show originals. `hooks/recall.js` maps exact saved translated/submitted
-strings to original records, rejecting ambiguous mappings. Since Up/Down do not
-raise `prompt.edit` on 2.1.296, a terminal-only `clock.every(150)` checks the
-composer through `prompt.read` while a draft and known originals exist. It fills
-only recognized recalled drafts through `prompt.fill`; user edits/pastes and
-other plugins' fills mark their resulting text as ineligible. Pending fills
-recheck text and a revision counter before forwarding, with session identity
-checked before/after. Empty drafts and session end cancel the timer. No keyboard
-binding, host history-file write, model call or transcript rewrite is involved.
-
-Current-session successful submissions, restored display rows and recent shared
-history populate the index. Up to 250 pairs in the per-session `recall` state
-survive module reload, including memory-only mode. A selected unchanged original
-sends its saved record as an explicit `replay` to the worker. The worker first
-applies the current Input gate, checks exact source and source-literal integrity,
-then records/reuses the translation without a completion, even with automatic
-cache off or an older contract. It applies the current language suffix once.
-Edits clear selection and follow the regular translation path. Unknown,
-ambiguous or absent originals are never guessed; desktop/headless sessions do
-not run composer restoration.
+Native-kit/Node tests cover button actions in both directions, host-signal and
+session invalidation, and an answer translated after its turn that outlives an
+interrupt. Real Claude fixtures verify, in a `-p` run whose step waits, that a
+plugin's `$.turn.abort` closes the pending native HTTP exchange or ends the
+optional Pi child. This is not a physical Escape-key claim: the focused pane may
+consume Escape to close itself.
 
 ### Claude's optional Pi backend
 

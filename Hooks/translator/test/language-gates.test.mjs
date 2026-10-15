@@ -96,7 +96,8 @@ test("output name recognition does not mask prose or quoted Chinese", () => {
   assert.equal(proseText(text), text);
   const prepared = prepareTranslation(text, { config: DEFAULTS });
   assert.equal(prepared.status, "prepared");
-  assert.equal(prepared.context.messages[0].content[0].text, text);
+  assert.equal(prepared.parts.length, 1);
+  assert.equal(prepared.parts[0].prompt, text);
 });
 
 test("name matching remains linear on long near-matches", () => {
