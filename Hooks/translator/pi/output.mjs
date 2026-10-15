@@ -9,21 +9,38 @@ import { TOOL } from "../shared/features.mjs";
 // Stored in Pi session files; keep it, so earlier records still render.
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 
+// Pi awaits turn_end handlers before it reads its queues or ends the run, so in the
+// TUI an answer's translation holds the turn only until the person interrupts or
+// queues more; the translation then goes on and its card lands later. Elsewhere an
+// abort also cancels it (RPC has no key to cancel with), and without a UI (print,
+// json) the run waits for it.
+function released(done, ctx, onAbort) {
+  let timer, signal, stop;
+  return Promise.race([done, new Promise((resolve) => {
+    stop = () => { onAbort?.(); resolve(); };
+    try { signal = ctx.signal; } catch { /* An invalidated context. */ }
+    signal?.addEventListener("abort", stop, { once: true });
+    timer = setInterval(() => { try { if (signal?.aborted) stop(); else if (ctx.hasPendingMessages?.()) resolve(); } catch { resolve(); } }, 100);
+  })]).finally(() => { clearInterval(timer); signal?.removeEventListener("abort", stop); });
+}
+
 // turn_end has the authoritative saved message ID. Display-only metadata must
 // never replace a completed answer or enter the main model's context.
 export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {}) {
-  let disposed = false, generation = 0, pending = 0;
-  const active = new Set();
+  let disposed = false, generation = 0, pending = 0, warned = false;
+  // Each running translation, and how to record that something else stopped it.
+  const active = new Map();
   const handler = async (event, ctx) => {
     const message = event.message;
-    if (event.outcome !== "completed" || message?.role !== "assistant" || message.stopReason !== "stop" ||
+    // An answer cut at the token limit ('length') is the answer the person sees.
+    if (event.outcome !== "completed" || message?.role !== "assistant" || !["stop", "length"].includes(message.stopReason) ||
       message.content.some((p) => p.type === "toolCall")) return;
     const original = message.content.filter((p) => p.type === "text").map((p) => p.text).join("\n");
     // Classify only prose, before config, branch scans or traces.
-    if (!needsTranslation(original, { output: true })) return;
+    if (!needsTranslation(original, { output: true }) || handler.nested?.(ctx)) return;
     const owner = generation;
-    let manager, sessionId, controller, started = false;
-    let writer, trace, modelName, thinkingLevel;
+    let manager, sessionId, controller, started = false, config, hasUI, tui;
+    let writer, trace, modelName, fallbackFrom, thinkingLevel;
     const assertCurrent = () => {
       if (disposed || owner !== generation || !manager || ctx.sessionManager !== manager || manager.getSessionId() !== sessionId) {
         throw new Error("Session changed while translating output");
@@ -38,7 +55,11 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
         writer.append({ ...trace, status: "started" });
       }
       if (!outcome) return;
-      const data = { ...trace, ...outcome, model: modelName, thinkingLevel, completedAt: new Date().toISOString() };
+      // A card that lands after later rows names the answer it belongs to.
+      const branch = manager.getBranch?.() || [], at = branch.findIndex((e) => e.id === event.messageEntryId);
+      const late = at >= 0 && branch.slice(at + 1).some((e) => e.type === "message");
+      const data = { ...trace, ...outcome, model: modelName, ...(fallbackFrom && { fallbackFrom }), thinkingLevel,
+        ...(late && { answerStart: original.trim().split("\n")[0].slice(0, 80) }), completedAt: new Date().toISOString() };
       writer.append(data);
       pi.appendEntry(OUTPUT_ENTRY_TYPE, data); // NEVER sendMessage or replace the assistant's message
       showPreview(data, ctx);
@@ -46,61 +67,80 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
     try {
       manager = ctx.sessionManager;
       sessionId = manager.getSessionId();
+      hasUI = ctx.hasUI;
+      tui = hasUI && ctx.mode === "tui";
       assertCurrent();
       // Avoid duplicate delivery on a boundary retry; follow the active branch.
       if ((manager.getBranch?.() || []).some((e) => e.type === "custom" &&
         e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;
-      const config = getConfig(ctx);
-      controller = new AbortController();
-      active.add(controller);
-      const hostSignal = ctx.signal;
-      const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
-      let result = await translateOutput(original, {
-        config, signal, onStart: () => save(),
-        complete: async (context, { config, signal }) => {
-          assertCurrent();
-          signal.throwIfAborted();
-          const model = translationModel(ctx, config);
-          const options = translationOptions(model, config, signal);
-          modelName = `${model.provider}/${model.id}`;
-          thinkingLevel = options.reasoning ?? "off";
-          // A long answer may make several part requests; count the answer once.
-          if (!started) pending++;
-          started = true;
-          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, `${TOOL} · Output: translating to Chinese… (Ctrl+Alt+C to cancel)`);
-          return ctx.modelRegistry.streamSimple(model, context, options).result();
-        },
-      });
+    } catch { return; } // An invalidated context: never touch a replacement session.
+    try { config = getConfig(ctx); } catch (error) {
+      // Output may be off: a configuration that cannot be read adds no card to
+      // every answer, only one warning. Input still reports it, and blocks.
+      if (!warned) {
+        warned = true;
+        try { if (hasUI) ctx.ui.notify(`${TOOL}: ${error.message}`, "warning"); else process.stderr.write(`[${TOOL}] ${error.message}\n`); } catch { /* No UI. */ }
+      }
+      return;
+    }
+    controller = new AbortController();
+    // A session change, navigation or reload ends the job: its card says so.
+    active.set(controller, (why) => { try { if (trace) save({ status: "cancelled", error: `Output translation stopped by ${why}. Original answer retained.` }); } catch { /* Never block the change. */ } });
+    const hostSignal = hasUI ? undefined : ctx.signal;
+    const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
+    const ask = (fallback) => async (context, { config, signal }) => {
       assertCurrent();
-      if (signal.aborted) result = { status: "cancelled", error: "translation cancelled" };
-      if (result.status === "skipped") return;
-      save(result.status === "translated"
-        ? { status: "translated", translated: result.text, usage: result.usage }
-        : { status: result.status, error: `Output translation unavailable: ${result.error}. Original answer retained.` });
-    } catch {
-      const error = "Output translation trace or preview failed. Original answer retained.";
-      try { save({ status: "failed", error }); } catch { /* Never affect the completed main answer. */ }
+      signal.throwIfAborted();
+      const model = translationModel(ctx, config, fallback);
+      const options = translationOptions(model, config, signal);
+      // Parts run at once: once one fell back, the record names the fallback model.
+      if (fallback) fallbackFrom ??= modelName;
+      if (fallback || !fallbackFrom) [modelName, thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
+      // A long answer may make several part requests; count the answer once.
+      if (!started) pending++;
+      started = true;
+      if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, `${TOOL} · Output: translating to Chinese…${tui ? " (Ctrl+Alt+C to cancel)" : ""}`);
+      return ctx.modelRegistry.streamSimple(model, context, options).result();
+    };
+    const done = (async () => {
       try {
+        let result = await translateOutput(original, { config, signal, onStart: () => save(), complete: ask(false), fallback: ask(true) });
         assertCurrent();
-        if (ctx.hasUI) ctx.ui.notify(error, "warning");
-        else process.stderr.write(error + "\n");
-      } catch { /* Invalidated context getters must not escape. */ }
-    } finally {
-      active.delete(controller);
-      if (started && --pending === 0) {
+        if (signal.aborted) result = { status: "cancelled", error: "translation cancelled" };
+        if (result.status === "skipped") return;
+        save(result.status === "translated"
+          ? { status: "translated", translated: result.text, usage: result.usage }
+          : { status: result.status, error: `Output translation unavailable: ${result.error}. Original answer retained.` });
+      } catch {
+        const error = "Output translation trace or preview failed. Original answer retained.";
+        try { save({ status: "failed", error }); } catch { /* Never affect the completed main answer. */ }
         try {
           assertCurrent();
-          if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined);
-        } catch { /* Never clear a replacement session's status. */ }
+          if (ctx.hasUI) ctx.ui.notify(error, "warning");
+          else process.stderr.write(error + "\n");
+        } catch { /* Invalidated context getters must not escape. */ }
+      } finally {
+        active.delete(controller);
+        if (started && --pending === 0) {
+          try {
+            assertCurrent();
+            if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined);
+          } catch { /* Never clear a replacement session's status. */ }
+        }
       }
-    }
+    })();
+    await (hasUI ? released(done, ctx, tui ? undefined : () => controller.abort(new Error("Output translation cancelled"))) : done);
   };
   handler.cancel = () => {
     const count = active.size;
-    for (const controller of active) controller.abort(new Error("Output translation cancelled"));
+    for (const controller of active.keys()) controller.abort(new Error("Output translation cancelled"));
     return count;
   };
-  handler.invalidate = () => { generation++; handler.cancel(); };
-  handler.dispose = () => { disposed = true; handler.invalidate(); };
+  handler.invalidate = (why = "navigation or a session change") => {
+    for (const stopped of active.values()) stopped(why);
+    generation++;
+    handler.cancel();
+  };
+  handler.dispose = () => { handler.invalidate("a reload or shutdown"); disposed = true; };
   return handler;
 }

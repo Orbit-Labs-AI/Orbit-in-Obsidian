@@ -17,6 +17,7 @@ const memoryModes = new Map();
 const modeUpdates = new Map();
 const waitingUpdates = new Map();
 const recallUpdates = new Map();
+const pendingUpdates = new Map();
 const paneMessages = new Map();
 const active = new Map();
 let visible = { ...DEFAULTS };
@@ -31,38 +32,37 @@ const PROMPTS = { plugin: 'translator', key: 'prompts' };
 // agree on lives in the session's $.state, one member per session:
 const WAITING = { plugin: 'translator', key: 'waiting' }; // translated prompts not stored yet
 const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply row
-const HANDLED = { plugin: 'translator', key: 'handled' }; // the last answer taken for translation
+const HANDLED = { plugin: 'translator', key: 'handled' }; // the answer steps taken for translation
+const PENDING = { plugin: 'translator', key: 'pending' }; // answers taken but not translated yet
 const MEMORY = { plugin: 'translator', key: 'memory' }; // settings under TRANSLATOR_NO_PERSIST=1
-const RECALL = { plugin: 'translator', key: 'recall' }; // original/translation pairs for editable history
-const FOLDED = { plugin: 'translator', key: 'folded' }; // folded prompts a remote surface's id is not known for yet
+const RECALL = { plugin: 'translator', key: 'recall' }; // original/translation pairs for the prompt history
 const member = (sessionId) => `session:${sessionId}`;
+// This copy of the module, as the answers it translates name it.
+const COPY = Math.random().toString(36).slice(2);
 // This copy's own list of translated prompts waiting for their stored row.
 const waitingPrompts = new Map();
 const recalls = new Map();
-let recallTimer;
 const recallFor = (sessionId) => {
   if (!recalls.has(sessionId)) recalls.set(sessionId, createRecall());
   return recalls.get(sessionId);
 };
-async function refreshRecall($, sessionId) {
-  const recall = recallFor(sessionId);
-  if (recall.busy || !recall.hasRecords()) return;
-  recall.busy = true;
-  try {
-    const draft = await $.prompt.read();
-    const candidate = recall.candidate(draft.text);
-    if (!candidate || await $.session.id() !== sessionId) return;
-    recall.pending = candidate;
-    const result = await $.prompt.fill({ text: candidate.original, mode: 'replace' });
-    if (result.isFilled && result.text === candidate.original && await $.session.id() === sessionId) recall.recalled(candidate);
-  } finally { recall.pending = undefined; recall.busy = false; }
-}
 // Sessions a remote surface (the desktop app) has drawn rows of in this copy.
 const remoteSessions = new Set();
 const WAITING_LIMIT = 20;
-// Prompts the person typed: the only ones translated, and the only rows drawn.
-const PEOPLE = ['composer', 'sdk', 'bridge'];
+// Prompts in the person's own words: the only ones translated, and the only rows drawn.
+const PEOPLE = ['composer', 'sdk', 'bridge', 'scheduled-trigger'];
+const isPerson = (origin) => PEOPLE.includes(origin?.kind) || (origin?.kind === 'plugin' && origin.asUser === true);
+// A command, skill or template line runs as the engine's command, which never takes
+// a rewrite of its line, so its arguments go out as typed. A line that only starts
+// with a slash (a path, a typo) is the person's prompt.
+async function isCommand($, e, text) {
+  if (e.command) return true;
+  const name = /^\/([^\s/]+)(?:\s|$)/u.exec(text)?.[1];
+  if (!name) return false;
+  try { return (await $.command.list()).some((command) => command.name === name); } catch { return true; }
+}
 let stepRows; // main-loop rows for the current provider step, bound to its session
+let historyRestored; // the history file's pass of this copy of the module
 
 // Serialize work per key. A rejected operation cannot poison the queue or block
 // another key.
@@ -84,7 +84,22 @@ async function rememberRecall($, sessionId, data) {
       const records = (Array.isArray(value) ? value : []).filter((entry) => entry.requestId !== record.requestId);
       await $.state.set({ ...RECALL, id: member(sessionId) }, [...records, record].slice(-250));
     });
-  } catch { /* Composer history remains usable when optional recall state cannot be kept. */ }
+  } catch { /* The prompt history keeps the typed text whether or not these pairs are kept. */ }
+}
+// The engine puts a stored row's English back in the box (Esc cancelling a sent
+// prompt, a rewind, an entry not yet restored in the history file): checked once
+// each time the box goes from empty to a draft, and replaced by the original when
+// known. A read and a fill, no more, so the original lands before the next frame.
+const drafts = new Map();
+let ownFill;
+async function restoreOriginal($, sessionId) {
+  const recall = recallFor(sessionId);
+  if (!recall.hasEnglish()) return;
+  const { text } = await $.prompt.read();
+  const record = recall.originalOf(text);
+  if (!record) return;
+  ownFill = record.original;
+  try { await $.prompt.fill({ text: record.original, mode: 'replace' }); } finally { ownFill = undefined; }
 }
 // The entire read/modify/write/refresh of session settings, memory-only mode included.
 const inSessionQueue = (sessionId, run) => serialized(modeUpdates, sessionId, run);
@@ -127,10 +142,10 @@ async function workerFile($) {
 const WORKER_CALL_MS = 125000;
 async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
   if (signal?.aborted) throw new Error('Translation cancelled');
-  const file = await workerFile($);
+  const file = await workerFile($), input = JSON.stringify(payload);
   let stdout, exitCode;
   if (!signal) {
-    const result = await $.process.run(['node', file], { stdin: JSON.stringify(payload), timeoutMs });
+    const result = await $.process.run(['node', file], { stdin: input, timeoutMs });
     if (result.isStdoutTruncated) throw new Error('Translation worker output was truncated');
     ({ stdout, exitCode } = result);
   } else {
@@ -138,7 +153,7 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
     // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
     // No fixed time limit: a set timeoutMs bounds each model request, and
     // cancelling the translation closes the worker.
-    const stream = $.process.spawn({ argv: ['node', file], input: JSON.stringify(payload) });
+    const stream = $.process.spawn({ argv: ['node', file], input });
     stream.result.catch(() => {});
     const stop = new AbortController();
     const close = () => { void stream.return().catch(() => {}); };
@@ -153,7 +168,8 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
         const chunk = await abortable(stream.next(), stop.signal);
         if (chunk.done) { exitCode = chunk.value.code; ended = true; break; }
         if (chunk.value.stream === 'stdout') stdout += chunk.value.text;
-        if (stdout.length > 4 * 1024 * 1024) throw new Error('Translation worker output exceeded its limit');
+        // A long answer's parts come back several times over: the limit grows with it.
+        if (stdout.length > 4 * 1024 * 1024 + 8 * input.length) throw new Error('Translation worker output exceeded its limit');
       }
     } finally {
       signal.removeEventListener('abort', abort);
@@ -167,25 +183,46 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
   if (exitCode !== 0 && !['failed', 'cancelled'].includes(result.status)) throw new Error('Translation worker failed');
   return result;
 }
-async function worker($, input, signal) {
+// The native completions a worker asks for, four at a time: every part of a long
+// answer at once. Each is one isolated $.model.complete: no tools, transcript,
+// recursive Claude process, or main-model change. The worker judges each reply.
+async function completeAll($, requests, signal) {
+  const responses = [];
+  let next = 0;
+  const ask = async (request) => {
+    try {
+      const response = await abortable($.model.complete(request, { signal }), signal);
+      // A request's own deadline ends it as `aborted`; the task's stop is cancellation.
+      return response?.reason === 'aborted' && !signal?.aborted ? { ...response, reason: 'timeout' } : response;
+    } catch (error) {
+      // A reply cap the model cannot produce is refused before sending, naming its limit.
+      const limit = Number(/can produce in one reply \((\d+)\)/.exec(error?.message ?? '')?.[1]);
+      if (limit > 0 && limit < request.maxTokens && !signal?.aborted) return ask({ ...request, maxTokens: limit });
+      return { isAnswered: false, reason: signal?.aborted ? 'aborted' : 'api-error', status: null, detail: String(error?.message ?? '') };
+    }
+  };
+  const work = async () => {
+    for (let index = next++; index < requests.length; index = next++) responses[index] = await ask(requests[index]);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, requests.length) }, work));
+  return responses;
+}
+// A translation: one worker call, the completions it asks for, and one more round
+// for replies cut short or refused for want of the model, on another family.
+// There is no post-translation review call. `onAsk` runs before the first model call.
+async function worker($, input, signal, onAsk) {
+  // A prompt is translated for its session only; an answer whatever session is open.
+  const moved = async () => input.operation !== 'output' && await $.session.id() !== input.sessionId;
   try {
-    let result = await invoke($, input, signal);
-    // One native completion, and a second on another model only when the worker
-    // asks again for a reply that came back cut short. There is no
-    // post-translation review call.
-    for (let completions = 0; result.status === 'prepared'; completions++) {
-      if (completions === 2) throw new Error('Translation worker unexpectedly requested another completion');
-      if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
-      let response;
-      try {
-        // No tools, transcript, recursive Claude process, or main-model changes.
-        response = await abortable($.model.complete(result.request, { signal }), signal);
-      } catch {
-        response = { isAnswered: false, reason: signal?.aborted ? 'aborted' : 'api-error' };
-      }
+    let result = await invoke($, { ...input, parts: true }, signal);
+    for (let rounds = 0; result.status === 'prepared'; rounds++) {
+      if (rounds === 2) throw new Error('Translation worker unexpectedly requested another completion');
+      if (signal?.aborted || await moved()) return { status: 'cancelled' };
+      onAsk?.();
+      const responses = await completeAll($, Array.isArray(result.requests) ? result.requests : [result.request], signal);
       // Never finish/cache a late successful response from a cancelled call.
-      if (signal?.aborted || await $.session.id() !== input.sessionId) return { status: 'cancelled' };
-      result = await invoke($, { operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, response }, signal);
+      if (signal?.aborted || await moved()) return { status: 'cancelled' };
+      result = await invoke($, { operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, responses }, signal);
     }
     return result;
   } catch (error) {
@@ -194,47 +231,58 @@ async function worker($, input, signal) {
   }
 }
 function redraw($) { $.ui.invalidate('ui.render'); }
-function cancelOtherSessions($, sessionId) {
-  for (const [id, tasks] of active) if (id !== sessionId) for (const task of tasks) task.stop.abort();
-  redraw($);
+// A session change stops prompt translations; an answer's goes on, so a /branch
+// (or a later --resume) draws it.
+function cancelOtherSessions(sessionId) {
+  for (const [id, tasks] of active) if (id !== sessionId) for (const task of tasks) if (task.direction === 'input') task.stop.abort();
 }
-function beginTranslation($, sessionId, direction, turnId, signal) {
+// A translation's own stop: Cancel, a session change, or (for a prompt) the
+// dispatch it belongs to. It shows ('translating', Cancel) once a model call is
+// to be made, or after a moment, so a switched-off direction or a cache hit
+// flashes nothing.
+function beginTranslation($, sessionId, direction, signal) {
   const stop = new AbortController();
-  const task = { sessionId, direction, turnId, stop };
-  const tasks = active.get(sessionId) || new Set();
-  tasks.add(task);
-  active.set(sessionId, tasks);
+  const task = { sessionId, direction, stop, shown: false };
   const abort = () => { stop.abort(); redraw($); };
   signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
-  redraw($);
-  const commit = () => {
-    tasks.delete(task);
-    if (!tasks.size && active.get(sessionId) === tasks) active.delete(sessionId);
-    redraw($);
+  if (signal?.aborted) stop.abort();
+  let timer;
+  try { timer = $.clock.after(250, () => task.show()); } catch { /* Shown when the model is asked. */ }
+  const hide = () => {
+    timer?.cancel();
+    const tasks = active.get(sessionId);
+    if (task.shown && tasks?.delete(task)) {
+      if (!tasks.size) active.delete(sessionId);
+      redraw($);
+    }
+    task.shown = false;
   };
-  return { ...task, commit, finish: () => {
-    signal?.removeEventListener('abort', abort);
-    commit();
-  } };
+  return Object.assign(task, {
+    show: () => {
+      if (task.shown || stop.signal.aborted) return;
+      task.shown = true;
+      active.set(sessionId, (active.get(sessionId) || new Set()).add(task));
+      redraw($);
+    },
+    commit: hide,
+    finish: () => { signal?.removeEventListener('abort', abort); hide(); },
+  });
 }
 async function isLive($, task) {
-  if (await $.session.id() !== task.sessionId) task.stop.abort();
+  if (task.direction === 'input' && await $.session.id() !== task.sessionId) task.stop.abort();
   return !task.stop.signal.aborted;
 }
 function hasActive(sessionId) {
   return [...(active.get(sessionId) || [])].some((task) => !task.stop.signal.aborted);
 }
-async function cancelTranslations($, sessionId, turnId) {
+async function cancelTranslations($, sessionId) {
   if (await $.session.id() !== sessionId) return;
-  for (const task of active.get(sessionId) || []) {
-    if (!turnId || task.turnId === turnId || task.direction === 'input') task.stop.abort();
-  }
+  for (const task of active.get(sessionId) || []) task.stop.abort();
   redraw($);
 }
 
 async function showRecord($, data, task) {
-  if (!(await isLive($, task))) return;
+  if (await $.session.id() !== task.sessionId || !(await isLive($, task))) return;
   const output = data.direction === 'output';
   const text = [
     `[${noticeTitle(data.direction, data)}]`,
@@ -247,21 +295,20 @@ async function showRecord($, data, task) {
   const kept = await $.session.append({ message: { type: 'system', content: [{ type: 'text', text }] } });
   if (kept.deny) throw new Error('Translation notice was refused');
 }
+function show($, sessionId, config, locked) {
+  visible = config;
+  visibleLocked = locked === true;
+  visibleSessionId = sessionId;
+  redraw($); // Both the open Pane and the unchanged three-button band.
+}
 async function refreshFor($, sessionId) {
   if (await $.session.id() !== sessionId) return;
-  cancelOtherSessions($, sessionId);
+  cancelOtherSessions(sessionId);
   const result = await worker($, { operation: 'config', sessionId, modes: await modesFor($, sessionId) });
   if (result.status !== 'config') throw new Error('Translation configuration unavailable');
   if (await $.session.id() !== sessionId) return;
-  visible = result.config;
-  visibleLocked = result.inputLocked === true;
-  visibleSessionId = sessionId;
-  redraw($); // Both the open Pane and the unchanged three-button band.
+  show($, sessionId, result.config, result.inputLocked);
   return result.config;
-}
-async function refresh($) {
-  const sessionId = await $.session.id();
-  return inSessionQueue(sessionId, () => refreshFor($, sessionId));
 }
 async function control($, command, arg, expectedSessionId) {
   const sessionId = expectedSessionId ?? await $.session.id();
@@ -273,24 +320,22 @@ async function control($, command, arg, expectedSessionId) {
     if (result.status !== 'config') throw new Error('Translation configuration unavailable');
     if (await $.session.id() !== sessionId) return changed;
     const field = FIELDS[command];
-    let update = false;
+    let key, config = result.config;
     try {
       if (field && arg !== 'status') {
         const value = modeValue(arg, result.config[field]);
         if (field === 'enabled' && value && result.inputLocked) throw new Error(LOCKED);
-        modes[field] = value;
-        update = true;
+        modes[key = field] = value;
       } else if (command === 'model' && arg !== undefined) {
-        modes.translatorModel = arg !== NEXT ? arg
+        modes[key = 'translatorModel'] = arg !== NEXT ? arg
           : following(result.config.claudeBackend === 'pi' ? ['follow'] : MODEL_CYCLE, modelSetting(result.config));
-        update = true;
       } else if (command === 'thinking' && arg !== undefined) {
-        modes.thinkingLevel = arg !== NEXT ? arg : following(THINKING_LEVELS, result.config.thinkingLevel);
-        update = true;
+        modes[key = 'thinkingLevel'] = arg !== NEXT ? arg : following(THINKING_LEVELS, result.config.thinkingLevel);
       }
-      applySettings(result.config, modes); // Validate before either store is touched.
+      // Only the change is checked: a saved value the configuration no longer takes is ignored.
+      if (key) config = applySettings(result.config, { [key]: modes[key] }, { strict: true });
     } catch (error) { return { text: error.message }; }
-    if (update) {
+    if (key) {
       if (result.persistent) await $.store.set(`modes:${sessionId}`, modes);
       else {
         await $.state.set({ ...MEMORY, id: member(sessionId) }, modes);
@@ -298,8 +343,9 @@ async function control($, command, arg, expectedSessionId) {
       }
     }
     paneMessages.delete(sessionId);
-    const config = await refreshFor($, sessionId);
-    return config ? { text: summary(config, visibleLocked) } : changed;
+    if (await $.session.id() !== sessionId) return changed;
+    show($, sessionId, config, result.inputLocked);
+    return { text: summary(config, visibleLocked) };
   });
 }
 async function paneControl($, sessionId, command, arg) {
@@ -326,109 +372,115 @@ async function command($, args) {
 async function outputWarning($, message) {
   try { await $.ui.toast(message); } catch { /* UI failures must not affect the original answer. */ }
 }
-async function showAnswer($, task, rows, data) {
-  if (!(await isLive($, task))) return;
-  // Text cannot identify a reply: especially a common final row like "Done.".
-  // Without rows noted by this copy (another copy noted them across a reload),
-  // use this turn's last stored reply row, and only when it ends the answer.
-  let last = rows.at(-1);
-  if (!last) {
-    const { value } = await $.state.get({ ...REPLY, id: member(task.sessionId) });
-    if (value?.uuid && value.text.trim() && data.original.trimEnd().endsWith(value.text.trim())) last = value;
-  }
-  if (!last?.uuid) return;
-  await $.state.set({ ...ANSWERS, id: `row:${last.uuid}` }, { translated: data.translated });
-  await linkRow($, task.sessionId, data.requestId, last.uuid);
-  if (await drawnElsewhere($, task.sessionId)) {
-    void shareRows($, task.sessionId, [{ row: last.uuid, direction: 'output', translated: data.translated }], 8).catch(() => {});
-  }
-}
-// One translation per answer, also when a reload mid-turn leaves two copies of
-// this module: the old one finishing the step, the new one at turn.complete.
-// A step answer counts by its text: a repeated step with a new answer is new.
-async function claimAnswer($, sessionId, turnId, answer, fallback) {
-  const key = `${sessionId}:${turnId}`;
-  if (fallback ? completedOutputs.has(key) : completedOutputs.get(key) === answer) return false;
-  completedOutputs.set(key, answer);
+// One translation per final answer step, also when a reload mid-turn leaves two
+// copies of this module: the old one finishing the step, the new one at
+// turn.complete. A step is its turn and index, so a turn continued by a Stop hook
+// gets its next answer translated even when the text repeats; turn.complete's
+// fallback (no step) takes a turn only when no step of it was taken.
+async function claimAnswer($, sessionId, turnId, step) {
+  const key = `${sessionId}:${turnId}`, steps = completedOutputs.get(key);
+  if (step === undefined ? steps : steps?.includes(step)) return false;
+  completedOutputs.set(key, [...(steps || []), step]);
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   try {
     const ref = { ...HANDLED, id: member(sessionId) };
     const { value } = await $.state.get(ref);
-    if (value?.turnId === turnId && (fallback || value.answer === answer)) return false;
-    await $.state.set(ref, { turnId, answer });
+    const taken = value?.turnId === turnId ? (Array.isArray(value.steps) ? value.steps : []) : [];
+    if (value?.turnId === turnId && (step === undefined || taken.includes(step))) return false;
+    await $.state.set(ref, { turnId, steps: [...taken, step] });
   } catch { /* This copy's own record still applies. */ }
   return true;
 }
-// Save which row shows a translation with the session's journal; display only.
-// Awaited: a copy of this module replaced by a reload stops once its hook
-// returns, and an unawaited write would be lost with it.
-async function linkRow($, sessionId, requestId, row) {
-  try { await invoke($, { operation: 'link', sessionId, requestId, row }, undefined, 10000); } catch { /* Display only. */ }
-}
-// A remote surface draws some rows under ids of its own: the desktop app draws a
-// text block of a reply as `<API message id>-t<n>`, and a prompt typed mid-turn
-// under the id it sent the prompt with. The worker reads them from the session's
-// transcript, and each one gets its row's display record; an answer's keeps the
-// row's text, since a block of the same message may answer to one of them. A row
-// the transcript does not hold yet is asked for again, up to `tries` asks in all.
-// `onShared` hears each row whose ids were saved. False when the worker could not answer.
-async function shareRows($, sessionId, entries, tries = 1, onShared) {
-  for (let attempt = 1; entries.length; attempt++) {
-    const result = await invoke($, { operation: 'ids', sessionId, rows: entries.map((entry) => entry.row) }, undefined, 10000);
-    if (await $.session.id() !== sessionId) return true;
-    if (result.status !== 'ids') return false;
-    for (const { row, ids, text } of result.rows) {
-      const entry = entries.findLast((candidate) => candidate.row === row);
-      for (const id of entry ? ids : []) {
-        if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${id}` }, { translated: entry.translated, text });
-        else await $.state.set({ ...PROMPTS, id: `row:${id}` }, promptRecord(entry));
-      }
-      if (entry && ids.length) await onShared?.(row);
-    }
-    const missing = new Set(result.missing);
-    entries = entries.filter((entry) => missing.has(entry.row));
-    if (!entries.length || attempt >= tries) break;
-    await $.clock.sleep(500);
-  }
-  return true;
+// Save which row shows a prompt's translation with the session's journal; display
+// only. An answer's row goes to the worker with its translation instead. Not
+// awaited on the way to the model; a main-loop step's end awaits the writes, so a
+// copy replaced by a reload once its hook returns has made them.
+const links = new Set();
+function linkRow($, sessionId, requestId, row) {
+  const write = invoke($, { operation: 'link', sessionId, requestId, row }, undefined, 10000).catch(() => {});
+  links.add(write);
+  void write.finally(() => links.delete(write));
 }
 const promptRecord = ({ original, translated, submitted }) => ({ original, translated, ...(typeof submitted === 'string' && { submitted }) });
 async function drawnElsewhere($, sessionId) {
-  try { return (await $.session.surfaces()).some((surface) => surface !== 'terminal'); }
+  try { return (await $.session.surfaces()).some((surface) => surface !== 'terminal') || remoteSessions.has(sessionId); }
   catch { return remoteSessions.has(sessionId); } // A host without $.session.surfaces.
 }
-// Once per session in this copy, the rows linked so far get a remote surface's
-// ids: as they are restored with one attached, or when one first draws a row. A
-// pass that fails is tried again by a later draw, 30 seconds on.
-const sharedSessions = new Map(); // session -> true, or when to try again
-async function shareJournal($, sessionId, rows) {
-  const state = sharedSessions.get(sessionId);
-  if (state === true || (state !== undefined && await $.clock.now() < state)) return;
-  sharedSessions.set(sessionId, true);
-  let shared = false;
+// Rows a remote surface (the desktop app) draws under ids of its own: an answer's
+// text block as `<API message id>-t<n>`, a prompt folded into a running turn under
+// the id it was sent with. The worker reads them from the transcript, which holds
+// a row only once the engine saves it (a folded row when its step ends), so
+// linked rows wait here (the last 500) until their ids are found: asked as a row
+// is linked, at the end of each main-loop step, and as a remote surface draws
+// (not more than every 30 s). A row still missing after 10 asks, such as a row of
+// another session lent to a fork, is dropped. Until then a prompt folded into a
+// turn is drawn by the text it shows.
+const unmapped = new Map();
+const mapping = new Map(); // sessionId -> { running, again, last }
+function addUnmapped(sessionId, entries) {
+  const list = (unmapped.get(sessionId) || []).filter((entry) => !entries.some((added) => added.row === entry.row));
+  unmapped.set(sessionId, [...list, ...entries.map((entry) => ({ ...entry, misses: 0 }))].slice(-500));
+}
+async function mapRows($, sessionId, { tries = 1, throttled = false } = {}) {
+  const state = mapping.get(sessionId) ?? {};
+  mapping.set(sessionId, state);
+  // An ask during another runs right after it; a draw's waits for the next.
+  if (state.running) return void (!throttled && (state.again = Math.max(state.again ?? 0, tries)));
+  if (!unmapped.get(sessionId)?.length) return;
+  state.running = true;
   try {
-    if (!rows) {
-      const result = await worker($, { operation: 'rows', sessionId });
-      if (result.status === 'rows') rows = result.rows;
+    const now = await $.clock.now();
+    if ((throttled && now - (state.last ?? -Infinity) < 30000) || !(await drawnElsewhere($, sessionId))) return;
+    state.last = now;
+    const entries = unmapped.get(sessionId);
+    let missing;
+    for (let attempt = 1; ; attempt++) {
+      const result = await invoke($, { operation: 'ids', sessionId, rows: entries.map((entry) => entry.row) }, undefined, 10000);
+      if (result.status !== 'ids' || await $.session.id() !== sessionId) return;
+      for (const { row, ids, text } of result.rows) {
+        const entry = entries.findLast((candidate) => candidate.row === row);
+        for (const id of entry ? ids : []) {
+          if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${id}` }, { translated: entry.translated, text });
+          else await $.state.set({ ...PROMPTS, id: `row:${id}` }, promptRecord(entry));
+        }
+      }
+      missing = new Set(result.missing);
+      if (!missing.size || attempt >= tries) break;
+      await $.clock.sleep(500);
     }
-    shared = !!rows && (!rows.length || await shareRows($, sessionId, rows));
+    unmapped.set(sessionId, (unmapped.get(sessionId) || []).filter((entry) => !entries.includes(entry) ||
+      (missing.has(entry.row) && ++entry.misses < 10)));
   } finally {
-    if (!shared) sharedSessions.set(sessionId, await $.clock.now() + 30000);
+    const again = state.again;
+    Object.assign(state, { running: false, again: 0 });
+    if (again) void mapRows($, sessionId, { tries: again }).catch(() => {});
   }
 }
 async function noteSurface($, e) {
   if (e.surface === 'terminal') return;
   const sessionId = await $.session.id();
   remoteSessions.add(sessionId);
-  void shareJournal($, sessionId).catch(() => {});
+  void adopt($, sessionId).catch(() => {});
+  void mapRows($, sessionId, { throttled: true }).catch(() => {});
 }
 
-const textOf = (content) => (Array.isArray(content) ? content : [])
-  .filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n');
-// A stored row holds a translated prompt when the English fills whole lines of
-// its text: a prompt row is the prompt (context blocks follow on lines of their
-// own), and a queued_command frames it with lines of the engine's own. Part of
-// a longer prompt never matches. Returns where the prompt starts, or -1.
+const isText = (block) => block?.type === 'text' && typeof block.text === 'string';
+const textOf = (content) => (Array.isArray(content) ? content : []).filter(isText).map((block) => block.text).join('\n');
+// Context the Claude desktop app adds around a person's prompt, whole blocks at
+// its very start or end; never their own words, so never translated or drawn.
+const CONTEXT = 'system-reminder|widget_context_hint|session-mentions|terminal-selection|sync_sources|uploaded_files|cu_window_hints|preview-annotation-context|launch-selected-element';
+const HEAD = new RegExp(`^\\s*<(${CONTEXT})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>[ \\t]*(?:\\n\\s*|$)`, 'u');
+const TAIL = new RegExp(`(?:^|\\n)\\s*<(${CONTEXT})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>\\s*$`, 'u');
+function personText(text) {
+  let body = text;
+  for (let match; (match = HEAD.exec(body));) body = body.slice(match[0].length);
+  for (let match; (match = TAIL.exec(body));) body = body.slice(0, match.index);
+  return body;
+}
+// A stored row holds a prompt when the prompt fills whole lines of its text: a
+// prompt row is the prompt (context blocks follow on lines of their own), and a
+// queued_command frames it with lines of the engine's own. Part of a longer
+// prompt never matches. Returns where the prompt starts, or -1.
 function promptAt(text, prompt) {
   const needle = prompt.trim();
   if (!needle) return -1;
@@ -450,7 +502,7 @@ async function waitingFor($, sessionId, reread = false) {
     try { ({ value: saved } = await $.state.get({ ...WAITING, id: member(sessionId) })); } catch { /* Display only. */ }
     const own = waitingPrompts.get(sessionId) || [];
     const known = new Set(own.map((entry) => entry.requestId));
-    const added = (Array.isArray(saved) ? saved : []).filter((entry) => typeof entry?.text === 'string' && !known.has(entry.requestId));
+    const added = (Array.isArray(saved) ? saved : []).filter((entry) => typeof entry?.text === 'string' && typeof entry.original === 'string' && !known.has(entry.requestId));
     waitingPrompts.set(sessionId, [...own, ...added]);
   }
   return waitingPrompts.get(sessionId);
@@ -459,116 +511,291 @@ async function keepWaiting($, sessionId, entries) {
   waitingPrompts.set(sessionId, entries.slice(-WAITING_LIMIT));
   try { await $.state.set({ ...WAITING, id: member(sessionId) }, waitingPrompts.get(sessionId)); } catch { /* Display only. */ }
 }
-const addWaiting = ($, sessionId, entry) => serialized(waitingUpdates, sessionId, async () =>
-  keepWaiting($, sessionId, [...await waitingFor($, sessionId), entry]));
-const dropWaiting = ($, sessionId, requestId) => serialized(waitingUpdates, sessionId, async () =>
-  keepWaiting($, sessionId, (await waitingFor($, sessionId)).filter((entry) => entry.requestId !== requestId)));
-const takeWaiting = ($, sessionId, text) => serialized(waitingUpdates, sessionId, async () => {
-  let entries = await waitingFor($, sessionId);
-  let found = entries.find((entry) => holdsPrompt(text, entry.text));
-  if (!found) {
-    entries = await waitingFor($, sessionId, true);
-    found = entries.find((entry) => holdsPrompt(text, entry.text));
+const changeWaiting = ($, sessionId, change) => serialized(waitingUpdates, sessionId, async () =>
+  keepWaiting($, sessionId, change(await waitingFor($, sessionId))));
+// The idle prompt whose own submission is storing its row right now, per session.
+const submitting = new Map();
+// The English of the person's prompts a stored row holds, in place of what they
+// typed: the model and the transcript read English while Claude Code's own prompt
+// history keeps the typed text. A block that is exactly a waiting original, or
+// that holds originals on whole lines (a queued_command frames its prompt, a batch
+// joins several), longest first. Failing that, while an idle prompt's own
+// submission stores its row, that prompt wherever its row holds it (a hook below
+// may have added to it), else the row's first text of the person's own.
+// The text a waiting prompt's row holds: what was typed, or the English when that
+// went down instead (a prompt with an image folded into a running turn).
+const typed = (entry) => entry.stored ?? entry.original;
+function toEnglish(content, entries, bound) {
+  const taken = [];
+  const blocks = content.map((block) => {
+    if (!isText(block)) return block;
+    const exact = entries.findLast((entry) => !taken.includes(entry) && typed(entry).trim() === block.text.trim());
+    if (exact) { taken.push(exact); return { ...block, text: exact.text }; }
+    let text = block.text;
+    for (const entry of entries.toSorted((a, b) => typed(b).trim().length - typed(a).trim().length)) {
+      const at = taken.includes(entry) ? -1 : promptAt(text, typed(entry));
+      if (at < 0) continue;
+      taken.push(entry);
+      text = text.slice(0, at) + entry.text + text.slice(at + typed(entry).trim().length);
+    }
+    return text === block.text ? block : { ...block, text };
+  });
+  // In the order they were sent, as the engine joins them, for the drawn originals.
+  if (taken.length) return { content: blocks, taken: entries.filter((entry) => taken.includes(entry)) };
+  // An SDK message can spread the words over several text blocks, which the engine
+  // joins with newlines into the prompt: they become one block of English.
+  const joined = blocks.filter(isText).map((block) => block.text).join('\n');
+  const spread = [...entries, ...(bound ? [bound] : [])].findLast((entry) => promptAt(joined, typed(entry)) >= 0);
+  if (spread) {
+    const at = promptAt(joined, typed(spread));
+    return { content: [...blocks.filter((block) => !isText(block)),
+      { type: 'text', text: joined.slice(0, at) + spread.text + joined.slice(at + typed(spread).trim().length) }], taken: [spread] };
   }
-  if (found) await keepWaiting($, sessionId, entries.filter((entry) => entry !== found));
-  return found;
-});
-// Prompts folded into a running turn whose id on a remote surface is not known
-// yet. The worker reads that id from the transcript, and the engine writes a
-// folded row there only when it next flushes, which a long step can put off for
-// minutes; until then such a row is drawn by the English it shows (UserMessage).
-// Like waiting prompts, each copy of this module mirrors its list to $.state.
-const foldedPrompts = new Map();
-const foldedUpdates = new Map();
-async function foldedFor($, sessionId) {
-  if (!foldedPrompts.has(sessionId)) {
-    let saved;
-    try { ({ value: saved } = await $.state.get({ ...FOLDED, id: member(sessionId) })); } catch { /* Display only. */ }
-    foldedPrompts.set(sessionId, Array.isArray(saved) ? saved.filter((entry) => typeof entry?.row === 'string') : []);
-  }
-  return foldedPrompts.get(sessionId);
+  if (!bound) return { content: blocks, taken };
+  const needle = bound.original.trim();
+  let index = blocks.findIndex((block) => isText(block) && block.text.includes(needle));
+  // The English replaces the typed text, or all of the person's words when Chinese
+  // prose would remain around it (a hook below rewrote the prompt itself).
+  const whole = index < 0 || needsTranslation(personText(blocks[index].text).replace(needle, ''));
+  if (index < 0) index = blocks.findIndex((block) => isText(block) && personText(block.text).trim());
+  if (index < 0) return { content: blocks, taken };
+  const { text } = blocks[index];
+  blocks[index] = { ...blocks[index], text: whole ? text.replace(personText(text).trim(), () => bound.text) : text.replace(needle, () => bound.text) };
+  return { content: blocks, taken: [bound] };
 }
-const changeFolded = ($, sessionId, change) => serialized(foldedUpdates, sessionId, async () => {
-  foldedPrompts.set(sessionId, change(await foldedFor($, sessionId)).slice(-WAITING_LIMIT));
-  try { await $.state.set({ ...FOLDED, id: member(sessionId) }, foldedPrompts.get(sessionId)); } catch { /* Display only. */ }
-});
-const unfold = ($, sessionId) => (row) => changeFolded($, sessionId, (entries) => entries.filter((entry) => entry.row !== row));
-// When a step ends the engine has written its rows: ask again for folded rows' ids.
-const mapping = new Set();
-async function mapFolded($, sessionId) {
-  if (mapping.has(sessionId)) return;
-  mapping.add(sessionId);
-  try {
-    const entries = await foldedFor($, sessionId);
-    if (entries.length) await shareRows($, sessionId, entries.map((entry) => ({ direction: 'input', ...entry })), 2, unfold($, sessionId));
-  } finally { mapping.delete(sessionId); }
-}
-// Draw the original under the stored row that holds its translation.
+// Before a prompt row is stored, swap in the English; after, key its original to it.
+const NOT_STORED = `${TOOL}: this prompt's row could not be stored in English; the model may read it as typed.`;
 async function placePrompt($, e, next) {
-  const stored = await next(e);
-  try { await placeOriginal($, e, stored); } catch { /* Display bookkeeping only; the prompt itself is stored as sent. */ }
+  let row = e, taken = [], sessionId, missed = false;
+  try {
+    const content = e.message?.content;
+    if (Array.isArray(content) && textOf(content).trim()) {
+      sessionId = await $.session.id();
+      const bound = submitting.get(sessionId);
+      let swapped = toEnglish(content, await waitingFor($, sessionId));
+      // A miss reads the entries another copy of this module added.
+      if (!swapped.taken.length) swapped = toEnglish(content, await waitingFor($, sessionId, true), bound);
+      ({ taken } = swapped);
+      // The row an idle prompt's own submission stores is that prompt's.
+      missed = bound !== undefined && !taken.length;
+      if (taken.length) {
+        row = { ...e, message: { ...e.message, content: swapped.content } };
+        await changeWaiting($, sessionId, (entries) => entries.filter((entry) => !taken.includes(entry)));
+      }
+    }
+  } catch { missed = sessionId !== undefined && submitting.has(sessionId); }
+  if (missed) await outputWarning($, NOT_STORED);
+  const stored = await next(row);
+  // The engine keeps no rewrite of some rows: one that still shows an original gets
+  // the warning, and no drawing that would say the model read English.
+  if (taken.some((entry) => textOf(stored?.message?.content).includes(entry.original.trim()))) await outputWarning($, NOT_STORED);
+  else if (taken.length) await placeOriginal($, row, stored, sessionId, taken).catch(() => {});
   return stored;
 }
-async function placeOriginal($, e, stored) {
+async function placeOriginal($, e, stored, sessionId, taken) {
   const uuid = stored?.uuid || e.uuid;
-  const text = textOf(stored?.message?.content ?? e.message?.content);
-  if (e.agentId || !uuid || !text.trim()) return;
-  const sessionId = await $.session.id();
-  const entry = await takeWaiting($, sessionId, text);
-  if (!entry) return;
-  const record = { original: entry.original, translated: entry.translated, submitted: entry.text };
+  if (!uuid) return;
+  const join = (field) => taken.map((entry) => entry[field]).join('\n\n');
+  const record = { original: join('original'), translated: join('translated'), submitted: join('text') };
   await $.state.set({ ...PROMPTS, id: `row:${uuid}` }, record);
-  await linkRow($, sessionId, entry.requestId, uuid);
+  linkRow($, sessionId, taken[0].requestId, uuid);
   // Folded into a running turn, the prompt is drawn elsewhere under the id it was
   // sent with, which the worker reads once the engine has written this row; until
-  // then it is drawn by its English.
-  if ((stored?.message?.type ?? e.message?.type) === 'attachment' && await drawnElsewhere($, sessionId)) {
-    await changeFolded($, sessionId, (entries) => [...entries.filter((entry) => entry.row !== uuid), { row: uuid, ...record }]);
-    void shareRows($, sessionId, [{ row: uuid, direction: 'input', ...record }], 8, unfold($, sessionId)).catch(() => {});
+  // then it is drawn by the text it shows.
+  if ((stored?.message?.type ?? e.message?.type) === 'attachment') {
+    addUnmapped(sessionId, [{ row: uuid, direction: 'input', folded: true, ...record }]);
+    void mapRows($, sessionId, { tries: 8 }).catch(() => {});
   }
 }
-// Draw a resumed session's display rows again from its journal.
-async function restoreRows($) {
-  const sessionId = await $.session.id();
+// The settings and drawings of a session, loaded once per visit (the engine empties
+// every plugin's $.state when a session ends) by whichever names the session first:
+// session.start, classic.SessionStart once the id has switched (in-process /resume
+// and /branch run it before), or a draw of a session not loaded yet. A fork also
+// takes the settings and rows of the session it continues. Rows that failed to
+// load are asked for again by a later draw, 30 seconds on.
+const loaded = new Map(); // sessionId -> { fork, workspace, retryAt }
+async function adopt($, sessionId, { fork = false, workspace } = {}) {
+  const seen = loaded.get(sessionId), now = await $.clock.now();
+  if (seen && !(fork && !seen.fork) && !(seen.retryAt <= now)) return;
+  const state = { fork: fork || seen?.fork === true, workspace: workspace ?? seen?.workspace };
+  loaded.set(sessionId, state);
+  try {
+    if (!seen) await inSessionQueue(sessionId, () => refreshFor($, sessionId));
+  } finally {
+    void restoreRows($, sessionId, state).catch(() => { state.retryAt = now + 30000; });
+  }
+}
+// Draw a resumed or forked session's display rows again from the journals.
+async function restoreRows($, sessionId, state) {
   const { value } = await $.state.get({ ...RECALL, id: member(sessionId) });
   for (const entry of Array.isArray(value) ? value : []) recallFor(sessionId).remember(entry);
-  const result = await worker($, { operation: 'rows', sessionId });
-  if (result.status !== 'rows' || await $.session.id() !== sessionId) return;
-  for (const entry of result.recall || []) recallFor(sessionId).remember(entry);
-  for (const entry of result.rows) {
-    if (entry.direction !== 'output') recallFor(sessionId).remember(entry);
-    if (entry.direction === 'output') await $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
-    else await $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
-  }
-  if (await drawnElsewhere($, sessionId)) await shareJournal($, sessionId, result.rows);
-  redraw($);
+  const result = await worker($, { operation: 'rows', sessionId, fork: state.fork, ...(state.workspace && { workspace: state.workspace }) });
+  if (result.status !== 'rows') throw new Error('Display rows unavailable');
+  // A fork whose transcript names no parent is tied to one by the rows it draws.
+  if (result.orphan === true) lookups.set(sessionId, { workspace: state.workspace, asked: new Set(), fresh: [], asks: 0 });
+  else lookups.delete(sessionId);
+  await placeRows($, sessionId, result);
 }
-async function translateAnswer($, answer, turnId, { sessionId, signal, rows = [], fallback = false } = {}) {
-  sessionId ??= await $.session.id();
-  if (await $.session.id() !== sessionId || signal?.aborted) return;
-  // A bypass counts as handled: turn.complete may contain only an English last
-  // row of a Chinese answer. Skip before model/mode reads or worker startup.
-  if (!(await claimAnswer($, sessionId, turnId, answer, fallback))) return;
-  if (!needsTranslation(answer, { output: true })) return;
-  const task = beginTranslation($, sessionId, 'output', turnId, signal);
+// A fork (--fork-session, the desktop app's Rewind) draws rows of the session it
+// continues, which only their ids tie it to: the worker is asked which session
+// linked rows drawn without a drawing, three times at most.
+const lookups = new Map();
+async function lookUp($, row) {
+  if (!lookups.size) return;
+  const sessionId = await $.session.id(), lookup = lookups.get(sessionId);
+  if (!lookup || lookup.asked.has(row)) return;
+  lookup.asked.add(row);
+  lookup.fresh.push(row);
+  if (lookup.running) return;
+  lookup.running = true;
+  try {
+    while (lookup.fresh.length && lookups.get(sessionId) === lookup) {
+      if (lookup.asks++ === 3) return void lookups.delete(sessionId);
+      await $.clock.sleep(100); // The rows drawn together go in one ask.
+      const result = await worker($, { operation: 'rows', sessionId, fork: true, workspace: lookup.workspace, seen: lookup.fresh.splice(0) });
+      if (result.status === 'rows' && typeof result.parent === 'string') {
+        lookups.delete(sessionId);
+        await placeRows($, sessionId, result);
+      }
+    }
+  } finally { lookup.running = false; }
+}
+async function placeRows($, sessionId, result) {
+  if (await $.session.id() !== sessionId) return;
+  for (const entry of Array.isArray(result.recall) ? result.recall : []) recallFor(sessionId).remember(entry, { replay: false });
+  await Promise.all(result.rows.map((entry) => {
+    if (entry.direction === 'output') return $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
+    recallFor(sessionId).remember(entry);
+    return $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
+  }));
+  if (result.rows.length) {
+    addUnmapped(sessionId, result.rows);
+    void mapRows($, sessionId).catch(() => {});
+  }
+  if (typeof result.parent === 'string') await inherit($, sessionId, result.parent);
+}
+// A conversation that goes on under a new session id keeps its translation settings.
+async function inherit($, sessionId, parent) {
+  await inSessionQueue(sessionId, async () => {
+    if (await $.env.get('TRANSLATOR_NO_PERSIST') === '1') {
+      if (Object.keys(await modesFor($, sessionId)).length || !memoryModes.has(parent)) return;
+      memoryModes.set(sessionId, { ...memoryModes.get(parent) });
+      await $.state.set({ ...MEMORY, id: member(sessionId) }, memoryModes.get(sessionId));
+    } else {
+      if (await $.store.get(`modes:${sessionId}`)) return;
+      const modes = await $.store.get(`modes:${parent}`);
+      if (!modes) return;
+      await $.store.set(`modes:${sessionId}`, modes);
+    }
+    await refreshFor($, sessionId);
+  });
+}
+
+// Answers are translated after their turn, one at a time per session, so the
+// person goes on at once, and an interrupt, a later turn or a session change never
+// stops the translation of an answer already complete; Cancel does. The jobs start
+// at turn.complete, whose dispatch an interrupt does not end. A run that draws
+// nowhere (-p, an SDK host with no surface) would exit first, so its turn still
+// waits for the translation.
+const outputQueues = new Map();
+async function drawsLater($) {
+  try { return (await $.session.surfaces()).length > 0; } catch { return false; }
+}
+// The row an answer is drawn under: the last reply row this step stored, else
+// (another copy noted them across a reload) this turn's last stored reply row,
+// and only when it ends the answer. Text alone never identifies a reply.
+async function replyRow($, job) {
+  if (job.rows.length) return job.rows.at(-1).uuid;
+  const { value } = await $.state.get({ ...REPLY, id: member(job.sessionId) });
+  return value?.uuid && value.text.trim() && job.answer.trimEnd().endsWith(value.text.trim()) ? value.uuid : undefined;
+}
+// `signal` is the turn's: where the turn waits, an interrupt stops it (the host
+// would end its calls anyway).
+async function scheduleAnswer($, job, signal) {
+  if (!(await claimAnswer($, job.sessionId, job.turnId, job.step))) return;
+  // A bypass counts as taken: turn.complete may carry only an English last row
+  // of a Chinese answer. Skip before model/mode reads or worker startup.
+  if (!needsTranslation(job.answer, { output: true })) return;
+  const { rows, ...work } = { ...job, row: await replyRow($, job) };
+  if (!(await drawsLater($))) return translateAnswer($, work, signal);
+  await changePending($, job.sessionId, (jobs) => [...jobs, { ...work, owner: '' }]);
+}
+// The lease of an answer this copy is about to translate (the worker's holdLease):
+// while another copy that is still alive translates it, this waits; `done` when
+// that copy translated it. release() ends it, as this copy's unload would.
+const leaseKey = (job) => `${job.turnId}:${job.step ?? ''}`;
+async function leaseAnswer($, job) {
+  const stream = $.process.spawn({ argv: ['node', await workerFile($)], input: JSON.stringify({ operation: 'lease', sessionId: job.sessionId, lease: leaseKey(job) }) });
+  stream.result.catch(() => {});
+  const release = () => { void stream.return().catch(() => {}); };
+  try {
+    let out = '';
+    for (let chunk; !out.includes('\n') && !(chunk = await stream.next()).done;) if (chunk.value.stream === 'stdout') out += chunk.value.text;
+    return { done: JSON.parse(out.split('\n')[0] || '{}').status === 'done', release };
+  } catch { release(); return { done: false, release }; }
+}
+// A reload's old copy, alive while it still runs a hook, may be translating the
+// answer too: the lease makes one of them do it.
+const runAnswer = ($, job) => serialized(outputQueues, job.sessionId, async () => {
+  const lease = await leaseAnswer($, job);
+  try { if (!lease.done) await translateAnswer($, { ...job, lease: leaseKey(job) }); } finally { lease.release(); }
+})
+  .catch(() => outputWarning($, 'Output translation/recording unavailable; original answer retained.'))
+  .finally(() => changePending($, job.sessionId, (jobs) => jobs.filter((entry) => !(entry.turnId === job.turnId && entry.step === job.step))));
+async function pendingFor($, sessionId) {
+  try { const { value } = await $.state.get({ ...PENDING, id: member(sessionId) }); return Array.isArray(value) ? value : []; }
+  catch { return []; }
+}
+const changePending = ($, sessionId, change) => serialized(pendingUpdates, sessionId, async () => {
+  try { await $.state.set({ ...PENDING, id: member(sessionId) }, change(await pendingFor($, sessionId)).slice(-20)); } catch { /* Display only. */ }
+});
+// Answers taken but not translated: this turn's, and those of another copy of this
+// module, whose work a reload ends. Started at turn.complete and session.start.
+async function resumePending($, sessionId) {
+  const jobs = (await pendingFor($, sessionId)).filter((job) => job.owner !== COPY);
+  if (!jobs.length) return;
+  await changePending($, sessionId, (list) => list.map((job) => ({ ...job, owner: COPY })));
+  for (const job of jobs) void runAnswer($, job);
+}
+async function translateAnswer($, { sessionId, turnId, answer, row, model, lease }, signal) {
+  if (signal?.aborted) return;
+  const here = async () => await $.session.id() === sessionId;
+  const task = beginTranslation($, sessionId, 'output', signal);
   try {
     const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
-    const model = await sessionModel($);
     if (!(await isLive($, task))) return;
-    const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model, modes }, task.stop.signal);
+    const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: model || await sessionModel($), modes,
+      ...(row && { row }), ...(lease && { lease }) }, task.stop.signal, task.show);
     if (!(await isLive($, task)) || result.status === 'cancelled') return;
     // The translation is complete. Host state/notice writes are asynchronous
     // and cannot be rolled back, so stop offering cancellation before them.
     task.commit();
-    if (result.status === 'translated' && typeof result.data?.translated === 'string') {
-      try { await showAnswer($, task, rows, result.data); }
-      catch { await outputWarning($, 'Chinese answer could not be drawn; it remains in the ctrl+o transcript.'); }
+    if (result.status === 'translated' && typeof result.data?.translated === 'string' && row) {
+      try {
+        await $.state.set({ ...ANSWERS, id: `row:${row}` }, { translated: result.data.translated });
+        if (!result.linked) linkRow($, sessionId, result.data.requestId, row); // A worker of an older copy.
+        addUnmapped(sessionId, [{ row, direction: 'output', translated: result.data.translated }]);
+        void mapRows($, sessionId, { tries: 8 }).catch(() => {});
+      } catch { if (await here()) await outputWarning($, 'Chinese answer could not be drawn; it remains in the ctrl+o transcript.'); }
     }
     if (result.data) await showRecord($, result.data, task);
-    if (result.status === 'failed') await outputWarning($, 'Output translation unavailable; original answer retained.');
+    if (result.status === 'failed' && await here()) await outputWarning($, `Output translation unavailable (${result.error || 'unknown error'}); original answer retained.`);
   } catch (error) {
     if (!task.stop.signal.aborted) throw error;
   } finally { task.finish(); }
+}
+// A final answer is a main-loop step with text and no tool calls that ends the
+// turn. An answer cut at the output cap goes on in the next step, which the engine
+// asks for, so its text and rows carry over and are translated as one answer.
+const CUT = ['max_tokens', 'model_context_window_exceeded'];
+const carries = new Map(); // sessionId -> { turnId, answer, rows }
+async function noteStep($, e, result, sessionId, rows, signal) {
+  const carry = carries.get(sessionId)?.turnId === e.turnId ? carries.get(sessionId) : undefined;
+  carries.delete(sessionId);
+  if (result.toolUses?.length || !result.answer?.trim() || result.stopReason === 'refusal' || !result.stopReason) return;
+  const answer = carry ? `${carry.answer}\n${result.answer}` : result.answer, all = [...(carry?.rows || []), ...rows];
+  if (CUT.includes(result.stopReason)) return void carries.set(sessionId, { turnId: e.turnId, answer, rows: all });
+  await scheduleAnswer($, { sessionId, turnId: e.turnId, step: e.index, answer, rows: all, model: e.model }, signal);
 }
 
 export function register(on, options) {
@@ -581,14 +808,23 @@ export function register(on, options) {
     try { await $.command.register({ ...COMMAND_SPEC, immediate: true }); } catch (error) {
       if (!/\brefused\b/.test(error?.message)) $.ui.log(`${TOOL}: /translator was not registered: ${error?.message ?? error}`, { to: 'debug' });
     }
-    await refresh($);
-    void restoreRows($).catch(() => {});
+    const sessionId = await $.session.id();
+    try { await adopt($, sessionId); } finally { void resumePending($, sessionId).catch(() => {}); }
+    // Claude Code's prompt history file still holds the English that earlier
+    // releases saved: each line whose original is known gets it (the worker's
+    // restoreHistory), so Up shows it at every press.
+    historyRestored ??= invoke($, { operation: 'history' }, undefined, 30000).catch(() => {});
     return next(e);
   });
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
-    await refresh($);
-    void restoreRows($).catch(() => {});
-    return next(e);
+    const started = await next(e);
+    // In-process /resume and /branch run this before the session id switches.
+    void (async () => {
+      for (let tries = 0; tries < 100 && await $.session.id() !== e.session_id; tries++) await $.clock.sleep(20);
+      if (await $.session.id() !== e.session_id) return;
+      await adopt($, e.session_id, { fork: e.source === 'fork', workspace: e.transcript_path?.split('/').at(-2) });
+    })().catch(() => {});
+    return started;
   });
   // A failure is answered here too: under SKILL.md, the engine's own run of
   // /translator would hand that file's fallback text to the model.
@@ -600,62 +836,81 @@ export function register(on, options) {
     return result;
   });
   on('prompt.fill', async ($, e, next) => {
-    const recall = recallFor(await $.session.id());
-    const pending = recall.pending;
-    if (pending && e.text === pending.original && e.mode === 'replace') {
-      const draft = await $.prompt.read();
-      if (!recall.current(pending, draft.text)) return { isFilled: false };
-    }
+    // This mod's own fill of a put-back is no edit of the person's.
+    if (ownFill !== undefined && e.text === ownFill && e.mode === 'replace') return next(e);
     const result = await next(e);
-    if (result.isFilled) recall.edited(e.mode === 'replace' ? e.text : (await $.prompt.read()).text);
+    if (result.isFilled) recallFor(await $.session.id()).edited(e.mode === 'replace' ? e.text : (await $.prompt.read()).text);
     return result;
   });
   on('session.end', async ($, e, next) => {
-    recallTimer?.cancel();
-    recallTimer = undefined;
     recalls.clear();
+    drafts.clear();
+    loaded.clear();
+    lookups.clear();
+    await Promise.allSettled([...links]);
     return next(e);
-  });
-  on('turn.abort', async ($, e, next) => {
-    await cancelTranslations($, await $.session.id(), e.turnId);
-    return next(e); // Observe native aborts; never take over an existing keybinding.
   });
 
   on('prompt.submit', async ($, e, next) => {
-    if (!PEOPLE.includes(e.origin.kind) || !needsTranslation(e.text)) return next(e);
+    if (!isPerson(e.origin) || e.isMeta) return next(e);
+    const body = personText(e.text);
+    if (await isCommand($, e, body)) return next(e);
     const sessionId = await $.session.id();
-    const task = beginTranslation($, sessionId, 'input', undefined, next.signal);
-    const cancelled = { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };
-    let waiting;
+    const replay = e.origin.kind === 'composer' ? recallFor(sessionId).takeReplay(body) : undefined;
+    if (!needsTranslation(body)) return next(e);
+    const task = beginTranslation($, sessionId, 'input', next.signal);
+    // An interrupt (Stop, Send now) abandons a prompt typed while a turn runs: handed
+    // down untranslated, it stays queued and the engine submits it again (2.1.295)
+    // or keeps it (2.1.300). Cancel and a session change drop it.
+    let passed = false, waiting;
+    const cancelled = () => e.turnId && next.signal?.aborted && !passed ? next(e)
+      : { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };
     try {
       const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
       const model = await sessionModel($);
-      if (!(await isLive($, task))) return cancelled;
+      if (!(await isLive($, task))) return cancelled();
       const result = await worker($, {
-        operation: 'input', sessionId, text: e.text, model, modes,
-        source: e.origin.kind, imageCount: e.attachments?.length || 0,
-        ...(e.origin.kind === 'composer' && { replay: recallFor(sessionId).takeReplay(e.text) }),
-      }, task.stop.signal);
-      if (!(await isLive($, task)) || result.status === 'cancelled') return cancelled;
+        operation: 'input', sessionId, text: body, model, modes,
+        source: e.origin.kind, imageCount: e.attachments?.length || 0, ...(replay && { replay }),
+      }, task.stop.signal, task.show);
+      if (!(await isLive($, task)) || result.status === 'cancelled') return cancelled();
       task.commit(); // No longer translating; native abort still guards submission below.
       if (result.data) await showRecord($, result.data, task);
-      if (!(await isLive($, task))) return cancelled;
+      if (!(await isLive($, task))) return cancelled();
       if (result.status === 'skipped') return next(e);
       if (result.status !== 'translated' || typeof result.text !== 'string' || !result.data) {
         return { drop: `Prompt NOT sent: ${result.error || 'translation unavailable'}` };
       }
-      // No editor/history mutation, re-submission, or context addition. The
-      // stored row gets the original drawn under it (session.append below); a
-      // prompt typed while a turn runs is stored after next() has returned.
-      waiting = { text: result.text, original: result.data.original, translated: result.data.translated, requestId: result.data.requestId };
-      await addWaiting($, sessionId, waiting).catch(() => {});
-      const entered = await next({ ...e, text: result.text });
-      if (entered?.drop) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
-      else await rememberRecall($, sessionId, result.data);
+      // The typed text enters, so Claude Code's own prompt history keeps it; its
+      // stored row (session.append below) holds the English the model reads. A
+      // prompt typed while a turn runs is stored after next() has returned. One
+      // with an image folded into a running turn becomes a row whose rewrite the
+      // engine does not keep: its English goes down, and the history keeps that.
+      const media = Boolean(e.turnId) && (e.attachments ?? []).some((item) => item.type !== 'document');
+      const at = e.text.indexOf(body);
+      const down = media ? { ...e, text: e.text.slice(0, at) + result.text + e.text.slice(at + body.length) } : e;
+      waiting = { text: result.text, original: body, ...(media && { stored: result.text }), translated: result.data.translated, requestId: result.data.requestId };
+      await changeWaiting($, sessionId, (entries) => [...entries, waiting]).catch(() => {});
+      if (!e.turnId) submitting.set(sessionId, waiting);
+      let entered;
+      passed = true;
+      try { entered = await next(down); } finally { if (submitting.get(sessionId) === waiting) submitting.delete(sessionId); }
+      if (entered?.drop) {
+        void changeWaiting($, sessionId, (entries) => entries.filter((entry) => entry.requestId !== waiting.requestId)).catch(() => {});
+        return entered;
+      }
+      if (e.turnId && !media && typeof entered?.text === 'string' && entered.text !== e.text) {
+        // A hook below rewrote a queued prompt: its row will hold that text.
+        const rewritten = personText(entered.text), at = rewritten.indexOf(body.trim());
+        const english = at < 0 ? waiting.text : rewritten.slice(0, at) + waiting.text + rewritten.slice(at + body.trim().length);
+        void changeWaiting($, sessionId, (entries) => entries.map((entry) => entry.requestId === waiting.requestId
+          ? { ...entry, original: rewritten, text: english } : entry)).catch(() => {});
+      }
+      await rememberRecall($, sessionId, result.data);
       return entered;
     } catch (error) {
-      if (waiting) void dropWaiting($, sessionId, waiting.requestId).catch(() => {});
-      if (task.stop.signal.aborted) return cancelled;
+      if (waiting) void changeWaiting($, sessionId, (entries) => entries.filter((entry) => entry.requestId !== waiting.requestId)).catch(() => {});
+      if (task.stop.signal.aborted) return cancelled();
       throw error;
     } finally { task.finish(); }
   }).catch((_$, _e, next) => {
@@ -663,32 +918,47 @@ export function register(on, options) {
     return { drop: 'Prompt NOT sent: translation, local recording, or preview failed.' };
   });
 
+  // Settings UserPromptSubmit hooks, beneath, read the prompt as the model will: in
+  // English. Claude Code's prompt history still keeps what was typed.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    if (typeof e.prompt !== 'string') return next(e);
+    const sessionId = await $.session.id();
+    const { content, taken } = toEnglish([{ type: 'text', text: e.prompt }], await waitingFor($, sessionId), submitting.get(sessionId));
+    return next(taken.length ? { ...e, prompt: textOf(content) } : e);
+  }).catch(($, e, next) => next(e));
+
   // A turn's reply rows start here: a row of an earlier turn never carries this
-  // turn's answer.
+  // turn's answer. A subagent's run raises one too on newer engines.
   on('turn.start', async ($, e, next) => {
     const started = await next(e);
-    try { await $.state.set({ ...REPLY, id: member(await $.session.id()) }, { uuid: '', text: '' }); }
-    catch { /* Bookkeeping only. */ }
+    if (e.agentId) return started;
+    try {
+      const sessionId = await $.session.id();
+      await $.state.set({ ...REPLY, id: member(sessionId) }, { uuid: '', text: '' });
+      void mapRows($, sessionId, { tries: 2 }).catch(() => {});
+    } catch { /* Bookkeeping only. */ }
     return started;
   }).catch(($, e, next) => next(e));
-  // Append notices before the native transcript's final flush, while relaying
-  // every main-provider chunk and the original result unchanged. Nothing reads
-  // $.state before the step ends: a dispatch reads it as of its first read, and
-  // the step's reply rows are stored while it streams.
+  // Relay every main-provider chunk and the original result unchanged. Nothing
+  // reads $.state before the step ends: a dispatch reads it as of its first read,
+  // and the step's reply rows are stored while it streams.
   on('turn.step', async function* ($, e, next) {
     const sessionId = await $.session.id();
     const rows = { sessionId, rows: [] };
     if (!e.agentId) stepRows = rows;
     try {
       const result = yield* next(e);
-      if (!e.agentId && result.stopReason === 'end_turn' && !result.toolUses?.length && result.answer) {
-        try { await translateAnswer($, result.answer, e.turnId, { sessionId, signal: next.signal, rows: rows.rows }); }
+      if (!e.agentId) {
+        try { await noteStep($, e, result, sessionId, rows.rows, next.signal); }
         catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
       }
       return result;
     } finally {
       if (stepRows === rows) stepRows = undefined;
-      if (!e.agentId) void mapFolded($, sessionId).catch(() => {});
+      if (!e.agentId) {
+        await Promise.allSettled([...links]);
+        void mapRows($, sessionId).catch(() => {});
+      }
     }
   });
   on('session.append', { door: 'response' }, async ($, e, next) => {
@@ -703,15 +973,26 @@ export function register(on, options) {
     } catch { /* Bookkeeping only; without an id the native notice remains. */ }
     return stored;
   }).catch(($, e, next) => next(e));
-  // The person's translated prompt is stored: key its original to that row. A
-  // prompt typed while a turn runs is folded into it as a queued_command row
-  // (door delivery on 2.1.294), matched by name whatever door it comes by.
+  // The person's prompt is stored: in English, keyed to its original. A prompt
+  // typed while a turn runs is folded into it as a queued_command row (door
+  // delivery on 2.1.294), matched by name whatever door it comes by.
   on('session.append', { door: 'prompt' }, placePrompt).catch(($, e, next) => next(e));
   on('session.append', { message: { name: 'queued_command' } }, placePrompt).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId || e.reason !== 'answer' || e.isAborted || !e.answer) return next(e);
-    try { await translateAnswer($, e.answer, e.turnId, { signal: next.signal, fallback: true }); }
-    catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
+    if (e.agentId) return next(e);
+    let sessionId;
+    try {
+      sessionId = await $.session.id();
+      // A turn that ended on a cut answer (the engine stops resuming) shows what came.
+      const carry = carries.get(sessionId)?.turnId === e.turnId ? carries.get(sessionId) : undefined;
+      carries.delete(sessionId);
+      if (carry && ['answer', 'error'].includes(e.reason)) {
+        await scheduleAnswer($, { sessionId, turnId: e.turnId, step: 'cut', answer: carry.answer, rows: carry.rows, model: e.usage?.model }, next.signal);
+      } else if (e.reason === 'answer' && !e.isAborted && e.answer) {
+        await scheduleAnswer($, { sessionId, turnId: e.turnId, answer: e.answer, rows: [], model: e.usage?.model }, next.signal);
+      }
+    } catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
+    finally { if (sessionId) await resumePending($, sessionId).catch(() => {}); }
     return next(e);
   });
 
@@ -720,8 +1001,11 @@ export function register(on, options) {
     await noteSurface($, e);
     if (e.props.isSummary || !e.props.text.trim() || !e.requestId) return drawn;
     const { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
-    if (typeof value?.translated !== 'string') return drawn;
-    // Under a surface's own id (see shareRows), only the block showing exactly the
+    if (typeof value?.translated !== 'string') {
+      void lookUp($, e.requestId).catch(() => {});
+      return drawn;
+    }
+    // Under a surface's own id (see mapRows), only the block showing exactly the
     // reply row's text draws the answer, never another block of the same message.
     if (typeof value.text === 'string' && value.text.trim() !== e.props.text.trim()) return drawn;
     const { Box, Text, Markdown } = $.ui.resolve(e);
@@ -742,20 +1026,23 @@ export function register(on, options) {
     if (!e.requestId) return next(e);
     await noteSurface($, e);
     let { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });
-    if (typeof value?.original !== 'string' && PEOPLE.includes(e.props.origin?.kind) && typeof e.props.text === 'string') {
+    if (typeof value?.original !== 'string' && isPerson(e.props.origin) && typeof e.props.text === 'string') {
       // No record under this id yet: a row showing exactly the English, or the
-      // original, of a prompt still waiting for its row (a safety net for a row
-      // stored in a shape not recognized above), or of one folded into a running
-      // turn whose id here is not known yet. Identical English from different
-      // originals is ambiguous and draws none, as in Pi.
-      const id = member(await $.session.id());
-      const [{ value: waiting }, { value: folded }] = await Promise.all([$.state.get({ ...WAITING, id }), $.state.get({ ...FOLDED, id })]);
+      // original, of a prompt still waiting for its row, or, on a remote surface,
+      // of one folded into a running turn whose id there is not known yet.
+      // Identical English from different originals is ambiguous and draws none, as in Pi.
+      const sessionId = await $.session.id();
+      const { value: waiting } = await $.state.get({ ...WAITING, id: member(sessionId) });
       const shown = e.props.text.trim();
-      const matches = [waiting, folded].flatMap((list) => Array.isArray(list) ? list : [])
+      const folded = e.surface === 'terminal' ? [] : (unmapped.get(sessionId) || []).filter((entry) => entry.folded);
+      const matches = [...(Array.isArray(waiting) ? waiting : []), ...folded]
         .filter((entry) => typeof entry?.original === 'string' && [entry.submitted ?? entry.text, entry.original].some((text) => text?.trim() === shown));
       value = matches.every((entry) => entry.original === matches[0].original) ? matches.at(-1) : undefined;
     }
-    if (typeof value?.original !== 'string') return next(e);
+    if (typeof value?.original !== 'string') {
+      if (isPerson(e.props.origin)) void lookUp($, e.requestId).catch(() => {});
+      return next(e);
+    }
     const sent = value.submitted ?? value.text ?? value.translated;
     const at = typeof e.props.text === 'string' && typeof sent === 'string' && !holdsPrompt(e.props.text, sent)
       ? promptAt(e.props.text, value.original) : -1;
@@ -832,16 +1119,14 @@ export function register(on, options) {
   // The short status rides at the end of the dim hint line under the prompt.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const sessionId = await $.session.id();
-    if (visibleSessionId !== sessionId) return next(e);
+    if (visibleSessionId !== sessionId) {
+      void adopt($, sessionId).catch(() => {});
+      return next(e);
+    }
     if (e.surface === 'terminal') {
-      if (!e.props.isDraft) {
-        recallTimer?.cancel();
-        recallTimer = undefined;
-      } else if (!recallTimer && recallFor(sessionId).hasRecords()) {
-        // Up/Down do not raise prompt.edit in Claude 2.1.296. Poll only while
-        // the terminal has a draft and known originals, never in headless mode.
-        recallTimer = $.clock.every(150, () => refreshRecall($, sessionId).catch(() => {}));
-      }
+      const isDraft = e.props.isDraft === true;
+      if (isDraft && !drafts.get(sessionId)) void restoreOriginal($, sessionId).catch(() => {});
+      drafts.set(sessionId, isDraft);
     }
     const tasks = [...(active.get(sessionId) || [])];
     const translating = tasks.find((task) => task.direction === 'input')?.direction ?? tasks[0]?.direction;
@@ -849,6 +1134,8 @@ export function register(on, options) {
     return next({ ...e, props: { ...e.props, tail: `${e.props.tail ?? ''}  ${status}` } });
   });
 
+  // The switches above the prompt. They carry no hotkeys: a digit typed into an
+  // empty prompt box would press them. Ctrl+X, Tab reaches the row.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e);
     const { Box, Button } = $.ui.resolve(e);
@@ -857,9 +1144,9 @@ export function register(on, options) {
     return Box({ flexDirection: 'column', children: [
       await next(e),
       Box({ flexDirection: 'row', columnGap: 1, children: [
-        ...FEATURES.map(({ id, field, label }, index) => Button({ key: `translation-${id}`, hotkey: String(index + 1),
+        ...FEATURES.map(({ id, field, label }) => Button({ key: `translation-${id}`,
           label: `${label}: ${featureState(modes, field, visibleSessionId === sessionId && visibleLocked)}`, onPress: () => control($, id, 'toggle', sessionId) })),
-        ...(hasActive(sessionId) ? [Button({ key: 'translation-cancel', hotkey: '4', label: 'Cancel translation', onPress: () => cancelTranslations($, sessionId) })] : []),
+        ...(hasActive(sessionId) ? [Button({ key: 'translation-cancel', label: 'Cancel translation', onPress: () => cancelTranslations($, sessionId) })] : []),
       ] }),
     ] });
   });

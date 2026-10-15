@@ -30,8 +30,10 @@ export function createTranslationCard(data, { output = false, expanded = false }
     line("warning", `${TOOL} record unavailable`);
     return box;
   }
+  // A card that landed after later rows names the answer it belongs to.
+  const answer = output && data.answerStart ? ` · for “${data.answerStart}”` : "";
   if (data.error) {
-    line("warning", output ? displayLabel("output") : noticeTitle("input", { error: true }));
+    line("warning", output ? displayLabel("output") + answer : noticeTitle("input", { error: true }));
     line("warning", data.error);
     // A blocked prompt has no row in the transcript: its original is shown here only.
     if (!output && data.original) {
@@ -39,7 +41,7 @@ export function createTranslationCard(data, { output = false, expanded = false }
       markdown(data.original, PROMPT_MARKDOWN);
     }
   } else {
-    line("dim", displayLabel(output ? "output" : "input"));
+    line("dim", displayLabel(output ? "output" : "input") + answer);
     if (output) markdown(data.translated ?? "");
     else markdown(data.original ?? "", PROMPT_MARKDOWN);
   }

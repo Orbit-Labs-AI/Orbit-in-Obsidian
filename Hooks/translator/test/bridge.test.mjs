@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,7 +22,9 @@ function setup(t, config = {}) {
 }
 const input = { operation: "input", sessionId: "session-a", model: "claude-opus-5-5", text: "请检查 `tyop/中文.ts`，不要修改。", modes: { appendLanguageInstruction: true } };
 const translated = (p) => p.request.prompt.replace("请检查", "Please check").replace("，不要修改。", "; do not modify.");
-const finish = (p, text = translated(p), response = {}) => runBridge({ operation: "finish", sessionId: "session-a", continuation: JSON.parse(JSON.stringify(p.continuation)), response: { isAnswered: true, text: text + "\n" + p.continuation.endMarker, ...response } });
+// The end sentinel of the first request a prepared step asks for.
+const marker = (p) => p.continuation.endMarkers[p.continuation.pending[0]];
+const finish = (p, text = translated(p), response = {}) => runBridge({ operation: "finish", sessionId: "session-a", continuation: JSON.parse(JSON.stringify(p.continuation)), response: { isAnswered: true, text: text + "\n" + marker(p), ...response } });
 
 test("native worker protects literals, records before completion, restores exactly, and shares versioned cache", async (t) => {
   const f = setup(t);
@@ -30,7 +34,7 @@ test("native worker protects literals, records before completion, restores exact
   assert.equal(prepared.request.effort, "medium");
   assert.equal(prepared.request.maxTokens, 32000);
   assert.equal(Object.hasOwn(prepared.request, "timeoutMs"), false, "No deadline unless timeoutMs is set");
-  assert.equal(prepared.continuation.expiresAt, null);
+  assert.equal(Object.hasOwn(prepared.continuation, "expiresAt"), false, "A set timeoutMs bounds each request, not the ticket");
   assert.equal(prepared.request.tools, undefined);
   assert.equal(prepared.request.messages, undefined);
   assert.ok(!prepared.request.prompt.includes("tyop/中文.ts"));
@@ -164,17 +168,29 @@ test("a pinned claudeModel translates even when the session model is unavailable
   assert.equal((await finish(p)).data.thinkingLevel, "low");
 });
 
-for (const [name, response] of [
-  ["API failure", { isAnswered: false, reason: "api-error" }],
-  ["cancellation", { isAnswered: false, reason: "aborted" }],
-  ["empty reply", { isAnswered: false, reason: "empty-reply" }],
-  ["missing response", {}],
+// A model that cannot answer (rate-limited, overloaded, unavailable, no text) is
+// asked once more of another family; a refusal of the request itself and a deadline are not.
+for (const [name, response, retried, error] of [
+  ["API failure", { isAnswered: false, reason: "api-error", status: 401, error: "authentication_failed" }, false, "Claude translation api-error (401 authentication_failed)"],
+  ["unavailable model", { isAnswered: false, reason: "api-error", status: 529, error: "server_error" }, true, "Claude translation api-error (529 server_error) on sonnet after claude-opus-5-5"],
+  ["rate limit", { isAnswered: false, reason: "api-error", status: 429, error: "rate_limit_error" }, true, "Claude translation api-error (429 rate_limit_error) on sonnet after claude-opus-5-5"],
+  ["rejected request", { isAnswered: false, reason: "api-error", status: null, detail: "model not allowed\nsecond line" }, true, "Claude translation api-error (model not allowed) on sonnet after claude-opus-5-5"],
+  ["deadline", { isAnswered: false, reason: "timeout" }, false, "Translation timed out"],
+  ["cancellation", { isAnswered: false, reason: "aborted" }, false],
+  ["empty reply", { isAnswered: false, reason: "empty-reply" }, true],
+  ["missing response", {}, false],
 ]) {
   test(`native ${name} blocks submission and caching`, async (t) => {
     const f = setup(t);
     const p = await runBridge(input);
-    const result = await finish(p, "", response);
+    let result = await finish(p, "", response);
+    if (retried) {
+      assert.equal(result.status, "prepared", "Asked once more of another model family");
+      assert.equal(result.request.model, "sonnet");
+      result = await finish(result, "", response);
+    }
     assert.equal(result.status, name === "cancellation" ? "cancelled" : "failed");
+    if (error) assert.equal(result.error, error);
     assert.equal(result.text, undefined);
     assert.equal(existsSync(f.cache), false);
     assert.equal(readRecords(f.journal).at(-1).status, result.status);
@@ -196,9 +212,8 @@ for (const operation of ["input", "output"]) test(`native ${operation} cut short
   assert.equal(retry.request.prompt, p.request.prompt, "The same masked source");
   assert.equal(retry.request.effort, p.request.effort);
   assert.equal(retry.request.timeoutMs, 20000, "The retry has its own deadline");
-  assert.ok(retry.continuation.expiresAt >= p.continuation.expiresAt);
-  assert.notEqual(retry.continuation.endMarker, p.continuation.endMarker, "A fresh end sentinel");
-  assert.ok(retry.request.system.endsWith(`${retry.continuation.endMarker} exactly once, as the final text.`));
+  assert.notEqual(marker(retry), marker(p), "A fresh end sentinel");
+  assert.ok(retry.request.system.endsWith(`${marker(retry)} exactly once, as the final text.`));
   assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started"], "Nothing is recorded until the answer is final");
   const result = await finish(retry, operation === "input" ? translated(retry) : retry.request.prompt, { usage: { input_tokens: 7, output_tokens: 11 } });
   assert.equal(result.status, "translated", result.error);
@@ -231,9 +246,9 @@ for (const [model, fallback] of [["sonnet", "haiku"], ["claude-sonnet-5-5[1m]", 
 
 for (const operation of ["input", "output"]) for (const [name, change] of [
   ["omitted literal", () => "Literal omitted."],
-  ["duplicated literal", (p) => p.request.prompt + p.continuation.prepared.literals.literals[0].token],
+  ["duplicated literal", (p) => p.request.prompt + p.continuation.prepared.parts[0].literals.literals[0].token],
   ["corrupt literal", (p) => p.request.prompt.replace("__PT_", "__BROKEN_")],
-  ["duplicate completion marker", (p) => p.request.prompt + p.continuation.endMarker],
+  ["duplicate completion marker", (p) => p.request.prompt + marker(p)],
   ["empty translation", () => ""],
 ]) {
   test(`native ${operation} ${name} fails immediately after one completion`, async (t) => {
@@ -310,8 +325,9 @@ test("display links persist with the session journal and rebuild rows; memory mo
   assert.equal(rows.status, "rows");
   assert.deepEqual(rows.rows, [{ row: "row-1", requestId: done.data.requestId, direction: "input", original: input.text,
     translated: done.data.translated, submitted: done.text, model: done.data.model, thinkingLevel: done.data.thinkingLevel }]);
-  assert.deepEqual(rows.recall, [{ requestId: done.data.requestId, original: input.text, translated: done.data.translated,
-    submitted: done.text, model: done.data.model, thinkingLevel: done.data.thinkingLevel }]);
+  // Another session's history, which earlier releases saved in English, maps to the originals too.
+  assert.deepEqual((await runBridge({ operation: "rows", sessionId: "session-b" })).recall.map((r) => [r.original, r.translated]),
+    [[input.text, done.data.translated]]);
   assert.notEqual(done.text, done.data.translated, "The submitted prompt carries the language instruction the row shows");
   for (const bad of [{ requestId: "not-a-request", row: "row-1" }, { requestId: done.data.requestId, row: "../escape" }, { requestId: done.data.requestId, row: "" }]) {
     await assert.rejects(link(bad), /Invalid display link/);
@@ -319,9 +335,34 @@ test("display links persist with the session journal and rebuild rows; memory mo
   await assert.rejects(runBridge({ operation: "rows", sessionId: "../x" }), /Invalid session ID/);
   await link({ requestId: randomUUID(), row: "row-2" });
   assert.equal((await runBridge({ operation: "rows", sessionId: "session-a" })).rows.length, 1, "A link to an unfinished request draws nothing");
+  // A mod of 0.6.15 sends every row it gets to 'ids', which takes 500.
+  for (let i = 0; i < 620; i++) await link({ requestId: done.data.requestId, row: `many-${i}` });
+  assert.equal((await runBridge({ operation: "rows", sessionId: "session-a" })).rows.length, 500);
+  const all = await runBridge({ operation: "rows", sessionId: "session-a", parts: true });
+  assert.equal(all.rows.length, 621);
+  assert.equal(all.rows.at(-1).row, "many-619", "Newest last");
   process.env.TRANSLATOR_NO_PERSIST = "1";
   assert.deepEqual(await link({ requestId: done.data.requestId, row: "row-3" }), { status: "linked", persisted: false });
-  assert.deepEqual((await runBridge({ operation: "rows", sessionId: "session-a" })).rows, []);
+  assert.deepEqual(await runBridge({ operation: "rows", sessionId: "session-a" }), { status: "rows", rows: [] });
+});
+
+test("a continuation an earlier worker prepared finishes after an update, as one part", async (t) => {
+  const f = setup(t);
+  const p = await runBridge(input);
+  const { endMarkers, pending, prepared, ...rest } = p.continuation, [part] = prepared.parts;
+  // What 0.6.15 prepared: one request and its marker, the masked text in a model context.
+  const v1 = { ...rest, version: 1, endMarker: endMarkers[0], expiresAt: null, prepared: { status: "prepared", original: prepared.original,
+    output: prepared.output, literals: part.literals, context: { systemPrompt: prepared.systemPrompt,
+      messages: [{ role: "user", content: [{ type: "text", text: part.prompt }], timestamp: 1 }] } } };
+  const result = await runBridge({ operation: "finish", sessionId: "session-a", continuation: v1,
+    response: { isAnswered: true, text: translated(p) + "\n" + endMarkers[0] } });
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.data.translated, "Please check `tyop/中文.ts`; do not modify.");
+  assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "translated"]);
+  // Cut short, it is asked of another family the way the earlier mod asks: one request.
+  const retry = await runBridge({ operation: "finish", sessionId: "session-a", continuation: v1, response: { isAnswered: true, text: "Please che" } });
+  assert.equal(retry.status, "prepared");
+  assert.equal(retry.request.model, "sonnet");
 });
 
 test("surface ids come from the session transcript: answer blocks by message id, mid-turn prompts by the id they were sent with", async (t) => {
@@ -376,21 +417,98 @@ test("surface ids come from the session transcript: answer blocks by message id,
   await assert.rejects(ids("../x", []), /Invalid session ID/);
 });
 
-test("obsolete, expired, cross-session, and malformed continuations are rejected", async (t) => {
+test("obsolete, cross-session, and malformed continuations are rejected", async (t) => {
   setup(t, { timeoutMs: 5000 });
   const p = await runBridge(input);
   assert.equal(p.request.timeoutMs, 5000, "A set timeoutMs bounds the native request");
-  p.continuation.expiresAt = Date.now() - 1;
-  assert.match((await finish(p)).error, /timed out/);
-  p.continuation.contract = "old";
-  await assert.rejects(finish(p), /obsolete/);
-  const valid = await runBridge(input);
-  // Only a ticket whose config set no deadline may omit its expiry.
-  const unlimited = { ...valid.continuation, config: { ...valid.continuation.config, timeoutMs: null } };
-  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-a", continuation: unlimited }), /obsolete/);
-  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-a", continuation: { ...valid.continuation, expiresAt: null } }), /obsolete/);
-  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-b", continuation: valid.continuation }), /Session changed/);
+  for (const change of [{ contract: "old" }, { version: 1 }, { endMarkers: [] }, { pending: undefined }, { prepared: { ...p.continuation.prepared, original: "other" } }]) {
+    await assert.rejects(runBridge({ operation: "finish", sessionId: "session-a", continuation: { ...p.continuation, ...change }, response: { isAnswered: true, text: "x" } }), /obsolete/);
+  }
+  await assert.rejects(runBridge({ operation: "finish", sessionId: "session-b", continuation: p.continuation }), /Session changed/);
   await assert.rejects(runBridge({ operation: "finish" }), /continuation/);
+});
+
+// A long answer goes out in parts when the mod asks several at once (`parts`).
+const LONG = Array.from({ length: 4 }, (_, i) => `Paragraph ${i + 1} explains \`code ${i}\` in detail.` + " The reason and the result.".repeat(30)).join("\n\n");
+// `change` gives a part's reply, or undefined for a reply cut short before its end sentinel.
+const allParts = (p, change = (text) => text.replace(/Paragraph/g, "段落")) => runBridge({ operation: "finish", sessionId: "session-a",
+  continuation: p.continuation, responses: p.requests.map((request, i) => {
+    const text = change(request.prompt, i);
+    return { isAnswered: true, text: text === undefined ? "cut sho" : text + "\n" + p.continuation.endMarkers[p.continuation.pending[i]], usage: { output_tokens: 1 } };
+  }) });
+test("native long answers are asked in parts at once, restored and joined; one cut-short part is asked again", async (t) => {
+  const f = setup(t, { outputEnabled: true });
+  const legacy = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: LONG });
+  assert.equal(legacy.requests.length, 1, "A mod that asks one request at a time gets the whole answer");
+  const p = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: LONG, parts: true, row: "answer-row" });
+  assert.equal(p.status, "prepared");
+  assert.ok(p.requests.length > 1, "Several parts");
+  assert.equal(new Set(p.continuation.endMarkers).size, p.requests.length, "Each part has its own end sentinel");
+  const done = await allParts(p);
+  assert.equal(done.status, "translated", done.error);
+  assert.equal(done.text, LONG.replace(/Paragraph/g, "段落"));
+  assert.equal(done.usage.output_tokens, p.requests.length);
+  assert.equal(done.linked, true, "The answer's row is linked with its translation");
+  const rows = await runBridge({ operation: "rows", sessionId: "session-a" });
+  assert.deepEqual(rows.rows, [{ row: "answer-row", direction: "output", translated: done.text }]);
+  // Part 2 is cut short: only it is asked again, of another family.
+  const again = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: LONG, parts: true });
+  const retry = await allParts(again, (text, i) => i === 1 ? undefined : text.replace(/Paragraph/g, "段落"));
+  assert.equal(retry.status, "prepared");
+  assert.deepEqual(retry.continuation.pending, [1]);
+  assert.equal(retry.requests.length, 1);
+  assert.equal(retry.request.model, "sonnet");
+  const joined = await allParts(retry);
+  assert.equal(joined.status, "translated", joined.error);
+  assert.equal(joined.text, LONG.replace(/Paragraph/g, "段落"));
+  assert.equal(joined.data.fallbackFrom, "claude-code/claude-opus-5-5");
+  // A part that fails names itself.
+  const broken = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: LONG, parts: true });
+  const last = broken.requests.length - 1;
+  const failed = await allParts(broken, (text, i) => i === last ? "" : text);
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.error, `Translator returned an empty response (part ${last + 1} of ${last + 1})`);
+  assert.equal(existsSync(f.cache), false);
+});
+
+test("a fork is tied to the session it continues by its transcript or by a row it draws, never by time", async (t) => {
+  const f = setup(t);
+  const old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, "claude");
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  const done = await finish(await runBridge(input));
+  await runBridge({ operation: "link", sessionId: "session-a", requestId: done.data.requestId, row: "parent-row" });
+  const workspace = join(f.dir, "claude", "projects", "-work");
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(workspace, "session-a.jsonl"), JSON.stringify({ type: "user", uuid: "parent-row", sessionId: "session-a" }) + "\n");
+  // A session written since, whose rows the fork does not show.
+  writeFileSync(join(f.dir, "claude-sessions", "session-z.jsonl"), [{ requestId: "z", status: "translated", direction: "output", translated: "新的。" },
+    { requestId: "z", linkedRow: "z-row" }].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileSync(join(workspace, "session-z.jsonl"), JSON.stringify({ type: "user", uuid: "z-row", sessionId: "session-z" }) + "\n");
+  utimesSync(join(workspace, "session-z.jsonl"), new Date(Date.now() + 60000), new Date(Date.now() + 60000));
+  // --fork-session: its transcript, written only at its first prompt, names nothing.
+  const rows = (fields) => runBridge({ operation: "rows", sessionId: "fork-1", fork: true, workspace: "-work", parts: true, ...fields });
+  const fork = await rows();
+  assert.deepEqual([fork.rows, fork.parent, fork.orphan], [[], undefined, true], "No session stands in for the parent");
+  const tied = await rows({ seen: ["unlinked-row", "parent-row"] });
+  assert.deepEqual([tied.rows.map((row) => row.row), tied.parent, tied.orphan], [["parent-row"], "session-a", undefined]);
+  assert.deepEqual([(await rows({ seen: ["unlinked-row"] })).parent, (await rows({ seen: ["../x", 4] })).orphan], [undefined, true]);
+  assert.deepEqual((await runBridge({ operation: "rows", sessionId: "fork-1" })).rows, [], "Not a fork: only its own journal");
+  // A copy of the transcript keeps its rows' session ids; a branch names forkedFrom.
+  writeFileSync(join(workspace, "copy-1.jsonl"), JSON.stringify({ type: "user", uuid: "parent-row", sessionId: "session-a" }) + "\n");
+  const copy = await runBridge({ operation: "rows", sessionId: "copy-1" });
+  assert.equal(copy.parent, "session-a");
+  assert.deepEqual(copy.rows.map((row) => row.row), ["parent-row"]);
+  writeFileSync(join(workspace, "branch-1.jsonl"), JSON.stringify({ type: "user", uuid: "x", sessionId: "branch-1", forkedFrom: { sessionId: "session-a", messageUuid: "parent-row" } }) + "\n");
+  assert.equal((await runBridge({ operation: "rows", sessionId: "branch-1" })).parent, "session-a");
+  // A conversation moved to the background: the parent names it continued-in.
+  writeFileSync(join(workspace, "session-b.jsonl"), JSON.stringify({ type: "continued-in", sessionId: "session-b", continuedInSessionId: "moved-1" }) + "\n");
+  assert.equal((await runBridge({ operation: "rows", sessionId: "moved-1", fork: true, workspace: "-work" })).parent, "session-b");
+  for (const workspace of ["..", "../x", "a/b"]) assert.deepEqual((await runBridge({ operation: "rows", sessionId: "fork-2", fork: true, workspace, seen: ["parent-row"] })).rows, []);
+  // Memory-only mode keeps no journals, but a parent the transcript names still lends its settings.
+  process.env.TRANSLATOR_NO_PERSIST = "1";
+  assert.deepEqual(await runBridge({ operation: "rows", sessionId: "branch-1" }), { status: "rows", rows: [], parent: "session-a" });
+  assert.deepEqual(await rows({ seen: ["parent-row"] }), { status: "rows", rows: [] });
 });
 
 test("native no-persistence mode leaves no history or sidecar, including after finish", async (t) => {
@@ -474,12 +592,16 @@ for (const direction of ['input', 'output']) test(`Pi session overrides reach th
   assert.equal(following.data.model, 'Pi configured default', 'Follow is not the Claude session model');
 });
 
-test('malformed session overrides are rejected before translation or recording', async (t) => {
+test('malformed session overrides are ignored, never a reason to stop translating', async (t) => {
   const f = setup(t, { claudeBackend: 'pi' });
-  for (const modes of [null, [], { enabled: 'on' }, { translatorModel: 'sonnet' }, { translatorModel: 'provider/' },
+  for (const modes of [null, []]) await assert.rejects(runBridge({ ...input, modes }));
+  // A saved value the configuration no longer takes (a native pin after a switch
+  // to the Pi backend) is ignored like an unknown key; only a new change is refused.
+  for (const modes of [{ enabled: 'on' }, { translatorModel: 'sonnet' }, { translatorModel: 'provider/' },
     { translatorModel: '/model' }, { translatorModel: 'provider//model' }, { translatorModel: 'provider/model extra' },
     { translatorModel: 'provider/model\n' }, { translatorModel: '' }, { thinkingLevel: 'off' }, { thinkingLevel: null }]) {
-    await assert.rejects(runBridge({ ...input, modes }));
+    const { config } = await runBridge({ operation: 'config', modes });
+    assert.deepEqual([config.enabled, config.provider, config.model, config.thinkingLevel], [true, null, null, 'medium']);
   }
   // A key saved by an older or newer mod is ignored: it never reaches the main
   // model or any other setting, and it does not stop translation.
@@ -507,4 +629,113 @@ for (const operation of ['input', 'output']) test(`cancelling the Pi ${operation
   release({ stopReason: 'stop', content: [{ type: 'text', text: 'Late reply' }] });
   assert.equal(existsSync(f.cache), false);
   assert.equal(readRecords(f.journal).at(-1).status, 'cancelled');
+});
+
+test("rows follow a conversation's lineage up to its root, nearest ancestor first, and survive unreadable files", async (t) => {
+  const f = setup(t);
+  const old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, "claude");
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  const workspace = join(f.dir, "claude", "projects", "-work");
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(join(f.dir, "claude-sessions"), { recursive: true });
+  const journal = (id, rows) => writeFileSync(join(f.dir, "claude-sessions", `${id}.jsonl`), rows.flatMap(([row, translated]) =>
+    [{ requestId: row, status: "translated", direction: "output", translated }, { requestId: row, linkedRow: row }]).map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const transcript = (id, rows) => writeFileSync(join(workspace, `${id}.jsonl`), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  journal("root", [["root-row", "根。"], ["shared-row", "旧的。"]]);
+  journal("mid", [["shared-row", "新的。"]]);
+  transcript("root", [{ type: "user", uuid: "root-row", sessionId: "root" }]);
+  // A /branch of a /branch: each names only its own parent, on its own first row.
+  transcript("mid", [{ type: "user", uuid: "m", sessionId: "mid", forkedFrom: { sessionId: "root", messageUuid: "root-row" } }]);
+  transcript("leaf", [{ type: "user", uuid: "l", sessionId: "leaf", forkedFrom: { sessionId: "mid", messageUuid: "m" } }]);
+  const leaf = await runBridge({ operation: "rows", sessionId: "leaf", parts: true });
+  assert.equal(leaf.parent, "mid", "The nearest ancestor lends its settings");
+  assert.deepEqual(leaf.rows.map((row) => [row.row, row.translated]), [["root-row", "根。"], ["shared-row", "新的。"]]);
+  // A copy of a copy (the desktop app's Fork of a fork) names the copy it was made from.
+  transcript("copy-2", [{ type: "user", uuid: "root-row", sessionId: "root" }, { type: "user", uuid: "c1", sessionId: "copy-1" },
+    { type: "user", uuid: "c2", sessionId: "copy-2" }]);
+  assert.equal((await runBridge({ operation: "rows", sessionId: "copy-2" })).parent, "copy-1");
+  // An ancestor's journal that cannot be read lends nothing; the session's own rows still draw.
+  rmSync(join(f.dir, "claude-sessions", "mid.jsonl"));
+  mkdirSync(join(f.dir, "claude-sessions", "mid.jsonl"));
+  journal("leaf", [["leaf-row", "叶。"]]);
+  assert.deepEqual((await runBridge({ operation: "rows", sessionId: "leaf", parts: true })).rows.map((row) => row.row), ["root-row", "shared-row", "leaf-row"]);
+  // A transcript that cannot be stat'ed leaves the other candidates of a fork.
+  symlinkSync(join(f.dir, "nowhere"), join(workspace, "dangling.jsonl"));
+  journal("root", [["root-row", "根。"]]);
+  const fork = await runBridge({ operation: "rows", sessionId: "fork-1", fork: true, workspace: "-work", seen: ["root-row"], parts: true });
+  assert.equal(fork.parent, "root");
+});
+
+test("recall carries only the pairs that map a stored English back to its original", async (t) => {
+  setup(t);
+  const done = await finish(await runBridge(input));
+  const [pair] = (await runBridge({ operation: "rows", sessionId: "other" })).recall;
+  assert.deepEqual(pair, { original: input.text, translated: done.data.translated, submitted: done.text });
+});
+
+// A worker process of the real bridge, and the first line it writes.
+function bridgeProcess(input, env) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../claude-code/bridge.mjs", import.meta.url))], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "ignore"] });
+  child.stdin.end(JSON.stringify(input));
+  let out = "";
+  child.line = new Promise((resolve) => child.stdout.on("data", (chunk) => { out += chunk; if (out.includes("\n")) resolve(JSON.parse(out.split("\n")[0])); }));
+  child.ended = new Promise((resolve) => child.on("exit", resolve));
+  return child;
+}
+
+test("an answer's lease: a second copy waits while the first lives, and skips the answer once it is translated", { timeout: 20000 }, async (t) => {
+  setup(t, { outputEnabled: true });
+  const temp = mkdtempSync(join(tmpdir(), "translator-lease-test-"));
+  const old = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  t.after(() => { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; rmSync(temp, { recursive: true, force: true }); });
+  const lease = { operation: "lease", sessionId: "session-a", lease: "turn-1:0" };
+  const first = bridgeProcess(lease, { TMPDIR: temp });
+  assert.deepEqual(await first.line, { status: "held" });
+  const second = bridgeProcess(lease, { TMPDIR: temp });
+  let waited = true;
+  void second.line.then(() => { waited = false; });
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.equal(waited, true, "Waits while the first copy lives");
+  first.kill("SIGTERM"); // That copy released it, or unloaded.
+  assert.deepEqual(await second.line, { status: "held" });
+  second.kill("SIGTERM");
+  await second.ended;
+  // The copy that held it translated the answer: a later copy is told so.
+  const done = await runBridge({ operation: "output", sessionId: "session-a", turnId: "turn-1", lease: "turn-1:0", text: "Read the guide.", modes: {} },
+    { complete: async () => ({ stopReason: "stop", content: [{ type: "text", text: "阅读指南。" }] }) });
+  assert.equal(done.status, "translated");
+  const third = bridgeProcess(lease, { TMPDIR: temp });
+  assert.deepEqual(await third.line, { status: "done" });
+  await third.ended;
+});
+
+test("Claude Code's history file gets the original for each line an earlier release saved in English", async (t) => {
+  const f = setup(t);
+  const old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, "claude");
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  const done = await finish(await runBridge(input));
+  const at = Date.parse(done.data.completedAt);
+  mkdirSync(join(f.dir, "claude"), { recursive: true });
+  const line = (display, sessionId, timestamp) => JSON.stringify({ display, pastedContents: {}, timestamp, project: "/work", sessionId });
+  const lines = [line(done.text, "session-a", at + 1000), line(done.text, "session-b", at + 1000), line(done.text, "session-a", at + 7_200_000),
+    "not json", line("Typed in English", "session-a", at + 2000)];
+  const path = join(f.dir, "claude", "history.jsonl");
+  writeFileSync(path, lines.join("\n") + "\n");
+  mkdirSync(`${path}.lock`); // Claude Code is appending under its lock.
+  const pass = runBridge({ operation: "history" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(readFileSync(path, "utf8"), lines.join("\n") + "\n", "Not replaced while Claude Code holds the lock");
+  rmdirSync(`${path}.lock`);
+  assert.deepEqual(await pass, { status: "history", restored: 1 });
+  assert.equal(existsSync(`${path}.lock`), false, "Its own lock is released");
+  assert.deepEqual(readdirSync(join(f.dir, "claude")), ["history.jsonl"], "No copy is left behind");
+  const after = readFileSync(path, "utf8").split("\n");
+  assert.equal(JSON.parse(after[0]).display, input.text, "Saved by the session that translated it, at that time");
+  assert.deepEqual(after.slice(1), [...lines.slice(1), ""], "Every other line is kept byte for byte");
+  assert.deepEqual(await runBridge({ operation: "history" }), { status: "history", restored: 0 }, "A line is read once");
+  process.env.TRANSLATOR_NO_PERSIST = "1";
+  assert.deepEqual(await runBridge({ operation: "history" }), { status: "history", restored: 0 });
 });

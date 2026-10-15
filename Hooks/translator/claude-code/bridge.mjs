@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 // Node-only persistence/literal worker. Native Claude completions run in the mod,
 // never in a recursive Claude process. The optional Pi backend remains available.
-import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
-import { finishTranslation, inputLocked, loadConfig, prepareTranslation, reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig } from "../shared/core.mjs";
-import { appendRecord, CONTRACT, createHistory, historyPath, readRecords } from "../shared/history.mjs";
-import { completeWithPi } from "../pi/backend.mjs";
+import {
+  addUsage, askedParts, failureDetail, fallbackFamily, finishTranslation, inputLocked, loadConfig, prepareTranslation,
+  reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig,
+} from "../shared/core.mjs";
+import { appendRecord, CACHE_WINDOW, CONTRACT, createHistory, historyPath, optionalHistory, readRecords } from "../shared/history.mjs";
+import { piCompletion } from "../pi/backend.mjs";
 import { applySettings } from "./hooks/settings.js";
 
 // Thinking at the configured level shares this cap with the translation itself.
@@ -18,18 +23,23 @@ function checkSession(id) {
   if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error("Invalid session ID");
 }
 const sessionModel = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+const memoryOnly = () => process.env.TRANSLATOR_NO_PERSIST === "1";
 // The session's journal; never a path received from the mod or a continuation.
 function journalPath(sessionId) {
   checkSession(sessionId);
   return join(dirname(dirname(historyPath())), "claude-sessions", `${sessionId}.jsonl`);
 }
+// Which transcript row shows a finished translation, so a resumed session draws
+// the original prompt or the Chinese answer again. Display only.
+const ROW = /^[A-Za-z0-9_-]{1,128}$/u;
+const linkRecord = (sessionId, requestId, row) => ({ schemaVersion: 2, host: "claude-code", sessionId, requestId, linkedRow: row, linkedAt: new Date().toISOString() });
 function storage(config, persistent, trace) {
   trace.traceFile = persistent ? journalPath(trace.sessionId) : undefined;
-  const history = config.cacheEnabled ? createHistory(persistent ? historyPath() : undefined) : undefined;
+  const history = config.cacheEnabled ? optionalHistory(createHistory(persistent ? historyPath() : undefined)) : undefined;
   const record = (data) => { if (trace.traceFile) appendRecord(trace.traceFile, { ...trace, ...data }); };
   return { history, record };
 }
-function saveResult(result, config, trace, { history, record }) {
+function saveResult(result, config, trace, { history, record }, row) {
   if (result.status === "skipped") return result;
   const output = trace.direction === "output";
   const data = {
@@ -43,130 +53,157 @@ function saveResult(result, config, trace, { history, record }) {
     } : { error: result.error }),
   };
   record(data);
+  if (trace.lease && result.status === "translated") markDone(trace);
+  // An answer's row is known before it is translated: link it with its record.
+  const linked = row && ROW.test(row) && result.status === "translated";
+  if (linked && trace.traceFile) appendRecord(trace.traceFile, linkRecord(trace.sessionId, trace.requestId, row));
   if (!output && result.status === "translated") history?.put(data);
-  return { ...result, ...(!output && result.status === "translated" && { text: data.submitted }), data };
+  return { ...result, ...(!output && result.status === "translated" && { text: data.submitted }), data, ...(linked && { linked: true }) };
 }
 
-// A reply that comes back without its end sentinel was cut short: a model's
-// safeguards can stop a translation partway (Opus 5.5 began doing so on ordinary
-// prompts on 2026-10-14), and model.complete does not say why a reply stopped.
-// It is asked once more of another model family; that answer is final.
-const FALLBACK_MODELS = ["sonnet", "haiku"];
-const fallbackModel = (model) => FALLBACK_MODELS.find((alias) => !model.toLowerCase().includes(alias));
-const addUsage = (a, b) => (a && b ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])]
-  .map((key) => [key, Number.isFinite(a[key]) && Number.isFinite(b[key]) ? a[key] + b[key] : b[key] ?? a[key]])) : b ?? a);
-
-// The request the mod sends through $.model.complete. A random end sentinel
-// stands in for the stop reason the native API does not expose.
-function nativeRequest(model, systemPrompt, prompt, config) {
+// The request the mod sends through $.model.complete for one part. A random end
+// sentinel stands in for the stop reason the native API does not expose.
+function nativeRequest(model, prepared, part, config) {
   const endMarker = `__TRANSLATION_END_${randomUUID().replaceAll("-", "")}__`;
   return { endMarker, request: {
-    model, prompt,
-    system: `${systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
+    model, prompt: part.prompt,
+    system: `${prepared.systemPrompt}\nAfter the complete translation, append a newline followed by ${endMarker} exactly once, as the final text.`,
     effort: config.thinkingLevel, maxTokens: MAX_TOKENS,
     // Without timeoutMs, model.complete sets no deadline of its own.
     ...(config.timeoutMs !== null && { timeoutMs: config.timeoutMs }),
   } };
 }
+// The requests for the asked parts at `indexes` on `model`, and the continuation
+// that finishes them. `request` serves a mod that asks one part at a time.
+function requestsFor(ticket, model, indexes) {
+  const asked = askedParts(ticket.prepared), endMarkers = [...ticket.endMarkers];
+  const requests = indexes.map((index) => {
+    const { endMarker, request } = nativeRequest(model, ticket.prepared, asked[index], ticket.config);
+    endMarkers[index] = endMarker;
+    return request;
+  });
+  return { status: "prepared", requests, request: requests[0], continuation: { ...ticket, endMarkers, pending: indexes } };
+}
+
+// A reply that came back without its end sentinel was cut short: a model's
+// safeguards can stop a translation partway (Opus 5.5 began doing so on ordinary
+// prompts on 2026-10-14), and model.complete does not say why a reply stopped.
+// It is asked once more of another model family, as is a reply the model could
+// not give (rate-limited, overloaded, unavailable, no text); that answer is final.
+const canRetry = (response) => response?.isAnswered || response?.reason === "empty-reply" ||
+  (response?.reason === "api-error" && (!Number.isInteger(response.status) || response.status >= 500 || [404, 429].includes(response.status)));
+const modelName = (model) => model?.replace(/^claude-code\//, "") ?? "";
+function nativeFailure(response, trace) {
+  if (response?.isAnswered) {
+    const tried = [modelName(trace.fallbackFrom), modelName(trace.model)].filter(Boolean).join(", then ");
+    return `Translation incomplete: the reply stopped before its completion marker (${tried})`;
+  }
+  if (response?.reason === "timeout") return "Translation timed out";
+  const reason = ["aborted", "api-error", "empty-reply"].includes(response?.reason) ? response.reason : "unavailable";
+  const detail = [Number.isInteger(response?.status) && response.status, /^[a-z_]{1,40}$/.test(response?.error ?? "") && response.error,
+    failureDetail(response?.detail)].filter(Boolean).join(" ");
+  return `Claude translation ${reason}${detail && ` (${detail})`}${trace.fallbackFrom ? ` on ${modelName(trace.model)} after ${modelName(trace.fallbackFrom)}` : ""}`;
+}
+
+// A continuation an earlier worker prepared (version 1, one request) while the files
+// were updated: finished as a one-part version 2.
+function upgraded(ticket) {
+  if (ticket?.version !== 1 || typeof ticket.prepared?.context?.messages?.[0]?.content?.[0]?.text !== "string") return ticket;
+  const { context, literals, ...prepared } = ticket.prepared;
+  return { ...ticket, version: 2, endMarkers: [ticket.endMarker], pending: [0], usage: ticket.fallbackUsage,
+    prepared: { ...prepared, systemPrompt: context.systemPrompt, parts: [{ prompt: context.messages[0].content[0].text, literals, separator: "" }] } };
+}
 
 function finishNative(input) {
-  const ticket = input.continuation;
-  if (ticket?.version !== 1 || ticket.contract !== CONTRACT || ticket.prepared?.status !== "prepared" ||
-    ticket.prepared.original !== ticket.trace?.original ||
-    ticket.prepared.output !== (ticket.trace?.direction === "output") ||
-    !/^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarker) ||
-    !(ticket.config?.timeoutMs === null ? ticket.expiresAt === null : Number.isFinite(ticket.expiresAt))) throw new Error("Invalid or obsolete translation continuation");
+  const ticket = upgraded(input.continuation);
+  if (ticket?.version !== 2 || ticket.contract !== CONTRACT || ticket.prepared?.status !== "prepared" ||
+    ticket.prepared.original !== ticket.trace?.original || ticket.prepared.output !== (ticket.trace?.direction === "output") ||
+    !Array.isArray(ticket.pending) || !Array.isArray(ticket.endMarkers) ||
+    !ticket.pending.every((index) => /^__TRANSLATION_END_[a-f0-9]{32}__$/.test(ticket.endMarkers[index]))) throw new Error("Invalid or obsolete translation continuation");
   checkSession(input.sessionId);
   if (input.sessionId !== ticket.trace.sessionId) throw new Error("Session changed while translating");
   const config = validateConfig(ticket.config);
-  const persistent = ticket.persistent === true && process.env.TRANSLATOR_NO_PERSIST !== "1";
+  const persistent = ticket.persistent === true && !memoryOnly();
   const trace = { ...ticket.trace, contract: CONTRACT };
   const store = storage(config, persistent, trace);
+  const responses = Array.isArray(input.responses) ? input.responses : [input.response];
+  const count = askedParts(ticket.prepared).length;
+  const named = (message, index) => count > 1 ? `${message} (part ${index + 1} of ${count})` : message;
   let result;
   try {
-    if (ticket.expiresAt !== null && Date.now() > ticket.expiresAt) throw new Error("Translation timed out");
-    const response = input.response;
-    if (!response?.isAnswered) {
-      const reason = ["aborted", "api-error", "empty-reply"].includes(response?.reason) ? response.reason : "unavailable";
-      result = { status: reason === "aborted" ? "cancelled" : "failed", error: `Claude translation ${reason}` };
-    } else {
-      const text = typeof response.text === "string" ? response.text.trimEnd() : "";
-      const usage = addUsage(ticket.fallbackUsage, response.usage);
-      // model.complete does not expose stop_reason. Require an end sentinel so a
-      // reply cut short can never silently submit a partial translation.
-      if (!text.endsWith(ticket.endMarker)) {
-        const model = trace.model?.replace(/^claude-code\//, "") ?? "";
-        const fallback = !trace.fallbackFrom && model && fallbackModel(model);
-        if (!fallback) {
-          const tried = [trace.fallbackFrom?.replace(/^claude-code\//, ""), model].filter(Boolean).join(", then ");
-          throw new Error(`Translation incomplete: the reply stopped before its completion marker (${tried})`);
-        }
-        const { context } = ticket.prepared;
-        const retry = nativeRequest(fallback, context.systemPrompt, context.messages[0].content[0].text, config);
-        return {
-          status: "prepared", request: retry.request,
-          continuation: { ...ticket, endMarker: retry.endMarker, fallbackUsage: response.usage,
-            trace: { ...ticket.trace, model: `claude-code/${fallback}`, fallbackFrom: trace.model },
-            expiresAt: config.timeoutMs === null ? null : Date.now() + config.timeoutMs + 5000 },
-        };
-      }
-      const translated = text.slice(0, -ticket.endMarker.length).trimEnd();
-      if (translated.includes(ticket.endMarker)) throw new Error("Duplicate completion marker");
-      result = finishTranslation(ticket.prepared, {
-        stopReason: "stop", content: [{ type: "text", text: translated }], usage,
-      });
+    const replies = [...(ticket.replies ?? [])], retry = [];
+    let usage = ticket.usage;
+    ticket.pending.forEach((index, at) => {
+      const response = responses[at], marker = ticket.endMarkers[index];
+      usage = addUsage(usage, response?.usage);
+      const text = response?.isAnswered && typeof response.text === "string" ? response.text.trimEnd() : undefined;
+      if (text?.endsWith(marker)) {
+        replies[index] = text.slice(0, -marker.length).trimEnd();
+        if (replies[index].includes(marker)) throw new Error(named("Duplicate completion marker", index));
+      } else if (response?.reason === "aborted") result = { status: "cancelled", error: "Claude translation aborted" };
+      else if (canRetry(response)) retry.push(index);
+      else throw new Error(named(nativeFailure(response, trace), index));
+    });
+    if (result) return saveResult(result, config, trace, store);
+    if (retry.length) {
+      const fallback = !trace.fallbackFrom && modelName(trace.model) && fallbackFamily(modelName(trace.model));
+      if (!fallback) throw new Error(named(nativeFailure(responses[ticket.pending.indexOf(retry[0])], trace), retry[0]));
+      return requestsFor({ ...ticket, replies, usage, trace: { ...ticket.trace, model: `claude-code/${fallback}`, fallbackFrom: trace.model } }, fallback, retry);
     }
+    result = { ...finishTranslation(ticket.prepared, replies.map((text) => ({ stopReason: "stop", content: [{ type: "text", text }] }))), usage };
   } catch (error) {
     result = { status: "failed", error: error.message };
   }
-  return saveResult(result, config, trace, store);
+  return saveResult(result, config, trace, store, ticket.row);
 }
 
-// Display records: which transcript row shows a finished translation, so a
-// resumed session draws the original prompt or the Chinese answer again. They
-// are saved with the session's journal and never sent to a model.
-const ROW = /^[A-Za-z0-9_-]{1,128}$/u;
 function link(input) {
   const path = journalPath(input.sessionId);
   if (typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/u.test(input.requestId) ||
     typeof input.row !== "string" || !ROW.test(input.row)) throw new Error("Invalid display link");
-  if (process.env.TRANSLATOR_NO_PERSIST === "1") return { status: "linked", persisted: false };
-  appendRecord(path, { schemaVersion: 2, host: "claude-code", sessionId: input.sessionId,
-    requestId: input.requestId, linkedRow: input.row, linkedAt: new Date().toISOString() });
+  if (memoryOnly()) return { status: "linked", persisted: false };
+  appendRecord(path, linkRecord(input.sessionId, input.requestId, input.row));
   return { status: "linked", persisted: true };
 }
-function recallRecord(record) {
-  const { original, translated, submitted, requestId, model, thinkingLevel } = record;
-  return { original, translated, ...(typeof submitted === "string" && { submitted }), ...(typeof requestId === "string" && { requestId }),
-    ...(typeof model === "string" && { model }), ...(typeof thinkingLevel === "string" && { thinkingLevel }) };
-}
-function displayRows(input) {
-  const path = journalPath(input.sessionId);
-  const memoryOnly = process.env.TRANSLATOR_NO_PERSIST === "1";
-  const records = memoryOnly ? [] : readRecords(path);
+
+// A journal's display rows, the last link of each row winning, with only what
+// the mod draws and recalls.
+function journalRows(sessionId, window = Infinity) {
+  const records = readRecords(journalPath(sessionId), window);
   const done = new Map(records.filter((r) => r.status === "translated" && typeof r.translated === "string").map((r) => [r.requestId, r]));
-  const rows = records.filter((r) => typeof r.linkedRow === "string" && done.has(r.requestId)).map((r) => {
-    const { direction, original, translated, submitted, model, thinkingLevel } = done.get(r.requestId);
-    return { row: r.linkedRow, requestId: r.requestId, direction, original, translated, ...(typeof submitted === "string" && { submitted }),
-      ...(typeof model === "string" && { model }), ...(typeof thinkingLevel === "string" && { thinkingLevel }) };
-  });
-  // History navigation spans sessions. Include recent successful input records
-  // regardless of cache-contract age; explicit replay checks source literals.
-  const recall = memoryOnly ? [] : readRecords(historyPath()).filter((r) => r.status === "translated" &&
-    typeof r.original === "string" && typeof r.translated === "string" && r.translated.trim()).slice(-500).map(recallRecord);
-  return { status: "rows", rows: rows.slice(-500), recall };
+  const rows = new Map();
+  for (const { linkedRow, requestId } of records) {
+    const data = typeof linkedRow === "string" && done.get(requestId);
+    if (!data) continue;
+    rows.delete(linkedRow);
+    rows.set(linkedRow, data.direction === "output" ? { row: linkedRow, direction: "output", translated: data.translated } : {
+      row: linkedRow, direction: "input", original: data.original, translated: data.translated, requestId,
+      ...(typeof data.submitted === "string" && data.submitted !== data.translated && { submitted: data.submitted }),
+      ...(typeof data.model === "string" && { model: data.model }), ...(typeof data.thinkingLevel === "string" && { thinkingLevel: data.thinkingLevel }),
+    });
+  }
+  return [...rows.values()];
 }
 
-// The session's transcript, where Claude Code keeps it: found by the session ID
-// alone, never by a path received from the mod, and only ever read. Of several
-// copies (a workspace moved or linked), the one written last.
+// Where Claude Code keeps transcripts: found by session ID alone, never by a path
+// received from the mod, and only ever read.
+const projectsDir = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+// Bytes of a file, from its start or (negative `from`) its end.
+function slice(path, from, length) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    const start = from < 0 ? Math.max(0, fstatSync(fd).size + from) : from, bytes = Buffer.alloc(length);
+    return bytes.toString("utf8", 0, readSync(fd, bytes, 0, length, start));
+  } catch { return ""; } finally { if (fd !== undefined) closeSync(fd); }
+}
+// Of several copies of a transcript (a workspace moved or linked), the one written last.
 function transcriptPath(sessionId) {
   checkSession(sessionId);
-  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
   let workspaces, newest;
-  try { workspaces = readdirSync(projects); } catch { return undefined; }
+  try { workspaces = readdirSync(projectsDir()); } catch { return undefined; }
   for (const workspace of workspaces) {
-    const path = join(projects, workspace, `${sessionId}.jsonl`);
+    const path = join(projectsDir(), workspace, `${sessionId}.jsonl`);
     try {
       const { mtimeMs } = statSync(path);
       if (!newest || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs };
@@ -174,19 +211,126 @@ function transcriptPath(sessionId) {
   }
   return newest?.path;
 }
+// The other sessions of a workspace, last written first.
+function recentSessions(sessionId, workspace) {
+  if (typeof workspace !== "string" || !/^[^/\\]+$/u.test(workspace) || /^\.\.?$/u.test(workspace)) return [];
+  const dir = join(projectsDir(), workspace);
+  let names;
+  try { names = readdirSync(dir); } catch { return []; }
+  return names.filter((name) => /^[a-zA-Z0-9_-]{1,80}\.jsonl$/u.test(name) && name !== `${sessionId}.jsonl`)
+    .flatMap((name) => { try { return [{ id: basename(name, ".jsonl"), mtimeMs: statSync(join(dir, name)).mtimeMs }]; } catch { return []; } })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ id }) => id);
+}
+// The session a conversation continues, as its transcript names it at the session's
+// own first row: that row's forkedFrom (a /branch), else the session whose rows were
+// copied before it (the desktop app's Fork copies a transcript), else a candidate's
+// continued-in record (a conversation moved to the background).
+function parentOf(sessionId, candidates) {
+  const own = transcriptPath(sessionId);
+  let copied, bytes = 0;
+  try {
+    for (const line of own ? transcriptLines(own) : []) {
+      if ((bytes += line.length) > 64 * 1024 * 1024) break;
+      const forked = /"forkedFrom":\{[^}]*"sessionId":"([a-zA-Z0-9_-]{1,80})"/u.exec(line)?.[1];
+      const id = line.includes('"uuid":"') && /"sessionId":"([a-zA-Z0-9_-]{1,80})"/u.exec(line.replace(/"forkedFrom":\{[^}]*\}/u, ""))?.[1];
+      if (!id) continue;
+      if (id !== sessionId) copied = id;
+      else if (forked ?? copied) return forked ?? copied;
+      else break;
+    }
+  } catch { /* An unreadable transcript names nothing. */ }
+  if (copied) return copied;
+  for (const id of candidates.slice(0, 8)) {
+    const path = transcriptPath(id);
+    if (path && slice(path, -65536, 65536).includes(`"continuedInSessionId":"${sessionId}"`)) return id;
+  }
+}
+// The session whose journal links a row a fork draws (`seen`): a fork that names no
+// parent (--fork-session, the desktop app's Rewind) is tied to one by row identity,
+// never by time. The project's sessions are read newest first, within a budget.
+function holderOf(seen, candidates) {
+  const rows = Array.isArray(seen) ? seen.filter((row) => typeof row === "string" && ROW.test(row)).slice(-100) : [];
+  let bytes = 0;
+  for (const id of rows.length ? candidates.slice(0, 50) : []) {
+    let text;
+    try {
+      if ((bytes += statSync(journalPath(id)).size) > 64 * 1024 * 1024) return undefined;
+      text = readFileSync(journalPath(id), "utf8");
+    } catch { continue; }
+    if (rows.some((row) => text.includes(`"linkedRow":"${row}"`))) return id;
+  }
+}
+// The sessions a conversation continues, nearest first: a branch of a branch, a
+// fork of a fork, eight at most.
+function lineage(input, candidates) {
+  const chain = [];
+  let id = parentOf(input.sessionId, candidates) ?? (memoryOnly() ? undefined : holderOf(input.seen, candidates));
+  while (id && id !== input.sessionId && !chain.includes(id) && chain.length < 8) {
+    chain.push(id);
+    id = parentOf(id, []);
+  }
+  return chain;
+}
+// The person's recent translated prompts, from the input cache's newest window:
+// another session's prompt history, which earlier releases saved in English, maps
+// to the originals too.
+function recentInputs() {
+  const kept = [];
+  let bytes = 0;
+  for (const record of readRecords(historyPath(), CACHE_WINDOW).toReversed()) {
+    if (record.status !== "translated" || typeof record.original !== "string" || typeof record.translated !== "string" || !record.translated.trim()) continue;
+    // They map a stored English back only, and replay nothing.
+    const { original, translated, submitted } = record;
+    const entry = { original, translated, ...(typeof submitted === "string" && { submitted }) };
+    if (kept.length === 500 || (bytes += Buffer.byteLength(JSON.stringify(entry)) + 1) > 512 * 1024) break;
+    kept.push(entry);
+  }
+  return kept.reverse();
+}
+// What one reply of $.process.run can carry, newest first; the oldest are left out.
+const ROWS_BYTES = 3 * 1024 * 1024;
+// The rows to draw again when a session is opened: its own journal's, and those of
+// the session it continues, as its transcript names it or, for a fork that names
+// none, as the rows it draws do. Row ids are unique, so a row a session does not
+// show is never drawn.
+function displayRows(input) {
+  checkSession(input.sessionId);
+  const candidates = input.fork === true ? recentSessions(input.sessionId, input.workspace) : [];
+  const chain = lineage(input, candidates), parent = chain[0];
+  // Memory-only mode keeps no journals; a parent the transcript names still lends its settings.
+  if (memoryOnly()) return { status: "rows", rows: [], ...(parent && { parent }) };
+  // The nearest ancestor's rows win over farther ones, the session's own over all. An
+  // ancestor's journal that cannot be read lends nothing; the session's own fails.
+  const lent = (id) => { try { return journalRows(id, CACHE_WINDOW); } catch { return []; } };
+  const rows = new Map();
+  for (const row of [...chain.toReversed().flatMap(lent), ...journalRows(input.sessionId)]) { rows.delete(row.row); rows.set(row.row, row); }
+  const kept = [];
+  let bytes = 0;
+  for (const row of [...rows.values()].toReversed()) {
+    const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (bytes + size <= ROWS_BYTES) { bytes += size; kept.push(row); }
+  }
+  // A mod of 0.6.15, which asks `parts` of no call, sends every row to 'ids': 500 at most.
+  return { status: "rows", rows: (input.parts === true ? kept : kept.slice(0, 500)).reverse(), recall: recentInputs(),
+    ...(parent ? { parent } : input.fork === true && { orphan: true }) };
+}
+
 // A transcript's lines, read a chunk at a time: transcripts grow past what one
 // string can hold, and most of their bytes are tool results this never parses.
+// A line's pieces are joined once, when it ends, and decoded only then.
 function* transcriptLines(path) {
-  const fd = openSync(path, "r"), chunk = Buffer.alloc(1 << 20);
+  const fd = openSync(path, "r");
   try {
-    let rest = Buffer.alloc(0);
-    for (let read; (read = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
-      const data = Buffer.concat([rest, chunk.subarray(0, read)]);
+    let pieces = [];
+    for (let chunk = Buffer.alloc(1 << 20), read; (read = readSync(fd, chunk, 0, chunk.length, null)) > 0; chunk = Buffer.alloc(1 << 20)) {
       let start = 0;
-      for (let end; (end = data.indexOf(10, start)) >= 0; start = end + 1) yield data.toString("utf8", start, end);
-      rest = data.subarray(start);
+      for (let end; (end = chunk.indexOf(10, start)) >= 0 && end < read; start = end + 1) {
+        yield Buffer.concat([...pieces, chunk.subarray(start, end)]).toString("utf8");
+        pieces = [];
+      }
+      if (start < read) pieces.push(chunk.subarray(start, read));
     }
-    if (rest.length) yield rest.toString("utf8");
+    if (pieces.length) yield Buffer.concat(pieces).toString("utf8");
   } finally { closeSync(fd); }
 }
 // Whether a line can be a row of `wanted`: some `"uuid":"…"` in it names one.
@@ -235,8 +379,124 @@ function surfaceIds(input) {
   return { status: "ids", rows: [...found.values()], missing: input.rows.filter((row) => !found.has(row)) };
 }
 
+// An answer's lease. The copy of the mod translating an answer holds its lock
+// through this process, which lives as long as that copy does: the host kills it
+// when the copy releases it or unloads. A newer copy's job for the same answer (a
+// reload while the old copy still runs a hook) waits here, and learns when the
+// answer was translated. In the system's temporary directory, memory-only too.
+const leaseDir = () => join(tmpdir(), "translator-leases");
+const leaseFile = (input, kind) => join(leaseDir(), `${createHash("sha256").update(`${input.sessionId}\n${input.lease}`).digest("hex").slice(0, 32)}.${kind}`);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+const pause = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+function markDone(input) {
+  try { mkdirSync(leaseDir(), { recursive: true, mode: 0o700 }); writeFileSync(leaseFile(input, "done"), "", { mode: 0o600 }); } catch { /* Best effort. */ }
+}
+async function holdLease(input, signal) {
+  checkSession(input.sessionId);
+  if (typeof input.lease !== "string" || !input.lease || input.lease.length > 200) throw new Error("Invalid lease");
+  mkdirSync(leaseDir(), { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(leaseDir())) { // A day-old lease is long settled.
+    try { if (Date.now() - statSync(join(leaseDir(), name)).mtimeMs > 86_400_000) rmSync(join(leaseDir(), name), { force: true }); } catch { /* Gone. */ }
+  }
+  const lock = leaseFile(input, "lock");
+  for (;;) {
+    if (signal?.aborted) return { status: "cancelled" };
+    if (existsSync(leaseFile(input, "done"))) return { status: "done" };
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); break; } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let pid;
+      try { pid = Number(readFileSync(lock, "utf8")); } catch { continue; }
+      if (alive(pid)) await pause(500, signal);
+      else rmSync(lock, { force: true });
+    }
+  }
+  try {
+    process.stdout.write(JSON.stringify({ status: "held" }) + "\n");
+    await pause(30 * 60_000, signal); // Until released, or for half an hour at most.
+    return { status: "released" };
+  } finally {
+    try { if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true }); } catch { /* Gone. */ }
+  }
+}
+
+// Claude Code's own prompt history (history.jsonl in its configuration directory),
+// where releases before 0.6.16, and a prompt with an image folded into a running
+// turn, saved a translated prompt's English. A line whose text is exactly the
+// English of a prompt its session translated within ten minutes of it gets that
+// prompt's original; every other line stays as it is, byte for byte. Lines older
+// than the last pass are not read again. The file is replaced whole, under the lock
+// Claude Code appends under (proper-lockfile's directory `<file>.lock`), and only
+// while nothing was appended to it since it was read.
+async function restoreHistory() {
+  const none = { status: "history", restored: 0 };
+  if (memoryOnly()) return none;
+  let path;
+  try { path = realpathSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "history.jsonl")); } catch { return none; }
+  const marker = join(dirname(journalPath("history")), `.history-${createHash("sha256").update(path).digest("hex").slice(0, 16)}`);
+  let since = 0;
+  try { since = Number(readFileSync(marker, "utf8")) || 0; } catch { /* First pass. */ }
+  const sessions = new Map();
+  const pairs = (sessionId) => {
+    if (!sessions.has(sessionId)) {
+      const map = new Map();
+      try {
+        for (const r of readRecords(journalPath(sessionId))) {
+          if (r.direction !== "input" || r.status !== "translated" || typeof r.original !== "string") continue;
+          for (const english of new Set([r.submitted, r.translated])) {
+            if (typeof english === "string" && english.trim() && english !== r.original) map.set(english, [...(map.get(english) ?? []), { original: r.original, at: Date.parse(r.completedAt) }]);
+          }
+        }
+      } catch { /* No journal: nothing to restore. */ }
+      sessions.set(sessionId, map);
+    }
+    return sessions.get(sessionId);
+  };
+  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let before, text;
+    try {
+      before = lstatSync(path);
+      if (!before.isFile() || before.nlink > 1) return none; // Never replace a link with a copy.
+      text = readFileSync(path, "utf8");
+    } catch { return none; }
+    let restored = 0, latest = since;
+    const lines = text.split("\n").map((line) => {
+      if (!line.includes('"display"')) return line;
+      let entry;
+      try { entry = JSON.parse(line); } catch { return line; }
+      if (!Number.isFinite(entry?.timestamp) || entry.timestamp <= since || typeof entry.display !== "string" ||
+        typeof entry.sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/u.test(entry.sessionId)) return line;
+      latest = Math.max(latest, entry.timestamp);
+      const near = (pairs(entry.sessionId).get(entry.display) ?? []).filter(({ at }) => Math.abs(at - entry.timestamp) < 600_000);
+      if (!near.length || near.some(({ original }) => original !== near[0].original)) return line;
+      restored++;
+      return JSON.stringify({ ...entry, display: near[0].original });
+    });
+    if (restored) {
+      const temp = `${path}.translator-${process.pid}`, lock = `${path}.lock`;
+      let replaced = false;
+      try {
+        writeFileSync(temp, lines.join("\n"), { mode: before.mode & 0o777 });
+        for (let wait = 0; ; wait++) { // Claude Code's own writes hold it for milliseconds.
+          try { mkdirSync(lock); break; } catch (error) { if (error.code !== "EEXIST" || wait >= 20) return none; await pause(100); }
+        }
+        try { if (same(statSync(path), before)) { renameSync(temp, path); replaced = true; } } finally { rmdirSync(lock); }
+      } catch { return none; } finally { if (!replaced) rmSync(temp, { force: true }); }
+      if (!replaced) continue; // Appended to meanwhile: read it again.
+    }
+    try { mkdirSync(dirname(marker), { recursive: true, mode: 0o700 }); writeFileSync(marker, String(latest), { mode: 0o600 }); } catch { /* Read again next time. */ }
+    return { status: "history", restored };
+  }
+  return none;
+}
+
 export async function runBridge(input, { complete, signal } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid translation operation");
+  if (input.operation === "lease") return holdLease(input, signal);
+  if (input.operation === "history") return restoreHistory();
   if (input.operation === "link") return link(input);
   if (input.operation === "rows") return displayRows(input);
   if (input.operation === "ids") return surfaceIds(input);
@@ -244,7 +504,7 @@ export async function runBridge(input, { complete, signal } = {}) {
   const config = validateConfig(applySettings(loadConfig(), input.modes));
   const locked = inputLocked();
   if (locked) config.enabled = false;
-  const persistent = process.env.TRANSLATOR_NO_PERSIST !== "1";
+  const persistent = !memoryOnly();
   if (input.operation === "config") return { status: "config", config, persistent, inputLocked: locked };
   if (!["input", "output"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
   checkSession(input.sessionId);
@@ -254,7 +514,7 @@ export async function runBridge(input, { complete, signal } = {}) {
   const model = config.claudeModel ?? sessionModel(input.model);
   const trace = {
     schemaVersion: 2, host: "claude-code", direction: output ? "output" : "input", contract: CONTRACT,
-    sessionId: input.sessionId, turnId: input.turnId, requestId: randomUUID(),
+    sessionId: input.sessionId, turnId: input.turnId, ...(typeof input.lease === "string" && input.lease && { lease: input.lease }), requestId: randomUUID(),
     receivedAt: new Date().toISOString(), original: input.text,
     source: input.source, imageCount: input.imageCount || 0,
     model: config.claudeBackend === "pi" ? (config.model ? `${config.provider}/${config.model}` : "Pi configured default")
@@ -262,6 +522,7 @@ export async function runBridge(input, { complete, signal } = {}) {
     thinkingLevel: config.thinkingLevel,
   };
   const store = storage(config, persistent, trace);
+  const row = output && typeof input.row === "string" ? input.row : undefined;
   // An explicitly recalled original replays its saved translation, even when
   // the automatic cache is off or an older cache contract has been superseded.
   // Compare only exact source and source-literal integrity, never language.
@@ -281,31 +542,32 @@ export async function runBridge(input, { complete, signal } = {}) {
   }
   if (complete || config.claudeBackend === "pi") {
     const translate = output ? translateOutput : translatePrompt;
+    const pi = complete ? { complete } : piCompletion();
     const result = await translate(input.text, {
-      config, history: store.history, complete: complete || completeWithPi, signal,
+      config, history: store.history, complete: pi.complete, fallback: pi.fallback, signal,
       onStart: () => store.record({ status: "started" }),
     });
-    return saveResult(result, config, trace, store);
+    if (pi.used?.fallback) Object.assign(trace, { model: pi.used.fallback, fallbackFrom: trace.model });
+    return saveResult(result, config, trace, store, row);
   }
 
   try {
-    const prepared = prepareTranslation(input.text, { config, output });
+    // A mod that completes several requests at once (`parts`) gets a long answer in parts.
+    const prepared = prepareTranslation(input.text, { config, output, split: output && input.parts === true });
     if (prepared.status === "skipped") return prepared;
     store.record({ status: "started" });
     signal?.throwIfAborted();
     const reused = !output && reusedTranslation(input.text, store.history);
     if (reused) return saveResult(reused, config, trace, store);
+    const asked = askedParts(prepared);
+    if (!asked.length) return saveResult(finishTranslation(prepared, []), config, trace, store, row);
     if (!model) {
       throw new Error(Object.hasOwn(input, "model")
         ? "No translation model: the session model is unavailable and claudeModel is not set"
         : "The loaded translation mod is out of date: restart Claude Code to load the new version");
     }
-    const { endMarker, request } = nativeRequest(model, prepared.context.systemPrompt, prepared.context.messages[0].content[0].text, config);
-    return {
-      status: "prepared", request,
-      continuation: { version: 1, contract: CONTRACT, prepared, config, trace, persistent, endMarker,
-        expiresAt: config.timeoutMs === null ? null : Date.now() + config.timeoutMs + 5000 },
-    };
+    return requestsFor({ version: 2, contract: CONTRACT, prepared, config, trace, persistent, endMarkers: [], ...(row && { row }) },
+      model, asked.map((_, index) => index));
   } catch (error) {
     return saveResult({ status: signal?.aborted ? "cancelled" : "failed", error: error.message }, config, trace, store);
   }

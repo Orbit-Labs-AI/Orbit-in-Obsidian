@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The real interactive terminal UI, driven through tmux, against a local Messages
 // API fixture: what a person sees under prompts typed mid-turn, under an answer
 // whose turn outlived a reload of the mod, and after resuming the session.
-test("real Claude terminal: originals under mid-turn prompts, one drawn answer across a mid-turn reload, redrawn on resume", {
+test("real Claude terminal: originals under mid-turn prompts, one drawn answer across a mid-turn reload, redrawn on resume, older English history restored", {
   skip: claude.status !== 0 ? "Claude Code not installed" : tmux.status !== 0 && "tmux not installed", timeout: 180000,
 }, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "translator-tui-")));
@@ -104,6 +104,8 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
   const under = (english, original) => new RegExp(`❯ ${english.replaceAll(".", "\\.")}\\s*\\n\\s+Translator · Input · original · display only\\s*\\n\\s+${original}`);
   const outputs = (original) => readRecords(join(dir, "claude-sessions", `${sessionId}.jsonl`))
     .filter((record) => record.direction === "output" && record.status === "translated" && record.original === original);
+  // Claude Code's own prompt history: what Up/Down and Ctrl+R show.
+  const history = () => readFileSync(join(dir, "claude", "history.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).display);
   try {
     tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", sessionId]));
     socketPath = tm("display-message", "-p", "#{socket_path}").trim();
@@ -113,6 +115,7 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     await waitScreen(/【中文】Result ready\./);
     assert.match(screen(), under("Please check.", "请检查"));
     assert.equal(inputCalls, 1);
+    assert.deepEqual(history(), ["请检查"], "The prompt history keeps what was typed, so Up never shows the English first");
     writeFileSync(configPath, JSON.stringify({ enabled: true, outputEnabled: true, cacheEnabled: false, timeoutMs: 8000 }));
     keys("Up");
     await waitScreen(/❯\s+请检查\s*\n/);
@@ -194,6 +197,8 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
     assert.match(screen(), /translator: reloaded/, "The mod reloaded while the turn ran");
     assert.equal(screen().split("【中文】Answer across a reload.").length - 1, 1, "Drawn once");
     assert.equal(outputs("Answer across a reload.").length, 1, "Translated once, not once per copy of the mod");
+    assert.ok(!history().some((text) => /Please check|The inserted prompt|The queued prompt/.test(text)),
+      `Prompts recalled, edited, folded into a turn and queued are kept as typed: ${JSON.stringify(history())}`);
 
     // A new process on the same session draws everything again from the journal.
     tm("kill-session", "-t", "t");
@@ -221,6 +226,25 @@ test("real Claude terminal: originals under mid-turn prompts, one drawn answer a
       if (/❯\s+请检查\s*\n/.test(draftScreen())) break;
     }
     assert.match(draftScreen(), /❯\s+请检查\s*\n/, "A new session restores originals from shared input history too");
+
+    // Entries an earlier release saved in English get their originals in the
+    // history file at the next start, so every Up press shows the Chinese.
+    tm("kill-session", "-t", "t");
+    await sleep(500);
+    const legacy = (display) => JSON.stringify({ display, pastedContents: {}, timestamp: Date.now(), project: dir, sessionId });
+    appendFileSync(join(dir, "claude", "history.jsonl"), `${legacy("Please check.")}\n${legacy("The inserted prompt.")}\n`);
+    tm("new-session", "-d", "-s", "t", "-x", "150", "-y", "60", "-c", dir, command(["--session-id", randomUUID()]));
+    await waitScreen(/Translator · Input/);
+    for (let end = Date.now() + 10000; Date.now() < end && history().includes("Please check."); await sleep(200)) {}
+    assert.deepEqual(history().slice(-2), ["请检查", "插入的提示"], "The history file holds the originals");
+    const draft = async (pattern, message) => {
+      for (const end = Date.now() + 5000; Date.now() < end && !pattern.test(draftScreen()); await sleep(100)) {}
+      assert.match(draftScreen(), pattern, message);
+    };
+    keys("Up");
+    await draft(/❯\s+插入的提示\s*\n/);
+    keys("Up");
+    await draft(/❯\s+请检查\s*\n/, "A second Up press in a row shows the original too");
   } finally {
     try { tm("kill-server"); } catch { /* Already gone. */ }
     if (socketPath) rmSync(socketPath, { force: true }); // tmux may leave its socket file behind.

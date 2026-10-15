@@ -125,65 +125,18 @@ function restoreLiterals({ prefix, literals, expectedOrder }, translated, { orde
   return restored;
 }
 
+// A provider's own words on a failure: its first line, short and printable.
+export const failureDetail = (text) => typeof text === "string"
+  ? text.trim().split("\n")[0].replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "�").slice(0, 200) : "";
+
 export function responseText(response) {
   if (response?.stopReason !== "stop") {
-    throw new Error(`Translation did not finish (${response?.stopReason || "no response"})`);
+    const detail = failureDetail(response?.errorMessage);
+    throw new Error(`Translation did not finish (${response?.stopReason || "no response"}${detail && `: ${detail}`})`);
   }
   const text = response.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
   if (!text) throw new Error("Translator returned an empty response");
   return text;
-}
-
-const requestContext = (systemPrompt, text) => ({ systemPrompt, messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] });
-
-// The request for text the language gate has passed, or undefined when its
-// direction is switched off.
-function translationRequest(text, config, output) {
-  if (!(output ? config.outputEnabled : config.enabled)) return undefined;
-  if (!output && /^\s*!/.test(text)) throw new Error("Shell-style input is not a translatable prompt");
-  const protectedText = protectLiterals(text);
-  return {
-    status: "prepared", original: text, output, literals: protectedText.state,
-    context: requestContext(output ? OUTPUT_SYSTEM_PROMPT : SYSTEM_PROMPT, protectedText.text),
-  };
-}
-
-// Serializable preparation lets sandboxed hosts perform their own isolated model
-// call, then use the same completion framing and literal restoration.
-export function prepareTranslation(text, { config, output = false } = {}) {
-  if (typeof text !== "string") throw new TypeError("Translation text must be a string");
-  if (!needsTranslation(text, { output })) return { status: "skipped", text };
-  return translationRequest(text, config ?? loadConfig(), output) ?? { status: "skipped", text };
-}
-
-export function finishTranslation(prepared, response) {
-  const candidate = responseText(response);
-  // Language and literal classification happen only on the source, before the
-  // request. Completed text is never language-reviewed or sent for repair.
-  return { status: "translated", text: restoreLiterals(prepared.literals, candidate, { ordered: !prepared.output }), usage: response.usage };
-}
-
-// Cache integrity is based only on literals identified in the source. Never
-// classify or language-review a completed translation, including legacy records.
-export function canReuseTranslation(original, translated) {
-  if (typeof translated !== "string" || !translated.trim()) return false;
-  const count = (text, value) => text.split(value).length - 1;
-  const values = splitLiterals(original).filter((part) => part.literal).map((part) => part.text);
-  return values.every((value) => count(translated, value) === count(original, value));
-}
-
-// A cached translation of exactly `text` that passes today's checks, as a
-// result that keeps the translator which produced it; otherwise undefined.
-export function reusedTranslation(text, history) {
-  const cached = history?.get(text);
-  if (!cached || !canReuseTranslation(text, cached.translated)) return undefined;
-  return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
-}
-
-// One isolated completion per input or output part, without an audit/repair call.
-async function completeOnce(prepared, complete, config, signal) {
-  const response = await withDeadline((requestSignal) => complete(prepared.context, { signal: requestSignal, config }), config.timeoutMs, signal);
-  return finishTranslation(prepared, response);
 }
 
 // A long answer goes out in parts. A request takes longer the more it has to
@@ -194,7 +147,7 @@ async function completeOnce(prepared, complete, config, signal) {
 // literal holds no line break, so no cut falls inside one. Each cut keeps its
 // whitespace, indentation too.
 export const OUTPUT_PART_LENGTH = 2000;
-const OUTPUT_PARTS_AT_ONCE = 4;
+const PARTS_AT_ONCE = 4;
 const BLOCK_BREAK = /[ \t\r]*\n(?:[ \t\r]*\n)+[ \t]*/gu;
 const LINE_BREAK = /[ \t\r]*\n[ \t]*/gu;
 
@@ -238,7 +191,8 @@ export function outputParts(text) {
 }
 
 // Token counts and costs of several requests, added up field by field.
-function addUsage(total, usage) {
+export function addUsage(total, usage) {
+  if (!usage || typeof usage !== "object") return total;
   const sum = { ...total };
   for (const [key, value] of Object.entries(usage)) {
     if (typeof value === "number") sum[key] = (typeof sum[key] === "number" ? sum[key] : 0) + value;
@@ -247,62 +201,74 @@ function addUsage(total, usage) {
   return sum;
 }
 
-// Translate the parts a few at a time, with one completion (and deadline, when
-// timeoutMs is set) per part.
-// Source-only gates skip parts with no English prose. Each translated part gets
-// its literals restored once; joining results performs no language review.
-// The first failure stops the other parts.
-async function completeParts(prepared, parts, complete, config, signal) {
-  const { prefix, literals } = prepared.literals;
-  const stop = new AbortController();
-  const batch = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-  const drafts = [];
-  let next = 0, usage;
-  const translatePart = async ({ text }) => {
-    const state = { prefix, literals: literals.filter(({ token }) => text.includes(token)), expectedOrder: [] };
-    const original = restoreLiterals(state, text, { ordered: false });
-    if (!needsTranslation(original, { output: true })) return original;
-    const part = { status: "prepared", output: true, original, literals: state, context: requestContext(OUTPUT_SYSTEM_PROMPT, text) };
-    const result = await completeOnce(part, complete, config, batch);
-    if (result.usage) usage = addUsage(usage, result.usage);
-    return result.text;
-  };
-  const work = async () => {
-    for (let index = next++; index < parts.length; index = next++) {
-      batch.throwIfAborted();
-      try { drafts[index] = await translatePart(parts[index]); }
-      catch (error) {
-        // A cancellation, or a stop after another part failed, names no part.
-        if (batch.aborted) throw error;
-        const message = error instanceof Error ? error.message : "Output translation failed";
-        throw new Error(`${message} (part ${index + 1} of ${parts.length})`, { cause: error });
-      }
-    }
-  };
-  try {
-    await Promise.all(Array.from({ length: Math.min(OUTPUT_PARTS_AT_ONCE, parts.length) }, work));
-  } catch (error) {
-    stop.abort(error);
-    throw error;
-  }
-  return { status: "translated", text: drafts.map((text, index) => text + parts[index].separator).join(""), usage };
+// A reply a model's safeguards stopped is asked once more of another family:
+// Sonnet, or Haiku when the translator already is a Sonnet model.
+export const fallbackFamily = (model) => /sonnet/i.test(model) ? "haiku" : "sonnet";
+
+// The masked source as parts, each either kept as it is or sent as one request
+// with only its own literals. A prompt is one part; an answer is cut into parts
+// unless the host sends one request per answer (`split` false). Undefined when
+// the direction is switched off.
+function translationRequest(text, config, output, split = output) {
+  if (!(output ? config.outputEnabled : config.enabled)) return undefined;
+  const { text: masked, state } = protectLiterals(text);
+  // An answer that fits one part keeps its single request, byte for byte.
+  const pieces = split && masked.trim().length > OUTPUT_PART_LENGTH ? outputParts(masked.trim()) : [{ text: masked, separator: "" }];
+  const parts = pieces.map(({ text: prompt, separator }) => {
+    const literals = { ...state, literals: state.literals.filter(({ token }) => prompt.includes(token)),
+      expectedOrder: state.expectedOrder.filter((token) => prompt.includes(token)) };
+    // A part with no English prose to translate is kept without a request.
+    const kept = pieces.length > 1 ? restoreLiterals(literals, prompt, { ordered: false }) : undefined;
+    return kept !== undefined && !needsTranslation(kept, { output: true }) ? { kept, separator } : { prompt, literals, separator };
+  });
+  return { status: "prepared", original: text, output, systemPrompt: output ? OUTPUT_SYSTEM_PROMPT : SYSTEM_PROMPT, parts };
+}
+export const askedParts = (prepared) => prepared.parts.filter((part) => part.prompt !== undefined);
+export const requestContext = (prepared, part) => ({ systemPrompt: prepared.systemPrompt,
+  messages: [{ role: "user", content: [{ type: "text", text: part.prompt }], timestamp: Date.now() }] });
+
+// Serializable preparation lets sandboxed hosts perform their own isolated model
+// calls, then use the same completion framing and literal restoration.
+export function prepareTranslation(text, { config, output = false, split = output } = {}) {
+  if (typeof text !== "string") throw new TypeError("Translation text must be a string");
+  if (!needsTranslation(text, { output })) return { status: "skipped", text };
+  return translationRequest(text, config ?? loadConfig(), output, split) ?? { status: "skipped", text };
 }
 
-/** Display-only translation; the caller must NEVER submit the result to its agent. */
-export async function translateOutput(text, { complete, config, signal, onStart } = {}) {
-  if (typeof text !== "string") throw new TypeError("Output must be a string");
-  if (!needsTranslation(text, { output: true })) return { status: "skipped", text };
-  try {
-    config ??= loadConfig();
-    const prepared = translationRequest(text, config, true);
-    if (!prepared) return { status: "skipped", text };
-    onStart?.();
-    const parts = outputParts(prepared.context.messages[0].content[0].text.trim());
-    return parts.length > 1 ? await completeParts(prepared, parts, complete, config, signal)
-      : await completeOnce(prepared, complete, config, signal);
-  } catch (error) {
-    return { status: signal?.aborted ? "cancelled" : "failed", error: error instanceof Error ? error.message : "Output translation failed" };
-  }
+const partFailure = (error, index, count) => count < 2 ? error
+  : new Error(`${error instanceof Error ? error.message : "Translation failed"} (part ${index + 1} of ${count})`, { cause: error });
+// One part's reply, checked, with its literals restored. Language and literal
+// classification happen only on the source; a reply is never language-reviewed.
+const finishPart = (prepared, part, response) => restoreLiterals(part.literals, responseText(response), { ordered: !prepared.output });
+const joinParts = (prepared, texts) => {
+  let next = 0;
+  return prepared.parts.map((part) => (part.prompt === undefined ? part.kept : texts[next++]) + part.separator).join("");
+};
+
+// The replies to every asked part, in order: restored and joined.
+export function finishTranslation(prepared, responses) {
+  const asked = askedParts(prepared);
+  const texts = asked.map((part, index) => {
+    try { return finishPart(prepared, part, responses[index]); } catch (error) { throw partFailure(error, index, asked.length); }
+  });
+  return { status: "translated", text: joinParts(prepared, texts), usage: responses.reduce((sum, r) => addUsage(sum, r?.usage), undefined) };
+}
+
+// Cache integrity is based only on literals identified in the source. Never
+// classify or language-review a completed translation, including legacy records.
+export function canReuseTranslation(original, translated) {
+  if (typeof translated !== "string" || !translated.trim()) return false;
+  const count = (text, value) => text.split(value).length - 1;
+  const values = splitLiterals(original).filter((part) => part.literal).map((part) => part.text);
+  return values.every((value) => count(translated, value) === count(original, value));
+}
+
+// A cached translation of exactly `text` that passes today's checks, as a
+// result that keeps the translator which produced it; otherwise undefined.
+export function reusedTranslation(text, history) {
+  const cached = history?.get(text);
+  if (!cached || !canReuseTranslation(text, cached.translated)) return undefined;
+  return { status: "translated", text: cached.translated, reused: true, cachedFrom: cached.requestId, model: cached.model, thinkingLevel: cached.thinkingLevel };
 }
 
 async function withDeadline(run, timeoutMs, parentSignal) {
@@ -326,6 +292,62 @@ async function withDeadline(run, timeoutMs, parentSignal) {
   }
 }
 
+// Each asked part gets one completion (with its own deadline when timeoutMs is
+// set), up to four at a time, and one more on `fallback` when the model's
+// safeguards stopped it. There is no audit or repair call. The first failure
+// stops the other parts; a caller's cancellation stops them all.
+async function completeAll(prepared, { complete, fallback, config, signal }) {
+  const asked = askedParts(prepared), texts = [], stop = new AbortController();
+  const batch = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  let next = 0, usage;
+  const ask = (run, context) => withDeadline((requestSignal) => run(context, { signal: requestSignal, config }), config.timeoutMs, batch);
+  const work = async () => {
+    for (let index = next++; index < asked.length; index = next++) {
+      batch.throwIfAborted();
+      const context = requestContext(prepared, asked[index]);
+      try {
+        let response = await ask(complete, context);
+        if (fallback && response?.stopReason === "error" && response.rawStopReason === "refusal") {
+          usage = addUsage(usage, response.usage);
+          response = await ask(fallback, context);
+        }
+        usage = addUsage(usage, response?.usage);
+        texts[index] = finishPart(prepared, asked[index], response);
+      } catch (error) {
+        // A cancellation, or a stop after another part failed, names no part.
+        if (batch.aborted) throw error;
+        throw partFailure(error, index, asked.length);
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(PARTS_AT_ONCE, asked.length) }, work));
+  } catch (error) {
+    stop.abort(error);
+    throw error;
+  }
+  return { status: "translated", text: joinParts(prepared, texts), usage };
+}
+
+const failure = (error, signal, fallbackText) => ({
+  status: signal?.aborted ? "cancelled" : "failed", error: error instanceof Error ? error.message : fallbackText,
+});
+
+/** Display-only translation; the caller must NEVER submit the result to its agent. */
+export async function translateOutput(text, { complete, fallback, config, signal, onStart } = {}) {
+  if (typeof text !== "string") throw new TypeError("Output must be a string");
+  if (!needsTranslation(text, { output: true })) return { status: "skipped", text };
+  try {
+    config ??= loadConfig();
+    const prepared = translationRequest(text, config, true);
+    if (!prepared) return { status: "skipped", text };
+    onStart?.();
+    return await completeAll(prepared, { complete, fallback, config, signal });
+  } catch (error) {
+    return failure(error, signal, "Output translation failed");
+  }
+}
+
 /**
  * Agent-independent translation. complete(context, { signal, config }) returns
  * { stopReason: "stop", content: [{ type: "text", text: "..." }], usage?: ... }.
@@ -335,7 +357,7 @@ async function withDeadline(run, timeoutMs, parentSignal) {
  * Optional synchronous onStart runs after local bypass checks, before any model
  * call, so a host can durably record the input without adding it to model context.
  */
-export async function translatePrompt(text, { complete, config, signal, source, onStart, history } = {}) {
+export async function translatePrompt(text, { complete, fallback, config, signal, source, onStart, history } = {}) {
   if (typeof text !== "string") throw new TypeError("Prompt must be a string");
   if (source === "extension" || !needsTranslation(text)) return { status: "skipped", text };
   try {
@@ -345,11 +367,8 @@ export async function translatePrompt(text, { complete, config, signal, source, 
     onStart?.();
     signal?.throwIfAborted();
     const reused = config.cacheEnabled !== false && reusedTranslation(text, history);
-    return reused || await completeOnce(prepared, complete, config, signal);
+    return reused || await completeAll(prepared, { complete, fallback, config, signal });
   } catch (error) {
-    return {
-      status: signal?.aborted ? "cancelled" : "failed",
-      error: error instanceof Error ? error.message : "Translation failed",
-    };
+    return failure(error, signal, "Translation failed");
   }
 }

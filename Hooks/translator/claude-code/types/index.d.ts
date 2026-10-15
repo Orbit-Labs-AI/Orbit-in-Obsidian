@@ -2,8 +2,8 @@
 // of the row that shows them, never by shared text: the stored message id
 // (`row:<uuid>`), or the id a remote surface draws that row under, as the
 // session's transcript gives it (`row:<message id>-t<n>`, `row:<source uuid>`).
-// Until a row has such a record, a prompt still waiting for its row or folded into
-// a running turn is matched by exactly the text the row shows, never guessed.
+// Until a row has such a record, a prompt still waiting for its row is matched by
+// exactly the text the row shows, never guessed.
 // A Chinese answer drawn under a reply row; under a surface's id it keeps the
 // row's text, which tells the row's block from another block of its message:
 export type TranslatorAnswer = { translated: string; text?: string }
@@ -14,14 +14,14 @@ export type TranslatorPrompt = { original: string; translated: string; submitted
 // picks up where the old copy left off:
 // a translated prompt whose stored row has not appeared yet (typed mid-turn),
 export type TranslatorWaiting = { text: string; original: string; translated: string; requestId: string }
-// a prompt folded into a running turn whose id on a remote surface is not known yet,
-export type TranslatorFolded = TranslatorPrompt & { row: string }
-// Saved pairs for editable composer history; never part of model context.
+// saved pairs for the prompt history (put-backs, replay); never part of model context,
 export type TranslatorRecall = TranslatorPrompt & { requestId?: string; model?: string; thinkingLevel?: string }
-// the last reply row stored in the current turn (cleared when a turn starts),
+// the last reply row stored in the current turn (cleared when a main-loop turn starts),
 export type TranslatorReply = { uuid: string; text: string }
-// the last answer taken for translation, so that it is translated once,
-export type TranslatorHandled = { turnId: string; answer: string }
+// the answer steps taken for translation, so that each is translated once,
+export type TranslatorHandled = { turnId: string; steps?: (number | string | null)[] }
+// answers taken but not translated yet, which a copy loaded by a reload resumes,
+export type TranslatorPending = { sessionId: string; turnId: string; step?: number | string; answer: string; row?: string; model?: string; owner: string }
 // and session settings kept in memory only (TRANSLATOR_NO_PERSIST=1).
 export type TranslatorModes = { [setting: string]: boolean | string }
 
@@ -31,10 +31,10 @@ declare module 'claude-code' {
       answers: StateFamily<TranslatorAnswer>;
       prompts: StateFamily<TranslatorPrompt>;
       waiting: StateFamily<TranslatorWaiting[]>;
-      folded: StateFamily<TranslatorFolded[]>;
       recall: StateFamily<TranslatorRecall[]>;
       reply: StateFamily<TranslatorReply>;
       handled: StateFamily<TranslatorHandled>;
+      pending: StateFamily<TranslatorPending[]>;
       memory: StateFamily<TranslatorModes>;
     }
   }

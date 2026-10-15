@@ -112,7 +112,7 @@ for (const item of INPUT_CASES) {
     const prepared = await runBridge({ operation: "input", sessionId: "corpus-session", model: "claude-corpus", text: item.source, modes: {} });
     assert.equal(prepared.status, "prepared");
     for (const value of item.literals) assert.equal(prepared.request.prompt.includes(value), false);
-    const marker = prepared.continuation.endMarker;
+    const marker = prepared.continuation.endMarkers[0];
     const result = await runBridge({ operation: "finish", sessionId: "corpus-session", continuation: prepared.continuation,
       response: { isAnswered: true, text: `${toEnglish(prepared.request.prompt)}\n${marker}` } });
     assert.equal(result.status, "translated", result.error);
@@ -121,7 +121,8 @@ for (const item of INPUT_CASES) {
 }
 
 // The Claude mod with the real worker in-process: prompt.submit → worker →
-// $.model.complete → worker → next({ text }), exactly as in Claude Code.
+// $.model.complete → worker → next(e) with the typed text, whose stored row
+// (session.append, door prompt) the mod rewrites to the English, as in Claude Code.
 let instance = 0;
 async function claudeMod({ model } = {}) {
   const { register } = await import(`../claude-code/hooks/register.js?corpus=${++instance}`);
@@ -166,9 +167,19 @@ async function claudeMod({ model } = {}) {
   };
   register(on, { bridgePath: "/corpus-bridge.mjs" });
   const submit = hooks.find((hook) => hook.event === "prompt.submit");
+  const store = hooks.find((hook) => hook.event === "session.append" && hook.match?.door === "prompt");
   h.submit = async (text) => {
     let sent;
-    const next = Object.assign(async (e) => { next.called = true; sent = e; return { text: e.text }; }, { called: false });
+    // The engine stores the person's prompt row inside next(); the model reads the stored row.
+    const next = Object.assign(async (e) => {
+      next.called = true;
+      const row = { door: "prompt", origin: { kind: "human" }, message: { type: "user", content: [{ type: "text", text: e.text }] } };
+      await store.run($, row, async (stored) => {
+        sent = { text: stored.message.content.map((block) => block.text).join("\n") };
+        return { uuid: `row-${++instance}`, message: stored.message };
+      });
+      return { text: e.text };
+    }, { called: false });
     const e = { text, origin: { kind: "composer" } };
     let result;
     try { result = await submit.run($, e, next); } catch { result = await submit.handle($, e, next); }
@@ -237,7 +248,7 @@ for (const item of OUTPUT_CASES) {
     const prepared = await runBridge({ operation: "output", sessionId: "corpus-session", model: "claude-corpus", text: item.source });
     assert.equal(prepared.status, "prepared");
     const result = await runBridge({ operation: "finish", sessionId: "corpus-session", continuation: prepared.continuation,
-      response: { isAnswered: true, text: `${toChinese(prepared.request.prompt)}\n${prepared.continuation.endMarker}` } });
+      response: { isAnswered: true, text: `${toChinese(prepared.request.prompt)}\n${prepared.continuation.endMarkers[0]}` } });
     assert.equal(result.status, "translated", result.error);
     assert.equal(result.data.translated, item.chinese);
   });

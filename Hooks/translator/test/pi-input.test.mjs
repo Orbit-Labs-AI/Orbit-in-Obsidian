@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { createInputHandler, ENTRY_TYPE } from "../pi/input.mjs";
-import { translationReasoning } from "../pi/model.mjs";
+import { createInputHandler, ENTRY_TYPE, QUEUE_KEY } from "../pi/input.mjs";
+import { translationModel, translationReasoning } from "../pi/model.mjs";
 import { ENGLISH_ARTIFACT_PROMPT } from "./fixtures/language-gates.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "translator-pi-test-"));
@@ -190,6 +190,15 @@ test("translation follows the current session model, including after a model swi
   }
 });
 
+test("after a refusal Pi asks the newest model of another family from the same provider", () => {
+  const ctx = (id, available) => ({ model: { provider: "p", id }, modelRegistry: { getAvailable: () => available.map((m) => ({ provider: "p", id: m })) } });
+  const pick = (id, available) => translationModel(ctx(id, available), {}, true).id;
+  assert.equal(pick("claude-opus-5-5", ["claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929", "claude-3-7-sonnet-20250219"]), "claude-sonnet-4-5-20250929");
+  assert.equal(pick("claude-opus-5-5", ["claude-sonnet-4-5-20250929", "claude-sonnet-4-6"]), "claude-sonnet-4-6");
+  assert.equal(pick("claude-sonnet-4-6", ["claude-3-5-haiku-20241022", "claude-haiku-4-5-20251001", "claude-sonnet-5-5"]), "claude-haiku-4-5-20251001");
+  assert.throws(() => pick("claude-opus-5-5", ["claude-opus-4-1"]), /no sonnet model of p is available/);
+});
+
 test("thinking level is clamped to the model's supported levels like Pi's own", () => {
   const model = (thinkingLevelMap) => ({ reasoning: true, thinkingLevelMap });
   assert.equal(translationReasoning({ reasoning: false }, "medium"), undefined);
@@ -292,7 +301,7 @@ test("trace storage failure blocks before making a translation or main request",
   const result = await h.handler({ text: "请检查", source: "interactive" }, h.ctx);
   assert.equal(result.action, "handled");
   assert.equal(h.calls.length, 0);
-  assert.match(h.notifications[0][0], /trace or preview failed/);
+  assert.match(h.notifications[0][0], /^Prompt NOT sent: translation failed \(ENOTDIR: not a directory/, "The failure names its cause");
 });
 
 test("tree navigation invalidates pending input without late entries and leaves the handler reusable", async () => {
@@ -431,4 +440,88 @@ test("a delayed flush never publishes an original out of transcript sequence", a
   h.branch.push({ type: "message", id: "later", message: { role: "assistant", content: [] } });
   h.handler.flush(h.ctx);
   assert.equal(h.entries.length, 0);
+});
+
+test("skill and template lines Pi expands, and runs another Pi started, go out as typed; other slash and '!' lines translate", async () => {
+  const h = harness();
+  h.pi.getCommands = () => [{ source: "skill", name: "skill:review" }, { source: "prompt", name: "模板" }, { source: "extension", name: "translator" }];
+  for (const text of ["/skill:review 请检查", "/模板 中文参数"]) {
+    assert.deepEqual(await h.handler({ text, source: "interactive" }, h.ctx), { action: "continue" }, text);
+  }
+  h.handler.nested = () => true;
+  assert.deepEqual(await h.handler({ text: "请检查", source: "interactive" }, h.ctx), { action: "continue" });
+  assert.equal(h.calls.length, 0);
+  // Pi sends these to the model: a path, a typo, an unknown skill, a '!' line sent with Alt+Enter.
+  h.handler.nested = undefined;
+  for (const text of ["/tmp 下面有什么文件？", "/skill:fxier 请修复", "/translator 中文", "!请检查第三个问题"]) {
+    const before = h.calls.length;
+    await h.handler({ text, source: "interactive", streamingBehavior: "followUp" }, h.ctx);
+    assert.equal(h.calls.length, before + 1, `${text} is translated`);
+  }
+});
+
+test("Esc or Alt+Up puts a translated queued prompt back in the editor as its original, and the queue line clears", async () => {
+  const h = harness();
+  const widgets = [];
+  let editor = "";
+  Object.assign(h.ctx.ui, { setWidget: (...args) => widgets.push(args), getEditorText: () => editor, setEditorText: (text) => { editor = text; } });
+  await h.handler({ text: "请检查", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  h.queued = false; // Pi emptied its queue into the editor, as the English it held.
+  editor = "Please check.\n\n请再看一下";
+  h.handler.afterKey(h.ctx);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(editor, "请检查\n\n请再看一下");
+  assert.deepEqual(widgets.at(-1).slice(0, 2), [QUEUE_KEY, undefined]);
+});
+
+test("a prompt translated for Pi's queue shows its original above the editor until it is delivered", async () => {
+  const h = harness();
+  const widgets = [];
+  h.ctx.ui.setWidget = (...args) => widgets.push(args);
+  const result = await h.handler({ text: "请检查\n第二行", source: "interactive", streamingBehavior: "steer" }, h.ctx);
+  assert.equal(widgets.length, 1);
+  assert.equal(widgets[0][0], QUEUE_KEY);
+  assert.deepEqual(widgets[0][1], ["Translator · Input · original · display only: 请检查"]);
+  assert.deepEqual(widgets[0][2], { placement: "aboveEditor" });
+  h.deliver(result);
+  assert.deepEqual(widgets.at(-1).slice(0, 2), [QUEUE_KEY, undefined], "Delivered: its card follows the row instead");
+  // An idle prompt never waits in a queue.
+  const idle = harness();
+  idle.ctx.ui.setWidget = (...args) => widgets.push(args);
+  const before = widgets.length;
+  await idle.handler({ text: "请检查", source: "interactive" }, idle.ctx);
+  assert.equal(widgets.length, before);
+});
+
+test("a run that stops while a queued prompt is translated gives the prompt back to the TUI editor", async () => {
+  const h = harness();
+  const controller = new AbortController(), started = Promise.withResolvers();
+  let editor = "draft typed meanwhile";
+  Object.assign(h.ctx.ui, { getEditorText: () => editor, setEditorText: (text) => { editor = text; } });
+  h.ctx.signal = controller.signal;
+  h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    started.resolve();
+    return { result: () => new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason))) };
+  };
+  const pending = h.handler({ text: "请检查", source: "interactive", streamingBehavior: "followUp" }, h.ctx);
+  await started.promise;
+  controller.abort();
+  assert.deepEqual(await pending, { action: "handled" });
+  assert.equal(editor, "draft typed meanwhile\n\n请检查");
+  assert.match(h.notifications.at(-1)[0], /the run stopped while it was being translated; it is back in the editor/);
+  // Ctrl+Alt+C cancels without giving anything back: the person chose to drop it.
+  const own = harness();
+  let edited = false;
+  Object.assign(own.ctx.ui, { getEditorText: () => "", setEditorText: () => { edited = true; } });
+  own.ctx.signal = new AbortController().signal;
+  const ownStarted = Promise.withResolvers();
+  own.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    ownStarted.resolve();
+    return { result: () => new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason))) };
+  };
+  const cancelled = own.handler({ text: "请检查", source: "interactive" }, own.ctx);
+  await ownStarted.promise;
+  own.handler.cancel();
+  assert.deepEqual(await cancelled, { action: "handled" });
+  assert.equal(edited, false);
 });
