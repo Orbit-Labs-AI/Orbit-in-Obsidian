@@ -138,3 +138,22 @@ test("real Pi backend wire prompt excludes global APPEND_SYSTEM and ancestor ins
   assert.ok(JSON.stringify(request.messages[1]).includes("private source"));
   assert.ok(!request.tools?.length, "Translator must have no tools");
 });
+
+test("a translation the Pi model refused is asked once more of the other family at the provider that answered", async (t) => {
+  fixture(t, `
+    const args = process.argv.slice(2);
+    const model = args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined;
+    const provider = args.includes('--provider') ? args[args.indexOf('--provider') + 1] : undefined;
+    const message = model === 'sonnet'
+      ? { role: 'assistant', stopReason: 'stop', provider, model: 'claude-sonnet-4-6', content: [{ type: 'text', text: 'Please check.' }] }
+      : { role: 'assistant', stopReason: 'error', rawStopReason: 'refusal', provider: 'anthropic', model: 'claude-opus-5-5', content: [] };
+    console.log(JSON.stringify({ type: 'message_end', message }));
+  `);
+  const { translatePrompt } = await import("../shared/core.mjs");
+  const { piCompletion } = await import("../pi/backend.mjs");
+  const pi = piCompletion();
+  const result = await translatePrompt("请检查", { config: { ...DEFAULTS, cacheEnabled: false }, complete: pi.complete, fallback: pi.fallback });
+  assert.equal(result.status, "translated", result.error);
+  assert.equal(result.text, "Please check.");
+  assert.equal(pi.used.fallback, "anthropic/claude-sonnet-4-6");
+});

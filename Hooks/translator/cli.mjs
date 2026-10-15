@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { isMainModule } from "./shared/file-update.mjs";
 import { configPath, translatePrompt } from "./shared/core.mjs";
 import { formatPreview } from "./shared/preview.mjs";
-import { completeWithPi } from "./pi/backend.mjs";
+import { piCompletion } from "./pi/backend.mjs";
 export { completeWithPi, finalResponse } from "./pi/backend.mjs";
 
 export async function main(args = process.argv.slice(2)) {
@@ -25,7 +25,8 @@ export async function main(args = process.argv.slice(2)) {
     throw new Error("Use no arguments, --json, or --help. Native Claude/Codex hooks cannot safely replace prompts.");
   }
   const text = readFileSync(0, "utf8");
-  const result = await translatePrompt(text, { complete: completeWithPi });
+  const pi = piCompletion();
+  const result = await translatePrompt(text, { complete: pi.complete, fallback: pi.fallback });
   const failed = result.status === "failed" || result.status === "cancelled";
   if (failed) process.exitCode = 1;
   if (args[0] === "--json") {

@@ -3,7 +3,7 @@
 ## Verification record for 0.6.16
 
 Local run: **2026-10-16**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
-Code **2.1.300**, tmux **3.7c**. `npm run test:all`: **1,067 Node tests passed,
+Code **2.1.300**, tmux **3.7c**. `npm run test:all`: **1,073 Node tests passed,
 0 failed, 0 skipped**, followed by **56 native Claude plugin tests passed,
 0 failed**. Plugin validation and generated shared-copy parity passed. Every
 model response came from a synthetic local fixture; no paid model calls or
@@ -11,33 +11,43 @@ private prompt history were used.
 
 Against the desktop app's bundled Claude Code **2.1.295** (a `claude` first on
 `PATH`), `claude-skill.test.mjs`, `claude-desktop.test.mjs`,
-`claude-integration.test.mjs`, `claude-live-session.test.mjs` and
-`claude-cancellation.test.mjs`: **9 passed**, so that engine loads the mod with
-its new `classic.UserPromptSubmit` hook and `$.command.list()` call. A local
-documentation checker passed **314 relative links/anchors** across the Translator
-and repository guides. `npm pack --dry-run` includes **47 files**, the new
+`claude-integration.test.mjs`, `claude-live-session.test.mjs`,
+`claude-cancellation.test.mjs` and `claude-tui.test.mjs`: **10 passed**, so that
+engine loads the mod with its new `classic.UserPromptSubmit` hook and
+`$.command.list()` call, and its terminal gets the restored history. A local
+documentation checker passed **318 relative links/anchors** across the
+repository's 33 guides. `npm pack --dry-run` includes **47 files**, the new
 `shared/recall.mjs` among them. Release-policy unit tests: **24 passed**;
 `bash -n install.sh` and `git diff --check` passed. The validator's run against
 `origin/main` is recorded in the release PR. `npm run test:coverage` was not run
 for this patch.
 
-0.6.16 translates Claude Code answers after their turn, lets Claude Code's prompt
-history keep the typed text while the stored row is English, removes the band
-hotkeys, restores drawings and settings across switches, branches and forks,
-translates long native answers in parts with one fallback round, and brings the
-same release, queue, history and fallback behavior to Pi (see the changelog).
-Before release, an offline review of the change ran real-host scenarios on Claude
-Code 2.1.300 and 2.1.295 and Pi 1.2.0 and confirmed 29 defects in the unreleased
-code; the fixes for them are covered by the suite above. Known limits that remain:
+0.6.16 translates Claude Code answers after their turn, by one copy of the mod
+across a reload, lets Claude Code's prompt history keep the typed text while the
+stored row is English and gives lines earlier releases saved in English their
+originals back, removes the band hotkeys, restores drawings and settings across
+switches, branches and forks, translates long native answers in parts with one
+fallback round, and brings the same release, queue, history and fallback
+behavior to Pi, Claude Code's Pi backend and the command-line tool (see the
+changelog). Before release, an offline review of the change ran real-host
+scenarios on Claude Code 2.1.300 and 2.1.295 and Pi 1.2.0 and confirmed 29
+defects in the unreleased code; the fixes for them are covered by the suite
+above. Four limits left after that review were then fixed and are covered too:
+`claude-tui.test.mjs` seeds history lines an earlier release saved in English and
+sees both originals on two Up presses in a row, and the new `pi-tui.test.mjs`
+drives the real Pi terminal through `/tree` and `/fork`, which now put `请检查` in
+the editor (the previous commit put `Please check.` there, and the test fails on
+it). Known limits that remain:
 
-- Claude Code: a reload while an old copy of the mod still runs a hook may
-  translate an in-flight answer twice (one extra model call, a second notice).
-- Claude Code: a second Up press in a row shows an older release's English, and
-  an Esc or rewind put-back may show its English for one frame; the engine
-  raises no hook for either.
-- Claude Code's Pi backend asks no other model after a refusal.
-- Pi: `/tree` and `/fork` fill the editor with the stored English row; a
-  translation that `/reload`, navigation or a session switch stops leaves a
+- Claude Code: an Esc or rewind put-back may show its English for one frame; the
+  engine fills the box before any hook runs, and the swap takes one read and one
+  fill.
+- Claude Code's history file gets an original only from its session's journal, so
+  memory-only mode, and lines whose journal is gone, keep their English.
+- Claude Code's Pi backend and the command-line tool ask the other family by
+  name, and Pi picks the highest-sorting matching model ID at that provider,
+  which may be another route or region than Pi's own fallback would choose.
+- Pi: a translation that `/reload`, navigation or a session switch stops leaves a
   `cancelled` card rather than finishing.
 
 Not checked by hand: the desktop app's own painting, physical key delivery and
@@ -482,7 +492,7 @@ expectations. Unchanged host scenarios below describe the existing fixture scope
 | Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
 | Literal-only input and output, including certain bare Chinese filenames, paths, identifiers/settings/mentions, skip without translation calls or logs; English input that only names Chinese resources passes through; quoted Chinese prose remains translatable | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs`, adapter/native tests and real-host fixtures |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
-| One completion per input/output part; a native Claude reply cut short before its end marker, or one a rate-limited, overloaded or unavailable model could not give (an API error without a status, 429, 5xx or 404, an empty reply), is asked once of a fallback model family (Sonnet, or Haiku after Sonnet), for that part alone, and never a third time; a Pi reply its provider reports as a refusal is asked once of the newest model of another family from that provider; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, `pi-output.test.mjs`, native Claude tests and both real-host integrations |
+| One completion per input/output part; a native Claude reply cut short before its end marker, or one a rate-limited, overloaded or unavailable model could not give (an API error without a status, 429, 5xx or 404, an empty reply), is asked once of a fallback model family (Sonnet, or Haiku after Sonnet), for that part alone, and never a third time; a Pi reply its provider reports as a refusal is asked once of the newest model of another family from that provider, and with Claude Code's Pi backend or the command-line tool of the other family by name at the provider that answered; no AI audit or repair call and no language or semantic recheck of drafts/restored text; completed/nonempty fixture echoes or output without Han are accepted if literal safety holds; literal content cannot trigger language rejection | `core.test.mjs`, `bridge.test.mjs`, `backend.test.mjs`, `literals.test.mjs`, `output-parts.test.mjs`, `pi-output.test.mjs`, native Claude tests and both real-host integrations |
 | Hard corpus: Chinese mixed with URLs, paths, code, formulas, symbols, JSON, HTML, tables, quoted UI strings and an injection, through every host path | `hard-prompts.test.mjs` (all cases), `corpus-hosts.test.mjs` (real Pi SDK and `claude` CLI sample) |
 | Preflight skips output with no English prose to translate, including literal-only output; English prose, including slash-joined words and `_emphasis_`, still translates; acronyms, camelCase names, flags, versions, dotfiles, mentions, links/paths and exact technical labels (`Markdown`, `Mermaid`, `Downloads`, `Token`, `Tokens`) do not make an otherwise Chinese answer English; plain `OK`, `Mermaid` or `Token` output still translates; literal-only input bypasses even unreadable config | `core.test.mjs`, `literals.test.mjs`, `language-gates.test.mjs`, `pi-input.test.mjs`, `pi-output.test.mjs`, `bridge.test.mjs`, native Claude tests and both real-host integrations |
 | Synthetic Chinese artifact deliveries and storage summaries, including Markdown links/tables, labels, CRLF, long text and punctuation, skip with no completion/config/history/trace/UI work; exact spelling only, no arbitrary Titlecase or Chinese-ratio shortcut; appended English still translates; both modes enabled in real Pi and both Claude backend fixtures, with unchanged English input, unchanged Chinese output and byte-identical journals; Claude's last-row fallback does not retry a skipped answer whose last row alone reads as English | `language-gates.test.mjs`, `fixtures/language-gates.mjs`, adapter tests, native Claude tests and both real-host integrations |
@@ -627,7 +637,9 @@ instead of being silently accepted.
 - Pi's editor history maps refilled English rows, and a switched-to session's
   file, back to exact, unambiguous originals during a refill only (English typed
   and submitted stays as typed), with one wrapper per process
-  (`pi-history.test.mjs`). After a refusal, the fallback is the newest model of
+  (`pi-history.test.mjs`). `/tree` and `/fork` to a translated prompt put its
+  original in the editor, once and only in place of exactly its English
+  (`pi-history.test.mjs`, and through the real Pi terminal in `pi-tui.test.mjs`). After a refusal, the fallback is the newest model of
   the other family by the version after the family word
   (`claude-sonnet-4-5-20250929` over `claude-sonnet-4-20250514`), and a long answer
   whose parts fell back in part names the fallback model whichever part finished
@@ -777,7 +789,9 @@ checks on the real TUI that its `history.jsonl` holds only the typed text, for
 prompts typed, recalled, edited, folded into a turn and queued; that Up/Down show
 the Chinese; that an unchanged recalled prompt replays its saved translation with
 the cache off while typed English is left alone; and that a resumed and a new
-session map older English entries to their originals. Node regressions check
+session map older English entries to their originals; and that lines an earlier
+release saved in English get their originals in the file at the next start, so
+two Up presses in a row show both. Node regressions check
 that the typed text enters while the stored row the model reads is English: a
 whole block or whole lines, a row the engine joined from two queued prompts
 (originals drawn in the order sent), a prompt a hook below changed (around a
@@ -796,6 +810,14 @@ commands, an interrupt hands a queued prompt back down while Cancel drops it,
 settings `UserPromptSubmit` hooks read the English, an SDK prompt spread over
 text blocks is stored as one English block, a session change lets an answer's
 translation finish, and memory-only settings come along to a branch
+(`claude-safety-regression.test.mjs`). The worker's history pass changes only a
+line that is exactly the English of a prompt its session translated within ten
+minutes, keeps every other line byte for byte, waits while Claude Code holds
+`history.jsonl.lock`, leaves no copy behind, reads each line once and does
+nothing in memory-only mode; an answer's lease makes a second worker wait while
+the first lives, take it once that one is gone, and answer `done` after a
+translated result (`bridge.test.mjs`). The mod skips an answer whose lease says
+`done` and releases its lease once it has translated one
 (`claude-safety-regression.test.mjs`).
 
 The native test kit's `$.session.append` stub gap was documented on 2.1.292;
@@ -928,8 +950,9 @@ Files: `install.test.mjs`, `layout.test.mjs`, `package.test.mjs`, plus both real
 - Physical keyboard/mouse/terminal-specific input reporting, all visual layouts,
   every terminal emulator, or hidden UI bands. Pi's fullscreen renderer/layout
   and raw SGR mouse routing are tested programmatically through an in-memory
-  terminal, and the Claude Code terminal test sends keys to the real TUI through
-  tmux; neither is a hardware or visual compatibility check on every terminal.
+  terminal, and the Claude Code and Pi terminal tests send keys to the real TUIs
+  through tmux; neither is a hardware or visual compatibility check on every
+  terminal.
 - Linux execution on a separate machine, the exact minimum Node version, Windows
   installation (explicitly unsupported), or arbitrary network filesystem behavior.
 - Power loss, forced process kill halfway through installation, every possible

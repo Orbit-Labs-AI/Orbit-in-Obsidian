@@ -359,7 +359,7 @@ for (const noPersist of [false, true]) test(`Claude menu, commands, and buttons 
   assert.deepEqual(elements(await h.band()).filter((node) => node.type === 'Button').map((node) => [node.props.label, node.props.hotkey]),
     [['Input: OFF', undefined], ['Instruction: ON', undefined], ['Output: ON', undefined]]);
   assert.ok(h.invalidations > invalidations, 'All mounted render sites are invalidated after each update');
-  assert.ok(h.calls.every((call) => ['config', 'rows'].includes(call.operation)), 'Only settings reads and the display restore; never a translation');
+  assert.ok(h.calls.every((call) => ['config', 'rows', 'history'].includes(call.operation)), 'Only settings reads, the display restore and the history pass; never a translation');
   if (noPersist) assert.deepEqual([h.storeReads, h.storeWrites], [[], []]);
   else assert.deepEqual(h.store.get('modes:session-a'), { enabled: false, translatorModel: 'claude-sonnet-4-6[1m]', thinkingLevel: 'xhigh', appendLanguageInstruction: true, outputEnabled: true });
 
@@ -1004,4 +1004,21 @@ test('Claude in memory-only mode gives a branch the settings set earlier in the 
   await settle();
   assert.match((await h.command('status')).text, /Output ON/);
   assert.deepEqual([h.storeReads, h.storeWrites], [[], []]);
+});
+
+test('Claude skips an answer another copy of the mod translated, and holds its lease while it translates one', { timeout: 5000 }, async () => {
+  const h = await harness({ surfaces: ['terminal'] });
+  await h.command('output', 'on');
+  h.workerResult = (req) => req.operation === 'lease' ? { status: 'done' } : undefined;
+  await h.step('lease-turn', [{ uuid: 'lease-row', text: 'Original answer.' }]);
+  await h.complete('lease-turn', 'Original answer.');
+  await settle();
+  assert.equal(outputCalls(h), 0, 'A reload\'s old copy, still alive, translated it');
+  h.workerResult = (req) => req.operation === 'lease' ? { status: 'held' } : undefined;
+  const closed = h.spawnClosed;
+  await h.step('next-turn', [{ uuid: 'next-row', text: 'Another answer.' }]);
+  await h.complete('next-turn', 'Another answer.');
+  await settle();
+  assert.deepEqual(h.calls.filter((c) => c.operation === 'output').map((c) => [c.row, c.lease]), [['next-row', 'next-turn:0']]);
+  assert.ok(h.spawnClosed > closed, 'The lease is released once the answer is done');
 });

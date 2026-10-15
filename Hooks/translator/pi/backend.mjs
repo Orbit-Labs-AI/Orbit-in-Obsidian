@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fallbackFamily } from "../shared/core.mjs";
 
 export function finalResponse(jsonLines) {
   let last;
@@ -29,7 +30,7 @@ export async function completeWithPi(context, { signal, config }) {
     // The empty argument adds no text; --no-context-files alone is insufficient.
     "--append-system-prompt", "",
   ];
-  if (config.model) args.push("--provider", config.provider, "--model", config.model);
+  if (config.model) args.push(...(config.provider ? ["--provider", config.provider] : []), "--model", config.model);
   return await new Promise((resolveResult, reject) => {
     const child = spawn(binary, args, {
       cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], shell: false,
@@ -60,4 +61,28 @@ export async function completeWithPi(context, { signal, config }) {
     });
     child.stdin.end(context.messages[0].content[0].text);
   });
+}
+
+// Completions for Claude Code's Pi backend and the command-line tool: a translation
+// a model's safeguards refused is asked once more of the other model family
+// (fallbackFamily) at the provider that answered, which Pi resolves by that name.
+// `used.fallback` names the model that then answered.
+export function piCompletion() {
+  const used = {};
+  const name = (reply) => reply?.provider && reply?.model ? `${reply.provider}/${reply.model}` : reply?.model;
+  return {
+    used,
+    complete: async (context, options) => {
+      const reply = await completeWithPi(context, options);
+      used.provider ??= reply?.provider;
+      used.model ??= reply?.model;
+      return reply;
+    },
+    fallback: async (context, options) => {
+      const { provider = used.provider, model = used.model } = options.config.model ? options.config : {};
+      const reply = await completeWithPi(context, { ...options, config: { ...options.config, provider, model: fallbackFamily(model ?? "") } });
+      used.fallback = name(reply) ?? fallbackFamily(model ?? "");
+      return reply;
+    },
+  };
 }

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Node-only persistence/literal worker. Native Claude completions run in the mod,
 // never in a recursive Claude process. The optional Pi backend remains available.
-import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isMainModule } from "../shared/file-update.mjs";
 import {
@@ -11,7 +13,7 @@ import {
   reusedTranslation, submittedPrompt, translateOutput, translatePrompt, validateConfig,
 } from "../shared/core.mjs";
 import { appendRecord, CACHE_WINDOW, CONTRACT, createHistory, historyPath, optionalHistory, readRecords } from "../shared/history.mjs";
-import { completeWithPi } from "../pi/backend.mjs";
+import { piCompletion } from "../pi/backend.mjs";
 import { applySettings } from "./hooks/settings.js";
 
 // Thinking at the configured level shares this cap with the translation itself.
@@ -51,6 +53,7 @@ function saveResult(result, config, trace, { history, record }, row) {
     } : { error: result.error }),
   };
   record(data);
+  if (trace.lease && result.status === "translated") markDone(trace);
   // An answer's row is known before it is translated: link it with its record.
   const linked = row && ROW.test(row) && result.status === "translated";
   if (linked && trace.traceFile) appendRecord(trace.traceFile, linkRecord(trace.sessionId, trace.requestId, row));
@@ -376,8 +379,124 @@ function surfaceIds(input) {
   return { status: "ids", rows: [...found.values()], missing: input.rows.filter((row) => !found.has(row)) };
 }
 
+// An answer's lease. The copy of the mod translating an answer holds its lock
+// through this process, which lives as long as that copy does: the host kills it
+// when the copy releases it or unloads. A newer copy's job for the same answer (a
+// reload while the old copy still runs a hook) waits here, and learns when the
+// answer was translated. In the system's temporary directory, memory-only too.
+const leaseDir = () => join(tmpdir(), "translator-leases");
+const leaseFile = (input, kind) => join(leaseDir(), `${createHash("sha256").update(`${input.sessionId}\n${input.lease}`).digest("hex").slice(0, 32)}.${kind}`);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+const pause = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+function markDone(input) {
+  try { mkdirSync(leaseDir(), { recursive: true, mode: 0o700 }); writeFileSync(leaseFile(input, "done"), "", { mode: 0o600 }); } catch { /* Best effort. */ }
+}
+async function holdLease(input, signal) {
+  checkSession(input.sessionId);
+  if (typeof input.lease !== "string" || !input.lease || input.lease.length > 200) throw new Error("Invalid lease");
+  mkdirSync(leaseDir(), { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(leaseDir())) { // A day-old lease is long settled.
+    try { if (Date.now() - statSync(join(leaseDir(), name)).mtimeMs > 86_400_000) rmSync(join(leaseDir(), name), { force: true }); } catch { /* Gone. */ }
+  }
+  const lock = leaseFile(input, "lock");
+  for (;;) {
+    if (signal?.aborted) return { status: "cancelled" };
+    if (existsSync(leaseFile(input, "done"))) return { status: "done" };
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); break; } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let pid;
+      try { pid = Number(readFileSync(lock, "utf8")); } catch { continue; }
+      if (alive(pid)) await pause(500, signal);
+      else rmSync(lock, { force: true });
+    }
+  }
+  try {
+    process.stdout.write(JSON.stringify({ status: "held" }) + "\n");
+    await pause(30 * 60_000, signal); // Until released, or for half an hour at most.
+    return { status: "released" };
+  } finally {
+    try { if (readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock, { force: true }); } catch { /* Gone. */ }
+  }
+}
+
+// Claude Code's own prompt history (history.jsonl in its configuration directory),
+// where releases before 0.6.16, and a prompt with an image folded into a running
+// turn, saved a translated prompt's English. A line whose text is exactly the
+// English of a prompt its session translated within ten minutes of it gets that
+// prompt's original; every other line stays as it is, byte for byte. Lines older
+// than the last pass are not read again. The file is replaced whole, under the lock
+// Claude Code appends under (proper-lockfile's directory `<file>.lock`), and only
+// while nothing was appended to it since it was read.
+async function restoreHistory() {
+  const none = { status: "history", restored: 0 };
+  if (memoryOnly()) return none;
+  let path;
+  try { path = realpathSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "history.jsonl")); } catch { return none; }
+  const marker = join(dirname(journalPath("history")), `.history-${createHash("sha256").update(path).digest("hex").slice(0, 16)}`);
+  let since = 0;
+  try { since = Number(readFileSync(marker, "utf8")) || 0; } catch { /* First pass. */ }
+  const sessions = new Map();
+  const pairs = (sessionId) => {
+    if (!sessions.has(sessionId)) {
+      const map = new Map();
+      try {
+        for (const r of readRecords(journalPath(sessionId))) {
+          if (r.direction !== "input" || r.status !== "translated" || typeof r.original !== "string") continue;
+          for (const english of new Set([r.submitted, r.translated])) {
+            if (typeof english === "string" && english.trim() && english !== r.original) map.set(english, [...(map.get(english) ?? []), { original: r.original, at: Date.parse(r.completedAt) }]);
+          }
+        }
+      } catch { /* No journal: nothing to restore. */ }
+      sessions.set(sessionId, map);
+    }
+    return sessions.get(sessionId);
+  };
+  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let before, text;
+    try {
+      before = lstatSync(path);
+      if (!before.isFile() || before.nlink > 1) return none; // Never replace a link with a copy.
+      text = readFileSync(path, "utf8");
+    } catch { return none; }
+    let restored = 0, latest = since;
+    const lines = text.split("\n").map((line) => {
+      if (!line.includes('"display"')) return line;
+      let entry;
+      try { entry = JSON.parse(line); } catch { return line; }
+      if (!Number.isFinite(entry?.timestamp) || entry.timestamp <= since || typeof entry.display !== "string" ||
+        typeof entry.sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/u.test(entry.sessionId)) return line;
+      latest = Math.max(latest, entry.timestamp);
+      const near = (pairs(entry.sessionId).get(entry.display) ?? []).filter(({ at }) => Math.abs(at - entry.timestamp) < 600_000);
+      if (!near.length || near.some(({ original }) => original !== near[0].original)) return line;
+      restored++;
+      return JSON.stringify({ ...entry, display: near[0].original });
+    });
+    if (restored) {
+      const temp = `${path}.translator-${process.pid}`, lock = `${path}.lock`;
+      let replaced = false;
+      try {
+        writeFileSync(temp, lines.join("\n"), { mode: before.mode & 0o777 });
+        for (let wait = 0; ; wait++) { // Claude Code's own writes hold it for milliseconds.
+          try { mkdirSync(lock); break; } catch (error) { if (error.code !== "EEXIST" || wait >= 20) return none; await pause(100); }
+        }
+        try { if (same(statSync(path), before)) { renameSync(temp, path); replaced = true; } } finally { rmdirSync(lock); }
+      } catch { return none; } finally { if (!replaced) rmSync(temp, { force: true }); }
+      if (!replaced) continue; // Appended to meanwhile: read it again.
+    }
+    try { mkdirSync(dirname(marker), { recursive: true, mode: 0o700 }); writeFileSync(marker, String(latest), { mode: 0o600 }); } catch { /* Read again next time. */ }
+    return { status: "history", restored };
+  }
+  return none;
+}
+
 export async function runBridge(input, { complete, signal } = {}) {
   if (!input || typeof input !== "object") throw new Error("Invalid translation operation");
+  if (input.operation === "lease") return holdLease(input, signal);
+  if (input.operation === "history") return restoreHistory();
   if (input.operation === "link") return link(input);
   if (input.operation === "rows") return displayRows(input);
   if (input.operation === "ids") return surfaceIds(input);
@@ -395,7 +514,7 @@ export async function runBridge(input, { complete, signal } = {}) {
   const model = config.claudeModel ?? sessionModel(input.model);
   const trace = {
     schemaVersion: 2, host: "claude-code", direction: output ? "output" : "input", contract: CONTRACT,
-    sessionId: input.sessionId, turnId: input.turnId, requestId: randomUUID(),
+    sessionId: input.sessionId, turnId: input.turnId, ...(typeof input.lease === "string" && input.lease && { lease: input.lease }), requestId: randomUUID(),
     receivedAt: new Date().toISOString(), original: input.text,
     source: input.source, imageCount: input.imageCount || 0,
     model: config.claudeBackend === "pi" ? (config.model ? `${config.provider}/${config.model}` : "Pi configured default")
@@ -423,10 +542,12 @@ export async function runBridge(input, { complete, signal } = {}) {
   }
   if (complete || config.claudeBackend === "pi") {
     const translate = output ? translateOutput : translatePrompt;
+    const pi = complete ? { complete } : piCompletion();
     const result = await translate(input.text, {
-      config, history: store.history, complete: complete || completeWithPi, signal,
+      config, history: store.history, complete: pi.complete, fallback: pi.fallback, signal,
       onStart: () => store.record({ status: "started" }),
     });
+    if (pi.used?.fallback) Object.assign(trace, { model: pi.used.fallback, fallbackFrom: trace.model });
     return saveResult(result, config, trace, store, row);
   }
 

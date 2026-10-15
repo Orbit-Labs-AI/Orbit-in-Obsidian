@@ -63,3 +63,34 @@ test("an editor class without addToHistory is left alone", () => {
   assert.doesNotThrow(() => originalsInHistory(undefined));
   assert.equal(Object.hasOwn(Plain.prototype, "addToHistory"), false);
 });
+
+test("/tree and /fork to a translated prompt put its original in the editor in place of the stored English", async () => {
+  const { originalsInEditor } = await import("../pi/history.mjs");
+  class TreeEditor { setText(text) { this.text = text; } }
+  const editor = originalsInEditor(TreeEditor);
+  const wrapped = TreeEditor.prototype.setText;
+  originalsInEditor(TreeEditor); // A /reload installs no second wrapper.
+  assert.equal(TreeEditor.prototype.setText, wrapped);
+  const card = { type: "custom", customType: ENTRY_TYPE, data: { status: "translated", original: "请检查", translated: "Please check.",
+    submitted: "Please check.\n\nAnswer in Chinese.", userMessageId: "user-1" } };
+  const ctx = { sessionManager: { getEntries: () => [card] } };
+  const box = new TreeEditor();
+  editor.arm(ctx, "user-1");
+  box.setText("Please check.\n\nAnswer in Chinese.");
+  assert.equal(box.text, "Please check.\n\nAnswer in Chinese.", "Nothing changes before Pi has moved");
+  editor.moved(); // session_tree, or session_start for a fork
+  box.setText("Please check.\n\nAnswer in Chinese."); // What Pi then sets.
+  assert.equal(box.text, "请检查");
+  box.setText("Please check.\n\nAnswer in Chinese.");
+  assert.equal(box.text, "Please check.\n\nAnswer in Chinese.", "Once only");
+  // Other text Pi or an extension sets first disarms it, and another row arms nothing.
+  editor.arm(ctx, "user-1");
+  editor.moved();
+  box.setText("");
+  box.setText("Please check.\n\nAnswer in Chinese.");
+  assert.equal(box.text, "Please check.\n\nAnswer in Chinese.");
+  editor.arm(ctx, "user-2");
+  editor.moved();
+  box.setText("Please check.\n\nAnswer in Chinese.");
+  assert.equal(box.text, "Please check.\n\nAnswer in Chinese.");
+});

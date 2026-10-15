@@ -58,3 +58,39 @@ export function originalsInHistory(Editor, InteractiveMode) {
   // A session about to be switched to is refilled before its session_start.
   return { remember, rememberFile: (path) => { try { if (path) remember(readRecords(path)); } catch { /* Pi's own history stays. */ } } };
 }
+
+// /tree to a translated prompt, and /fork from one, set the editor to its stored
+// row, which holds the English (the language instruction too). Armed with that row
+// before Pi moves, the first text set in the editor once Pi has moved is the
+// original when it is exactly that English; any other text disarms it. Pi sets it
+// after every handler of session_tree or session_start has run, so this wraps
+// Editor.prototype.setText, once per process, as addToHistory is wrapped above.
+const EDITOR = Symbol.for("orbit-labs.translator.editor");
+export function originalsInEditor(Editor) {
+  const state = globalThis[EDITOR] ??= {};
+  const editor = Editor?.prototype;
+  if (typeof editor?.setText === "function" && !Object.hasOwn(editor, EDITOR)) {
+    const set = editor.setText;
+    Object.defineProperty(editor, EDITOR, { value: true });
+    editor.setText = function (text) {
+      const { armed } = globalThis[EDITOR];
+      if (armed?.moved) {
+        globalThis[EDITOR].armed = undefined;
+        if (typeof text === "string" && text.trim() === armed.english.trim()) text = armed.original;
+      }
+      return set.call(this, text);
+    };
+  }
+  return {
+    arm(ctx, entryId) {
+      state.armed = undefined;
+      try {
+        const card = ctx.sessionManager.getEntries().findLast((e) => e.type === "custom" && e.customType === ENTRY_TYPE &&
+          e.data?.status === "translated" && e.data.userMessageId === entryId);
+        if (card) state.armed = { english: card.data.submitted ?? card.data.translated, original: card.data.original };
+      } catch { /* Pi's text stays. */ }
+    },
+    // Pi has moved: the editor's next text decides.
+    moved() { if (state.armed) state.armed.moved = true; },
+  };
+}

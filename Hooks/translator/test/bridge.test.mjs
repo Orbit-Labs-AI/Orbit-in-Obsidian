@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -670,4 +672,70 @@ test("recall carries only the pairs that map a stored English back to its origin
   const done = await finish(await runBridge(input));
   const [pair] = (await runBridge({ operation: "rows", sessionId: "other" })).recall;
   assert.deepEqual(pair, { original: input.text, translated: done.data.translated, submitted: done.text });
+});
+
+// A worker process of the real bridge, and the first line it writes.
+function bridgeProcess(input, env) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../claude-code/bridge.mjs", import.meta.url))], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "ignore"] });
+  child.stdin.end(JSON.stringify(input));
+  let out = "";
+  child.line = new Promise((resolve) => child.stdout.on("data", (chunk) => { out += chunk; if (out.includes("\n")) resolve(JSON.parse(out.split("\n")[0])); }));
+  child.ended = new Promise((resolve) => child.on("exit", resolve));
+  return child;
+}
+
+test("an answer's lease: a second copy waits while the first lives, and skips the answer once it is translated", { timeout: 20000 }, async (t) => {
+  setup(t, { outputEnabled: true });
+  const temp = mkdtempSync(join(tmpdir(), "translator-lease-test-"));
+  const old = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  t.after(() => { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; rmSync(temp, { recursive: true, force: true }); });
+  const lease = { operation: "lease", sessionId: "session-a", lease: "turn-1:0" };
+  const first = bridgeProcess(lease, { TMPDIR: temp });
+  assert.deepEqual(await first.line, { status: "held" });
+  const second = bridgeProcess(lease, { TMPDIR: temp });
+  let waited = true;
+  void second.line.then(() => { waited = false; });
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.equal(waited, true, "Waits while the first copy lives");
+  first.kill("SIGTERM"); // That copy released it, or unloaded.
+  assert.deepEqual(await second.line, { status: "held" });
+  second.kill("SIGTERM");
+  await second.ended;
+  // The copy that held it translated the answer: a later copy is told so.
+  const done = await runBridge({ operation: "output", sessionId: "session-a", turnId: "turn-1", lease: "turn-1:0", text: "Read the guide.", modes: {} },
+    { complete: async () => ({ stopReason: "stop", content: [{ type: "text", text: "阅读指南。" }] }) });
+  assert.equal(done.status, "translated");
+  const third = bridgeProcess(lease, { TMPDIR: temp });
+  assert.deepEqual(await third.line, { status: "done" });
+  await third.ended;
+});
+
+test("Claude Code's history file gets the original for each line an earlier release saved in English", async (t) => {
+  const f = setup(t);
+  const old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, "claude");
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  const done = await finish(await runBridge(input));
+  const at = Date.parse(done.data.completedAt);
+  mkdirSync(join(f.dir, "claude"), { recursive: true });
+  const line = (display, sessionId, timestamp) => JSON.stringify({ display, pastedContents: {}, timestamp, project: "/work", sessionId });
+  const lines = [line(done.text, "session-a", at + 1000), line(done.text, "session-b", at + 1000), line(done.text, "session-a", at + 7_200_000),
+    "not json", line("Typed in English", "session-a", at + 2000)];
+  const path = join(f.dir, "claude", "history.jsonl");
+  writeFileSync(path, lines.join("\n") + "\n");
+  mkdirSync(`${path}.lock`); // Claude Code is appending under its lock.
+  const pass = runBridge({ operation: "history" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(readFileSync(path, "utf8"), lines.join("\n") + "\n", "Not replaced while Claude Code holds the lock");
+  rmdirSync(`${path}.lock`);
+  assert.deepEqual(await pass, { status: "history", restored: 1 });
+  assert.equal(existsSync(`${path}.lock`), false, "Its own lock is released");
+  assert.deepEqual(readdirSync(join(f.dir, "claude")), ["history.jsonl"], "No copy is left behind");
+  const after = readFileSync(path, "utf8").split("\n");
+  assert.equal(JSON.parse(after[0]).display, input.text, "Saved by the session that translated it, at that time");
+  assert.deepEqual(after.slice(1), [...lines.slice(1), ""], "Every other line is kept byte for byte");
+  assert.deepEqual(await runBridge({ operation: "history" }), { status: "history", restored: 0 }, "A line is read once");
+  process.env.TRANSLATOR_NO_PERSIST = "1";
+  assert.deepEqual(await runBridge({ operation: "history" }), { status: "history", restored: 0 });
 });

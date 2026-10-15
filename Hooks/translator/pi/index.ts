@@ -5,7 +5,7 @@ import { Box, Editor, Input, Markdown, SelectList, SettingsList, Spacer, Text, d
 // enter Node's native module cache and otherwise survive /reload after upgrades.
 const { createInputHandler, ENTRY_TYPE, QUEUE_KEY } = require("./input.mjs");
 const { createOutputHandler, OUTPUT_ENTRY_TYPE } = require("./output.mjs");
-const { originalsInHistory } = require("./history.mjs");
+const { originalsInEditor, originalsInHistory } = require("./history.mjs");
 const { createTranslationCard } = require("./card.mjs");
 const { createControls } = require("./controls.mjs");
 const { createToggleWidget } = require("./widget.mjs");
@@ -55,10 +55,13 @@ export default function (pi: ExtensionAPI) {
   input.nested = output.nested = (ctx: ExtensionContext) => nestedRun && ctx.mode === "json";
   // The editor history keeps the originals when Pi refills it from English rows.
   const originals = originalsInHistory(Editor, InteractiveMode);
+  // /tree and /fork put a prompt's stored English in the editor; its original takes its place.
+  const editorOriginals = originalsInEditor(Editor);
   let unlisten: (() => void) | undefined;
   input.onDelivered = (data: TranslationEntry) => originals.remember([{ type: "custom", customType: ENTRY_TYPE, data: { ...data, status: "translated" } }]);
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     originals.remember(ctx.sessionManager.getEntries());
+    if (event.reason === "fork") editorOriginals.moved();
     unlisten?.();
     unlisten = undefined;
     if (ctx.mode === "tui" && ctx.hasUI) {
@@ -94,9 +97,9 @@ export default function (pi: ExtensionAPI) {
   // may await work and otherwise leave late results targeting the new branch.
   // Pi refills a switched-to session's history before its session_start.
   pi.on("session_before_switch", (event, ctx) => { originals.rememberFile(event.targetSessionFile); invalidateTranslations(ctx); });
-  pi.on("session_before_fork", (_event, ctx) => invalidateTranslations(ctx));
-  pi.on("session_before_tree", (_event, ctx) => invalidateTranslations(ctx));
-  pi.on("session_tree", (_event, ctx) => invalidateTranslations(ctx));
+  pi.on("session_before_fork", (event, ctx) => { editorOriginals.arm(ctx, event.entryId); invalidateTranslations(ctx); });
+  pi.on("session_before_tree", (event, ctx) => { editorOriginals.arm(ctx, event.preparation?.targetId); invalidateTranslations(ctx); });
+  pi.on("session_tree", (_event, ctx) => { invalidateTranslations(ctx); editorOriginals.moved(); });
   pi.on("session_shutdown", (_event, ctx) => {
     unlisten?.();
     input.dispose();

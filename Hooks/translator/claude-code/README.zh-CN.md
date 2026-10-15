@@ -12,12 +12,12 @@
 - **提示词下方显示原文。** 你的提示词行显示模型收到的英文，中文原文绘制在其下方；Claude 工作期间你发送的提示词也是如此，在终端和 Claude Code 桌面应用中都一样。这只是绘制内容，从不进入任何请求。
 - **中文回答。** 开启 Output 后，每个最终回答的中文译文绘制在回答下方，在终端和桌面应用中都一样。翻译在本轮结束后运行，因此不会让任何操作等待它，打断也不会停止它。保存的回复仍是英文。
 - **恢复后重新绘制。** 每处绘制都在会话的本地 journal 中关联到对应的 transcript 行，因此重启或恢复的会话会重新绘制；以新的 session ID 继续的对话（`/branch`、`--fork-session`、`← for agents`、桌面应用的 Rewind 或 Fork）也会。
-- **会话运行期间的更新。** mod 的文件变化时，Claude Code 会重新加载它，即使在轮次进行中。翻译不会中断：轮次跨越重新加载的回答也只翻译一次并完成绘制。
+- **会话运行期间的更新。** mod 的文件变化时，Claude Code 会重新加载它，即使在轮次进行中。翻译不会中断：轮次或翻译跨越重新加载的回答也只翻译一次并完成绘制。
 - **设置面板。** `/translator` 打开一个每行都有热键的面板：`1` `2` `3` 切换 Input、Instruction 和 Output，`m` 和 `t` 切换模型和思考档位，`i` 编辑模型 ID，Esc 关闭。
 - **像你自己的 skill 一样列出。** 通过安装器创建的 `skills/` 链接，Claude Code 还会读取 mod 旁边的 `SKILL.md`，因此在任何 hook 运行之前，`/translator` 就已出现在斜杠菜单中，包括桌面应用中新会话的菜单。该命令仍由 mod 自己回答，也从不提供给模型。
 - **按钮行。** 输入框上方有 Input、Instruction 和 Output 按钮；翻译进行中还会出现 **Cancel translation**。它们没有按键，因此在输入框中键入的数字从不会按下它们。
 - **安静的状态显示。** 输入框下方提示行的末尾显示简短状态，例如 `Translator · Input + Output` 或 `Translator · Input: translating…`。
-- **原生翻译。** 每次新执行的输入翻译或每个回答分段只调用一次隔离的 `$.model.complete`，没有工具、历史记录、第二个 Claude 进程、AI 审核或修复调用；长回答的各部分最多四个同时发出。结束标记用于检查完成边界；在结束标记前被截断的回复，或过载、不可用的模型未能给出的回复，会再向另一个模型系列请求一次。另可选用 Pi 后端。
+- **原生翻译。** 每次新执行的输入翻译或每个回答分段只调用一次隔离的 `$.model.complete`，没有工具、历史记录、第二个 Claude 进程、AI 审核或修复调用；长回答的各部分最多四个同时发出。结束标记用于检查完成边界；在结束标记前被截断的回复，或过载、不可用的模型未能给出的回复，会再向另一个模型系列请求一次。另可选用 Pi 后端；模型拒绝后，它也会向另一个模型系列请求一次。
 - **共享预检。** 两个方向都在调用模型前，由共享扫描器识别确定的字面量，包括未加引号的中文文件名、路径、标识符 / 设置和提及，并检查剩余正文。纯字面量输入 / 输出跳过，不调用翻译模型、不写翻译日志。引号内的中文正文仍可翻译；普通的 `OK` 输出会翻译。
 - **记录。** 每次翻译还会生成一条模型从不读取的 transcript 通知，并在本地 journal 中记一行。Claude Code 原有的提示词行与原文同步展示时机保持不变。
 
@@ -112,7 +112,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 ### 翻译后端
 
 - **`claudeBackend: "native"`**（默认）。worker 准备遮蔽后的请求（提示词一个，长回答每部分一个）和内存中的 continuation；mod 为每个请求调用 `$.model.complete`，最多四个同时进行，再把回复连同 `finish` 发回 worker。worker 检查完成边界和字面量恢复安全、恢复字面量、拼接各部分并保存结果。`finish` 返回结果或失败。唯一的例外是缺少结束标记的回复，这说明回复被截断了（达到输出上限，或模型的安全防护中途停止了回复；自 2026-10-14 起，Opus 5.5 的安全防护会在中途停止部分翻译），或者模型未能给出的回复（没有状态码、429、5xx 或 404 的 API 错误，或空回复）：这时 `finish` 会为另一个模型系列（Sonnet；如果翻译器本身已是 Sonnet 模型，则改用 Haiku）再准备一次这些请求，由 mod 发起这一轮 completion。这一轮的回答为最终结果，mod 拒绝第三轮。记录在 `model` 中写明实际完成翻译的模型，在 `fallbackFrom` 中写明第一个模型。请求超过 `timeoutMs` 时，虽然翻译仍在进行，它也会以 `aborted` 返回；mod 把它报告为超时，worker 以 `Translation timed out` 使其失败。mod 每次请求都会读取 `$.session.model()`，因此翻译跟随当前模型，包括 `/model` 切换，除非文件中的 `claudeModel` 或会话的 `/translator model` 固定值覆盖它。显式的会话 `follow` 会清除实际使用的文件固定值，但不编辑文件。两者都不可用时，输入会被阻止。在会话模型更新（0.4.0）之前加载的 mod 不会发送模型，worker 会阻止其输入，并提示重启 Claude Code。`$.model.complete` 不带工具，也不带对话历史。**不要把它换成 `$.model.fork`**，后者会继承 transcript。
-- **`claudeBackend: "pi"`。** 改用隔离 Pi 子进程后端。只有这个模式需要 Pi。文件中的 `provider` / `model` 默认值可由会话命令 `/translator model provider/model` 覆盖；`follow` 清除这两个字段，改用 Pi 配置的默认模型。会话思考档位覆盖值作为 `--thinking` 传入。
+- **`claudeBackend: "pi"`。** 改用隔离 Pi 子进程后端。只有这个模式需要 Pi。文件中的 `provider` / `model` 默认值可由会话命令 `/translator model provider/model` 覆盖；`follow` 清除这两个字段，改用 Pi 配置的默认模型。会话思考档位覆盖值作为 `--thinking` 传入。Pi 报告为拒绝的回复，会在给出回复的提供方处按名称再向另一模型系列请求一次（`sonnet`；拒绝的是 Sonnet 模型时改用 `haiku`），日志会记下该模型。
 
 原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用；当 `$.model.complete` 拒绝 32,000 并给出更低的上限时，改用模型自身的上限）；除非设置了 `timeoutMs`，否则不设时限。除非固定了翻译模型，回答交给回答该 step 的模型翻译（`TurnStepInput.model`；引擎发生回退时为回退模型）。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
 
@@ -148,9 +148,9 @@ on('session.append', { door: 'prompt' }, ($, e, next) => next(withEnglish(e)))
 
 `prompt.submit` 是一个事件；`$.prompt.submit(...)` 是另一个会提交**新提示词**的方法，本 mod 不使用它。提示词的附件、`context`、来源和队列标志都保持不变。翻译的是用户本人写的提示词：来自输入框、SDK 或 print 模式、远程控制、定时任务和 `/loop`，以及插件以 `asUser` 提交的提示词。来自其他插件、peer agent、通知和 subagent 的提示词原样通过，引擎作为命令、skill 或模板运行的行（2.1.300 上的 `e.command`，或 `$.command.list()` 列出的 `/name`）也一样：Claude Code 从不应用对命令行的改写。只是以斜杠开头的行，例如路径或输错的命令，会被翻译。桌面应用以完整块形式加在提示词开头或结尾的上下文（`system-reminder`、`widget_context_hint` 等）不参与翻译。
 
-译文准备好后，提示词等待它的行（见[绘制原始提示词](#绘制原始提示词)），`next(e)` 传下去的是你**键入的**文本，因此 Claude Code 在它自己的提示词历史中记录你的中文。随后，提示词行的 `session.append` hook（door `prompt`，以及名为 `queued_command` 的行）在该行保存之前，把行中每个等待中的原文换成其英文：内容就是原文的文本块，或占满完整行的原文（`queued_command` 会包住它的提示词；引擎可能合并多条），按长度从长到短替换。`next({ ...e, message })` 改写的内容会“在之后被存储和发送”，因此模型和 transcript 只读到英文。空闲时提交的提示词在其自身的提交运行期间，此时保存的行就是这条提示词的行，即使下层 hook 改变了它的文本；无论原文出现在行中何处都会被替换。被下层 hook 改写的排队提示词，按实际进入的文本匹配。内容分布在多个文本块中的 SDK 消息会变成一个英文文本块。并入正在运行轮次、附带图片的提示词是例外：引擎不保留对带媒体的行的改写，因此由 `prompt.submit` 把英文交给下层，Claude Code 的历史中保留的也是这份英文。如果空闲提示词自身提交时保存的行没有换成英文，或者保存后的行仍显示原文，保存这一行的副本会显示一条 toast，说明模型可能会读到键入的原样文本，并且不绘制原文。`classic.UserPromptSubmit` hook 也会把英文交给设置中的 `UserPromptSubmit` 钩子。
+译文准备好后，提示词等待它的行（见[绘制原始提示词](#绘制原始提示词)），`next(e)` 传下去的是你**键入的**文本，因此 Claude Code 在它自己的提示词历史中记录你的中文。随后，提示词行的 `session.append` hook（door `prompt`，以及名为 `queued_command` 的行）在该行保存之前，把行中每个等待中的原文换成其英文：内容就是原文的文本块，或占满完整行的原文（`queued_command` 会包住它的提示词；引擎可能合并多条），按长度从长到短替换。`next({ ...e, message })` 改写的内容会“在之后被存储和发送”，因此模型和 transcript 只读到英文。空闲时提交的提示词在其自身的提交运行期间，此时保存的行就是这条提示词的行，即使下层 hook 改变了它的文本；无论原文出现在行中何处都会被替换。被下层 hook 改写的排队提示词，按实际进入的文本匹配。内容分布在多个文本块中的 SDK 消息会变成一个英文文本块。并入正在运行轮次、附带图片的提示词是例外：引擎不保留对带媒体的行的改写，因此由 `prompt.submit` 把英文交给下层，Claude Code 的历史中保留的也是这份英文，直到下次启动时恢复（见下文）。如果空闲提示词自身提交时保存的行没有换成英文，或者保存后的行仍显示原文，保存这一行的副本会显示一条 toast，说明模型可能会读到键入的原样文本，并且不绘制原文。`classic.UserPromptSubmit` hook 也会把英文交给设置中的 `UserPromptSubmit` 钩子。
 
-因此提示词历史无需额外处理：Up / Down 和 Ctrl+R 显示你键入的内容。在 Esc 取消已发送的提示词后、回退之后，以及对于早期版本以英文保存的历史条目，引擎仍会把已发送提示词存储的英文放回输入框；每当输入框从空变为有草稿时，会通过 `$.prompt.read` / `$.prompt.fill` 检查一次输入框，换入已知原文。它从不改动你键入的文本（`prompt.edit` 会标记它），且仅限终端。这些文本对来自本会话的翻译，以及输入缓存中你最近翻译过的提示词，因此早期版本以英文保存的条目也会被替换。未修改的调回原文会在确认原文字面量完整后重放其保存的译文，即使自动缓存关闭或记录使用旧契约也如此；编辑过的提示词走正常翻译流程。当前 Input 开关和语言要求设置仍然生效。在原生 transcript 中，你的消息保存的是实际提交的译文；原文以仅供显示的方式绘制在其下方，并保存在通知和本地日志中。详见[提示词历史保留你的中文](../README.zh-CN.md#提示词历史保留你的中文)。
+因此提示词历史无需额外处理：Up / Down 和 Ctrl+R 显示你键入的内容。早期版本保存的、或上述附带图片的提示词留下的译文英文行，会在文件本身中恢复：每份模块副本在 `session.start` 时执行一次，worker 在 Claude Code 写入该文件时所用的锁（`history.jsonl.lock`）下，把文本恰好是其会话在前后十分钟内翻译的某条提示词英文的每一行，换成该提示词的原文。在 Esc 取消已发送的提示词后和回退之后，引擎仍会把已发送提示词存储的英文放回输入框，事先没有任何 hook；每当输入框从空变为有草稿时，会用一次 `$.prompt.read` 和一次 `$.prompt.fill` 换入已知原文，因此英文仍可能显示一帧。它从不改动你键入的文本（`prompt.edit` 会标记它），且仅限终端。这些文本对来自本会话的翻译；对于尚未恢复的行，还来自输入缓存中你最近翻译过的提示词。未修改的调回原文会在确认原文字面量完整后重放其保存的译文，即使自动缓存关闭或记录使用旧契约也如此；编辑过的提示词走正常翻译流程。当前 Input 开关和语言要求设置仍然生效。在原生 transcript 中，你的消息保存的是实际提交的译文；原文以仅供显示的方式绘制在其下方，并保存在通知和本地日志中。详见[提示词历史保留你的中文](../README.zh-CN.md#提示词历史保留你的中文)。
 
 Claude Code 会跳过没有 `.catch` 且抛出异常的 mod hook，这会让原始提示词直接通过。因此，本 mod 的输入 handler 在**调用 `next` 之前**发生翻译、worker、本地记录或预览失败时，会明确丢弃该提示词。它从不以 `additionalContext` 附加译文来应对失败，因为那样中文原文仍会留在模型上下文中。
 
@@ -242,6 +242,7 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 翻译会跨越这次切换继续进行：
 
 - **两份副本都需要的信息保存在会话的 `$.state` 中**，每个会话一个成员：等待提示词行的译文（`waiting`）、当前轮次最后一个回复行（`reply`，主循环每轮开始时清空）、已被接手翻译的回答 step（`handled`）、已接手但尚未翻译的回答（`pending`，由新副本接着完成），以及设置 `TRANSLATOR_NO_PERSIST=1` 时的会话设置（`memory`）。如果某个回答的 step 在旧副本中运行，而新副本保存了它的回复行并收到 `turn.complete`，这个回答仍只翻译一次，并绘制在它的行下方。
+- **每个回答只由一份副本翻译。** 翻译回答之前，副本先取得该回答的租约：一个 worker 进程在系统临时目录中为它持有一个锁文件（以会话和回答的哈希命名），直到副本释放它，或副本卸载、宿主结束该进程为止。新副本处理一个旧副本仍在翻译的回答时，会等待这个租约：如果旧副本已经译完，就跳过该回答；如果旧副本先停止了，就由新副本翻译。
 - **每份副本运行自己的 worker**，即插件目录（`$.plugin.root`）中的 `bridge.mjs`，除非 `bridgePath` 选项指定了其他路径。
 - **worker 接受旧副本发送的内容。** 如果 Claude Code 拒绝重新加载（`reload failed, the previous version stays loaded`），之前的副本会通过更新后的 worker 继续翻译。由其他版本保存的会话设置会被忽略，而不是报错。
 - **写入 journal 的关联在主循环 step 结束前完成**，不挡在发往模型的路径上，因此 hook 返回后即停止的副本不会丢失恢复会话时用于重新绘制的记录。
@@ -251,8 +252,8 @@ agent 直接从你的克隆或安装目录加载 mod，因此更新、`git pull`
 ## 限制与信任
 
 - 在受支持的版本中，Mods 默认开启。`--safe-mode`、`--bare`、`disableAllHooks`、未受信任的工作区或受管理策略都可能禁用本插件；宿主拒绝加载时，插件无法强制执行翻译。禁用 hooks 时，`/translator` 只来自 `SKILL.md`，模型会回复说 Translator 没有运行；safe 和 bare 模式还会跳过你的 skills，因此那里没有 `/translator`。新安装后，请先用 `/translator status` 确认再依赖它。不需要旧的早期访问开关 `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS`。
-- 本 mod 可以启动固定的 Node worker、读写自身的本地翻译记录，并使用 Claude Code 的隔离 completion API（显式配置时也可使用 Pi 的服务商）。这不是沙箱。提示词以 JSON 形式通过标准输入传给 worker，从不经过 shell 插值或进程参数，主对话也从不传给 worker。
-- 使用 `--no-session-persistence` 时，还要设置 `TRANSLATOR_NO_PERSIST=1`，让 mod 不写入历史、日志和设置存储；mod 无法读取该命令行参数。无界面宿主自行决定如何显示通知；本地记录和主上下文隔离仍然有效。
+- 本 mod 可以启动固定的 Node worker、读写自身的本地翻译记录、按上文所述在 Claude Code 的提示词历史文件中恢复原文，并使用 Claude Code 的隔离 completion API（显式配置时也可使用 Pi 的服务商）。这不是沙箱。提示词以 JSON 形式通过标准输入传给 worker，从不经过 shell 插值或进程参数，主对话也从不传给 worker。
+- 使用 `--no-session-persistence` 时，还要设置 `TRANSLATOR_NO_PERSIST=1`，让 mod 不写入历史、日志和设置存储，也不改动 Claude Code 的提示词历史；mod 无法读取该命令行参数。只有不含文本的回答租约仍使用系统临时目录。无界面宿主自行决定如何显示通知；本地记录和主上下文隔离仍然有效。
 
 ## API 参考
 
@@ -284,7 +285,7 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-skill.test.mjs` 像安装器那样把 mod 链接进 skills 文件夹，并像桌面应用为新会话所做的那样在关闭所有 hook 的情况下列出命令：`/translator` 恰好出现一次，来自 `SKILL.md`，名称、描述和提示都与 mod 一致。作为新会话的第一条消息发送时，`/translator` 打开设置面板，按钮行显示文件中的设置，且没有模型请求；随后一条设置命令会改变按钮行；普通提示词的请求会向模型提供另一个 skill，但从不提供 `/translator`；会话的调试日志中没有 mod 被跳过的 hook。用 `--plugin-dir` 加载同一副本时，只列出 mod 自己的 `/translator`。一项 Node 检查确保 `SKILL.md` 与 `COMMAND_SPEC` 一致，并确保清单中的 `"skills": []` 仍在。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.16 验证记录](../docs/testing.md#verification-record-for-0616)（英文）报告 1,067 项 Node 测试和 56 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 abort fixture 验证两种后端的输出取消。这些 fixture 不调用付费模型。[0.6.16 验证记录](../docs/testing.md#verification-record-for-0616)（英文）报告 1,073 项 Node 测试和 56 项原生插件测试通过，无跳过项，覆盖预检、单次 completion 安全、历史原文调回与重放、字面量完整性，以及保持不变的同步 transcript 展示。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 

@@ -17,7 +17,7 @@ All Pi-specific code lives here; the shared translation rules live in `../shared
 - **Settings panel.** `/translator` opens a compact native panel with Input, Instruction, Output, Model (with search) and Thinking; `?` explains the selected row.
 - **Toggle bar and shortcuts.** A bar under the editor shows Input, Instruction and Output; click them in fullscreen mode, or press Ctrl+Alt+T, L or Y. Ctrl+Alt+C cancels pending translations in both directions.
 - **Branch settings.** Settings are saved per conversation branch and follow tree navigation, reload and resume.
-- **History keeps your words.** Pi's editor history holds what you typed. When Pi refills it from the stored rows, which hold the English (at startup, `pi -c`, `/tree` and a session switch), each translated row is mapped back to its original, and only then: English you type yourself stays English.
+- **History keeps your words.** Pi's editor history holds what you typed. When Pi refills it from the stored rows, which hold the English (at startup, `pi -c`, `/tree` and a session switch), each translated row is mapped back to its original, and only then: English you type yourself stays English. When `/tree` or `/fork` puts a translated prompt back in the editor, it puts back your original.
 - **Isolated requests.** Each fresh input translation or output part needing translation gets one `streamSimple` completion with no history, tools, provider retries, AI audit or repair call, on the session model or a pinned one, at the translator's own thinking level. A reply the provider reports as a refusal is asked once of the newest model of another family from the same provider.
 - **Journals.** A translation that proceeds past preflight is journaled beside the session file before any model call, so even a failed first prompt leaves a record. Preflight skips create no translation record.
 
@@ -102,7 +102,7 @@ A subagent's `pi -p` child, which a Pi terminal starts directly in JSON mode, tr
 | `controls.mjs` | Unified command, button/shortcut actions, validated branch settings and panel/widget lifecycle |
 | `settings.mjs` | Native five-option settings panel, searchable registry model picker and effective-thinking feedback |
 | `widget.mjs` | Below-editor toggle layout, theme, wrapping and native mouse hit testing |
-| `history.mjs` | Older records on the active branch, the shared, versioned exact-match cache, and the originals of refilled editor history |
+| `history.mjs` | Older records on the active branch, the shared, versioned exact-match cache, and the originals of refilled editor history and of a prompt `/tree` or `/fork` puts back |
 | `trace.mjs` | Journals kept beside the session; never writes to Pi's native session file |
 | `model.mjs` | Chooses the translator: the session model, at `thinkingLevel` clamped to what it supports, and the model asked after a refusal |
 | `backend.mjs` | Isolated Pi subprocess used by the command-line tool and by Claude Code's optional Pi backend |

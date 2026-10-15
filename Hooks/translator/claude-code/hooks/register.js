@@ -62,6 +62,7 @@ async function isCommand($, e, text) {
   try { return (await $.command.list()).some((command) => command.name === name); } catch { return true; }
 }
 let stepRows; // main-loop rows for the current provider step, bound to its session
+let historyRestored; // the history file's pass of this copy of the module
 
 // Serialize work per key. A rejected operation cannot poison the queue or block
 // another key.
@@ -86,17 +87,19 @@ async function rememberRecall($, sessionId, data) {
   } catch { /* The prompt history keeps the typed text whether or not these pairs are kept. */ }
 }
 // The engine puts a stored row's English back in the box (Esc cancelling a sent
-// prompt, a rewind, an entry an older release saved): checked once each time the
-// box goes from empty to a draft, and replaced by the original when known.
+// prompt, a rewind, an entry not yet restored in the history file): checked once
+// each time the box goes from empty to a draft, and replaced by the original when
+// known. A read and a fill, no more, so the original lands before the next frame.
 const drafts = new Map();
+let ownFill;
 async function restoreOriginal($, sessionId) {
   const recall = recallFor(sessionId);
   if (!recall.hasEnglish()) return;
   const { text } = await $.prompt.read();
   const record = recall.originalOf(text);
-  if (!record || await $.session.id() !== sessionId) return;
-  recall.pending = { text, original: record.original };
-  try { await $.prompt.fill({ text: record.original, mode: 'replace' }); } finally { recall.pending = undefined; }
+  if (!record) return;
+  ownFill = record.original;
+  try { await $.prompt.fill({ text: record.original, mode: 'replace' }); } finally { ownFill = undefined; }
 }
 // The entire read/modify/write/refresh of session settings, memory-only mode included.
 const inSessionQueue = (sessionId, run) => serialized(modeUpdates, sessionId, run);
@@ -717,7 +720,26 @@ async function scheduleAnswer($, job, signal) {
   if (!(await drawsLater($))) return translateAnswer($, work, signal);
   await changePending($, job.sessionId, (jobs) => [...jobs, { ...work, owner: '' }]);
 }
-const runAnswer = ($, job) => serialized(outputQueues, job.sessionId, () => translateAnswer($, job))
+// The lease of an answer this copy is about to translate (the worker's holdLease):
+// while another copy that is still alive translates it, this waits; `done` when
+// that copy translated it. release() ends it, as this copy's unload would.
+const leaseKey = (job) => `${job.turnId}:${job.step ?? ''}`;
+async function leaseAnswer($, job) {
+  const stream = $.process.spawn({ argv: ['node', await workerFile($)], input: JSON.stringify({ operation: 'lease', sessionId: job.sessionId, lease: leaseKey(job) }) });
+  stream.result.catch(() => {});
+  const release = () => { void stream.return().catch(() => {}); };
+  try {
+    let out = '';
+    for (let chunk; !out.includes('\n') && !(chunk = await stream.next()).done;) if (chunk.value.stream === 'stdout') out += chunk.value.text;
+    return { done: JSON.parse(out.split('\n')[0] || '{}').status === 'done', release };
+  } catch { release(); return { done: false, release }; }
+}
+// A reload's old copy, alive while it still runs a hook, may be translating the
+// answer too: the lease makes one of them do it.
+const runAnswer = ($, job) => serialized(outputQueues, job.sessionId, async () => {
+  const lease = await leaseAnswer($, job);
+  try { if (!lease.done) await translateAnswer($, { ...job, lease: leaseKey(job) }); } finally { lease.release(); }
+})
   .catch(() => outputWarning($, 'Output translation/recording unavailable; original answer retained.'))
   .finally(() => changePending($, job.sessionId, (jobs) => jobs.filter((entry) => !(entry.turnId === job.turnId && entry.step === job.step))));
 async function pendingFor($, sessionId) {
@@ -735,7 +757,7 @@ async function resumePending($, sessionId) {
   await changePending($, sessionId, (list) => list.map((job) => ({ ...job, owner: COPY })));
   for (const job of jobs) void runAnswer($, job);
 }
-async function translateAnswer($, { sessionId, turnId, answer, row, model }, signal) {
+async function translateAnswer($, { sessionId, turnId, answer, row, model, lease }, signal) {
   if (signal?.aborted) return;
   const here = async () => await $.session.id() === sessionId;
   const task = beginTranslation($, sessionId, 'output', signal);
@@ -743,7 +765,7 @@ async function translateAnswer($, { sessionId, turnId, answer, row, model }, sig
     const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
     if (!(await isLive($, task))) return;
     const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: model || await sessionModel($), modes,
-      ...(row && { row }) }, task.stop.signal, task.show);
+      ...(row && { row }), ...(lease && { lease }) }, task.stop.signal, task.show);
     if (!(await isLive($, task)) || result.status === 'cancelled') return;
     // The translation is complete. Host state/notice writes are asynchronous
     // and cannot be rolled back, so stop offering cancellation before them.
@@ -788,6 +810,10 @@ export function register(on, options) {
     }
     const sessionId = await $.session.id();
     try { await adopt($, sessionId); } finally { void resumePending($, sessionId).catch(() => {}); }
+    // Claude Code's prompt history file still holds the English that earlier
+    // releases saved: each line whose original is known gets it (the worker's
+    // restoreHistory), so Up shows it at every press.
+    historyRestored ??= invoke($, { operation: 'history' }, undefined, 30000).catch(() => {});
     return next(e);
   });
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
@@ -810,14 +836,10 @@ export function register(on, options) {
     return result;
   });
   on('prompt.fill', async ($, e, next) => {
-    const recall = recallFor(await $.session.id());
-    const pending = recall.pending;
-    if (pending && e.text === pending.original && e.mode === 'replace') {
-      // This mod's own fill lands only over the English it read, and is no edit.
-      return (await $.prompt.read()).text === pending.text ? next(e) : { isFilled: false };
-    }
+    // This mod's own fill of a put-back is no edit of the person's.
+    if (ownFill !== undefined && e.text === ownFill && e.mode === 'replace') return next(e);
     const result = await next(e);
-    if (result.isFilled) recall.edited(e.mode === 'replace' ? e.text : (await $.prompt.read()).text);
+    if (result.isFilled) recallFor(await $.session.id()).edited(e.mode === 'replace' ? e.text : (await $.prompt.read()).text);
     return result;
   });
   on('session.end', async ($, e, next) => {
