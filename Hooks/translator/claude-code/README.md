@@ -23,7 +23,7 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. Version 0.6.15 was tested on **2.1.299**, including its real terminal and desktop-surface fixtures; the desktop-surface and skill-menu fixtures also ran on **2.1.295**, the build the desktop app bundles. Earlier records cover **2.1.293**, **2.1.294** and **2.1.296**, not retested for this patch; see the [verification record](../docs/testing.md#verification-record-for-0615).
+- **Claude Code 2.1.292 or newer**, the installer's minimum for the Mods API this mod uses. Version 0.6.16 was tested on **2.1.300**, including its real terminal and desktop-surface fixtures; the desktop-surface, skill-menu, integration, live-session and cancellation fixtures also ran on **2.1.295**, the build the desktop app bundles. Earlier records cover **2.1.293**, **2.1.294**, **2.1.296** and **2.1.299**, not retested for this patch; see the [verification record](../docs/testing.md#verification-record-for-0616).
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -357,8 +357,8 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host abort fixture verifies output cancellation in both backends. No paid
-model calls are made by these fixtures. The [0.6.15 verification record](../docs/testing.md#verification-record-for-0615)
-reports 1,024 passing Node tests and 56 passing native plugin tests, with none
+model calls are made by these fixtures. The [0.6.16 verification record](../docs/testing.md#verification-record-for-0616)
+reports 1,067 passing Node tests and 56 passing native plugin tests, with none
 skipped, including preflight, one-completion safety, original-history recall and
 replay, literal integrity and unchanged synchronized transcript display.
 

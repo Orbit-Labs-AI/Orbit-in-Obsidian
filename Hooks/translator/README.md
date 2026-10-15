@@ -84,7 +84,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.15 was tested on Pi 1.2.0 and Claude Code 2.1.299; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294 and 2.1.296; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0615). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.16 was tested on Pi 1.2.0 and Claude Code 2.1.300; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294, 2.1.296 and 2.1.299; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0616). The Claude Code integration uses the Mods API.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -592,7 +592,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` drives the real Claude Code terminal through tmux and is skipped, saying so, when tmux is not installed.
 
-The [testing guide](docs/testing.md#verification-record-for-0615) records the 1,024 passing Node tests, 56 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.15.
+The [testing guide](docs/testing.md#verification-record-for-0616) records the 1,067 passing Node tests, 56 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.16.
 
 ## Further reading
 

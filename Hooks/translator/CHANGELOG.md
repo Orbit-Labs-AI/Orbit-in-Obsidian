@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.6.16 — 2026-10-16
 
 ### Fixed
 
@@ -28,7 +28,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- Scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. Claude Code picks the new mod up by itself; in a session the desktop app runs, start a new session or run `/reload-plugins`. Run `/reload` in Pi. Entries an earlier release saved in Claude Code's prompt history stay English; Translator swaps in the original when it knows it, for this session's prompts and your recent prompts in any session; a second Up press in a row shows such an entry's English, since Claude Code tells a mod nothing as Up moves between entries. A translation that 0.6.15's worker prepared and the new one finishes during the update still completes.
+- This is routine patch **0.6.16**; see its [verification record](docs/testing.md#verification-record-for-0616). Scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. Claude Code picks the new mod up by itself; in a session the desktop app runs, start a new session or run `/reload-plugins`. Run `/reload` in Pi. Entries an earlier release saved in Claude Code's prompt history stay English; Translator swaps in the original when it knows it, for this session's prompts and your recent prompts in any session; a second Up press in a row shows such an entry's English, since Claude Code tells a mod nothing as Up moves between entries. A translation that 0.6.15's worker prepared and the new one finishes during the update still completes.
 
 ## 0.6.15 — 2026-10-15
 

@@ -84,7 +84,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.15 已在 Pi 1.2.0 和 Claude Code 2.1.299 上测试；其桌面应用相关测试还在桌面应用自带的 Claude Code 2.1.295 上运行过。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294 和 2.1.296，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0615)（英文）。Claude Code 集成使用 Mods API。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；安装器会拒绝更旧的版本。0.6.16 已在 Pi 1.2.0 和 Claude Code 2.1.300 上测试；其桌面应用相关测试还在桌面应用自带的 Claude Code 2.1.295 上运行过。早期记录还覆盖 Pi 1.1.0 以及 Claude Code 2.1.293、2.1.294、2.1.296 和 2.1.299，但本补丁没有重测这些旧版本。详见[验证记录](docs/testing.md#verification-record-for-0616)（英文）。Claude Code 集成使用 Mods API。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -593,7 +593,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 终端界面；未安装 tmux 时会跳过并说明原因。
 
-[测试文档](docs/testing.md#verification-record-for-0615)（英文）记录了 0.6.15 通过的 1,024 项 Node 测试、56 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
+[测试文档](docs/testing.md#verification-record-for-0616)（英文）记录了 0.6.16 通过的 1,067 项 Node 测试、56 项 Claude 插件测试、测试矩阵和仍存在的证据边界。
 
 ## 延伸阅读
 

@@ -4,7 +4,7 @@
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.6.16 — 2026-10-16
 
 ### 修复
 
@@ -28,7 +28,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。Claude Code 会自行加载新的 mod；在桌面应用运行的会话中，新建会话或执行 `/reload-plugins`。在 Pi 中执行 `/reload`。早期版本保存在 Claude Code 提示词历史中的条目仍是英文；Translator 知道原文时（本会话的提示词，以及你在任何会话中最近发送的提示词）会替换成原文；连续第二次按 Up 时，这类条目显示的是英文，因为 Up 在条目之间移动时 Claude Code 不会通知 mod。更新期间由 0.6.15 的 worker 准备、由新 worker 完成的翻译仍能完成。
+- 这是例行补丁 **0.6.16**；参见其[验证记录](docs/testing.md#verification-record-for-0616)（英文）。扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。Claude Code 会自行加载新的 mod；在桌面应用运行的会话中，新建会话或执行 `/reload-plugins`。在 Pi 中执行 `/reload`。早期版本保存在 Claude Code 提示词历史中的条目仍是英文；Translator 知道原文时（本会话的提示词，以及你在任何会话中最近发送的提示词）会替换成原文；连续第二次按 Up 时，这类条目显示的是英文，因为 Up 在条目之间移动时 Claude Code 不会通知 mod。更新期间由 0.6.15 的 worker 准备、由新 worker 完成的翻译仍能完成。
 
 ## 0.6.15 — 2026-10-15
 

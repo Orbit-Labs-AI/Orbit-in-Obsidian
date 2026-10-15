@@ -1,5 +1,49 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.6.16
+
+Local run: **2026-10-16**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude
+Code **2.1.300**, tmux **3.7c**. `npm run test:all`: **1,067 Node tests passed,
+0 failed, 0 skipped**, followed by **56 native Claude plugin tests passed,
+0 failed**. Plugin validation and generated shared-copy parity passed. Every
+model response came from a synthetic local fixture; no paid model calls or
+private prompt history were used.
+
+Against the desktop app's bundled Claude Code **2.1.295** (a `claude` first on
+`PATH`), `claude-skill.test.mjs`, `claude-desktop.test.mjs`,
+`claude-integration.test.mjs`, `claude-live-session.test.mjs` and
+`claude-cancellation.test.mjs`: **9 passed**, so that engine loads the mod with
+its new `classic.UserPromptSubmit` hook and `$.command.list()` call. A local
+documentation checker passed **314 relative links/anchors** across the Translator
+and repository guides. `npm pack --dry-run` includes **47 files**, the new
+`shared/recall.mjs` among them. Release-policy unit tests: **24 passed**;
+`bash -n install.sh` and `git diff --check` passed. The validator's run against
+`origin/main` is recorded in the release PR. `npm run test:coverage` was not run
+for this patch.
+
+0.6.16 translates Claude Code answers after their turn, lets Claude Code's prompt
+history keep the typed text while the stored row is English, removes the band
+hotkeys, restores drawings and settings across switches, branches and forks,
+translates long native answers in parts with one fallback round, and brings the
+same release, queue, history and fallback behavior to Pi (see the changelog).
+Before release, an offline review of the change ran real-host scenarios on Claude
+Code 2.1.300 and 2.1.295 and Pi 1.2.0 and confirmed 29 defects in the unreleased
+code; the fixes for them are covered by the suite above. Known limits that remain:
+
+- Claude Code: a reload while an old copy of the mod still runs a hook may
+  translate an in-flight answer twice (one extra model call, a second notice).
+- Claude Code: a second Up press in a row shows an older release's English, and
+  an Esc or rewind put-back may show its English for one frame; the engine
+  raises no hook for either.
+- Claude Code's Pi backend asks no other model after a refusal.
+- Pi: `/tree` and `/fork` fill the editor with the stored English row; a
+  translation that `/reload`, navigation or a session switch stops leaves a
+  `cancelled` card rather than finishing.
+
+Not checked by hand: the desktop app's own painting, physical key delivery and
+the Claude mobile app or VS Code extension. Pi 1.0.4 and 1.1.0 and Claude Code
+2.1.292 to 2.1.299, except 2.1.295 as stated above, were not retested.
+
 ## Verification record for 0.6.15
 
 Local run: **2026-10-15**, macOS **27.2**, Node **26.8.2**, Pi **1.2.0**, Claude

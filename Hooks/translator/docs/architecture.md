@@ -8,10 +8,10 @@ see the [0.6.10 verification record](testing.md#verification-record-for-0610).
 optional. 0.6.13 keeps them too and lists Claude Code's `/translator` before any
 hook runs. 0.6.14 keeps them as well and asks another model once for a native
 Claude Code reply cut short before its end marker. 0.6.15 keeps them too and draws the
-original of a prompt folded into a long turn in the desktop app at once. The
-changes under `Unreleased` in the changelog keep them as well: Claude Code stores
-a prompt's row in English while its prompt history keeps the typed text,
-translates answers after their turn, and sends a long native answer in parts.
+original of a prompt folded into a long turn in the desktop app at once. 0.6.16
+keeps them as well: Claude Code stores a prompt's row in English while its prompt
+history keeps the typed text, translates answers after their turn, and sends a
+long native answer in parts.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.

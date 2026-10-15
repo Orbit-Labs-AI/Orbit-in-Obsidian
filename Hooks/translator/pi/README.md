@@ -150,7 +150,7 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.6.15 verification record](../docs/testing.md#verification-record-for-0615)
+physical-terminal tests. The [0.6.16 verification record](../docs/testing.md#verification-record-for-0616)
 reports the complete passing suite on Pi 1.2.0, including both-direction literal
 masking/skips, single-completion response safety, long parts, cache integrity and
 real steer/follow-up delivery ordering. Pi 1.0.4 and 1.1.0 were tested for earlier
