@@ -106,7 +106,7 @@ export const DEMO = [
   '',
   '[^local]: This demo makes no model request and does not enter model context. Use `/rich-markdown preview demo` for the browser version.',
   '',
-  'Apple Terminal uses structural text math and ANSI half-block image thumbnails, not pixel-image protocols. Colored cards also keep math in text so their backgrounds and scrolling remain safe. Unsupported diagrams and unavailable images retain readable source or references.',
+  'Ghostty/Kitty can typeset LaTeX inside paragraphs and colored cards. Apple Terminal uses structural text math and ANSI thumbnails, not pixel-image protocols. Use /rich-markdown setup to check this terminal. Unsupported content retains readable text or source.',
 ].join('\n');
 
 /** The same inline syntax must work inside and after colored surfaces. */
@@ -137,7 +137,17 @@ export const BLOCK_DEMO = [
 
 export const MATH_DEMO = [
   '# Formula gallery', '',
-  'Display equations are centered without code-like frames. Text terminals use structural Unicode math; compatible uncolored transcripts can use MathJax images.', '',
+  'Completed LaTeX expressions upgrade during streaming. Ghostty/Kitty typeset inline and display math; text terminals retain structural layouts.', '',
+  '## Three classical results', '',
+  '**1. The Gaussian integral**', '',
+  '$$', '\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}', '$$', '',
+  'The area under this bell curve is $\\sqrt{\\pi}$.', '',
+  '**2. The Basel problem**', '',
+  '$$', '\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}', '$$', '',
+  'The sum of the reciprocal squares converges to $\\pi^2/6$.', '',
+  '**3. Small-angle approximation**', '',
+  '$$', '\\sin(\\theta) \\approx \\theta', '$$', '',
+  'This approximation applies when $\\theta$ is close to zero, measured in radians.', '',
   '## Fractions and radicals', '',
   '$$', 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', '$$', '',
   '$$', '\\frac{1}{1+\\frac{1}{x}} + \\sqrt[3]{x+1}', '$$', '',

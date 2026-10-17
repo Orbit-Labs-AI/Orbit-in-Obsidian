@@ -100,7 +100,6 @@ test('colored and padded math stays centered, frameless, and free of pixel-image
   assert.ok(cells.every(row => row.every(cell => !cell.bgDefault && cell.bg === 0x50204b)));
   const padded = new tui.Box(1, 0);
   const child = markdown(formula);
-  adapter.allowImages(child);
   padded.addChild(child);
   assert.doesNotMatch(padded.render(64).join('\n'), /\x1b_G/);
 });
