@@ -18,7 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
-| [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as an Agent section above a Human section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
+| [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules, and items are dragged between the sections | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 
@@ -66,11 +66,11 @@ Then turn on **Tweet Card** in **Settings → Community plugins**. The [Tweet Ca
 
 ### Split Explorer
 
-An Obsidian plugin for vaults shared with AI agents. The file explorer becomes two sections: Agent above, Human below.
+An Obsidian plugin for vaults shared with AI agents. The file explorer becomes two sections: Human above, Agent below.
 
 - **No new folders.** Both sections show the vault's real folders; each lists only its own files and the folders that lead to them.
 - **Sorted by property or rule.** A note with `workspace: agent` goes to Agent, and rules written like `.gitignore` send folders and other files there. Everything else is Human.
-- **Moving is one click.** Right-click → **Move to Agent section**, or drop items on a section's label. Agents can file their own notes by setting the property.
+- **Moving is one drag.** Drag files or folders from one list into the other, or right-click → **Move to Agent section**; nothing moves on disk. Agents can file their own notes by setting the property.
 - **Still Obsidian's explorer.** Sorting, the filter box, drag and drop, renaming and Iconic icons work in both sections.
 
 Quick start:

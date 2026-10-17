@@ -5,9 +5,9 @@ English | [简体中文](README.zh-CN.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.14%20desktop-7C3AED?logo=obsidian&logoColor=white)](#requirements)
 
-**One vault, two file lists: what you keep for your agents above, your own notes below, and no extra folders.**
+**One vault, two file lists: your own notes above, what you keep for your agents below, and no extra folders.**
 
-Split Explorer is an Obsidian plugin for vaults that people share with AI agents. It splits the file explorer into an **Agent** section above the usual **Files** list, which becomes the **Human** section. Both show the vault's real folders; each lists only the files that belong to it, together with the folders that lead to them. Nothing is moved and no "Agent" or "Human" folders are created, so the folder structure stays as deep as it was. The plugin has no dependencies and no build step: `main.js` is the source.
+Split Explorer is an Obsidian plugin for vaults that people share with AI agents. It splits the file explorer in two: the usual **Files** list becomes the **Human** section, and an **Agent** section sits below it. Both show the vault's real folders; each lists only the files that belong to it, together with the folders that lead to them. Nothing is moved and no "Agent" or "Human" folders are created, so the folder structure stays as deep as it was. The plugin has no dependencies and no build step: `main.js` is the source.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
@@ -24,7 +24,7 @@ Split Explorer is an Obsidian plugin for vaults that people share with AI agents
 - **Two sections, the same folders.** A note about a project can sit in the Human section while its agent instructions sit in the Agent section, both under the same project folder. A folder appears in each section that has something inside it; an empty folder stays in the section it belongs to.
 - **Notes say where they belong.** A note with the property `workspace: agent` goes to the Agent section, `workspace: human` to the Human section. Agents can set the property themselves when they write notes, and any tool that reads front matter sees it.
 - **Rules for folders and other files.** Agent rules in the settings, written like `.gitignore`, send whole folders, file types or names to the Agent section; a line starting with `!` sends them back. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` start in Agent.
-- **Moving is one click.** Right-click a file, a folder or a selection and choose **Move to Agent section** or **Move to Human section**, or drop items on a section's label. Notes and folders created from a section's buttons or menus stay in that section.
+- **Moving is one drag.** Drag files, folders or a selection from one list into the other, or right-click and choose **Move to Agent section** or **Move to Human section**. Notes and folders created from a section's buttons or menus stay in that section.
 - **The rest of the explorer keeps working.** Each section is Obsidian's own file explorer, with its sorting, filter box, drag and drop, renaming and context menus. Each remembers its own expanded folders. **Reveal file in navigation**, breadcrumbs and folder bookmarks open the section that has the item, and the open file is highlighted only where it is listed.
 - **Fits your vault.** Theme styles apply to both sections, icons from the [Iconic](https://github.com/gfxholo/iconic) plugin appear in both, and the plugin's words follow Obsidian's language (English or Simplified Chinese).
 
@@ -65,11 +65,11 @@ cd orbit-tools/Obsidian/split-explorer
 ./install.sh /path/to/vault
 ```
 
-Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Split Explorer**. The Agent section opens above Files, at about a third of the sidebar's height; drag the divider to resize it. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Split Explorer**. The Agent section opens below Files, at about a third of the sidebar's height; drag the divider to resize it, or put it above Files in the settings. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
 
 ## Usage
 
-- **Move items between sections.** Right-click → **Move to Agent section** / **Move to Human section**. With several items selected, the menu offers to move those that are not already there. You can also drag items onto the **Agent** or **Human** label, or run a command on the open file.
+- **Move items between sections.** Drag files, folders or a selection from one list and drop them anywhere in the other list, or on its **Agent** or **Human** label. Or right-click → **Move to Agent section** / **Move to Human section**; with several items selected, the menu offers to move those that are not already there. A command does the same for the open file.
 - **What moving changes.** Moving a note sets its property, or removes it when the note's folder already puts it in the target section. Moving a folder, an image or any other file that is not a note adds a line such as `/Projects/Specs` (or `!/Projects/Specs` for Human) to the Agent rules, or removes it when it is no longer needed. Rule lines follow renames and moves made inside Obsidian.
 - **Create in a section.** The **New note** and **New folder** buttons and folder menus of a section keep what they create in that section. A note created this way gets its property right away; with Templater's folder templates, the template is still applied and the property is kept.
 - **Have agents file their notes.** Ask your agents, for example in `AGENTS.md`, to start the notes they write for themselves with:
@@ -80,9 +80,9 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
   ---
   ```
 
-- **Turn the split off.** Close the Agent section's tab: Files lists everything again. **Show Agent section** (command or settings) brings it back above Files.
+- **Turn the split off.** Close the Agent section's tab: Files lists everything again. **Show Agent section** (command or settings) brings it back.
 
-Dragging an item onto a folder inside the other section still moves the file into that folder, as Obsidian always does; to change only its section, drop it on the label.
+Dragging between the two lists only changes the items' section: nothing moves on disk, wherever in the other list you drop them. Dragging within one list still moves files between folders, as in Obsidian.
 
 ## Settings and commands
 
@@ -90,10 +90,11 @@ Dragging an item onto a folder inside the other section still moves the file int
 
 | Setting | What it does | Default |
 |---|---|---|
-| Agent section → **Show** | Open the Agent section above Files | — |
+| Agent section → **Show** | Open the Agent section next to Files | — |
+| Agent section position | Below Files or above Files; changing it moves an open Agent section | Below Files |
 | Property | The note property that names a section; its value is `agent` or `human` | `workspace` |
 | Agent rules | Patterns that send files and folders to the Agent section, one per line; see [Agent rules](#agent-rules) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` |
-| Section labels | Show **Agent** and **Human** above the two lists; the labels are also drop targets | On |
+| Section labels | Show **Human** and **Agent** above the two lists; the labels are also drop targets | On |
 
 Commands:
 
@@ -117,7 +118,7 @@ cd Obsidian/split-explorer
 npm test
 ```
 
-The tests cover rule parsing and matching, renames and moves of rule lines, how notes, folders and empty folders are sorted into sections, settings validation, the English and Chinese strings, the method wrapping that the plugin relies on, and the release metadata. The behaviour inside Obsidian was checked in Obsidian 1.14.4 on macOS, in a separate test vault with the Things theme, Iconic 1.1.10 and Templater 2.25.1: the split layout, moving notes, folders and other files, renames, creating from each section, reveals, highlighting, drag onto a label, turning the plugin and the split off and on, reloading, the settings page in English and Chinese, and the time to sort 5,000 notes. The [test record](docs/testing.md) lists each check, and the [development record](docs/development.md) explains the decisions behind them.
+The tests cover rule parsing and matching, renames and moves of rule lines, how notes, folders and empty folders are sorted into sections, settings validation, the English and Chinese strings, the method wrapping that the plugin relies on, and the release metadata. The behaviour inside Obsidian was checked in Obsidian 1.14.4 on macOS, in a separate test vault with the Things theme, Iconic 1.1.10 and Templater 2.25.1: the split layout and its position setting, moving notes, folders and other files, renames, creating from each section, reveals, highlighting, dragging between the lists and onto a label, turning the plugin and the split off and on, reloading, the settings page in English and Chinese, and the time to sort 5,000 notes. The [test record](docs/testing.md) lists each check, and the [development record](docs/development.md) explains the decisions behind them.
 
 ## Limitations
 

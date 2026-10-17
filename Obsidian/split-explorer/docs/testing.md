@@ -24,7 +24,8 @@ To keep the maintainer's running Obsidian and its vault list untouched, the test
 
 | Check | Result |
 |---|---|
-| First run: the Agent section opens above Files, at 35% and 65% of the sidebar | Pass |
+| First run: the Agent section opens below Files, with 65% of the sidebar for Files and 35% for Agent | Pass |
+| The position setting moves an open Agent section above Files and back below, keeping the folders it had expanded | Pass, after the fix described in the development record |
 | Agent lists the two notes marked by property and both `AGENTS.md` files, with the folders that lead to them; Human lists everything else, including the empty folder; the `.py` file stays hidden as before | Pass |
 | Plugin off: Files lists all 33 items, both labels go, and the Agent tab shows "Plugin no longer active". Plugin on again: the split returns | Pass |
 | A folder moved to Agent gets a rule line and takes its notes along | Pass |
@@ -34,6 +35,10 @@ To keep the maintainer's running Obsidian and its vault list untouched, the test
 | An image moved to Agent and back adds and removes its rule line; `data.json` holds the rules | Pass |
 | Menu items: one item offers the other section; a mixed selection offers both with counts, singular for one | Pass |
 | A note dropped on the Agent label moves to Agent | Pass |
+| A folder dragged from the Human list onto a row of the Agent list changes section without moving on disk, and the Agent section is highlighted while the folder hovers over it | Pass |
+| A note dragged from the Agent list onto the empty part of the Human list loses its property and moves to Human | Pass |
+| A dragged selection of a folder and a note moves to the other section together | Pass |
+| A drag within one list, and a drag that starts outside both lists, are left to Obsidian; ending a drag clears the highlight | Pass |
 | **New note** in the Agent section: the note gets the property, is listed only in Agent and opens in the editor | Pass |
 | **New folder** in the Agent section: the folder gets a rule line and its inline rename starts in the Agent section; renaming it keeps it there | Pass |
 | With auto-reveal on in both sections: a Human file is highlighted only in Human and the Agent section expands nothing; an Agent file is highlighted only in Agent and Human expands nothing | Pass, after the fix described in the development record |
@@ -47,10 +52,11 @@ To keep the maintainer's running Obsidian and its vault list untouched, the test
 | A note with invalid YAML front matter: left unchanged, a notice explains why, and it stays in Human | Pass |
 | Obsidian in Chinese: menu items, commands and the settings page use the Chinese strings | Pass |
 | The settings page in English and Chinese, including the full-width rules box | Pass |
+| After adding the position setting and dragging between lists: moving folders and notes, renames, creating from Agent, highlighting, reveals and Iconic icons checked again | Pass |
 | 5,141 items (5,000 notes added, every tenth marked for Agent): sorting both sections takes 3.4 ms with warm caches and 5.9 ms after re-classifying everything, against 2.2 ms for Files alone without the plugin | Measured |
 
 ## Not verified
 
-- Dragging with a real mouse: the label's drop handling was driven with synthetic drag events and Obsidian's drag state. Dragging onto folders uses Obsidian's own code.
+- Dragging with a real mouse: dragging between the lists and onto a label was driven with synthetic drag events and Obsidian's drag state, and the highlight was checked through the DOM. Dragging within a list uses Obsidian's own code.
 - Mobile (the plugin is desktop-only), Windows and Linux, Obsidian versions other than 1.14.4, themes other than the default and Things, and explorer plugins other than Iconic.
 - Syncing `data.json` between devices with Obsidian Sync.
