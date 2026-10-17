@@ -53,6 +53,15 @@ test('initial Tweet Card release remains independent', t => {
   const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
   assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
 });
+test('initial Split Explorer release uses its own branch, zero baseline and both manifests', t => {
+  const f = fixture(t); f.tool('split-explorer', '0.0.1'); f.commit();
+  const result = f.check({ branch: 'split-explorer', tag: 'split-explorer-v0.0.1' });
+  assert.equal(result.before, '0.0.0');
+  assert.equal(result.directory, 'Obsidian/split-explorer');
+  assert.throws(() => f.check({ branch: 'tweet-card' }), /split-explorer releases/);
+  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ version: '0.0.2' })); f.commit();
+  assert.throws(() => f.check({ branch: 'split-explorer' }), /manifest.json must match/);
+});
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
   const result = f.check({ branch: 'pi-metrics', tag: 'pi-metrics-v0.0.1' });

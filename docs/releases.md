@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Translator | `translator` | `Hooks/translator` | 0.6.1 |
 | Tweet Card | `tweet-card` | `Obsidian/tweet-card` | 0.0.1 |
+| Split Explorer | `split-explorer` | `Obsidian/split-explorer` | New tool; first release 0.0.1 |
 | WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
 | Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
 
@@ -21,11 +22,11 @@ Agents may increment **only the last component, exactly once per routine release
 
 - Translator: `0.6.1 → 0.6.2`.
 - WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
-- Tweet Card and Pi Metrics: first `0.0.1`, then `0.0.2`.
+- Tweet Card, Pi Metrics and Split Explorer: first `0.0.1`, then `0.0.2`.
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 
-Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's package and Obsidian manifest; Gateway's package and both root versions in its lockfile. Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
+Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's and Split Explorer's package and Obsidian manifest; Gateway's package and both root versions in its lockfile. Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
 
 ## Release checks
 
