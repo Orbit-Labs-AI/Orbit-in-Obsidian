@@ -18,6 +18,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
+| [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as an Agent section above a Human section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 
@@ -63,6 +64,24 @@ cd orbit-tools/Obsidian/tweet-card
 
 Then turn on **Tweet Card** in **Settings → Community plugins**. The [Tweet Card guide](Obsidian/tweet-card/README.md) covers usage and settings, and the [changelog](Obsidian/tweet-card/CHANGELOG.md) lists what changed in each version.
 
+### Split Explorer
+
+An Obsidian plugin for vaults shared with AI agents. The file explorer becomes two sections: Agent above, Human below.
+
+- **No new folders.** Both sections show the vault's real folders; each lists only its own files and the folders that lead to them.
+- **Sorted by property or rule.** A note with `workspace: agent` goes to Agent, and rules written like `.gitignore` send folders and other files there. Everything else is Human.
+- **Moving is one click.** Right-click → **Move to Agent section**, or drop items on a section's label. Agents can file their own notes by setting the property.
+- **Still Obsidian's explorer.** Sorting, the filter box, drag and drop, renaming and Iconic icons work in both sections.
+
+Quick start:
+
+```sh
+cd orbit-tools/Obsidian/split-explorer
+./install.sh /path/to/vault
+```
+
+Then turn on **Split Explorer** in **Settings → Community plugins**. The [Split Explorer guide](Obsidian/split-explorer/README.md) covers rules, settings and limitations, and the [changelog](Obsidian/split-explorer/CHANGELOG.md) lists what changed in each version.
+
 ### WeChat Gateway
 
 An independent local Tencent iLink gateway using Pi's complete configured tools, persistent parallel tasks, image/video/audio/file input and replies, quoted conversation continuation, controlled cross-task memory and natural-language recurring/one-time reminders. Quoted follow-ups and typed attachment captions can contribute lasting preferences and explicit goals. Bounded internal task summaries and daily rollups provide fresh reminder context without importing old chats or a separate summary-model job. Memory pause/off is respected; hourly feedback still requires separate opt-in and scoped review authorization. Accepted tasks stay quiet until a result or failure; results retain a lightweight task number without divider lines. Same-task follow-ups use bounded recent replies to avoid repetitive answers; narrowly recognized redundant courtesies need no extra model call. An optional Gateway-only Astra Light preset keeps desktop reasoning unchanged. Paragraph-separated lists, vertical table records and protected code blocks improve reply readability across desktop and mobile views; actual client rendering still needs owner acceptance. Requires Node.js 24+, configured Pi 1.1.0+ and FFmpeg/FFprobe for audio/video; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
@@ -90,6 +109,7 @@ orbit-tools/
 ├── Hooks/
 │   └── translator/              # Translator: source, installer, documentation and tests
 ├── Obsidian/
+│   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
 ├── Gateways/
 │   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
@@ -119,6 +139,13 @@ cd Obsidian/tweet-card
 npm test
 ```
 
+Split Explorer's tests also need Node.js 22.19 or newer; they use stub vaults and do not need Obsidian:
+
+```sh
+cd Obsidian/split-explorer
+npm test
+```
+
 WeChat Gateway's offline suite (FFmpeg/FFprobe required; `npm run test:host` additionally checks installed Pi with localhost-only deterministic model fixtures, never external completions):
 
 ```sh
@@ -140,7 +167,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `tweet-card`, `wechat-gateway`, and `pi-metrics`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, and `pi-metrics`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

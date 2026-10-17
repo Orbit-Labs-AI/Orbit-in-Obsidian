@@ -6,6 +6,7 @@ import path from 'node:path';
 export const TOOLS = {
   translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
   'tweet-card': { directory: 'Obsidian/tweet-card', branch: 'tweet-card', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
+  'split-explorer': { directory: 'Obsidian/split-explorer', branch: 'split-explorer', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
   'pi-metrics': { directory: 'Pi/pi-metrics', branch: 'pi-metrics', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
 };

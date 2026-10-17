@@ -35,6 +35,17 @@ git diff --check
 
 Its tests use synthetic fixtures and never contact X; rendering inside Obsidian is checked by hand, as its [README](Obsidian/tweet-card/README.md#development-and-tests) records.
 
+Split Explorer, another Obsidian plugin, also has no dependencies or build step:
+
+```sh
+cd Obsidian/split-explorer
+npm test
+bash -n install.sh
+git diff --check
+```
+
+Its tests use stub vaults; behaviour inside Obsidian is checked by hand in a separate test vault, as its [test record](Obsidian/split-explorer/docs/testing.md) describes.
+
 Pi Metrics is a Pi extension with no runtime dependencies to install or build step:
 
 ```sh
@@ -90,7 +101,7 @@ Chinese text that serves as translation input or output, literal-protection data
 
 ### Iteration and releases
 
-- **Independent branches, many commits.** Use long-lived `translator`, `tweet-card`, `wechat-gateway` and `pi-metrics` branches. Topic branches start from and merge back into their own tool branch. Commit complete improvements frequently without requiring a version bump for each commit. Never mix unpublished tool changes. Only coherent version-release PRs enter `main`, with one tool per PR plus necessary shared rules. Merge with a merge commit rather than squash/rebase so all commits remain. Keep development branches and merge released main back after publication. See [release workflow and checks](docs/releases.md).
+- **Independent branches, many commits.** Use long-lived `translator`, `tweet-card`, `split-explorer`, `wechat-gateway` and `pi-metrics` branches. Topic branches start from and merge back into their own tool branch. Commit complete improvements frequently without requiring a version bump for each commit. Never mix unpublished tool changes. Only coherent version-release PRs enter `main`, with one tool per PR plus necessary shared rules. Merge with a merge commit rather than squash/rebase so all commits remain. Keep development branches and merge released main back after publication. See [release workflow and checks](docs/releases.md).
 - **A changelog entry with every change.** Every pull request that changes behavior, commands, configuration or documentation adds an entry to the tool's `CHANGELOG.md` and `CHANGELOG.zh-CN.md`, under `## Unreleased` at the top. Write for users: what changed, and what they need to do.
 - **Release often, in small steps.** A routine release raises only the last version number, for example `0.6.1` → `0.6.2`. Change the version in all of that tool's manifests together: package plus Claude plugin, Obsidian manifest or lockfile as applicable. Turn `## Unreleased` into `## x.y.z — YYYY-MM-DD` in both changelogs. Never reset an existing `0.2.x` or `0.6.x` series to `0.0.x`.
 - **Milestones need approval.** Raising the middle or first number (`0.6.x` → `0.7.0`, or `1.0.0`) is a milestone release: a periodic summary of many small releases. Make one only with explicit approval from the user/maintainer, `yhyfhgs`, for the specific tool and target version, never on your own initiative or merely because a feature was added. The publishing agent checks the PR for an exact maintainer approval comment; agents must not manufacture it.
