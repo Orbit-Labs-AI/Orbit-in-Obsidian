@@ -6,13 +6,13 @@ const { sanitizeSettings, DEFAULTS, STRINGS } = loadPlugin(["sanitizeSettings", 
 
 test("missing or invalid settings fall back to the defaults", () => {
   const settings = sanitizeSettings(undefined);
-  assert.deepEqual(settings, { property: "workspace", rules: [...DEFAULTS.rules], labels: true });
-  assert.deepEqual(sanitizeSettings({ property: "  ", rules: "AGENTS.md", labels: "no", unknown: 1 }), settings);
+  assert.deepEqual(settings, { property: "workspace", rules: [...DEFAULTS.rules], labels: true, position: "below" });
+  assert.deepEqual(sanitizeSettings({ property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1 }), settings);
 });
 
 test("valid settings are kept, with rule lines trimmed and blank lines dropped", () => {
-  const settings = sanitizeSettings({ property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false });
-  assert.deepEqual(settings, { property: "audience", rules: ["/Specs", "# note"], labels: false });
+  const settings = sanitizeSettings({ property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above" });
+  assert.deepEqual(settings, { property: "audience", rules: ["/Specs", "# note"], labels: false, position: "above" });
 });
 
 test("the defaults are not shared with the settings they produce", () => {

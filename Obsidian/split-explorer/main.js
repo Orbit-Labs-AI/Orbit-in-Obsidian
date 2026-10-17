@@ -4,14 +4,15 @@
  * Split Explorer (Orbit Labs) — shows the file explorer as two sections, Agent and Human.
  *
  * The core Files view becomes the Human section and a second Files view, registered by
- * this plugin, becomes the Agent section. Both show the vault's real folders: each lists
- * only the files that belong to it, with the folders needed to reach them, so no "Agent"
- * or "Human" folders are ever created.
+ * this plugin, becomes the Agent section, below it by default. Both show the vault's real
+ * folders: each lists only the files that belong to it, with the folders needed to reach
+ * them, so no "Agent" or "Human" folders are ever created.
  *
  * A note belongs to the section its property names (`workspace: agent` or `human` by
  * default). Other files and folders follow the Agent rules in the settings, patterns in
  * the style of .gitignore, and anything without a property or rule of its own follows its
- * folder. Everything else is Human.
+ * folder. Everything else is Human. Dragging items from one list to the other changes
+ * their section; dragging within a list still moves files between folders.
  *
  * Obsidian has no public API for filtering the file explorer. The plugin wraps five
  * methods of the core explorer view (getSortedFolderItems, onFileOpen, revealActiveFile,
@@ -45,14 +46,17 @@ const DEFAULTS = Object.freeze({
   property: 'workspace',
   rules: Object.freeze(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']),
   labels: true,
+  position: 'below',                         // the Agent section's place: below or above Files
 });
+const POSITIONS = ['below', 'above'];
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeSettings(saved) {
-  const settings = { property: DEFAULTS.property, rules: [...DEFAULTS.rules], labels: DEFAULTS.labels };
+  const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules] };
   if (typeof saved?.property === 'string' && saved.property.trim()) settings.property = saved.property.trim();
   if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
   if (typeof saved?.labels === 'boolean') settings.labels = saved.labels;
+  if (POSITIONS.includes(saved?.position)) settings.position = saved.position;
   return settings;
 }
 
@@ -72,20 +76,23 @@ const STRINGS = {
     },
     moveActive: { [AGENT]: 'Move current file to Agent section', [HUMAN]: 'Move current file to Human section' },
     showAgent: 'Show Agent section',
-    empty: (property) => `Nothing here yet. Right-click a file or folder and choose “Move to Agent section”, drag it onto the Agent label, or give a note the property ${property}: agent.`,
+    empty: (property) => `Nothing here yet. Drag files or folders here from the Human list, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent.`,
     writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
     unsupported: 'Split Explorer could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
     intro: 'Files appear in the Human section unless a note property or an Agent rule sends them to the Agent section. A folder shows in every section that has something inside it; no folders are added.',
     agentSection: 'Agent section',
-    agentSectionDesc: 'Open the Agent section above Files. Closing it turns the split off, and Files lists everything again.',
+    agentSectionDesc: 'Open the Agent section next to Files. Closing it turns the split off, and Files lists everything again.',
     show: 'Show',
+    position: 'Agent section position',
+    positionDesc: 'Where the Agent section sits. Changing it moves an open Agent section.',
+    positionChoice: { below: 'Below Files', above: 'Above Files' },
     property: 'Property',
     propertyDesc: 'A note whose property is agent or human goes to that section. Moving a note sets this property, or removes it when the note’s folder already puts it there.',
     rules: 'Agent rules',
     rulesDesc: 'One pattern per line, as in .gitignore. Matching files and folders go to Agent, and everything in a matching folder follows it; a line starting with ! sends matches to Human, and the last matching line wins. Without a slash a pattern matches a name at any depth (AGENTS.md, *.prompt.md); with one it matches the path from the vault root (/00-System, Projects/*/Specs). * stays within a folder, ** crosses folders, # starts a comment. Moving a folder or a file that is not a note adds or removes a line here.',
     labels: 'Section labels',
-    labelsDesc: 'Show “Agent” and “Human” above the two lists. Drop files or folders on a label to move them to that section.',
+    labelsDesc: 'Show “Agent” and “Human” above the two lists. Files and folders dropped on a label, or anywhere in the other list, move to that section.',
   },
   zh: {
     section: { [AGENT]: 'Agent', [HUMAN]: 'Human' },
@@ -93,20 +100,23 @@ const STRINGS = {
     moveManyTo: { [AGENT]: (n) => `把 ${n} 项移到 Agent 区`, [HUMAN]: (n) => `把 ${n} 项移到 Human 区` },
     moveActive: { [AGENT]: '把当前文件移到 Agent 区', [HUMAN]: '把当前文件移到 Human 区' },
     showAgent: '显示 Agent 区',
-    empty: (property) => `这里还没有内容。右键文件或文件夹选择“移到 Agent 区”，把它拖到 Agent 标签上，或者给笔记加上属性 ${property}: agent。`,
+    empty: (property) => `这里还没有内容。从 Human 列表把文件或文件夹拖到这里，或者右键选择“移到 Agent 区”，也可以给笔记加上属性 ${property}: agent。`,
     writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的 front matter 是否为有效的 YAML。`,
     unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用 Agent 区。',
     intro: '文件默认显示在 Human 区；笔记属性或 Agent 规则可以把它们放进 Agent 区。文件夹在每个含有其内容的区里都会出现，不会新建任何文件夹。',
     agentSection: 'Agent 区',
-    agentSectionDesc: '在文件列表上方打开 Agent 区。关闭 Agent 区即取消分区，文件列表重新显示全部文件。',
+    agentSectionDesc: '在文件列表旁打开 Agent 区。关闭 Agent 区即取消分区，文件列表重新显示全部文件。',
     show: '显示',
+    position: 'Agent 区的位置',
+    positionDesc: 'Agent 区放在哪里。修改后，已打开的 Agent 区会随之移动。',
+    positionChoice: { below: '文件列表下方', above: '文件列表上方' },
     property: '属性',
     propertyDesc: '属性值为 agent 或 human 的笔记会显示在对应的区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。',
     rules: 'Agent 规则',
     rulesDesc: '每行一个模式，写法同 .gitignore。匹配的文件和文件夹进入 Agent 区，匹配文件夹里的内容随之进入；以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。不含斜杠的模式匹配任意层级的名称（AGENTS.md、*.prompt.md）；含斜杠的模式从仓库根目录匹配路径（/00-System、Projects/*/Specs）。* 不跨文件夹，** 可跨文件夹，# 开头为注释。移动文件夹或非笔记文件时，会在这里添加或删除对应的行。',
     labels: '分区标签',
-    labelsDesc: '在两个列表上方显示“Agent”和“Human”。把文件或文件夹拖到标签上，即可移到该区。',
+    labelsDesc: '在两个列表上方显示“Agent”和“Human”。把文件或文件夹拖到标签上，或拖到另一个列表的任意位置，即可移到该区。',
   },
 };
 
@@ -394,6 +404,8 @@ class SplitExplorerPlugin extends Plugin {
     this.writes = new Map();             // note => its latest property write, so writes run in order
     this.iconicWatches = new Map();      // Agent view => { observer, repaint }
     this.unwrapIconic = null;
+    this.dropContainers = new WeakSet(); // section containers that already handle drops
+    this.dragSection = null;             // the section a drag started in, until it ends
 
     this.registerView(AGENT_VIEW, (leaf) => this.createAgentView(leaf));
     this.addSettingTab(new SplitExplorerSettingTab(this.app, this));
@@ -467,6 +479,7 @@ class SplitExplorerPlugin extends Plugin {
     this.registerEvent(workspace.on('files-menu', (menu, files, source) => {
       if (MENU_SOURCES.has(source)) this.addMenuItems(menu, files);
     }));
+    this.registerDomEvent(document, 'dragend', () => this.endDrag(), true);
   }
 
   /* ----- Views and layout ----- */
@@ -503,15 +516,23 @@ class SplitExplorerPlugin extends Plugin {
     return this.splitActive ? HUMAN : null;
   }
 
-  // Opens the Agent section above Files (or in the left sidebar) and returns its leaf.
+  // Opens the Agent section below or above Files, as the settings say (or in the left
+  // sidebar when Files is closed), and returns its leaf.
   async showAgentSection(reveal) {
     const { workspace } = this.app;
     let leaf = this.agentLeaves()[0];
     if (!leaf) {
       const files = workspace.getLeavesOfType(CORE_VIEW)[0];
       const previous = workspace.getMostRecentLeaf();
-      leaf = files ? workspace.createLeafBySplit(files, 'horizontal', true) : workspace.getLeftLeaf(true);
+      const above = this.settings.position === 'above';
+      leaf = files ? workspace.createLeafBySplit(files, 'horizontal', above) : workspace.getLeftLeaf(true);
       await leaf.setViewState({ type: AGENT_VIEW, active: false });
+      // A view created here loads before its list is on screen and applies its saved
+      // expanded folders to an empty tree; apply them again once the tree is built.
+      if (this.agentViews.has(leaf.view)) {
+        leaf.view.sort();
+        leaf.view.tree?.loadFolds?.();
+      }
       if (files) this.sizeSections(leaf, files);
       if (previous && previous !== leaf) workspace.setActiveLeaf(previous, { focus: false });
     }
@@ -521,15 +542,24 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   // Gives a new Agent section about a third of the height, when it and Files are the
-  // sidebar's only two groups and neither has a size yet.
+  // sidebar's only two groups.
   sizeSections(agentLeaf, filesLeaf) {
     const agentGroup = agentLeaf.parent, filesGroup = filesLeaf.parent;
     const split = agentGroup?.parent;
     if (!split || split !== filesGroup?.parent || split.children?.length !== 2) return;
-    if (typeof agentGroup.setDimension !== 'function' || filesGroup.dimension) return;
+    if (typeof agentGroup.setDimension !== 'function') return;
     agentGroup.setDimension(35);
     filesGroup.setDimension(65);
     this.app.workspace.requestSaveLayout();
+  }
+
+  // Moves an open Agent section to the side of Files that the settings name. Its expanded
+  // folders are kept; they are saved under the section's own tree id.
+  async placeAgentSection() {
+    const leaves = this.agentLeaves();
+    if (leaves.length === 0) return;
+    for (const leaf of leaves) leaf.detach();
+    await this.showAgentSection(false);
   }
 
   // The split is on while an Agent section is open. Turning it on or off re-filters Files.
@@ -593,6 +623,7 @@ class SplitExplorerPlugin extends Plugin {
       container.removeClass('split-explorer-is-empty');
     }
     if (section === AGENT) this.watchIconic(view);
+    if (section) this.watchDrops(view);
   }
 
   undecorate(view) {
@@ -600,18 +631,13 @@ class SplitExplorerPlugin extends Plugin {
     if (!container) return;
     container.querySelector(':scope > .split-explorer-label')?.remove();
     container.querySelector(':scope > .split-explorer-empty')?.remove();
-    container.removeClass('split-explorer-is-empty');
+    container.removeClass('split-explorer-is-empty', 'split-explorer-drop-target');
   }
 
   // A label is also a drop target: files and folders dropped on it move to its section.
   createLabel() {
     const label = createDiv({ cls: 'split-explorer-label' });
-    const dragged = () => {
-      const draggable = this.app.dragManager?.draggable;
-      if (draggable?.type === 'file' || draggable?.type === 'folder') return draggable.file ? [draggable.file] : [];
-      if (draggable?.type === 'files') return draggable.files ?? [];
-      return [];
-    };
+    const dragged = () => this.draggedItems();
     label.addEventListener('dragover', (event) => {
       if (dragged().length === 0) return;
       event.preventDefault();
@@ -627,6 +653,53 @@ class SplitExplorerPlugin extends Plugin {
       this.moveItems(items, label.dataset.section);
     });
     return label;
+  }
+
+  // What Obsidian is dragging: a file, a folder or a selection of them.
+  draggedItems() {
+    const draggable = this.app.dragManager?.draggable;
+    if (draggable?.type === 'file' || draggable?.type === 'folder') return draggable.file ? [draggable.file] : [];
+    if (draggable?.type === 'files') return draggable.files ?? [];
+    return [];
+  }
+
+  // Dragging items from one list into the other changes their section, wherever they are
+  // dropped, instead of moving them into a folder. Drags within a list, and drags that
+  // start anywhere else, are left to Obsidian.
+  watchDrops(view) {
+    const container = this.containerOf(view);
+    if (!container || this.dropContainers.has(container)) return;
+    this.dropContainers.add(container);
+    const target = () => this.viewSection(view);
+    const accepts = () => Boolean(this.splitActive && this.dragSection && target()
+      && this.dragSection !== target() && this.draggedItems().length > 0);
+    this.registerDomEvent(container, 'dragstart', () => {
+      this.dragSection = target();
+    });
+    // Capturing runs before Obsidian's own handlers on the rows and the list.
+    this.registerDomEvent(container, 'dragover', (event) => {
+      if (!accepts()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      container.addClass('split-explorer-drop-target');
+    }, true);
+    this.registerDomEvent(container, 'dragleave', (event) => {
+      if (!container.contains(event.relatedTarget)) container.removeClass('split-explorer-drop-target');
+    }, true);
+    this.registerDomEvent(container, 'drop', (event) => {
+      if (!accepts()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const items = this.draggedItems(), section = target();
+      this.endDrag();
+      this.moveItems(items, section);
+    }, true);
+  }
+
+  endDrag() {
+    this.dragSection = null;
+    for (const view of this.explorerViews()) this.containerOf(view)?.removeClass('split-explorer-drop-target');
   }
 
   /* ----- Patches ----- */
@@ -903,6 +976,17 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       .setName(T.agentSection)
       .setDesc(T.agentSectionDesc)
       .addButton((button) => button.setButtonText(T.show).onClick(() => plugin.showAgentSection(true)));
+
+    new Setting(containerEl)
+      .setName(T.position)
+      .setDesc(T.positionDesc)
+      .addDropdown((dropdown) => dropdown
+        .addOptions(T.positionChoice)
+        .setValue(plugin.settings.position)
+        .onChange(async (value) => {
+          await plugin.updateSettings({ position: value });
+          await plugin.placeAgentSection();
+        }));
 
     new Setting(containerEl)
       .setName(T.property)
