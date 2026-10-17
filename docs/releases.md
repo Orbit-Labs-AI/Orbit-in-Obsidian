@@ -9,6 +9,7 @@
 | Split Explorer | `split-explorer` | `Obsidian/split-explorer` | New tool; first release 0.0.1 |
 | WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
 | Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
+| pi-notify | `pi-notify` | `Pi/pi-notify` | New tool; first release 0.0.1 |
 
 Use one checkout of `Orbit-Labs-AI/orbit-tools`; no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.
 
@@ -22,7 +23,7 @@ Agents may increment **only the last component, exactly once per routine release
 
 - Translator: `0.6.1 → 0.6.2`.
 - WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
-- Tweet Card, Pi Metrics and Split Explorer: first `0.0.1`, then `0.0.2`.
+- Tweet Card, Pi Metrics, pi-notify and Split Explorer: first `0.0.1`, then `0.0.2`.
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 

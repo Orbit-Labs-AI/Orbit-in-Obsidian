@@ -21,6 +21,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、排除 TTFT 的解码速度估计、实时已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
+| [pi-notify](Pi/pi-notify/README.zh-CN.md) | 从命令行可靠地发出 macOS 通知——始终可见、自动关闭的提醒窗口，另有通知中心横幅、提示音与终端铃声，让已完成的智能体运行或脚本不再被忽略 | macOS 12+、Python 3.10+；附带 Pi 扩展 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 
 ### Translator
 
