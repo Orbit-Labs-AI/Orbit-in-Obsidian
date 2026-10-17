@@ -1,0 +1,19 @@
+{
+  "name": "@orbit-labs-ai/split-explorer",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Obsidian plugin that shows the file explorer as two sections, Agent and Human, without adding folders",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/split-explorer"
+  },
+  "homepage": "https://github.com/Orbit-Labs-AI/orbit-tools/tree/main/Obsidian/split-explorer",
+  "bugs": { "url": "https://github.com/Orbit-Labs-AI/orbit-tools/issues" },
+  "keywords": ["obsidian", "obsidian-plugin", "file-explorer", "agents", "sidebar"],
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "test": "node --check main.js && node --test test/*.test.mjs"
+  }
+}
