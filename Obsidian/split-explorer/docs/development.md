@@ -12,7 +12,26 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
+| 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
+
+## 0.0.2 — 2026-10-17
+
+### Request
+
+While planning the team vault's Agent and Human split on 2026-10-17, `yhyfhgs` asked for the split to look the same for every member: version 0.0.2 with a vault-level rules file, released and installed on the maintainer's machine. The team vault keeps plugin `data.json` files out of Git, so 0.0.1's rules stayed on each device and members saw only the `AGENTS.md` files in Agent.
+
+### Decisions
+
+- **A dotfile at the vault root.** `.split-explorer` sits beside `.gitignore`, where tools keep vault-wide configuration. It travels with Git and stays out of the lists it classifies, because Obsidian hides files whose names start with a dot. A visible note would also reach Obsidian Sync users, but would show up among the notes.
+- **The vault's rules first, the device's after.** With the last-match-wins rule of `.gitignore`, a device's own line overrides the vault's at the same level, so a member can adjust their own view without editing shared configuration.
+- **Moves stay on the device.** Dragging and the context menu write device lines, now computed against the vault's rules, so that a move against a vault rule adds an override and moving back removes it. The plugin writes the vault file only from its settings box and when a path named in it is renamed in Obsidian, the same way device lines follow renames; comments, blank lines and line endings are kept, and spaces around a hand-written line no longer stop a rename.
+- **Watching the file.** Obsidian leaves dotfiles out of the vault index, but its file-system adapter reports every change on disk as a `raw` vault event, which Obsidian itself uses for configuration files such as `hotkeys.json`. The plugin reloads `.split-explorer` on that event, so a Git pull applies at once, and reads it before the first sort when Obsidian starts.
+
+### Open
+
+- Obsidian Sync skips files whose names start with a dot; vaults synced that way rely on each device's rules.
+- The settings box does not refresh while the settings page is open if the file changes on disk; reopening the page shows the new text.
 
 ## 0.0.1 — 2026-10-17
 

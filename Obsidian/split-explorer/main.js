@@ -9,9 +9,10 @@
  * them, so no "Agent" or "Human" folders are ever created.
  *
  * A note belongs to the section its property names (`workspace: agent` or `human` by
- * default). Other files and folders follow the Agent rules in the settings, patterns in
- * the style of .gitignore, and anything without a property or rule of its own follows its
- * folder. Everything else is Human. Dragging items from one list to the other changes
+ * default). Other files and folders follow Agent rules, patterns in the style of
+ * .gitignore: first the vault's own rules in `.split-explorer` at the vault root, which
+ * travel with the vault, then this device's rules in the plugin settings. Anything without
+ * a property or rule of its own follows its folder. Everything else is Human. Dragging items from one list to the other changes
  * their section; dragging within a list still moves files between folders.
  *
  * Obsidian has no public API for filtering the file explorer. The plugin wraps five
@@ -36,6 +37,7 @@ const ICONS = { [AGENT]: 'bot', [HUMAN]: 'user' };
 const CORE_VIEW = 'file-explorer';
 const AGENT_VIEW = 'split-explorer-agent';
 const SET_UP_KEY = 'split-explorer-set-up';   // per device and vault: the Agent section was opened once
+const VAULT_RULES_FILE = '.split-explorer';    // the vault's own Agent rules, at the vault root
 const EXPLORER_METHODS = ['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate'];
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
@@ -89,8 +91,11 @@ const STRINGS = {
     positionChoice: { below: 'Below Files', above: 'Above Files' },
     property: 'Property',
     propertyDesc: 'A note whose property is agent or human goes to that section. Moving a note sets this property, or removes it when the note’s folder already puts it there.',
-    rules: 'Agent rules',
-    rulesDesc: 'One pattern per line, as in .gitignore. Matching files and folders go to Agent, and everything in a matching folder follows it; a line starting with ! sends matches to Human, and the last matching line wins. Without a slash a pattern matches a name at any depth (AGENTS.md, *.prompt.md); with one it matches the path from the vault root (/00-System, Projects/*/Specs). * stays within a folder, ** crosses folders, # starts a comment. Moving a folder or a file that is not a note adds or removes a line here.',
+    vaultRules: 'Agent rules for this vault',
+    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. One pattern per line, as in .gitignore. Matching files and folders go to Agent, and everything in a matching folder follows it; a line starting with ! sends matches to Human, and the last matching line wins. Without a slash a pattern matches a name at any depth (AGENTS.md, *.prompt.md); with one it matches the path from the vault root (/00-System, Projects/*/Specs). * stays within a folder, ** crosses folders, # starts a comment. While this box is empty, no file is created.',
+    vaultWriteFailed: "Split Explorer couldn't save .split-explorer at the vault root.",
+    rules: 'Agent rules on this device',
+    rulesDesc: 'The same patterns, kept in this device’s plugin settings. They apply after the rules for this vault, so a line here wins. Moving a folder or a file that is not a note adds or removes a line here.',
     labels: 'Section labels',
     labelsDesc: 'Show “Agent” and “Human” above the two lists. Files and folders dropped on a label, or anywhere in the other list, move to that section.',
   },
@@ -113,8 +118,11 @@ const STRINGS = {
     positionChoice: { below: '文件列表下方', above: '文件列表上方' },
     property: '属性',
     propertyDesc: '属性值为 agent 或 human 的笔记会显示在对应的区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。',
-    rules: 'Agent 规则',
-    rulesDesc: '每行一个模式，写法同 .gitignore。匹配的文件和文件夹进入 Agent 区，匹配文件夹里的内容随之进入；以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。不含斜杠的模式匹配任意层级的名称（AGENTS.md、*.prompt.md）；含斜杠的模式从仓库根目录匹配路径（/00-System、Projects/*/Specs）。* 不跨文件夹，** 可跨文件夹，# 开头为注释。移动文件夹或非笔记文件时，会在这里添加或删除对应的行。',
+    vaultRules: '本仓库的 Agent 规则',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。每行一个模式，写法同 .gitignore。匹配的文件和文件夹进入 Agent 区，匹配文件夹里的内容随之进入；以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。不含斜杠的模式匹配任意层级的名称（AGENTS.md、*.prompt.md）；含斜杠的模式从仓库根目录匹配路径（/00-System、Projects/*/Specs）。* 不跨文件夹，** 可跨文件夹，# 开头为注释。此框为空时不会创建该文件。',
+    vaultWriteFailed: 'Split Explorer 无法保存仓库根目录的 .split-explorer。',
+    rules: '本设备的 Agent 规则',
+    rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。移动文件夹或非笔记文件时，会在这里添加或删除对应的行。',
     labels: '分区标签',
     labelsDesc: '在两个列表上方显示“Agent”和“Human”。把文件或文件夹拖到标签上，或拖到另一个列表的任意位置，即可移到该区。',
   },
@@ -195,12 +203,12 @@ function isLiteralLineFor(line, path) {
   return rule?.literal === path.toLowerCase();
 }
 
-// The rule lines after moving an item to `target`: earlier lines naming exactly this path
-// are dropped, and a line is added only if the other rules and the item's folder would not
-// already put it there.
-function linesForMove(lines, item, target, parentSection) {
+// The device's rule lines after moving an item to `target`: earlier lines naming exactly
+// this path are dropped, and a line is added only if the vault's rules (`baseLines`), the
+// other device rules and the item's folder would not already put it there.
+function linesForMove(lines, item, target, parentSection, baseLines = []) {
   const kept = lines.filter((line) => !isLiteralLineFor(line, item.path));
-  const natural = ruleSection(parseRules(kept), item) ?? parentSection;
+  const natural = ruleSection(parseRules([...baseLines, ...kept]), item) ?? parentSection;
   return natural === target ? kept : [...kept, `${target === HUMAN ? '!' : ''}/${item.path}`];
 }
 
@@ -210,10 +218,10 @@ function renameInRules(lines, oldPath, newPath) {
   const from = oldPath.toLowerCase();
   let changed = false;
   const next = lines.map((line) => {
-    if (line.startsWith('#')) return line;
-    const match = /^(!?\s*)(\/?)([^*?]*?)(\/*)$/.exec(line);
+    if (line.trimStart().startsWith('#')) return line;
+    const match = /^(\s*!?\s*)(\/?)([^*?]*?)(\/*)(\s*)$/.exec(line);
     if (!match) return line;
-    const [, bang, lead, body, trail] = match;
+    const [, bang, lead, body, trail, space] = match;
     if (!lead && !body.includes('/')) return line;
     const lower = body.toLowerCase();
     let rest;
@@ -221,9 +229,20 @@ function renameInRules(lines, oldPath, newPath) {
     else if (lower.startsWith(`${from}/`)) rest = body.slice(from.length);
     else return line;
     changed = true;
-    return `${bang}${lead}${newPath}${rest}${trail}`;
+    return `${bang}${lead}${newPath}${rest}${trail}${space}`;
   });
   return changed ? next : null;
+}
+
+// The same for the text of a rules file: blank lines, comments and line endings are kept.
+function renameInRuleText(text, oldPath, newPath) {
+  const next = renameInRules(text.split(/\r?\n/), oldPath, newPath);
+  return next ? next.join(text.includes('\r\n') ? '\r\n' : '\n') : null;
+}
+
+// The rule lines a rules file holds, without blank lines.
+function ruleLinesOf(text) {
+  return cleanLines(String(text ?? '').split(/\r?\n/));
 }
 
 /* ---------- Classification ---------- */
@@ -397,7 +416,10 @@ class SplitExplorerPlugin extends Plugin {
       isDisplayable: (file) => this.app.viewRegistry.isExtensionRegistered(file.extension)
         || Boolean(this.app.vault.getConfig('showUnsupportedFiles')),
     });
-    this.classifier.setRules(this.settings.rules);
+    this.vaultText = await this.readVaultRules();   // the text of .split-explorer, or null
+    this.vaultWrite = Promise.resolve();
+    this.reloadVaultRules = debounce(() => this.loadVaultRules(), 100, true);
+    this.classifier.setRules(this.allRules());
     this.agentViews = new WeakSet();
     this.splitActive = false;
     this.patched = false;
@@ -426,6 +448,7 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   onunload() {
+    this.reloadVaultRules?.cancel?.();
     for (const { observer } of this.iconicWatches.values()) observer.disconnect();
     this.unwrapIconic?.();
     for (const { timer } of this.classifier.pending.values()) window.clearTimeout(timer);
@@ -461,6 +484,10 @@ class SplitExplorerPlugin extends Plugin {
     this.registerEvent(vault.on('create', invalidate));
     this.registerEvent(vault.on('delete', invalidate));
     this.registerEvent(vault.on('rename', (file, oldPath) => this.onRename(file, oldPath)));
+    // Obsidian leaves dotfiles out of the vault, but reports every change on disk as "raw".
+    this.registerEvent(vault.on('raw', (path) => {
+      if (path === VAULT_RULES_FILE) this.reloadVaultRules();
+    }));
     this.registerEvent(metadataCache.on('changed', (file) => this.onMetadataChanged(file)));
     this.registerEvent(vault.on('config-changed', (key) => {
       if (key === 'showUnsupportedFiles') this.refresh();
@@ -804,7 +831,8 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   moveByRule(item, section) {
-    const next = linesForMove(this.settings.rules, describe(item), section, this.classifier.parentSection(item));
+    const next = linesForMove(this.settings.rules, describe(item), section, this.classifier.parentSection(item),
+      ruleLinesOf(this.vaultText));
     if (next.length === this.settings.rules.length && next.every((line, index) => line === this.settings.rules[index])) return false;
     this.settings.rules = next;
     return true;
@@ -875,22 +903,74 @@ class SplitExplorerPlugin extends Plugin {
     this.refresh();
   }
 
-  // Rule lines follow renames made in Obsidian. Pending moves need nothing: they are keyed
-  // by the file object, which keeps its identity through a rename.
+  // Rule lines, the device's and the vault's, follow renames made in Obsidian. Pending moves
+  // need nothing: they are keyed by the file object, which keeps its identity through a rename.
   onRename(file, oldPath) {
     const next = renameInRules(this.settings.rules, oldPath, file.path);
     if (next) {
       this.settings.rules = next;
-      this.classifier.setRules(next);
       this.saveData(this.settings);
     }
+    const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
+    if (text !== null) this.writeVaultRules(text);
+    if (next) this.classifier.setRules(this.allRules());
     this.classifier.invalidate();
+  }
+
+  /* ----- The vault's rules ----- */
+
+  // The vault's rules come first, so a device's own lines win where both match.
+  allRules() {
+    return [...ruleLinesOf(this.vaultText), ...this.settings.rules];
+  }
+
+  async readVaultRules() {
+    const { adapter } = this.app.vault;
+    try {
+      if (!(await adapter.exists(VAULT_RULES_FILE))) return null;
+      if ((await adapter.stat(VAULT_RULES_FILE))?.type !== 'file') return null;
+      return await adapter.read(VAULT_RULES_FILE);
+    } catch (error) {
+      console.error('Split Explorer: could not read .split-explorer', error);
+      return this.vaultText ?? null;
+    }
+  }
+
+  // After the file changes on disk, for example with a Git pull.
+  async loadVaultRules() {
+    const text = await this.readVaultRules();
+    if (text === this.vaultText) return;
+    this.vaultText = text;
+    this.classifier.setRules(this.allRules());
+    this.refresh();
+  }
+
+  // Writes run in order; the "raw" event each one causes reads back the same text.
+  writeVaultRules(text) {
+    this.vaultText = text;
+    this.classifier.setRules(this.allRules());
+    this.vaultWrite = this.vaultWrite
+      .then(() => this.app.vault.adapter.write(VAULT_RULES_FILE, text))
+      .catch((error) => {
+        console.error('Split Explorer: could not write .split-explorer', error);
+        new Notice(T.vaultWriteFailed);
+      });
+    return this.vaultWrite;
+  }
+
+  // From the settings: an empty box does not create the file.
+  async updateVaultRules(value) {
+    if (this.vaultText === null && !value.trim()) return;
+    const text = value.trim() ? `${value.replace(/\s+$/, '')}\n` : '';
+    if (text === this.vaultText) return;
+    await this.writeVaultRules(text);
+    this.refresh();
   }
 
   /* ----- Settings ----- */
 
   rulesChanged() {
-    this.classifier.setRules(this.settings.rules);
+    this.classifier.setRules(this.allRules());
     this.saveData(this.settings);
     this.refresh();
   }
@@ -899,7 +979,7 @@ class SplitExplorerPlugin extends Plugin {
     Object.assign(this.settings, change);
     this.settings = sanitizeSettings(this.settings);
     this.classifier.properties = new WeakMap();
-    this.classifier.setRules(this.settings.rules);
+    this.classifier.setRules(this.allRules());
     await this.saveData(this.settings);
     this.refresh();
   }
@@ -995,6 +1075,17 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         .setPlaceholder(DEFAULTS.property)
         .setValue(plugin.settings.property)
         .onChange(debounce((value) => plugin.updateSettings({ property: value.trim() || DEFAULTS.property }), 500, true)));
+
+    new Setting(containerEl)
+      .setName(T.vaultRules)
+      .setDesc(T.vaultRulesDesc)
+      .setClass('split-explorer-rules')
+      .addTextArea((area) => {
+        area.setValue(plugin.vaultText ?? '')
+          .onChange(debounce((value) => plugin.updateVaultRules(value), 500, true));
+        area.inputEl.rows = 8;
+        area.inputEl.spellcheck = false;
+      });
 
     new Setting(containerEl)
       .setName(T.rules)

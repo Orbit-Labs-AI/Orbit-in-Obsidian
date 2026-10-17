@@ -4,6 +4,24 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.0.2 — 2026-10-17
+
+Agent rules that the whole vault shares.
+
+### Added
+
+- **Rules for the whole vault.** A `.split-explorer` file at the vault root holds Agent rules for everyone who has the vault, for example through Git. Its rules apply before each device's own, so a device's line still wins. Edit it in **Settings → Split Explorer → Agent rules for this vault**, or with any editor or agent; changes on disk, such as a Git pull, apply at once.
+
+### Changed
+
+- The settings show two rule boxes: the vault's rules and this device's rules (until now simply "Agent rules").
+- Renaming or moving a folder or file in Obsidian also updates the lines that name it in `.split-explorer`, keeping comments, blank lines and line endings.
+- Moving an item against a vault rule adds a line to this device's rules that overrides it; moving it back removes that line again.
+
+### Notes
+
+- Obsidian Sync skips files whose names start with a dot, so it does not carry `.split-explorer`.
+
 ## 0.0.1 — 2026-10-17
 
 The first version.

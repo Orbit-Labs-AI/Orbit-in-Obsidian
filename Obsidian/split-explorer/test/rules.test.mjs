@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { parseRules, ruleSection, linesForMove, renameInRules } = loadPlugin([
-  "parseRules", "ruleSection", "linesForMove", "renameInRules",
+const { parseRules, ruleSection, linesForMove, renameInRules, renameInRuleText, ruleLinesOf } = loadPlugin([
+  "parseRules", "ruleSection", "linesForMove", "renameInRules", "renameInRuleText", "ruleLinesOf",
 ]);
 
 const file = (path) => ({ path, name: path.split("/").pop(), folder: false });
@@ -81,4 +81,31 @@ test("renames move literal paths and leave patterns alone", () => {
   assert.deepEqual(renameInRules(["Projects/Specs/"], "Projects/Specs", "Projects/Plans"), ["Projects/Plans/"]);
   assert.deepEqual(renameInRules(["/specs"], "Specs", "Plans"), ["/Plans"], "matching ignores case");
   assert.equal(renameInRules(lines, "Other", "Else"), null);
+});
+
+test("a move against the vault's rules writes a device line, and moving back removes it", () => {
+  const vault = ["/System", "AGENTS.md"];
+  assert.deepEqual(linesForMove([], folder("System"), "human", "human", vault), ["!/System"]);
+  assert.deepEqual(linesForMove(["!/System"], folder("System"), "agent", "human", vault), []);
+  assert.deepEqual(linesForMove([], folder("System"), "agent", "human", vault), [], "already Agent through the vault");
+  assert.deepEqual(linesForMove([], file("Docs/AGENTS.md"), "human", "human", vault), ["!/Docs/AGENTS.md"]);
+});
+
+test("device lines come after the vault's, so they win at the same level", () => {
+  const rules = parseRules(["/System", "!/System"]);
+  assert.equal(ruleSection(rules, folder("System")), "human");
+});
+
+test("renaming inside a rules file keeps comments, blank lines, spaces and line endings", () => {
+  const text = "# team rules\n\n  /Specs  \n!/Specs/Public\nAGENTS.md\n";
+  assert.equal(renameInRuleText(text, "Specs", "Docs/Specs"),
+    "# team rules\n\n  /Docs/Specs  \n!/Docs/Specs/Public\nAGENTS.md\n");
+  assert.equal(renameInRuleText("/Specs\r\n/Other\r\n", "Specs", "Plans"), "/Plans\r\n/Other\r\n");
+  assert.equal(renameInRuleText("# /Specs\nAGENTS.md\n", "Specs", "Plans"), null);
+});
+
+test("a rules file's lines are trimmed, blank lines dropped and comments kept for the parser", () => {
+  assert.deepEqual(ruleLinesOf("  /System \r\n\n# note\nAGENTS.md\n"), ["/System", "# note", "AGENTS.md"]);
+  assert.deepEqual(ruleLinesOf(null), []);
+  assert.deepEqual(ruleLinesOf(""), []);
 });
