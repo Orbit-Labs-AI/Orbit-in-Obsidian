@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.2 — 2026-10-17
+
+- The example Pi extension now names the session's working directory in the
+  notification title (`Pi · <folder>`), so several concurrent Pi windows are
+  distinguishable, and no longer notifies for runs aborted with Escape.
+
 ## 0.0.1 — 2026-10-17
 
 First release.

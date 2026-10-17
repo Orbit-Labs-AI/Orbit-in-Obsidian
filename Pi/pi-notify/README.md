@@ -79,7 +79,10 @@ pi-notify "Tests passed" --mode silent --sound Ping --bell
 
 `examples/pi-notify-extension.ts` is a [Pi](https://github.com/earendil-works/pi)
 extension that calls `pi-notify` when an agent run settles (`agent_settled`),
-so you get notified exactly when the agent is waiting for you. Copy it to
+so you get notified exactly when the agent is waiting for you. The
+notification title names the session's working directory (`Pi · <folder>`),
+so you can tell several Pi windows apart; runs aborted with Escape stay
+silent. Copy it to
 `~/.pi/agent/extensions/notify.ts` and restart Pi.
 
 ## Data, network and privacy

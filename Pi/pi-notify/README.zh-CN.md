@@ -78,7 +78,9 @@ pi-notify "测试通过" --mode silent --sound Ping --bell
 
 `examples/pi-notify-extension.ts` 是一个 [Pi](https://github.com/earendil-works/pi)
 扩展，在智能体一轮运行完全结束（`agent_settled`）时调用 `pi-notify`，
-恰好在你需要回来操作时提醒。把它复制到
+恰好在你需要回来操作时提醒。通知标题带会话所在文件夹名
+（`Pi · <文件夹>`），多个 Pi 窗口并行时可直接区分；按 Escape 手动中断的
+运行不会触发通知。把它复制到
 `~/.pi/agent/extensions/notify.ts` 并重启 Pi 即可。
 
 ## 数据、网络与隐私
