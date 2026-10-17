@@ -12,7 +12,7 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
-| 0.0.1 | 2026-10-17 | — | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
+| 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
 ## 0.0.1 — 2026-10-17
 
