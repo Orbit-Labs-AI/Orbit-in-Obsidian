@@ -1,0 +1,136 @@
+# Split Explorer
+
+English | [简体中文](README.zh-CN.md)
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
+[![Obsidian](https://img.shields.io/badge/Obsidian-%3E%3D1.14%20desktop-7C3AED?logo=obsidian&logoColor=white)](#requirements)
+
+**One vault, two file lists: what you keep for your agents above, your own notes below, and no extra folders.**
+
+Split Explorer is an Obsidian plugin for vaults that people share with AI agents. It splits the file explorer into an **Agent** section above the usual **Files** list, which becomes the **Human** section. Both show the vault's real folders; each lists only the files that belong to it, together with the folders that lead to them. Nothing is moved and no "Agent" or "Human" folders are created, so the folder structure stays as deep as it was. The plugin has no dependencies and no build step: `main.js` is the source.
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Settings and commands](#settings-and-commands)
+- [Data and privacy](#data-and-privacy)
+- [Development and tests](#development-and-tests)
+- [Limitations](#limitations)
+- [Uninstalling](#uninstalling)
+
+## What it does
+
+- **Two sections, the same folders.** A note about a project can sit in the Human section while its agent instructions sit in the Agent section, both under the same project folder. A folder appears in each section that has something inside it; an empty folder stays in the section it belongs to.
+- **Notes say where they belong.** A note with the property `workspace: agent` goes to the Agent section, `workspace: human` to the Human section. Agents can set the property themselves when they write notes, and any tool that reads front matter sees it.
+- **Rules for folders and other files.** Agent rules in the settings, written like `.gitignore`, send whole folders, file types or names to the Agent section; a line starting with `!` sends them back. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` start in Agent.
+- **Moving is one click.** Right-click a file, a folder or a selection and choose **Move to Agent section** or **Move to Human section**, or drop items on a section's label. Notes and folders created from a section's buttons or menus stay in that section.
+- **The rest of the explorer keeps working.** Each section is Obsidian's own file explorer, with its sorting, filter box, drag and drop, renaming and context menus. Each remembers its own expanded folders. **Reveal file in navigation**, breadcrumbs and folder bookmarks open the section that has the item, and the open file is highlighted only where it is listed.
+- **Fits your vault.** Theme styles apply to both sections, icons from the [Iconic](https://github.com/gfxholo/iconic) plugin appear in both, and the plugin's words follow Obsidian's language (English or Simplified Chinese).
+
+### Which section an item is in
+
+1. A note's own property (`workspace: agent` or `workspace: human`; the property name can be changed, and case does not matter).
+2. Otherwise the Agent rules that match the item itself; when several match, the last line wins.
+3. Otherwise the section of the folder it is in, and so on up to the vault root, where everything is Human.
+
+The nearest level decides: a note's property beats a rule for its folder, and a rule for a subfolder beats one for its parent.
+
+### Agent rules
+
+One pattern per line, matched without regard to case:
+
+| Pattern | Matches |
+|---|---|
+| `AGENTS.md` | Every item named `AGENTS.md`, at any depth (no slash: a name) |
+| `*.prompt.md` | Every name ending in `.prompt.md` |
+| `/00-System` | The folder `00-System` at the vault root, and everything in it (a slash: a path from the root) |
+| `Projects/*/Specs` | `Specs` one level below any folder in `Projects`; `*` stays within one folder |
+| `Projects/**/Specs` | `Specs` at any depth below `Projects`; `**` crosses folders |
+| `Logs/` | Folders named `Logs`, at any depth; a trailing slash limits a pattern to folders |
+| `!/00-System/Templates` | Sends that folder back to Human, overriding `/00-System` above it |
+| `# note` | A comment |
+
+## Requirements
+
+- Obsidian 1.14 or newer on desktop, with the core **Files** plugin turned on. Tested with Obsidian 1.14.4 on macOS.
+
+## Installation
+
+Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/orbit-split-explorer/`, or let the script do it:
+
+```sh
+git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
+cd orbit-tools/Obsidian/split-explorer
+./install.sh /path/to/vault
+```
+
+Then, in Obsidian, open **Settings → Community plugins**, reload the list of installed plugins (or restart Obsidian) and turn on **Split Explorer**. The Agent section opens above Files, at about a third of the sidebar's height; drag the divider to resize it. Updating works the same way; the script never touches the vault's `data.json`. Restart Obsidian, or turn the plugin off and on, to load a new version.
+
+## Usage
+
+- **Move items between sections.** Right-click → **Move to Agent section** / **Move to Human section**. With several items selected, the menu offers to move those that are not already there. You can also drag items onto the **Agent** or **Human** label, or run a command on the open file.
+- **What moving changes.** Moving a note sets its property, or removes it when the note's folder already puts it in the target section. Moving a folder, an image or any other file that is not a note adds a line such as `/Projects/Specs` (or `!/Projects/Specs` for Human) to the Agent rules, or removes it when it is no longer needed. Rule lines follow renames and moves made inside Obsidian.
+- **Create in a section.** The **New note** and **New folder** buttons and folder menus of a section keep what they create in that section. A note created this way gets its property right away; with Templater's folder templates, the template is still applied and the property is kept.
+- **Have agents file their notes.** Ask your agents, for example in `AGENTS.md`, to start the notes they write for themselves with:
+
+  ```yaml
+  ---
+  workspace: agent
+  ---
+  ```
+
+- **Turn the split off.** Close the Agent section's tab: Files lists everything again. **Show Agent section** (command or settings) brings it back above Files.
+
+Dragging an item onto a folder inside the other section still moves the file into that folder, as Obsidian always does; to change only its section, drop it on the label.
+
+## Settings and commands
+
+**Settings → Split Explorer**:
+
+| Setting | What it does | Default |
+|---|---|---|
+| Agent section → **Show** | Open the Agent section above Files | — |
+| Property | The note property that names a section; its value is `agent` or `human` | `workspace` |
+| Agent rules | Patterns that send files and folders to the Agent section, one per line; see [Agent rules](#agent-rules) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` |
+| Section labels | Show **Agent** and **Human** above the two lists; the labels are also drop targets | On |
+
+Commands:
+
+- **Show Agent section**
+- **Move current file to Agent section**
+- **Move current file to Human section**
+
+## Data and privacy
+
+- The plugin makes no network requests.
+- Settings and rules are stored in `.obsidian/plugins/orbit-split-explorer/data.json`. Vaults that keep plugin `data.json` files out of Git, as the Orbit Labs team vault does, keep rules per device; note properties travel with the notes.
+- Notes change only when you move one: a single property is added or removed through Obsidian's own front matter editing. A note whose front matter is not valid YAML is left untouched, and a notice says so.
+- A per-device flag in Obsidian's local storage records that the Agent section has been opened once, so that closing it is respected.
+
+## Development and tests
+
+Split Explorer is developed on the `split-explorer` branch and reaches `main` only through release pull requests; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines). Node.js 22.19 or newer runs the tests:
+
+```sh
+cd Obsidian/split-explorer
+npm test
+```
+
+The tests cover rule parsing and matching, renames and moves of rule lines, how notes, folders and empty folders are sorted into sections, settings validation, the English and Chinese strings, the method wrapping that the plugin relies on, and the release metadata. The behaviour inside Obsidian was checked in Obsidian 1.14.4 on macOS, in a separate test vault with the Things theme, Iconic 1.1.10 and Templater 2.25.1: the split layout, moving notes, folders and other files, renames, creating from each section, reveals, highlighting, drag onto a label, turning the plugin and the split off and on, reloading, the settings page in English and Chinese, and the time to sort 5,000 notes. The [test record](docs/testing.md) lists each check, and the [development record](docs/development.md) explains the decisions behind them.
+
+## Limitations
+
+- Obsidian has no public API for filtering its file explorer, so the plugin wraps five methods of the explorer that it checked against Obsidian 1.14.4. If an update removes them, the plugin stays off and says so; an update that changes what they do could still need a new version of the plugin.
+- Desktop only; Obsidian on phones and tablets ignores the plugin and shows the usual Files list.
+- Rule lines follow renames made in Obsidian. A folder renamed or moved outside Obsidian, for example by a script, an agent or Git, loses its rule; the old line stays in the settings until you remove it. Notes keep their property wherever they move.
+- Plugins other than Iconic that decorate the file explorer may only reach the Human section.
+- Changing Obsidian's language renames the commands after Obsidian restarts.
+
+## Uninstalling
+
+Turn the plugin off in **Settings → Community plugins**, close the Agent tab (it then reads "Plugin no longer active"), and delete `<vault>/.obsidian/plugins/orbit-split-explorer/`, which also holds the settings and rules. Notes keep any `workspace` property you set; search for `[workspace:agent]` or `[workspace:human]` to find them.
+
+## License
+
+[MIT](../../LICENSE)
