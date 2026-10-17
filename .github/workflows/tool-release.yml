@@ -7,7 +7,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, translator, tweet-card, wechat-gateway, pi-metrics]
+    branches: [main, translator, tweet-card, wechat-gateway, pi-metrics, rich-markdown]
 
 permissions:
   contents: read
@@ -39,7 +39,8 @@ jobs:
               translator: 'Hooks/translator',
               'tweet-card': 'Obsidian/tweet-card',
               'wechat-gateway': 'Gateways/wechat-gateway',
-              'pi-metrics': 'Pi/pi-metrics'
+              'pi-metrics': 'Pi/pi-metrics',
+              'rich-markdown': 'Pi/rich-markdown'
             };
             let pr = context.payload.pull_request;
             const publishing = context.eventName === 'push' && context.ref === 'refs/heads/main';
@@ -88,12 +89,24 @@ jobs:
           fi
           ffmpeg -version
           ffprobe -version
+      - name: Install the exact Rich Markdown test host
+        if: steps.context.outputs.branch == 'rich-markdown'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rich-markdown-host" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.3.0
+          printf 'PI_SDK_PATH=%s\n' "$RUNNER_TEMP/rich-markdown-host/node_modules/@earendil-works/pi-coding-agent/dist/index.js" >> "$GITHUB_ENV"
       - name: Install locked dependencies and run offline tool tests
         env:
           TOOL_DIRECTORY: ${{ steps.context.outputs.directory }}
+          TOOL_BRANCH: ${{ steps.context.outputs.branch }}
         run: |
           cd "$TOOL_DIRECTORY"
-          if [ -f package-lock.json ]; then npm ci --ignore-scripts; fi
+          if [ "$TOOL_BRANCH" = rich-markdown ]; then
+            npm ci --ignore-scripts --legacy-peer-deps
+            npm run check
+            npm audit --omit=dev
+          elif [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          fi
           npm test
       - name: Check whitespace
         run: git diff --check HEAD^ HEAD

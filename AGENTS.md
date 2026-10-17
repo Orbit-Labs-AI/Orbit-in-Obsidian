@@ -30,7 +30,7 @@ working-tree changes.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`, `tweet-card`,
-  `split-explorer`, `wechat-gateway`, and `pi-metrics`. Commit focused improvements frequently; never mix unpublished
+  `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, and `rich-markdown`. Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
   Keep merge commits and the long-lived branches; merge released main back after
   publication. Read [the release workflow](docs/releases.md).
@@ -62,6 +62,11 @@ working-tree changes.
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
+- For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
+  Full tests require macOS/Linux and Pi SDK/TUI exactly 1.3.0; missing hosts are
+  failures, not skips. See its README for `PI_SDK_PATH` and standalone Translator
+  overrides. Preserve the documented 0.0.1–0.0.3 local history without inventing
+  source tags; the first available repository snapshot is 0.0.4.
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.
 - Host-dependent tests may explicitly skip when the host is unavailable; report
@@ -76,5 +81,5 @@ working-tree changes.
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata
   and README badges accurate; do not invent build, release, or coverage claims.
-- GitHub repository: `Orbit-Labs-AI/orbit-tools`. Do not change its visibility
+- GitHub repository: `Orbit-Labs-AI/Orbit-Tools`; canonical checkout name: `Orbit-Tools`. Do not change its visibility
   unless explicitly requested.

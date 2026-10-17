@@ -22,6 +22,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Reliable macOS notifications from the command line — an always-visible auto-dismissing dialog, Notification Center banner, sound and terminal bell, so a finished agent run or script cannot go unnoticed | macOS 12+, Python 3.10+; Pi extension included | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
+| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich terminal Markdown, structural equations, Mermaid, local thumbnails and explicit private browser previews; source and model context stay unchanged | Pi exactly 1.3.0 | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
 
 ### Translator
 
@@ -38,8 +39,8 @@ You type in Chinese; your agent's model receives clear English. Answers stay in 
 Quick start:
 
 ```sh
-git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Hooks/translator
+git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git
+cd Orbit-Tools/Hooks/translator
 ./install.sh
 ```
 
@@ -59,7 +60,7 @@ An Obsidian plugin for notes that cite posts on X. Paste a post link on its own 
 Quick start:
 
 ```sh
-cd orbit-tools/Obsidian/tweet-card
+cd Orbit-Tools/Obsidian/tweet-card
 ./install.sh /path/to/vault
 ```
 
@@ -77,7 +78,7 @@ An Obsidian plugin for vaults shared with AI agents. The file explorer becomes t
 Quick start:
 
 ```sh
-cd orbit-tools/Obsidian/split-explorer
+cd Orbit-Tools/Obsidian/split-explorer
 ./install.sh /path/to/vault
 ```
 
@@ -91,7 +92,7 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.4`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.4) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
+Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.4`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.4) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
@@ -99,10 +100,25 @@ pi -e ./Pi/pi-metrics/index.ts
 
 For persistent use, manually copy it to a fresh stable directory outside the branch-switching checkout. See the [Pi Metrics guide](Pi/pi-metrics/README.md) for installation, metric definitions, footer conflicts, privacy and validation limits, and the [changelog](Pi/pi-metrics/CHANGELOG.md) for version history.
 
+### Rich Markdown (richmd)
+
+A display-only renderer for **Pi exactly 1.3.0**: richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
+
+The available **0.0.4** source is imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
+
+```sh
+npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
+pi -e ./Pi/rich-markdown/index.ts
+```
+
+See the [Rich Markdown guide](Pi/rich-markdown/README.md) for stable installation outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.
+
 ## Repository layout
 
+The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit-Tools`. Older lowercase GitHub links still resolve; do not create a second checkout just to change the spelling.
+
 ```text
-orbit-tools/
+Orbit-Tools/
 ├── README.md, README.zh-CN.md   # This overview, in English and Simplified Chinese
 ├── CONTRIBUTING.md              # How to contribute; documentation policy
 ├── AGENTS.md                    # Instructions for AI coding agents working in this repository
@@ -115,7 +131,9 @@ orbit-tools/
 ├── Gateways/
 │   └── wechat-gateway/          # Independent WeChat gateway, tests and guides
 ├── Pi/
-│   └── pi-metrics/              # Pi request metrics, terminal footer, guides and tests
+│   ├── pi-metrics/              # Pi request metrics, terminal footer, guides and tests
+│   ├── pi-notify/               # macOS notifications with a Pi adapter
+│   └── rich-markdown/           # Display-only rich Markdown, formulas and private previews
 ├── scripts/                     # Release-policy validation and offline tests
 └── docs/releases.md             # Isolated branches, patch releases and milestone approval
 ```
@@ -164,11 +182,23 @@ npm --prefix Pi/pi-metrics run typecheck
 
 Host-dependent tests skip when Pi is missing; actual fullscreen/regular terminal tests also need tmux on macOS/Linux. Use `npm --prefix Pi/pi-metrics run test:cli` for the isolated install/uninstall, JSON, reload and terminal checks alone. Type checking requires the Pi SDK and an existing TypeScript compiler. The [test instructions](Pi/pi-metrics/README.md#development-and-tests) cover `PI_SDK_PATH`, `PI_TSC_PATH`, verified local results and remaining desktop-terminal/provider validation.
 
+Rich Markdown's full suite requires macOS/Linux and Pi SDK/TUI exactly 1.3.0; required host fixtures fail rather than skip. No paid models or personal settings are used:
+
+```sh
+cd Pi/rich-markdown
+npm ci --ignore-scripts --legacy-peer-deps
+npm run check
+npm test
+npm audit --omit=dev
+```
+
+See its [verification guide](Pi/rich-markdown/README.md#verify-and-remove) for host overrides and remaining visual/platform checks.
+
 Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, and `pi-metrics`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, and `rich-markdown`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 
