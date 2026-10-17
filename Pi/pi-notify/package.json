@@ -1,0 +1,22 @@
+{
+  "name": "pi-notify",
+  "version": "0.0.1",
+  "description": "Reliable macOS notifications from the command line: always-visible dialog, Notification Center banner, sound, and terminal bell.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-Tools.git",
+    "directory": "Pi/pi-notify"
+  },
+  "keywords": [
+    "macos",
+    "notification",
+    "cli",
+    "terminal",
+    "agent"
+  ],
+  "private": true,
+  "scripts": {
+    "test": "python3 -m unittest discover -s test -v"
+  }
+}
