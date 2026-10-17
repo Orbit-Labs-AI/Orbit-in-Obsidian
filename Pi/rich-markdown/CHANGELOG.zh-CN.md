@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## Unreleased
+## 0.0.4 — 2026-10-17
 
 ### 新增
 
