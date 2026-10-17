@@ -6,14 +6,15 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 - Split Explorer is developed on the long-lived `split-explorer` branch, apart from the branches of other tools. `main` receives it only through release pull requests, merged with a merge commit; the merge commit is tagged `split-explorer-v<version>`.
 - A routine release raises only the last number, for example 0.0.1 → 0.0.2, and may happen often. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
+- The Orbit Labs team vault (TeamHub) carries a copy of each released version in `.obsidian/plugins/orbit-split-explorer/`, byte for byte the tagged files, and team members receive it through their Git sync on `collab`.
 
 ## Versions
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
-| 0.0.1 | Unreleased | — | — | First version |
+| 0.0.1 | 2026-10-17 | — | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
-## 0.0.1 — unreleased
+## 0.0.1 — 2026-10-17
 
 ### Request
 

@@ -1,6 +1,6 @@
 # Split Explorer test record
 
-What was tested for 0.0.1 (unreleased) and how. Automated tests run with `npm test`; the behaviour inside Obsidian was checked live in a separate test instance, described below. The [development record](development.md) explains the decisions behind the behaviour tested here.
+What was tested for the current release, 0.0.1, and how. Automated tests run with `npm test`; the behaviour inside Obsidian was checked live in a separate test instance, described below. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
 ## Automated
 

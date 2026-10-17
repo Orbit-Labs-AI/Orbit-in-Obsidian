@@ -4,7 +4,7 @@
 
 Split Explorer 的所有重要变化，最新的在前。常规发布只递增最后一位版本号，详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## Unreleased
+## 0.0.1 — 2026-10-17
 
 第一个版本。
 
