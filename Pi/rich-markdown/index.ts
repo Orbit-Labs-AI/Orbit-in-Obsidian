@@ -9,18 +9,22 @@ import {
 import * as tui from '@earendil-works/pi-tui';
 import { installAdapter } from './src/adapter.ts';
 import { MathCache } from './src/math-cache.ts';
+import { placeholderSupport } from './src/kitty.ts';
+import { terminalReport, usableProtocol } from './src/terminal.ts';
 import { DEMO, BLOCK_DEMO, MATH_DEMO, INLINE_DEMO } from './src/demo.ts';
 import { restoreBackground } from './src/background.ts';
 import { ThumbnailCache } from './src/thumbnail-cache.ts';
 import type { PreviewStore } from './src/preview.ts';
 
-interface Config { enabled: boolean; math: 'auto' | 'unicode' }
-const defaults: Config = { enabled: true, math: 'auto' };
+interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean }
+const defaults: Config = { enabled: true, math: 'auto', prompt: true };
 const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
 const MATH_DEMO_ENTRY = 'fhgs-rich-markdown-math-demo';
-const RELEASE_VERSION = '0.0.4';
+const RELEASE_VERSION = '0.0.5';
+const MATH_GUIDELINE =
+  'Write mathematics as LaTeX: $...$ for inline math and $$...$$ for display math. Do not replace formulas with Unicode symbols or plain-text notation.';
 
 export default function richMarkdown(pi: ExtensionAPI) {
   let config = { ...defaults };
@@ -36,6 +40,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
   let previews: PreviewStore | undefined;
   let generation = 0;
   let stopped = true;
+  let hinted = false;
   const configPath = join(getAgentDir(), 'rich-markdown.json');
 
   function refresh() {
@@ -56,7 +61,8 @@ export default function richMarkdown(pi: ExtensionAPI) {
       if (typeof value.enabled !== 'boolean' || !['auto', 'unicode'].includes(value.math ?? '')) {
         throw new Error('Invalid rich-markdown.json; expected enabled:boolean and math:auto|unicode.');
       }
-      config = value as Config;
+      config = { enabled: value.enabled, math: value.math as Config['math'],
+        prompt: typeof value.prompt === 'boolean' ? value.prompt : true };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') config = { ...defaults };
       else throw error;
@@ -79,17 +85,8 @@ export default function richMarkdown(pi: ExtensionAPI) {
   }
 
   pi.registerMarkdownTransformer((markdown, renderContext) => adapter?.transform(markdown, renderContext) ?? markdown);
-  pi.registerEntryRenderer(DEMO_ENTRY, () => {
-    const component = new tui.Markdown(DEMO, 1, 0, getMarkdownTheme());
-    adapter?.allowImages(component);
-    return component;
-  });
-
-  pi.registerEntryRenderer(MATH_DEMO_ENTRY, () => {
-    const component = new tui.Markdown(MATH_DEMO, 1, 0, getMarkdownTheme());
-    adapter?.allowImages(component);
-    return component;
-  });
+  pi.registerEntryRenderer(DEMO_ENTRY, () => new tui.Markdown(DEMO, 1, 0, getMarkdownTheme()));
+  pi.registerEntryRenderer(MATH_DEMO_ENTRY, () => new tui.Markdown(MATH_DEMO, 1, 0, getMarkdownTheme()));
 
   pi.registerEntryRenderer(BLOCK_DEMO_ENTRY, (_entry, _options, theme) => {
     const cards = new tui.Container();
@@ -98,27 +95,49 @@ export default function richMarkdown(pi: ExtensionAPI) {
       const box = new tui.Box(1, 1, line => theme.bg(color, line));
       box.addChild(new tui.Text(theme.fg('accent', theme.bold(name)), 0, 0));
       box.addChild(new tui.Spacer(1));
-      box.addChild(new tui.Markdown(BLOCK_DEMO, 0, 0, getMarkdownTheme()));
+      const content = new tui.Markdown(BLOCK_DEMO, 0, 0, getMarkdownTheme());
+      box.addChild(content);
       cards.addChild(box);
       cards.addChild(new tui.Spacer(1));
     }
-    cards.addChild(new tui.Markdown('## After the colored cards\n\n' + INLINE_DEMO, 1, 0, getMarkdownTheme()));
+    const tail = new tui.Markdown('## After the colored cards\n\n' + INLINE_DEMO, 1, 0, getMarkdownTheme());
+    cards.addChild(tail);
     return cards;
+  });
+
+  pi.on('before_agent_start', event => {
+    if (!config.prompt || !config.enabled || !context || !settings) return;
+    const guidelines = event.systemPromptOptions.promptGuidelines;
+    if (!guidelines.includes(MATH_GUIDELINE)) guidelines.push(MATH_GUIDELINE);
   });
 
   pi.on('session_start', (_event, ctx) => {
     if (ctx.mode !== 'tui') return;
     context = ctx;
     stopped = false;
+    hinted = false;
     try {
       loadConfig();
       settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
       math ??= new MathCache(refresh);
+      if (config.enabled && config.math === 'auto' && settings.getShowImages() &&
+          usableProtocol(tui.getCapabilities().images, settings.getTuiMode() === 'fullscreen')) math.prewarm();
       thumbnails ??= new ThumbnailCache({ cwd: ctx.cwd, onChange: refresh,
         dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined });
       adapter ??= installAdapter(tui, VERSION, {
         enabled: () => config.enabled,
-        images: () => config.math === 'auto' && (settings?.getShowImages() ?? false),
+        images: () => config.math === 'auto' && (settings?.getShowImages() ?? false) &&
+          usableProtocol(tui.getCapabilities().images, terminal?.mode === 'fullscreen'),
+        placeholders: () => placeholderSupport(process.env, tui.getCapabilities().images),
+        surface: () => terminal instanceof tui.TuiAltScreen ? 'fullscreen' :
+          terminal instanceof tui.TuiMainScreen ? 'regular' : 'unknown',
+        hint: () => {
+          if (hinted || process.env.TERM_PROGRAM !== 'Apple_Terminal') return;
+          hinted = true;
+          queueMicrotask(() => {
+            if (!stopped) ctx.ui.notify('This terminal cannot show typeset LaTeX images. Run /rich-markdown setup for the Ghostty/Kitty path; text math remains available meanwhile.', 'info');
+          });
+        },
         foreground: renderContext => tui.colorToHex(
           ctx.ui.theme.colors[renderContext.messageType === 'user' ? 'userMessageText' : 'text']),
         math: request => math?.get(request),
@@ -143,6 +162,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
       });
       ctx.ui.setWidget(WIDGET, host => {
         terminal = host;
+        if (host.terminal) adapter?.attachTerminal(host.terminal);
         return { render: () => [], invalidate() {} };
       });
       refresh();
@@ -168,7 +188,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
     repaint = undefined;
     adapter?.dispose();
     adapter = undefined;
-    math?.dispose();
+    await math?.dispose();
     math = undefined;
     thumbnails?.dispose();
     thumbnails = undefined;
@@ -182,38 +202,69 @@ export default function richMarkdown(pi: ExtensionAPI) {
   });
 
   pi.registerCommand('rich-markdown', {
-    description: 'Rich rendering: status, demo [math|blocks], preview [demo], export [demo], on/off, math auto|unicode',
+    description: 'Rich rendering: status/setup, demo [math|blocks], source, preview/export, on/off, math auto|text, images on/off, prompt on/off',
     handler: async (args, ctx) => {
       const command = args.trim() || 'status';
       if (ctx.mode !== 'tui') {
         ctx.ui.notify('Rich Markdown is a TUI-only renderer; RPC/JSON/print output is unchanged.', 'info');
         return;
       }
-      if (command === 'status') {
+      if (command === 'status' || command === 'setup') {
         const stats = math?.status();
         const pictures = thumbnails?.status();
+        const images = adapter?.mathStatus();
         const protocol = tui.getCapabilities().images;
-        const terminalName = process.env.TERM_PROGRAM ?? 'not reported';
         const mode = terminal instanceof tui.TuiMainScreen ? 'regular' : terminal instanceof tui.TuiAltScreen ? 'fullscreen' : settings?.getTuiMode();
+        const cells = tui.getCellDimensions();
+        const report = terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
+          placeholderSupport(process.env, protocol)), cell: cells, showImages: config.math === 'auto' && (settings?.getShowImages() ?? false),
+          fullscreen: mode === 'fullscreen' });
+        if (command === 'setup') {
+          ctx.ui.notify([
+            `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
+            `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
+            `Math path: ${report.path}.`,
+            report.reason,
+            ...report.setup.map((line, index) => `${index + 1}. ${line}`),
+            'No terminal configuration or Pi source files are changed by setup.',
+          ].join('\n'), 'info');
+          return;
+        }
         const reason = !adapter || !config.enabled ? 'Extension is inactive.' : config.math === 'unicode' ? 'Text math was explicitly selected.' :
-          !settings?.getShowImages() ? 'Pi has inline images disabled.' : protocol ? 'MathJax image rendering is available.' :
-          terminalName === 'Apple_Terminal' ? 'Apple Terminal does not support Pi inline images.' :
-          terminalName === 'iTerm.app' && mode === 'fullscreen' ? 'Pi disables iTerm2 images in fullscreen mode; use regular mode.' :
-          'No compatible inline-image protocol was detected.';
+          report.reason;
         ctx.ui.notify([
           `Rich Markdown ${RELEASE_VERSION}: ${adapter && config.enabled ? 'on' : 'off'}; Pi ${VERSION}.`,
-          `Terminal: ${terminalName}; TUI: ${mode ?? 'unknown'}.`,
-          `Math: ${config.math}; terminal images: ${protocol ?? 'unavailable'}; show images: ${settings?.getShowImages() ?? false}.`,
+          `Terminal: ${report.program}; TUI: ${mode ?? 'unknown'}; cell ${cells.widthPx}×${cells.heightPx}px.`,
+          `Math: ${config.math}; path: ${report.path}; show images: ${settings?.getShowImages() ?? false}; LaTeX guideline: ${config.prompt ? 'on' : 'off'}.`,
           reason,
+          ...(command === 'status' && report.setup.length ? [`Setup: /rich-markdown setup`] : []),
           'TUI: full-row colored cards, supported Mermaid diagrams, and local raster thumbnails. /rich-markdown demo blocks checks them together.',
           'Inline labels: CJK punctuation recovery; code and escaped markers stay literal.',
-          'Text math: aligned fractions, radical overbars, scripts, limits and matrices. /rich-markdown demo math shows them.',
-          'Successful equations have no frame. Colored/padded cards use text math to preserve backgrounds and scrolling.',
-          stats ? `MathJax jobs: ${stats.completed}; pending: ${stats.pending}; fallbacks: ${stats.failures}.` : '',
+          'Text math fallback: aligned fractions, radical overbars, scripts, limits and matrices. /rich-markdown demo math shows them.',
+          images?.images ? `Kitty formulas: ${images.images} retained; ${Math.round(images.bytes / 1024)} KiB.` : '',
+          stats ? `MathJax jobs: ${stats.completed}; pending: ${stats.pending}; fallbacks: ${stats.failures}; last job: ${stats.lastJobMs ?? 'not measured'} ms.` : '',
+          stats?.disabled ? 'Math worker stopped after failures; text remains available. /reload retries.' : '',
           pictures ? `Thumbnails: ${pictures.completed}; pending: ${pictures.pending}; failed jobs: ${pictures.failures}.` : '',
           startupError ?? '',
         ].filter(Boolean).join('\n'), 'info');
-      } else if (/^(preview|export)(?: demo)?$/.test(command)) {
+      } else if (command === 'clear-images') {
+        adapter?.clearImages();
+        refresh();
+        ctx.ui.notify('Kitty formula images will be retransmitted on the next render.', 'info');
+      } else if (command === 'images on' || command === 'images off') {
+        if (!settings || !ctx.isIdle()) {
+          ctx.ui.notify('Image preference unchanged. Wait until Pi is idle (including compaction), then retry.', 'warning');
+          return;
+        }
+        settings.setShowImages(command === 'images on');
+        await settings.flush();
+        // A new run can start during the settings flush. Pi's interactive
+        // reload handler refuses busy sessions, so wait before invoking it.
+        await ctx.waitForIdle();
+        ctx.ui.notify(`Saved Pi inline images ${command === 'images on' ? 'enabled' : 'disabled'}. Reloading so native images and Rich Markdown use the same setting.`, 'info');
+        await ctx.reload();
+        return; // The extension runtime above no longer owns a live context.
+      } else if (command === 'source' || /^(preview|export)(?: demo)?$/.test(command)) {
         const owner = generation;
         let source = command.endsWith(' demo') ? DEMO : '';
         if (!source) {
@@ -226,7 +277,13 @@ export default function richMarkdown(pi: ExtensionAPI) {
         }
         if (!source) { ctx.ui.notify('No completed assistant answer found. Try /rich-markdown preview demo.', 'info'); return; }
         try {
-          if (Buffer.byteLength(source, 'utf8') > 256_000) { ctx.ui.notify('Preview is limited to 256 KB per answer.', 'warning'); return; }
+          if (Buffer.byteLength(source, 'utf8') > 256_000) { ctx.ui.notify('Source/preview is limited to 256 KB per answer.', 'warning'); return; }
+          if (command === 'source') {
+            // Native editor provides selection/copy; dismissing it discards
+            // edits. Never submit the source or add it to model context.
+            await ctx.ui.editor('Original Markdown / LaTeX · edits are discarded, nothing is sent', source);
+            return;
+          }
           const { PreviewStore, remoteImageHosts } = await import('./src/preview.ts');
           if (stopped || generation !== owner) return;
           const hosts = remoteImageHosts(source);
@@ -254,12 +311,15 @@ export default function richMarkdown(pi: ExtensionAPI) {
       } else if (command === 'on' || command === 'off') {
         saveConfig({ ...config, enabled: command === 'on' });
         ctx.ui.notify(`Rich Markdown ${command}.`, 'info');
-      } else if (command === 'math auto' || command === 'math unicode') {
+      } else if (command === 'math auto' || command === 'math unicode' || command === 'math text') {
         saveConfig({ ...config, math: command === 'math auto' ? 'auto' : 'unicode' });
         await refreshSettings();
-        ctx.ui.notify(`Math rendering: ${config.math}.`, 'info');
+        ctx.ui.notify(`Math rendering: ${config.math === 'auto' ? 'images when the terminal supports them' : 'text only'}.`, 'info');
+      } else if (command === 'prompt on' || command === 'prompt off') {
+        saveConfig({ ...config, prompt: command === 'prompt on' });
+        ctx.ui.notify(`LaTeX prompt guideline ${config.prompt ? 'enabled' : 'disabled'}.`, 'info');
       } else {
-        ctx.ui.notify('Usage: /rich-markdown [status|demo [math|blocks]|preview [demo]|export [demo]|on|off|math auto|math unicode]', 'warning');
+        ctx.ui.notify('Usage: /rich-markdown [status|setup|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
       }
     },
   });

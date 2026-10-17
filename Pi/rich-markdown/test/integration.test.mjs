@@ -15,12 +15,16 @@ const hasImage = lines => lines.some(line => line.includes('\x1b_G'));
 test('actual Pi extension loading, assistant/user rendering, commands, reload, and JSON isolation', async t => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.0.4');
+  assert.equal(manifest.version, '0.0.5');
   assert.equal(lock.version, manifest.version);
   assert.equal(lock.packages[''].version, manifest.version);
   const temp = await mkdtemp(join(tmpdir(), 'pi-rich-markdown-test-'));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   const previousOffline = process.env.PI_OFFLINE;
+  const terminalEnvironment = Object.fromEntries(['TMUX', 'TERM', 'TERM_PROGRAM', 'KITTY_WINDOW_ID', 'GHOSTTY_RESOURCES_DIR']
+    .map(key => [key, process.env[key]]));
+  for (const key of Object.keys(terminalEnvironment)) delete process.env[key];
+  process.env.TERM = 'xterm-256color';
   process.env.PI_CODING_AGENT_DIR = temp;
   process.env.PI_OFFLINE = '1';
   let session;
@@ -38,6 +42,9 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
     if (previousOffline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = previousOffline;
     tui.setCapabilities(oldCaps);
+    for (const [key, value] of Object.entries(terminalEnvironment)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
     await rm(temp, { recursive: true, force: true });
   });
   await mkdir(join(temp, '.pi'));
@@ -65,17 +72,22 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   const notifications = [];
   const errors = [];
   const confirmations = [];
+  const editors = [];
   let repaintCount = 0;
   const host = { invalidate() {}, requestRender() { repaintCount++; } };
   const uiContext = {
     ...session.extensionRunner.getUIContext(),
     notify(message, level) { notifications.push({ message, level }); },
     async confirm(title, message) { confirmations.push({ title, message }); return false; },
+    async editor(title, text) { editors.push({ title, text }); return 'discarded edit'; },
     setWidget(_key, factory) { if (typeof factory === 'function') factory(host); },
   };
   tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: false });
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
-  await session.bindExtensions({ mode: 'tui', uiContext, onError: error => errors.push(error) });
+  let reloads = 0;
+  await session.bindExtensions({ mode: 'tui', uiContext, onError: error => errors.push(error),
+    commandContextActions: { waitForIdle: () => session.waitForIdle(),
+      reload: async () => { reloads++; await session.reload(); } } });
   assert.deepEqual(errors, []);
   assert.deepEqual(notifications, []);
   assert.notEqual(tui.Markdown.prototype.render, oldRender);
@@ -174,6 +186,20 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.match(confirmations[0].message, /example.invalid/);
   assert.doesNotMatch(confirmations[0].message, /SYNTHETIC_QUERY/);
   assert.equal(JSON.stringify(completed), saved);
+  await command('source');
+  assert.equal(editors.at(-1).text, completed.content[1].text);
+  assert.match(editors.at(-1).title, /nothing is sent/);
+  assert.equal(JSON.stringify(completed), saved);
+  const promptOptions = { promptGuidelines: [] };
+  await session.extensionRunner.emit({ type: 'before_agent_start', messageType: 'user', prompt: '',
+    systemPrompt: '', systemPromptOptions: promptOptions });
+  assert.ok(promptOptions.promptGuidelines.some(line => line.includes('$...$') && line.includes('$$...$$')));
+  await command('prompt off');
+  const disabledPrompt = { promptGuidelines: [] };
+  await session.extensionRunner.emit({ type: 'before_agent_start', messageType: 'user', prompt: '',
+    systemPrompt: '', systemPromptOptions: disabledPrompt });
+  assert.deepEqual(disabledPrompt.promptGuidelines, []);
+  await command('prompt on');
   await command('off');
   assert.equal(JSON.parse(await readFile(join(temp, 'rich-markdown.json'), 'utf8')).enabled, false);
   assert.match(assistant.render(80).map(strip).join('\n'), /```js/);
@@ -183,13 +209,25 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   await command('math auto');
   await pause(60);
 
+  const busyContext = session.extensionRunner.createCommandContext();
+  busyContext.isIdle = () => false;
+  await session.extensionRunner.getCommand('rich-markdown').handler('images off', busyContext);
+  assert.match(notifications.at(-1).message, /unchanged/);
+  assert.equal(notifications.at(-1).level, 'warning');
+  assert.equal(settingsManager.getShowImages(), true);
+  assert.equal(reloads, 0);
+  await command('images off');
+  assert.equal(settingsManager.getShowImages(), false, 'reload updates Pi’s own manager, not just the plugin copy');
+  await command('images on');
+  assert.equal(settingsManager.getShowImages(), true);
+  assert.equal(reloads, 2);
   await session.reload();
   await assert.rejects(stat(preview), { code: 'ENOENT' });
   await assert.rejects(stat(lastPreview), { code: 'ENOENT' });
   assert.deepEqual(errors, []);
   await command('status');
   assert.ok(notifications.at(-1).message.includes(`Rich Markdown ${manifest.version}: on`));
-  assert.equal(notifications.filter(item => item.level === 'warning').length, 0);
+  assert.equal(notifications.filter(item => item.level === 'warning').length, 1, 'only the explicitly tested busy-command warning');
   await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
   assert.equal(tui.Markdown.prototype.render, oldRender);
   assert.equal(tui.Box.prototype.render, oldBox);
