@@ -123,7 +123,7 @@ export default function(pi) {
   assert.ok(entries.some((row) => row.type === 'message' && row.message?.role === 'user' && textOf(row.message) === (mode === 'parallel' ? humanSource : translatedHuman)));
 });
 
-for (const nested of [false, true]) test(`actual custom-launched JSON session: inherited PID cannot suppress ${nested ? 'nested or final' : 'input or final'} translation`, options, async (t) => {
+for (const [nested, unanchored] of [[false, false], [true, false], [false, true]]) test(`actual custom-launched JSON session: inherited ${unanchored ? 'unanchored chain ticket' : 'PID'} cannot suppress ${nested ? 'nested or final' : 'input or final'} translation`, options, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'translator-pi-custom-child-'));
   const agentDir = join(dir, 'agent'), snapshots = join(dir, 'snapshots.jsonl');
   mkdirSync(join(agentDir, 'agents'), { recursive: true });
@@ -162,15 +162,21 @@ for (const nested of [false, true]) test(`actual custom-launched JSON session: i
   });
   const fixture = join(dir, 'custom-launcher.ts');
   writeFileSync(fixture, `import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 export default function(pi) {
   pi.registerProvider('custom-child-fixture', { baseUrl: ${JSON.stringify(`http://127.0.0.1:${server.address().port}/v1`)}, api: 'openai-completions', apiKey: 'offline-only',
     models: [{ id: 'local', name: 'Offline custom child', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }] });
   pi.registerTool({ name: 'launch_session_fixture', label: 'Launch', description: 'Offline custom launcher', parameters: { type: 'object', properties: {} },
     execute: async (_id, _args, signal) => {
+      const env = { ...process.env, TRANSLATOR_PI_PARENT: String(process.pid) };
+      if (${unanchored}) {
+        const empty = { length: 0, hash: createHash('sha256').update('').digest('hex') };
+        env.TRANSLATOR_PI_HANDOFF = JSON.stringify({ version: 1, parent: process.pid, tasks: [[empty, empty]] });
+      }
       const child = spawn(process.execPath, [${JSON.stringify(cli)}, '--mode', 'json', '-p', '--no-session', '--model', 'custom-child-fixture/local', '--thinking', 'off',
         '--no-context-files', '--no-skills', '--no-prompt-templates', '--no-themes', '--system-prompt', 'You are the offline-custom-child-fixture.', ${JSON.stringify(chinese)}],
-        { env: { ...process.env, TRANSLATOR_PI_PARENT: String(process.pid) }, stdio: ['ignore', 'pipe', 'pipe'] });
+        { env, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '';
       child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; });
       const stop = () => child.kill('SIGTERM'); signal?.addEventListener('abort', stop, { once: true });
@@ -193,7 +199,7 @@ export default function(pi) {
   assert.equal(await new Promise((resolve, reject) => { proc.once('error', reject); proc.once('close', resolve); }), 0, stderr + stdout.slice(-500));
   const states = readRecords(snapshots);
   const child = states.find((state) => state.pid !== proc.pid && state.entries.some((row) => row.customType === 'prompt-translation'));
-  assert.ok(child, 'The child owns an ordinary translated prompt despite the inherited matching parent PID');
+  assert.ok(child, 'The child owns an ordinary translated prompt despite inherited PID/wildcard metadata');
   const original = child.entries.find((row) => row.customType === 'prompt-translation');
   assert.equal(original.data.original, chinese);
   assert.equal(original.data.submitted, 'Inspect ./src/组件Panel.vue.');

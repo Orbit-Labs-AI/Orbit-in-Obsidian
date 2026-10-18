@@ -64,6 +64,27 @@ for (const mode of ["single", "parallel", "chain"]) test(`subagent ${mode}: tran
   assert.deepEqual(f.entries[0].data.subagent, { toolCallId: "call-1", mode, index: 0, agent: task.agent });
 });
 
+for (const task of ["{previous}", " {previous}\n{previous} "]) test(`unanchored chain ${JSON.stringify(task)} blocks before dispatch instead of claiming unrelated children`, async () => {
+  const f = fixture();
+  const event = freeze(call({ chain: [{ agent: "worker", task }] }));
+  const result = await f.handler.toolCall(event, f.ctx);
+  assert.equal(result.block, true);
+  assert.match(result.reason, /fixed non-whitespace task text/);
+  assert.equal(f.requests.length, 0);
+  assert.deepEqual(f.entries, []);
+  assert.equal(event.input.chain[0].task, task);
+});
+
+test("Input off preserves a placeholder-only chain without publishing a wildcard ownership ticket", async (t) => {
+  const key = "TRANSLATOR_PI_HANDOFF", old = process.env[key];
+  t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  const f = fixture({ enabled: false });
+  const event = freeze(call({ chain: [{ agent: "worker", task: "{previous}" }] }));
+  assert.equal(await f.handler.toolCall(event, f.ctx), undefined);
+  assert.equal(f.requests.length, 0);
+  assert.equal(process.env[key], undefined);
+});
+
 test("chain operators are masked even in prose, restored exactly, and cached by the original task", async () => {
   const f = fixture({ cacheEnabled: true });
   const task = "请检查 {previous} 然后再次检查 {previous}，以及 `{previous}`。";

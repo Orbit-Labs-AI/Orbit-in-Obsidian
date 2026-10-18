@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createParentHandoff, matchesHandoff } from "../pi/handoff.mjs";
+import { createHash } from "node:crypto";
+import { createParentHandoff, hasHandoffAnchor, matchesHandoff } from "../pi/handoff.mjs";
 
 const key = "TRANSLATOR_PI_HANDOFF";
 test("handoffs contain hashes, isolate concurrent tasks, and match exact chain substitution without rewriting reports", (t) => {
@@ -25,4 +26,21 @@ test("handoffs contain hashes, isolate concurrent tasks, and match exact chain s
   parent.clear();
   assert.equal(process.env[key], undefined);
   for (const bad of [null, [], [{}], [{ length: -1, hash: "bad" }]]) assert.equal(matchesHandoff("x", bad), false);
+});
+
+test("placeholder-only chain tickets cannot claim arbitrary children, including inherited legacy tickets", (t) => {
+  const old = process.env[key];
+  t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  const parent = createParentHandoff();
+  for (const task of ["{previous}", " {previous}\n", "{previous}\n{previous}"]) {
+    assert.equal(hasHandoffAnchor(task, true), false);
+    parent.prepare("unsafe", { mode: "chain", tasks: [{ task }] });
+    assert.equal(process.env[key], undefined, "Do not publish a wildcard assignment");
+    const legacy = task.split("{previous}").map((part) => ({ length: part.length, hash: createHash("sha256").update(part).digest("hex") }));
+    assert.equal(matchesHandoff(task.replaceAll("{previous}", "请检查无关任务。"), legacy), false);
+  }
+  parent.prepare("safe", { mode: "chain", tasks: [{ task: "Review {previous}" }, { task: "{previous}" }] });
+  assert.equal(JSON.parse(process.env[key]).tasks.length, 1);
+  assert.equal(matchesHandoff("Review 原始中文报告。", JSON.parse(process.env[key]).tasks[0]), true);
+  parent.clear();
 });

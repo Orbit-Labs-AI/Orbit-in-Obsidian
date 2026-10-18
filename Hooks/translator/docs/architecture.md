@@ -598,7 +598,10 @@ subagent calls. It contains parent PID plus SHA-256 hashes and UTF-16 lengths of
 task segments, never source text. A direct JSON child checks its actual initial
 prompt (raw or the example's `Task: ` wrapper), including exact repeated
 `{previous}` substitution, before delegating input/final-report display to the
-parent. Other sessions translate normally; a PID alone suppresses nothing.
+parent. Chain templates require non-whitespace fixed text outside `{previous}`;
+with Input on, the parent blocks unanchored tasks before dispatch, while Input off
+leaves the task unchanged without ownership. Children reject inherited unanchored
+tickets too. Other sessions translate normally; a PID alone suppresses nothing.
 Nested subagent handlers remain active. Metadata is captured once across reload,
 and pending assignments are removed at tool completion/invalidation. No files
 are created, including with no-session persistence. Modified launchers or later

@@ -8,7 +8,7 @@ import { createTraceWriter } from "./trace.mjs";
 import { translationModel, translationOptions } from "./model.mjs";
 import { showPreview } from "./card.mjs";
 import { waitForOutputDisplay } from "./output.mjs";
-import { createParentHandoff } from "./handoff.mjs";
+import { createParentHandoff, hasHandoffAnchor } from "./handoff.mjs";
 
 export const SUBAGENT_INPUT_ENTRY_TYPE = "subagent-input-translation";
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -107,6 +107,13 @@ export function createSubagentHandler(pi, output, { getConfig = () => loadConfig
       };
       try {
         const plan = subagentTasks(event.input);
+        if (plan?.mode === "chain" && plan.tasks.some(({ task }) => !hasHandoffAnchor(task, true))) {
+          job = capture(ctx);
+          assertCurrent(job, ctx);
+          // Let the caller add an instruction rather than retranslate a Chinese
+          // report in an unowned child or let an empty anchor claim every child.
+          if (getConfig(ctx).enabled) throw new Error("Chain tasks containing {previous} need fixed non-whitespace task text outside the placeholder");
+        }
         // Literal-only tasks need neither submission nor display translation.
         if (plan && !plan.tasks.some(({ task }) => needsTranslation(task) || needsTranslation(task, { output: true, task: true }))) {
           handoff.prepare(event.toolCallId, plan);

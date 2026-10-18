@@ -8,16 +8,21 @@ const digest = (text) => createHash("sha256").update(text).digest("hex");
 const descriptor = (text, chain) => (chain ? text.split("{previous}") : [text])
   .map((part) => ({ length: part.length, hash: digest(part) }));
 
+// A substitution without fixed task text cannot distinguish an assigned child
+// from an unrelated process. Do not publish such a wildcard as ownership.
+export const hasHandoffAnchor = (text, chain) => !chain || !text.includes("{previous}") || Boolean(text.replaceAll("{previous}", "").trim());
+
 export function matchesHandoff(text, parts) {
   if (typeof text !== "string" || !Array.isArray(parts) || !parts.length || parts.length > 128 ||
     !parts.every((part) => Number.isSafeInteger(part?.length) && part.length >= 0 && /^[a-f0-9]{64}$/.test(part.hash))) return false;
   const fixed = parts.reduce((n, part) => n + part.length, 0), slots = parts.length - 1;
   const width = slots ? (text.length - fixed) / slots : 0;
   if (slots ? !Number.isInteger(width) || width < 0 : text.length !== fixed) return false;
-  let at = 0, previous;
+  let at = 0, previous, anchored = false;
   for (const [index, part] of parts.entries()) {
     const span = text.slice(at, at + part.length);
     if (digest(span) !== part.hash) return false;
+    anchored ||= Boolean(span.trim());
     at += part.length;
     if (index < slots) {
       const value = text.slice(at, at + width);
@@ -26,7 +31,7 @@ export function matchesHandoff(text, parts) {
       at += width;
     }
   }
-  return at === text.length;
+  return at === text.length && (!slots || anchored);
 }
 
 export function createParentHandoff() {
@@ -37,7 +42,10 @@ export function createParentHandoff() {
   };
   return {
     prepare(id, plan) {
-      pending.set(id, plan.tasks.map(({ task }) => descriptor(task, plan.mode === "chain")));
+      const chain = plan.mode === "chain";
+      const tasks = plan.tasks.filter(({ task }) => hasHandoffAnchor(task, chain)).map(({ task }) => descriptor(task, chain));
+      if (tasks.length) pending.set(id, tasks);
+      else pending.delete(id);
       publish();
     },
     finish(id) { pending.delete(id); publish(); },
