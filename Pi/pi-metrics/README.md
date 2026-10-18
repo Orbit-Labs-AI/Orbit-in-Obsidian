@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.4` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.4)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.5` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -49,32 +49,48 @@ Run this from the repository root. It deliberately fails if the destination exis
 | Command or flag | Behavior |
 |---|---|
 | `/metrics` | Active-branch activity/request latency means, effective throughput, and request coverage. |
+| `/metrics details` | All current footer values and extension statuses, including hidden idle states, in Pi's native editor for inspection/copy. Edits are discarded even on submit; nothing is sent. RPC uses a notification instead. |
 | `/metrics footer on` | Enable/reclaim the Metrics footer in the TUI. |
 | `/metrics footer off` | Disable the footer; recording continues. |
+| `/metrics footer collapse` / `expand` | Select a one-row or three-row footer without disabling recording. |
+| `/metrics footer toggle` / `Alt+M` | Switch between collapsed and expanded while Metrics owns the footer. |
 | `--metrics-no-footer` | Start without a custom footer. Default `false`. Recording continues. |
 
-Toggles are in-memory only; new sessions and reloads initialize them from the CLI flag. There is no reset/delete-records command or separate preferences file.
+The right-aligned **`[▾ Collapse]` / `[▸ Expand]`** button is clickable in mouse-capable fullscreen Pi (tested on 1.3.0). Narrow windows use `[▾]` / `[▸]`. Regular terminals keep their native mouse selection; use `Alt+M` or the commands there. If your terminal does not send Alt as Meta, use the command. Clicking never takes keyboard focus from the prompt editor. Collapse/expand does not reclaim a footer replaced by another extension; explicitly use `footer on` for that.
+
+Toggles are in-memory only. New sessions and reloads start **expanded**, with footer ownership initialized from the CLI flag; off/on preserves the chosen layout within that runtime. There is no reset/delete-records command or separate preferences file.
 
 ### Footer compatibility
 
 Pi has **one custom footer slot**. Enabling Metrics can replace another extension's footer. Turning Metrics off restores Pi's built-in footer only if Metrics still owns the slot, not another extension's earlier layout. If another extension has displaced Metrics, disabling Metrics leaves that replacement alone.
 
-Text from other extensions' `ctx.ui.setStatus()` is retained with control sequences stripped; custom footer layouts cannot be composed. Use `--metrics-no-footer` when another extension should own the slot. Do not reset unrelated extensions to solve a footer conflict.
+Text from other extensions' `ctx.ui.setStatus()` is sanitized, not removed from those extensions. Only exact known idle pairs—`lsp` → `LSP: idle` and `pi-background-task` → `0 bg tasks`—are hidden by default. Active and unfamiliar statuses remain eligible for display, with warning/error text prioritized. Idle states remain in `/metrics details`. If Metrics does not own a footer, that view explicitly reports Git branch/status information as unavailable.
+
+Custom footer layouts cannot be composed. Use `--metrics-no-footer` when another extension should own the slot. Do not reset unrelated extensions to solve a footer conflict.
 
 ## Reading the footer
 
-The footer uses the active theme, wraps groups, truncates over-wide groups, and fits Unicode terminal widths. No Nerd Font is required. Illustrative streaming display:
+The expanded footer is **at most three rows**, and collapsed is **one row**. Existing symbols are retained. The current directory is a **bold, accent-colored anchor**; metric values are bold, labels and model/branch metadata quieter, and groups have consistent spacing. Active extension statuses share the last row rather than adding rows. Illustrative expanded display at a wide terminal:
 
 ```text
-~/project · ⎇ feature/demo                         provider/model · high
-◷ TTFT 840ms obs   ↯ EFF TPS 38.4 tok/s · last   ⋯ OBS TPS ≈42.6 tok/s
-↗ IN 12k   ↙ OUT 2.1k
-◫ CTX ━╌╌╌╌╌ 24.0% · 48k/200k   ◈ CACHE R 8.2k · W 0 · HIT 40%   ◇ COST $0.012
+~/project · ⎇ feature/demo                                                provider/model · high  [▾ Collapse]
+◷ TTFT 840ms obs   ↯ EFF TPS 38.4 tok/s · last   ⋯ OBS TPS ≈42.6 tok/s   ↗ IN 12k   ↙ OUT 2.1k
+◫ CTX ━╌╌╌╌╌ 24.0% · 48k/200k   ◇ COST $0.012   ◈ CACHE R 8.2k · W 0 · HIT 40%
 ```
+
+Collapsed, with no active extension status:
+
+```text
+~/project · ⎇ feature/demo                  ◫ CTX 24.0%   provider/model · high  [▸ Expand]
+```
+
+On narrower terminals, less-important groups are omitted with `… +N` (the number of omitted groups), long values are ellipsized, and optional header metadata is dropped instead of wrapping. The end of a long directory remains visible. `/metrics details` retains **all** values and full status text; use it whenever a group does not fit. Collapsed mode prioritizes active/warning statuses over model metadata and keeps a high-context indicator (70% warning / 90% error) independently of long model names. Extremely narrow terminals necessarily clip text. All layout uses Unicode terminal-column widths.
+
+No Nerd Font is required. Font family and size belong to the terminal, not Pi: a monospaced font such as **JetBrains Mono** or **SF Mono** with a real bold face is a suitable choice. This extension changes only theme colors, weight and spacing; it never changes terminal configuration or installs fonts.
 
 | Field | Meaning |
 |---|---|
-| Header | Directory, Git branch, session name, selected provider/model and thinking level. Identifies the latest concrete responder when it differs. |
+| Header | Prominent directory, Git branch, session name, selected provider/model and thinking level as space allows, plus the collapse button. The full details view always identifies the latest concrete responder when it differs. |
 | `TTFT … obs` | Time to first **observed** content in the activity. Fixed across tool rounds and automatic continuation loops, not restarted with each API request. |
 | `EFF TPS` | Reported output / time from the first observed token to response completion, aggregated across the activity's requests. Estimates decode speed; includes reported reasoning tokens but excludes every request's TTFT, tool execution and gaps between requests. |
 | `last` / `pending` / `so far` | EFF TPS retains the previous estimate until a new valid estimate arrives. `last` marks that retained value when current activity coverage is unavailable; `pending` is used only before any estimate exists. An eligible completed-request aggregate within a running activity is marked `so far`, not final. |
@@ -185,7 +201,7 @@ npm --prefix Pi/pi-metrics run test:cli
 
 Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
 
-Coverage includes retained EFF TPS across tools/content/new activities, replacement by new estimates, branch-correct restoration without changing coverage, OBS TPS hiding/reappearing across silent windows, TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
+Coverage includes retained EFF TPS across tools/content/new activities, replacement by new estimates, branch-correct restoration without changing coverage, OBS TPS hiding/reappearing across silent windows, TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Footer regressions also cover the three-/one-row height bounds, Unicode and long paths, known-idle filtering without altering other extensions' statuses, warning priority, high-context visibility, collapse ownership/disposal and details isolation. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, mouse collapse/expand, regular-mode keyboard toggles, native details cancel/submit without sending edits, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
 
 Host tests explicitly skip when Pi is unavailable. Terminal tests also require **tmux on macOS/Linux**. Report skips, not a complete pass. SDK lookup supports managed installs, nested npm dependencies and pnpm-style SDK/dependency symlinks. Synthetic filesystem fixtures cover those layouts; they are not separate installed distributions.
 
@@ -199,7 +215,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
-**Local verification:** 62 tests passed with zero skips, plus strict TypeScript checking, on macOS with Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c (0.0.4). Releases up to 0.0.3 were checked on Pi 1.1.0.
+**Local verification:** version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
 
 **Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 

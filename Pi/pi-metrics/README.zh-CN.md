@@ -4,7 +4,7 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.4`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.4)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.5`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -49,32 +49,48 @@ pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 | 命令或参数 | 行为 |
 |---|---|
 | `/metrics` | 当前分支的活动／请求延迟均值、有效吞吐量及请求覆盖率。 |
+| `/metrics details` | 在 Pi 原生编辑器中查看／复制所有当前页脚指标和扩展状态，包括隐藏的空闲状态。即使提交，编辑也会被丢弃，不发送任何内容；RPC 改用通知。 |
 | `/metrics footer on` | 在 TUI 中启用／重新取得 Metrics 页脚。 |
 | `/metrics footer off` | 关闭页脚，继续记录。 |
+| `/metrics footer collapse` / `expand` | 选择单行或三行页脚，不停止记录。 |
+| `/metrics footer toggle` / `Alt+M` | Metrics 拥有页脚时切换折叠／展开。 |
 | `--metrics-no-footer` | 启动时不安装自定义页脚，默认 `false`；仍记录数据。 |
 
-开关仅保存在内存中，新会话或重载会重新按 CLI 参数初始化。没有重置／删除记录命令，也没有单独的偏好设置文件。
+右侧的 **`[▾ Collapse]`／`[▸ Expand]`** 按钮可在支持鼠标的 Pi fullscreen 模式点击（已在 1.3.0 验证）；窄窗口显示 `[▾]`／`[▸]`。regular 模式保留终端原生鼠标选择，请用 `Alt+M` 或命令。如果终端不将 Alt 作为 Meta 发送，请使用命令。点击不会从提示词编辑器夺取键盘焦点。折叠／展开不会抢回已被其他扩展替换的页脚；需要时明确执行 `footer on`。
+
+开关仅保存在内存中。新会话和重载默认**展开**，是否启用按 CLI 参数初始化；同一 runtime 内 off/on 保留所选布局。没有重置／删除记录命令，也没有单独的偏好设置文件。
 
 ### 页脚兼容性
 
 Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩展的页脚。关闭 Metrics 时，仅在它仍拥有该槽位的情况下恢复 Pi 内置页脚，不恢复先前其他扩展的布局。如果已被其他扩展替换，关闭 Metrics 不会清除那个替代页脚。
 
-其他扩展通过 `ctx.ui.setStatus()` 发布的文字会保留，但控制序列会被移除；无法组合多个自定义页脚布局。其他扩展应占用页脚时使用 `--metrics-no-footer`。不要为处理页脚冲突重置无关扩展。
+其他扩展通过 `ctx.ui.setStatus()` 发布的文字会去除控制序列，不会从那些扩展中删除。默认只隐藏精确匹配的已知空闲键值对：`lsp` → `LSP: idle`，以及 `pi-background-task` → `0 bg tasks`。活跃及未知状态仍可显示，警告／错误文字优先；空闲状态仍可在 `/metrics details` 查看。Metrics 未拥有页脚时，详情会明确标明 Git 分支／扩展状态不可用。
+
+无法组合多个自定义页脚布局。其他扩展应占用页脚时使用 `--metrics-no-footer`。不要为处理页脚冲突重置无关扩展。
 
 ## 阅读页脚
 
-页脚使用当前主题，按组换行、截断过宽组，并适配 Unicode 终端宽度。无需 Nerd Font。流式阶段的示意值：
+展开页脚**最多三行**，折叠后为**一行**。保留已有符号。当前目录采用**加粗的主题强调色**，作为视觉锚点；指标数值加粗，标签及模型／分支等信息较淡，组间间距统一。活跃扩展状态与末行共用空间，不额外增加行。宽终端展开示意：
 
 ```text
-~/project · ⎇ feature/demo                         provider/model · high
-◷ TTFT 840ms obs   ↯ EFF TPS 38.4 tok/s · last   ⋯ OBS TPS ≈42.6 tok/s
-↗ IN 12k   ↙ OUT 2.1k
-◫ CTX ━╌╌╌╌╌ 24.0% · 48k/200k   ◈ CACHE R 8.2k · W 0 · HIT 40%   ◇ COST $0.012
+~/project · ⎇ feature/demo                                                provider/model · high  [▾ Collapse]
+◷ TTFT 840ms obs   ↯ EFF TPS 38.4 tok/s · last   ⋯ OBS TPS ≈42.6 tok/s   ↗ IN 12k   ↙ OUT 2.1k
+◫ CTX ━╌╌╌╌╌ 24.0% · 48k/200k   ◇ COST $0.012   ◈ CACHE R 8.2k · W 0 · HIT 40%
 ```
+
+无活跃扩展状态时的折叠示意：
+
+```text
+~/project · ⎇ feature/demo                  ◫ CTX 24.0%   provider/model · high  [▸ Expand]
+```
+
+较窄终端以 `… +N` 标明省略的次要指标组数量，长值用省略号截断，可选标题信息直接隐藏，不换行。长目录的末尾仍保持可见。`/metrics details` 保留**所有**数值及完整状态文字；显示不全时可用它查看。折叠状态优先显示活跃／警告状态而非模型信息，并独立保留高上下文占用提示（70% 警告／90% 错误色），不会被长模型名称挤掉。极窄终端仍不可避免地截断文字。全部布局按 Unicode 终端列宽计算。
+
+无需 Nerd Font。字体家族和字号由终端而非 Pi 控制；可选带有真实粗体字重的等宽字体，如 **JetBrains Mono** 或 **SF Mono**。本扩展只调整主题颜色、字重和间距，不修改终端配置，也不安装字体。
 
 | 字段 | 含义 |
 |---|---|
-| 标题行 | 目录、Git 分支、会话名、选定 provider／model 及 thinking level；最近的实际响应模型不同时另行标出。 |
+| 标题行 | 突出的当前目录、按空间显示的 Git 分支、会话名、选定 provider／model 和 thinking level，以及折叠按钮。最近实际响应模型不同时，完整详情始终另行标出。 |
 | `TTFT … obs` | 本次活动首次**观测到**内容的时间。跨工具轮次和自动续接循环保持不变，不按每次 API 请求重新开始。 |
 | `EFF TPS` | 已报告输出量／从首次观测到 token 至响应完成的时间，按活动内的请求汇总。用于估计解码速度；包含已报告推理 token，但排除每个请求的 TTFT、工具执行及请求间空隙。 |
 | `last`／`pending`／`so far` | EFF TPS 保留上次估计，直到新的有效估计产生。当前活动覆盖不足时，保留值标为 `last`；只有尚无估计时才使用 `pending`。活动仍在进行时，已完成且符合条件的请求汇总标为 `so far`，而非最终值。 |
@@ -185,7 +201,7 @@ npm --prefix Pi/pi-metrics run test:cli
 
 测试使用合成时钟、隔离的本地 HTTP provider、真实 Pi SDK 及已安装包声明的 `bin.pi` 可执行文件。终端检查使用独立的 tmux server，不加载用户配置，并使用临时 HOME／agent／workspace／session 目录、环境变量白名单及离线模式。不使用付费模型、个人提示词或个人配置。配置隔离不是操作系统沙箱。
 
-覆盖跨工具／内容／新活动保留 EFF TPS、新估计替换、按分支恢复且不改变覆盖判定、静默窗口内 OBS TPS 隐藏及恢复、不受 TTFT 影响的 EFF TPS、缺失／零长度流、历史完整请求速率转换、隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
+覆盖跨工具／内容／新活动保留 EFF TPS、新估计替换、按分支恢复且不改变覆盖判定、静默窗口内 OBS TPS 隐藏及恢复、不受 TTFT 影响的 EFF TPS、缺失／零长度流、历史完整请求速率转换、隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。页脚回归还覆盖三行／单行高度上限、Unicode 与长路径、已知空闲过滤且不改变其他扩展状态、警告优先级、高上下文提示、折叠的所有权／释放及详情隔离。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、鼠标折叠／展开、regular 模式键盘切换、原生详情取消／提交且不发送编辑内容、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
 
 Pi 不可用时，宿主测试明确跳过。终端测试还需要 **macOS／Linux 上的 tmux**。应报告跳过，不能宣称完整通过。SDK 查找支持托管安装、npm 嵌套依赖及 pnpm 风格的 SDK／依赖符号链接。这些布局使用合成文件系统 fixture 验证，不代表分别测试了不同安装发行形式。
 
@@ -199,7 +215,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
-**本机验证：** 在 macOS、Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下（0.0.4），62 项测试通过，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
+**本机验证：** 0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
 
 **验证边界：** 本机检查不是 CI 或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
 
