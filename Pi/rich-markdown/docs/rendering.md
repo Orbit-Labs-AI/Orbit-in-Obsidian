@@ -2,7 +2,7 @@
 
 ## Goal and boundary
 
-The goal is real LaTeX typography in Pi's transcript, with completed formulas appearing while the surrounding answer streams. Unreleased development adds a read-only Markdown/LaTeX draft dock immediately **above** the native editor; Markdown/LaTeX source stays editable below, while eligible standalone image-path lines become compact filename labels in the default editor. Moving into a path reveals its source. This is not a full in-place WYSIWYG editor. Existing 0.0.6 installations are unchanged; this design does not imply a release or installation.
+The goal is real LaTeX typography in Pi's transcript, with completed formulas appearing while the surrounding answer streams. Version 0.0.7 adds a read-only Markdown/LaTeX draft dock immediately **above** the native editor; Markdown/LaTeX source stays editable below, while eligible standalone image-path lines become compact filename labels in the default editor. Moving into a path reveals its source. This is not a full in-place WYSIWYG editor. Existing installations require an explicit snapshot upgrade and reload; nothing upgrades automatically.
 
 Ordinary terminal characters cannot reproduce arbitrary fraction rules, integral bounds, font metrics or radical geometry. Terminal settings cannot make a terminal implement a missing graphics protocol. Prose remains the terminal's font; browser-quality whole-document typography is a separate explicit preview.
 
@@ -21,7 +21,7 @@ The transcript pipeline remains:
 
 The worker cache has bounded attempt tombstones to prevent eviction/repaint loops. Worker replacement waits for the previous termination promise. A broken installation or three consecutive deadlines disables new workers until reload; input and text rendering remain available. Captured worker stdout/stderr are discarded, not copied into logs. These are application limits, not a native-memory sandbox.
 
-## Live draft pipeline (Unreleased)
+## Live draft pipeline
 
 ### Host integration and view API
 
@@ -97,7 +97,7 @@ No external extension is installed or bundled. Preserve source licenses/notices 
 
 Regression tests use the actual Pi 1.3.0 SDK/TUI with synthetic input and no external completion requests. They check ordered transfer-after-frame output, redraw/resume, inline ANSI attributes, real custom/Translator cards, literal options, closed streaming fences, budgets, timeout retirement, copy-source and settings reload. xterm verifies text cells, not Kitty pixel display. The optional synthetic compositor verifies the actual PNG content and placement geometry, but is **not** a live terminal screenshot.
 
-Unreleased draft acceptance additionally requires parser/path/code-literal cases, editor text and custom-editor preservation, default/config/shortcut behavior, bounded tail layout and paused notices, image-setting fallbacks, independent draft graphics budgets, clear/submit/off/disposal cleanup and stale-result rejection. Exact-file loader cases must exercise deny/approve, outside symlinks and clipboard-style paths, identity/metadata changes before and during reads, no inherited folder consent, removal/re-add revocation, serial cleanup after deadlines, unsupported-platform/no-I/O rejection and byte/pixel limits. Use synthetic files and isolated host fixtures, never personal drafts, private clipboard contents or paid calls. This design describes required coverage, not tests executed by a documentation update.
+Draft acceptance additionally requires parser/path/code-literal cases, editor text and custom-editor preservation, default/config/shortcut behavior, bounded tail layout and paused notices, image-setting fallbacks, independent draft graphics budgets, clear/submit/off/disposal cleanup and stale-result rejection. Exact-file loader cases must exercise deny/approve, outside symlinks and clipboard-style paths, identity/metadata changes before and during reads, no inherited folder consent, removal/re-add revocation, serial cleanup after deadlines, unsupported-platform/no-I/O rejection and byte/pixel limits. Use synthetic files and isolated host fixtures, never personal drafts, private clipboard contents or paid calls. The bilingual 0.0.7 changelog records measured local checks; this design does not claim physical terminal validation.
 
 Physical draft validation must still check typing, undo, autocomplete/history, IME positioning, coexistence with a custom editor, clipboard/path paste, confirmation focus, narrow/short terminals, resizing, graphics/text fallback and both TUI modes. Confirm that the dock is above the editor, image labels reveal the correct source, and neither view mutates source or implies model attachments.
 

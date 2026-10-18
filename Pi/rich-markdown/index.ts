@@ -28,7 +28,7 @@ const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
 const MATH_DEMO_ENTRY = 'fhgs-rich-markdown-math-demo';
-const RELEASE_VERSION = '0.0.6';
+const RELEASE_VERSION = '0.0.7';
 const MATH_GUIDELINE =
   'Write mathematics as LaTeX: $...$ for inline math and $$...$$ for display math. Do not replace formulas with Unicode symbols or plain-text notation.';
 

@@ -2,7 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.7 — 2026-10-18
 
 ### Added
 
@@ -20,7 +20,8 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Notes
 
-- Update both user guides and the rendering design with draft commands/defaults, privacy, limitations, cleanup and verification requirements. These are Unreleased development changes: existing 0.0.6 installations remain unchanged, with no version bump or release. Documentation updates do not establish host/visual test results.
+- Update both user guides and the rendering design with draft commands/defaults, compact input labels, privacy, limits, cleanup and verification. Upgrade explicitly to a fresh 0.0.7 snapshot and reload Pi; keep the 0.0.6 copy for rollback. Node.js 22.19+ and Pi SDK/TUI exactly 1.3.0 remain required; no dependency versions change.
+- Local verification on macOS: 517 tests passed with zero skips, TypeScript checking, runtime dependency audit with zero vulnerabilities, 31 release-policy tests, shell/JavaScript syntax checks, whitespace checks, 22 local documentation links/anchors and 10 shell examples. Physical Ghostty/Kitty graphics, IME, Linux execution and browser appearance remain manual validation items. This local version update does not publish a GitHub release or tag.
 
 ## 0.0.6 — 2026-10-18
 
