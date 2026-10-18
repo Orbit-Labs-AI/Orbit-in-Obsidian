@@ -104,7 +104,7 @@ pi -e ./Pi/pi-metrics/index.ts
 
 仅影响显示的渲染器，要求 **Pi 版本恰好为 1.3.0**：增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
 
-可用的 **0.0.4** 源码导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
+[Rich Markdown **0.0.6**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.6) 新增只读状态覆盖层及需要显式批准的引导式安装。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
@@ -192,7 +192,7 @@ npm test
 npm audit --omit=dev
 ```
 
-宿主路径覆盖方式及尚需进行的视觉／平台检查见其[验证指南](Pi/rich-markdown/README.zh-CN.md#验证与移除)。
+宿主路径覆盖方式及尚需进行的视觉／平台检查见其[验证指南](Pi/rich-markdown/README.zh-CN.md#验证)。
 
 仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
 
