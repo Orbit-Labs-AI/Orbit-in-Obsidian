@@ -1,0 +1,87 @@
+/*
+ * Split Explorer (Orbit Labs). The label above each section's list, which is also a drop
+ * target, and the hint the Agent section shows while it is empty. The lists themselves
+ * are Obsidian's own file explorer and keep the theme's styles.
+ */
+
+.split-explorer-label {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin: 0 var(--size-4-2);
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+/* Children would otherwise fire dragleave while the pointer crosses them. */
+.split-explorer-label > * {
+  pointer-events: none;
+}
+
+.split-explorer-label-icon {
+  display: flex;
+  --icon-size: var(--icon-xs);
+  --icon-stroke: var(--icon-xs-stroke-width);
+}
+
+.split-explorer-label.is-drop-target {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.split-explorer-empty {
+  display: none;
+  flex: 0 0 auto;
+  padding: var(--size-4-2) var(--size-4-4);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-is-empty > .split-explorer-empty {
+  display: block;
+}
+
+.split-explorer-unavailable {
+  padding: var(--size-4-4);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+/* Settings: the rules get the full width, one rule per line. */
+.split-explorer-rules {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-2);
+}
+
+.split-explorer-rules .setting-item-control {
+  width: 100%;
+}
+
+.split-explorer-rules textarea {
+  width: 100%;
+  min-height: 10em;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* While items dragged from the other list hover over a section, the whole section is the target. */
+.split-explorer-drop-target {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
+  background-color: var(--background-modifier-hover);
+}
+
+.split-explorer-drop-target > .split-explorer-label {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}

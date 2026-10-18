@@ -53,12 +53,50 @@ test('initial Tweet Card release remains independent', t => {
   const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
   assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
 });
+test('initial Split Explorer release uses its own branch, zero baseline and both manifests', t => {
+  const f = fixture(t); f.tool('split-explorer', '0.0.1'); f.commit();
+  const result = f.check({ branch: 'split-explorer', tag: 'split-explorer-v0.0.1' });
+  assert.equal(result.before, '0.0.0');
+  assert.equal(result.directory, 'Obsidian/split-explorer');
+  assert.throws(() => f.check({ branch: 'tweet-card' }), /split-explorer releases/);
+  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ version: '0.0.2' })); f.commit();
+  assert.throws(() => f.check({ branch: 'split-explorer' }), /manifest.json must match/);
+});
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
   const result = f.check({ branch: 'pi-metrics', tag: 'pi-metrics-v0.0.1' });
   assert.equal(result.before, '0.0.0');
   assert.equal(result.version, '0.0.1');
   assert.throws(() => f.check({ branch: 'translator' }), /pi-metrics releases/);
+});
+test('Rich Markdown imports only the available 0.0.4 snapshot on its own branch', t => {
+  const f = fixture(t); f.tool('rich-markdown', '0.0.4'); f.commit();
+  const result = f.check({ branch: 'rich-markdown', tag: 'rich-markdown-v0.0.4' });
+  assert.equal(result.before, '0.0.3');
+  assert.equal(result.version, '0.0.4');
+  assert.equal(result.directory, 'Pi/rich-markdown');
+  assert.throws(() => f.check({ branch: 'pi-metrics' }), /rich-markdown releases/);
+  assert.throws(() => f.check({ branch: 'rich-markdown', tag: 'rich-markdown-v0.0.3' }), /Expected tag/);
+});
+for (const version of ['0.0.1', '0.0.2', '0.0.3', '0.0.5']) {
+  test(`Rich Markdown cannot invent an initial ${version} source release`, t => {
+    const f = fixture(t); f.tool('rich-markdown', version); f.commit();
+    assert.throws(() => f.check({ branch: 'rich-markdown' }), /not the next patch/);
+  });
+}
+test('Rich Markdown checks both lockfile versions, dated bilingual notes and subsequent patches', t => {
+  const f = fixture(t); f.tool('rich-markdown', '0.0.4');
+  const lock = 'Pi/rich-markdown/package-lock.json';
+  f.write(lock, JSON.stringify({ version: '0.0.4', packages: { '': { version: '0.0.3' } } })); f.commit();
+  assert.throws(() => f.check({ branch: 'rich-markdown' }), /packages/);
+  f.write(lock, JSON.stringify({ version: '0.0.3' })); f.commit();
+  assert.throws(() => f.check({ branch: 'rich-markdown' }), /must match/);
+  f.tool('rich-markdown', '0.0.4');
+  f.write('Pi/rich-markdown/CHANGELOG.zh-CN.md', '## Unreleased\n\n- Import.\n'); f.commit();
+  assert.throws(() => f.check({ branch: 'rich-markdown' }), /Missing dated/);
+  f.tool('rich-markdown', '0.0.4'); const released = f.commit();
+  f.tool('rich-markdown', '0.0.5'); f.commit();
+  assert.equal(f.check({ branch: 'rich-markdown', base: released }).version, '0.0.5');
 });
 test('Pi Metrics remains unreleasable until bilingual Unreleased notes are dated', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1');
