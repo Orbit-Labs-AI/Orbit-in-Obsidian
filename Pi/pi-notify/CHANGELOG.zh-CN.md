@@ -1,6 +1,6 @@
 # 更新日志
 
-## Unreleased
+## 0.0.3 — 2026-10-18
 
 - 示例 Pi 扩展不再为无界面的 print/JSON 运行或标记了
   `PI_SUBAGENT_CHILD=1` 的子智能体发送通知。主 TUI/RPC 会话运行结束后

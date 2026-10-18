@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.3 — 2026-10-18
 
 - The example Pi extension no longer notifies for headless print/JSON runs
   or subagents marked with `PI_SUBAGENT_CHILD=1`. Main TUI/RPC sessions

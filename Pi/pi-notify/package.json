@@ -1,6 +1,6 @@
 {
   "name": "pi-notify",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Reliable macOS notifications from the command line: always-visible dialog, Notification Center banner, sound, and terminal bell.",
   "license": "MIT",
   "repository": {
