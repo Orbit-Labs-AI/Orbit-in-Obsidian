@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Rich Markdown (richmd) 0.0.5** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
+**Rich Markdown (richmd) 0.0.6** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
 
 **For typeset equations like a mathematical document, run Pi directly in Ghostty or Kitty. Apple Terminal cannot display those pixels; no Pi setting can add an image protocol to it.** Prose remains terminal text, not proportional browser typography. Other terminals retain readable structural text and an explicit private browser preview.
 
@@ -12,7 +12,7 @@ Requires **Node.js 22.19+** and **Pi SDK/TUI exactly 1.3.0**. The guarded, rever
 
 ### Guided installation
 
-**The guided installer is currently Unreleased. The published 0.0.5 tag still uses the manual instructions below.** From a source checkout containing the installer (or a future release archive), run:
+**The guided installer is included starting with 0.0.6.** From the tagged source checkout, run:
 
 ```sh
 cd Pi/rich-markdown
@@ -57,12 +57,12 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.5"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.6"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.5^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.6^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.5 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
-  git show rich-markdown-v0.0.5:LICENSE > "$install_dir/LICENSE"
+  git archive rich-markdown-v0.0.6 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git show rich-markdown-v0.0.6:LICENSE > "$install_dir/LICENSE"
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )

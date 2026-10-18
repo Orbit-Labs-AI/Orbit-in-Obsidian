@@ -1,6 +1,6 @@
 {
   "name": "fhgs-pi-rich-markdown",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "private": true,
   "type": "module",
   "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi 1.3.0.",

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-**Rich Markdown（richmd）0.0.5** 为 **Pi 1.3.0** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
+**Rich Markdown（richmd）0.0.6** 为 **Pi 1.3.0** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
 
 **要在 TUI 中显示类似数学文档的排版公式，请直接在 Ghostty 或 Kitty 中运行 Pi。Apple Terminal 无法显示这些像素，Pi 设置不能为它添加图像协议。** 正文仍是终端文字，不会变为浏览器的比例字体。其他终端保留可读的结构化文本，并可显式打开私密浏览器预览。
 
@@ -12,7 +12,7 @@
 
 ### 引导式安装
 
-**引导式安装器目前属于 Unreleased 开发内容；已发布的 0.0.5 标签仍使用下方手动安装步骤。** 在包含安装器的源码工作副本（或未来发布归档）中运行：
+**从 0.0.6 开始包含引导式安装器。** 在对应发布标签的源码工作副本中运行：
 
 ```sh
 cd Pi/rich-markdown
@@ -57,12 +57,12 @@ pi -e ./Pi/rich-markdown/index.ts
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.5"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.6"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.5^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.6^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.5 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
-  git show rich-markdown-v0.0.5:LICENSE > "$install_dir/LICENSE"
+  git archive rich-markdown-v0.0.6 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git show rich-markdown-v0.0.6:LICENSE > "$install_dir/LICENSE"
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
