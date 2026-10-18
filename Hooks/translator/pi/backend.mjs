@@ -54,6 +54,13 @@ export async function completeWithPi(context, { signal, config }) {
     child.stdin.on("error", (error) => { if (error.code !== "EPIPE") reject(error); });
     child.on("close", (code) => {
       if (code !== 0) {
+        // Pi can exit nonzero after emitting a structured provider failure.
+        // Preserve that response for the shared one-retry policy, without ever
+        // exposing arbitrary stderr or treating a failed process as success.
+        try {
+          const response = finalResponse(stdout);
+          if (["error", "length"].includes(response.stopReason)) { resolveResult(response); return; }
+        } catch { /* Startup/configuration failures have no provider response. */ }
         reject(new Error(`Pi translation backend exited ${code ?? "on a signal"}${stderr ? "; check Pi login/model configuration" : ""}`));
         return;
       }

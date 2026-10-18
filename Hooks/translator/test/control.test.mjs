@@ -3,8 +3,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { configure } from "../control.mjs";
+import { loadConfig, THINKING_LEVELS } from "../shared/core.mjs";
 import { appendRecord, CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
 
 function fixture(t) {
@@ -44,15 +46,23 @@ test("global command changes every feature independently, preserves permissions/
 test("global command rejects malformed arguments without modifying config", (t) => {
   const { path } = fixture(t);
   writeFileSync(path, '{}\n');
-  for (const args of [["unknown"], ["status", "on"], ["input", "bad"], ["input", "on", "extra"]]) assert.throws(() => configure(args));
+  for (const args of [["unknown"], ["status", "on"], ["input", "bad"], ["input", "on", "extra"], ["--host"], ["--host", ""],
+    ["--host", "other"], ["--host=Pi"], ["--host", "pi", "status", "extra"], ["--host", "pi", "input", ""],
+    ["--host", "pi", "thinking", "off"], ["--host", "claude", "model", "bad id"], ["--host", "pi", "model", "alias"],
+    ["--host", "pi", "model", "provider/"], ["--host", "pi", "model", "provider//model"], ["--host", "claude", "reset", "typo"],
+    ["--host", "pi", "help", "extra"], ["input", "on", "--host", "pi"], ["__proto__"], ["constructor", "on"]]) assert.throws(() => configure(args));
   assert.equal(readFileSync(path, "utf8"), '{}\n');
 });
 
 test("global command refuses invalid config without changing bytes or leaking a lock", (t) => {
   const { dir, path } = fixture(t);
-  for (const bytes of ["{broken", "[]", "null", '{"enabled":"yes"}', '{"provider":"unpaired"}']) {
+  for (const bytes of ["{broken", "[]", "null", '{"enabled":"yes"}', '{"provider":"unpaired"}', '{"hosts":[]}',
+    '{"hosts":{"pi":{"thinkingLevel":"off"}}}', '{"hosts":{"claude":{"enabled":"yes"}}}',
+    '{"provider":"common","model":"pin","hosts":{"pi":{"model":"partial"}}}']) {
     writeFileSync(path, bytes, { mode: 0o640 });
     assert.throws(() => configure(["instruction", "on"]));
+    assert.throws(() => configure(["--host", "pi", "output", "on"]));
+    assert.throws(() => configure(["--host", "claude", "reset"]));
     assert.equal(readFileSync(path, "utf8"), bytes);
     assert.equal(statSync(path).mode & 0o777, 0o640);
     assert.deepEqual(readdirSync(dir), ["config.json"]);
@@ -75,11 +85,216 @@ test("global command preserves relative config symlinks and shared directory ali
   assert.equal(statSync(target).mode & 0o777, 0o640);
 });
 
-for (const aliases of [false, true]) for (const actions of [[["instruction", "on"], ["output", "on"]], [["instruction", "toggle"], ["instruction", "toggle"]]]) {
-  test(`overlapping processes serialize ${JSON.stringify(actions)} via ${aliases ? "config aliases" : "the same path"}`, { timeout: 15000 }, async (t) => {
+test("host status/help and model/thinking queries show all defaults without creating a config or lock", (t) => {
+  const { dir } = fixture(t);
+  for (const host of ["pi", "claude"]) for (const query of [[], ["status"], ["input", "status"], ["cache", "status"], ["model"], ["model", "status"], ["thinking"]]) {
+    const text = configure(["--host", host, ...query]);
+    assert.match(text, /Translator: Input ON · Instruction OFF · Output OFF · History reuse ON/);
+    assert.match(text, /Model: follow/);
+    assert.match(text, /Thinking: medium/);
+    assert.ok(text.includes(`Scope: hosts.${host}`));
+    assert.match(text, /none \(inherited\)/);
+  }
+  assert.match(configure(["--help"]), /model follow explicitly overrides an inherited pin/);
+  assert.match(configure(["--host=pi", "help"]), /reset all removes all known defaults/);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("host commands persist all five defaults and cache independently, leaving legacy common settings intact", (t) => {
+  const { path } = fixture(t);
+  const common = { enabled: true, appendLanguageInstruction: false, outputEnabled: false, cacheEnabled: true,
+    provider: "common", model: "pin", claudeModel: "common-native", thinkingLevel: "medium", custom: { keep: [1] } };
+  writeFileSync(path, JSON.stringify(common) + "\n", { mode: 0o640 });
+  const fields = { input: "enabled", instruction: "appendLanguageInstruction", output: "outputEnabled", cache: "cacheEnabled" };
+  for (const [feature, field] of Object.entries(fields)) {
+    for (const host of ["pi", "claude"]) {
+      const prefix = ["--host", host, feature];
+      configure([...prefix, "on"]);
+      assert.equal(loadConfig(path, host)[field], true);
+      configure([...prefix, "off"]);
+      assert.equal(loadConfig(path, host)[field], false);
+      configure(prefix);
+      assert.equal(loadConfig(path, host)[field], true);
+      configure([...prefix, "toggle"]);
+      assert.equal(loadConfig(path, host)[field], false);
+      const before = readFileSync(path, "utf8");
+      configure([...prefix, "status"]);
+      assert.equal(readFileSync(path, "utf8"), before);
+    }
+    configure(["--host", "pi", feature, "on"]);
+    assert.equal(loadConfig(path, "claude")[field], false);
+  }
+  configure(["--host", "pi", "model", "provider/org/model"]);
+  configure(["--host", "claude", "model", "sonnet[1m]"]);
+  for (const level of THINKING_LEVELS) {
+    configure(["--host", "pi", "thinking", level]);
+    assert.equal(loadConfig(path, "pi").thinkingLevel, level);
+  }
+  configure(["--host=claude", "thinking", "low"]);
+  const pi = loadConfig(path, "pi"), claude = loadConfig(path, "claude");
+  assert.equal(pi.provider, "provider");
+  assert.equal(pi.model, "org/model");
+  assert.equal(pi.thinkingLevel, "max");
+  assert.equal(claude.claudeModel, "sonnet[1m]");
+  assert.equal(claude.thinkingLevel, "low");
+  const { hosts, ...unchanged } = JSON.parse(readFileSync(path));
+  assert.deepEqual(unchanged, common);
+  assert.equal(Object.hasOwn(hosts.pi, "claudeModel"), false);
+  assert.equal(Object.hasOwn(hosts.claude, "provider"), false);
+  assert.match(configure(["--host", "pi"]), /Model: provider\/org\/model/);
+  assert.match(configure(["--host", "claude"]), /Model: sonnet\[1m\]/);
+  assert.equal(statSync(path).mode & 0o777, 0o640);
+});
+
+test("model follow overrides common pins; inherit and reset restore live inheritance without touching the other host", (t) => {
+  const { path } = fixture(t);
+  writeFileSync(path, JSON.stringify({ provider: "common", model: "pin", claudeModel: "common-native", thinkingLevel: "low",
+    hosts: { pi: { note: "keep" }, claude: { outputEnabled: true } } }));
+  configure(["--host", "pi", "model", "follow"]);
+  configure(["--host", "claude", "model", "follow"]);
+  assert.equal(loadConfig(path, "pi").model, null);
+  assert.equal(loadConfig(path, "claude").claudeModel, null);
+  configure(["--host", "pi", "model", "inherit"]);
+  configure(["--host", "claude", "reset", "model"]);
+  assert.equal(loadConfig(path, "pi").model, "pin");
+  assert.equal(loadConfig(path, "claude").claudeModel, "common-native");
+  configure(["model", "changed/common"]);
+  configure(["thinking", "high"]);
+  assert.equal(loadConfig(path, "pi").model, "common");
+  assert.equal(loadConfig(path, "claude").thinkingLevel, "high");
+  configure(["--host", "pi", "thinking", "max"]);
+  configure(["--host", "pi", "output", "on"]);
+  configure(["--host", "pi", "reset"]);
+  assert.deepEqual(JSON.parse(readFileSync(path)).hosts, { pi: { note: "keep" }, claude: { outputEnabled: true } });
+  assert.equal(loadConfig(path, "pi").thinkingLevel, "high");
+  assert.match(configure(["--host", "pi", "status"]), /none \(inherited\)/);
+  configure(["thinking", "inherit"]);
+  assert.equal(loadConfig(path, "pi").thinkingLevel, "medium");
+  configure(["model", "follow"]);
+  assert.equal(loadConfig(path).model, null);
+  assert.equal(loadConfig(path).claudeModel, "common-native", "The unscoped model command controls only the common Pi pin");
+});
+
+test("Claude model commands target its configured backend, never the Pi host's defaults", (t) => {
+  const { path } = fixture(t);
+  writeFileSync(path, JSON.stringify({ claudeModel: "native-pin", provider: "common", model: "pin",
+    hosts: { claude: { claudeBackend: "pi" }, pi: { provider: "pi", model: "only-pi" } } }));
+  assert.throws(() => configure(["--host", "claude", "model", "sonnet"]), /provider\/model/);
+  configure(["--host", "claude", "model", "fixture/sonnet"]);
+  assert.deepEqual(JSON.parse(readFileSync(path)).hosts.claude, { claudeBackend: "pi", provider: "fixture", model: "sonnet" });
+  assert.equal(loadConfig(path, "pi").model, "only-pi");
+  assert.equal(loadConfig(path, "claude").claudeModel, "native-pin");
+  configure(["--host", "claude", "model", "follow"]);
+  assert.match(configure(["--host", "claude"]), /Model: follow \(Pi configured default\)/);
+  assert.equal(loadConfig(path, "claude").model, null);
+  configure(["--host", "claude", "model", "inherit"]);
+  assert.equal(loadConfig(path, "claude").model, "pin");
+});
+
+test("input lock is visible and legacy effective-value toggles still permit explicit persisted on/off defaults", (t) => {
+  const { path } = fixture(t);
+  process.env.TRANSLATOR_DISABLE = "1";
+  for (const prefix of [[], ["--host", "pi"], ["--host", "claude"]]) {
+    const saved = () => {
+      const raw = JSON.parse(readFileSync(path));
+      return prefix.length ? raw.hosts[prefix[1]].enabled : raw.enabled;
+    };
+    const text = configure([...prefix, "input", "on"]);
+    assert.match(text, /Input LOCKED/);
+    assert.match(text, /locked OFF by TRANSLATOR_DISABLE=1/);
+    assert.equal(saved(), true);
+    configure([...prefix, "input", "toggle"]);
+    assert.equal(saved(), true, "Legacy toggle reads the effective locked OFF value");
+    configure([...prefix, "input", "off"]);
+    assert.equal(saved(), false, "Explicit OFF still changes the persisted default");
+    configure([...prefix, "input", "toggle"]);
+    assert.equal(saved(), true);
+  }
+  configure(["--host", "pi", "output", "on"]);
+  assert.equal(loadConfig(path, "pi").enabled, false);
+  assert.equal(loadConfig(path, "pi").outputEnabled, true);
+});
+
+test("a host-scoped write through a dangling symlink creates only its canonical target with private permissions", (t) => {
+  const { dir, path } = fixture(t);
+  mkdirSync(join(dir, "settings"));
+  symlinkSync("settings/translator.json", path);
+  configure(["--host", "claude", "thinking", "high"]);
+  assert.equal(readlinkSync(path), "settings/translator.json");
+  assert.deepEqual(JSON.parse(readFileSync(path)), { hosts: { claude: { thinkingLevel: "high" } } });
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(dir, "settings")), ["translator.json"]);
+});
+
+for (const stage of ["write", "chmod", "rename", "link", "external-change"]) {
+  test(`host defaults leave the original untouched after a ${stage} failure and clean temporary files/locks`, (t) => {
+    const { dir, path } = fixture(t);
+    const bytes = '{"custom":{"preserve":true},"hosts":{"pi":{"enabled":true},"claude":{"outputEnabled":true}}}\n';
+    if (stage !== "link") writeFileSync(path, bytes, { mode: 0o640 });
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const stage = ${JSON.stringify(stage)}, write = fs.writeFileSync;
+      const fail = () => { throw new Error("injected write failure"); };
+      if (stage === "write" || stage === "external-change") fs.writeFileSync = (path, ...args) => {
+        const result = write(path, ...args);
+        if (String(path).endsWith(".tmp")) {
+          if (stage === "write") fail();
+          write(process.env.TRANSLATOR_CONFIG, '{"external":"keep"}\\n');
+        }
+        return result;
+      };
+      if (stage === "chmod") fs.chmodSync = fail;
+      if (stage === "rename") fs.renameSync = fail;
+      if (stage === "link") fs.linkSync = fail;
+      syncBuiltinESMExports();
+      const { configure } = await import(${JSON.stringify(new URL("../control.mjs", import.meta.url).href)});
+      try { configure(["--host", "pi", "thinking", "high"]); process.exitCode = 2; }
+      catch (error) { process.stderr.write(error.message); }
+    `], { env: { ...process.env }, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, stage === "external-change" ? /Path changed during update/ : /injected write failure/);
+    if (stage === "link") assert.equal(existsSync(path), false);
+    else {
+      assert.equal(readFileSync(path, "utf8"), stage === "external-change" ? '{"external":"keep"}\n' : bytes);
+      assert.equal(statSync(path).mode & 0o777, 0o640);
+    }
+    assert.deepEqual(readdirSync(dir), stage === "link" ? [] : ["config.json"]);
+  });
+}
+
+test("the installed control entry accepts host arguments without invoking a host or model", (t) => {
+  const { dir, path } = fixture(t), entry = join(dir, "translator");
+  symlinkSync(fileURLToPath(new URL("../control.mjs", import.meta.url)), entry);
+  const result = spawnSync(process.execPath, [entry, "--host", "claude", "model", "sonnet"], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Model: sonnet/);
+  assert.match(result.stdout, /Scope: hosts.claude/);
+  assert.deepEqual(JSON.parse(readFileSync(path)), { hosts: { claude: { claudeModel: "sonnet" } } });
+});
+
+const concurrentChanges = [
+  { actions: [["instruction", "on"], ["output", "on"]], expected: { appendLanguageInstruction: true, outputEnabled: true } },
+  { actions: [["instruction", "toggle"], ["instruction", "toggle"]], expected: {} },
+  { actions: [["--host", "pi", "instruction", "on"], ["--host", "claude", "output", "on"]],
+    expected: { hosts: { pi: { appendLanguageInstruction: true }, claude: { outputEnabled: true } } } },
+  { actions: [["--host", "pi", "instruction", "toggle"], ["--host", "pi", "instruction", "toggle"]],
+    expected: { hosts: { pi: { appendLanguageInstruction: false } } } },
+  { actions: [["--host", "pi", "model", "fixture/org/model"], ["--host", "claude", "model", "sonnet"]],
+    expected: { hosts: { pi: { provider: "fixture", model: "org/model" }, claude: { claudeModel: "sonnet" } } } },
+  { actions: [["--host", "pi", "model", "fixture/pin"], ["--host", "pi", "model", "follow"]],
+    expected: { hosts: { pi: { provider: null, model: null } } } },
+  { actions: [["output", "on"], ["--host", "pi", "input", "off"]], expected: { outputEnabled: true, hosts: { pi: { enabled: false } } } },
+  { actions: [["--host", "pi", "model", "fixture/pin"], ["--host", "pi", "reset", "model"]], expected: {} },
+  { actions: [["--host", "pi", "thinking", "high"], ["--host", "claude", "cache", "off"]],
+    expected: { hosts: { pi: { thinkingLevel: "high" }, claude: { cacheEnabled: false } } }, missing: true },
+];
+for (const aliases of [false, true]) for (const { actions, expected, missing = false } of concurrentChanges) {
+  test(`overlapping processes serialize ${JSON.stringify(actions)} via ${aliases ? "config aliases" : "the same path"}${missing ? " on first creation" : ""}`, { timeout: 15000 }, async (t) => {
     const { dir, path } = fixture(t);
     const alias = join(dir, "alias.json"), ready = join(dir, "ready"), gate = join(dir, "gate"), contender = join(dir, "contender");
-    writeFileSync(path, '{"custom":"keep","appendLanguageInstruction":false}\n', { mode: 0o640 });
+    const initial = missing ? {} : { custom: "keep", appendLanguageInstruction: false, hosts: { pi: { note: "keep-pi" }, claude: { note: "keep-claude" } } };
+    if (!missing) writeFileSync(path, JSON.stringify(initial) + "\n", { mode: 0o640 });
     symlinkSync("config.json", alias);
     // Pause A after its read/temporary write. B must either encounter the lock
     // or reach its own write before A is released: no timing-based race lottery.
@@ -141,11 +356,11 @@ for (const aliases of [false, true]) for (const actions of [[["instruction", "on
     try { await waitFor(contender); } finally { writeFileSync(gate, "release"); }
     for (const result of await Promise.all([first, second])) assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(readFileSync(path));
-    assert.equal(config.custom, "keep");
-    assert.equal(config.appendLanguageInstruction, actions[1][0] === "instruction" ? false : true);
-    if (actions[1][0] === "output") assert.equal(config.outputEnabled, true);
+    assert.deepEqual(config, { ...initial, ...expected, hosts: {
+      pi: { ...initial.hosts?.pi, ...expected.hosts?.pi }, claude: { ...initial.hosts?.claude, ...expected.hosts?.claude },
+    } });
     assert.equal(lstatSync(alias).isSymbolicLink(), true);
-    assert.equal(statSync(path).mode & 0o777, 0o640);
+    assert.equal(statSync(path).mode & 0o777, missing ? 0o600 : 0o640);
     assert.equal(readFileSync(contender, "utf8"), "waiting", "The contender observed the interprocess lock");
   });
 }

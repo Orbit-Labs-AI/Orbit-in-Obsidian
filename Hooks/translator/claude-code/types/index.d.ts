@@ -1,4 +1,4 @@
-// The mod's $.state contract. Display-only translations are keyed only by the id
+// The mod's $.state contract. Transcript drawings are keyed by the id
 // of the row that shows them, never by shared text: the stored message id
 // (`row:<uuid>`), or the id a remote surface draws that row under, as the
 // session's transcript gives it (`row:<message id>-t<n>`, `row:<source uuid>`).
@@ -17,11 +17,15 @@ export type TranslatorWaiting = { text: string; original: string; translated: st
 // saved pairs for the prompt history (put-backs, replay); never part of model context,
 export type TranslatorRecall = TranslatorPrompt & { requestId?: string; model?: string; thinkingLevel?: string }
 // the last reply row stored in the current turn (cleared when a main-loop turn starts),
-export type TranslatorReply = { uuid: string; text: string }
+export type TranslatorReply = { uuid: string; text: string; turnId?: string }
 // the answer steps taken for translation, so that each is translated once,
 export type TranslatorHandled = { turnId: string; steps?: (number | string | null)[] }
+// Task/selection drawings have a separate session + tool/agent identity, never
+// an invented transcript UUID. These values cannot replace delivered reports.
+export type TranslatorDisplay = { kind: 'tool' | 'agent'; id: string }
+export type TranslatorTask = { original: string; translated: string; turnId?: string; inputDisplay?: boolean; submitted?: string }
 // answers taken but not translated yet, which a copy loaded by a reload resumes,
-export type TranslatorPending = { sessionId: string; turnId: string; step?: number | string; answer: string; row?: string; model?: string; owner: string }
+export type TranslatorPending = { sessionId: string; turnId: string; step?: number | string; answer: string; row?: string; model?: string; owner: string; agentId?: string; display?: TranslatorDisplay; selection?: boolean }
 // and session settings kept in memory only (TRANSLATOR_NO_PERSIST=1).
 export type TranslatorModes = { [setting: string]: boolean | string }
 
@@ -30,6 +34,7 @@ declare module 'claude-code' {
     'translator': {
       answers: StateFamily<TranslatorAnswer>;
       prompts: StateFamily<TranslatorPrompt>;
+      tasks: StateFamily<TranslatorTask[]>;
       waiting: StateFamily<TranslatorWaiting[]>;
       recall: StateFamily<TranslatorRecall[]>;
       reply: StateFamily<TranslatorReply>;

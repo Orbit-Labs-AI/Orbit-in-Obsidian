@@ -82,16 +82,17 @@ function requestsFor(ticket, model, indexes) {
     endMarkers[index] = endMarker;
     return request;
   });
-  return { status: "prepared", requests, request: requests[0], continuation: { ...ticket, endMarkers, pending: indexes } };
+  return { status: "prepared", requests, request: requests[0],
+    attemptsRemaining: indexes.map((index) => 2 - (ticket.attempts?.[index] ?? 0)),
+    continuation: { ...ticket, endMarkers, pending: indexes } };
 }
 
 // A reply that came back without its end sentinel was cut short: a model's
 // safeguards can stop a translation partway (Opus 5.5 began doing so on ordinary
 // prompts on 2026-10-14), and model.complete does not say why a reply stopped.
-// It is asked once more of another model family, as is a reply the model could
-// not give (rate-limited, overloaded, unavailable, no text); that answer is final.
-const canRetry = (response) => response?.isAnswered || response?.reason === "empty-reply" ||
-  (response?.reason === "api-error" && (!Number.isInteger(response.status) || response.status >= 500 || [404, 429].includes(response.status)));
+// It is asked once more of another model family, as are empty replies, request
+// deadlines and API/transport errors. Cancellation and local faults never retry.
+const canRetry = (response) => response?.isAnswered || ["empty-reply", "api-error", "timeout"].includes(response?.reason);
 const modelName = (model) => model?.replace(/^claude-code\//, "") ?? "";
 function nativeFailure(response, trace) {
   if (response?.isAnswered) {
@@ -99,7 +100,7 @@ function nativeFailure(response, trace) {
     return `Translation incomplete: the reply stopped before its completion marker (${tried})`;
   }
   if (response?.reason === "timeout") return "Translation timed out";
-  const reason = ["aborted", "api-error", "empty-reply"].includes(response?.reason) ? response.reason : "unavailable";
+  const reason = ["aborted", "api-error", "empty-reply", "local-error"].includes(response?.reason) ? response.reason : "unavailable";
   const detail = [Number.isInteger(response?.status) && response.status, /^[a-z_]{1,40}$/.test(response?.error ?? "") && response.error,
     failureDetail(response?.detail)].filter(Boolean).join(" ");
   return `Claude translation ${reason}${detail && ` (${detail})`}${trace.fallbackFrom ? ` on ${modelName(trace.model)} after ${modelName(trace.fallbackFrom)}` : ""}`;
@@ -131,24 +132,30 @@ function finishNative(input) {
   const named = (message, index) => count > 1 ? `${message} (part ${index + 1} of ${count})` : message;
   let result;
   try {
-    const replies = [...(ticket.replies ?? [])], retry = [];
+    const replies = [...(ticket.replies ?? [])], attempts = [...(ticket.attempts ?? [])], retry = [];
     let usage = ticket.usage;
     ticket.pending.forEach((index, at) => {
       const response = responses[at], marker = ticket.endMarkers[index];
+      attempts[index] = (attempts[index] ?? (trace.fallbackFrom ? 1 : 0)) + (response?.attempts === 2 ? 2 : 1);
       usage = addUsage(usage, response?.usage);
       const text = response?.isAnswered && typeof response.text === "string" ? response.text.trimEnd() : undefined;
       if (text?.endsWith(marker)) {
         replies[index] = text.slice(0, -marker.length).trimEnd();
         if (replies[index].includes(marker)) throw new Error(named("Duplicate completion marker", index));
+        if (!replies[index].trim()) retry.push(index);
       } else if (response?.reason === "aborted") result = { status: "cancelled", error: "Claude translation aborted" };
       else if (canRetry(response)) retry.push(index);
       else throw new Error(named(nativeFailure(response, trace), index));
     });
     if (result) return saveResult(result, config, trace, store);
     if (retry.length) {
-      const fallback = !trace.fallbackFrom && modelName(trace.model) && fallbackFamily(modelName(trace.model));
-      if (!fallback) throw new Error(named(nativeFailure(responses[ticket.pending.indexOf(retry[0])], trace), retry[0]));
-      return requestsFor({ ...ticket, replies, usage, trace: { ...ticket.trace, model: `claude-code/${fallback}`, fallbackFrom: trace.model } }, fallback, retry);
+      const exhausted = retry.find((index) => attempts[index] >= 2);
+      const fallback = !trace.fallbackFrom && exhausted === undefined && modelName(trace.model) && fallbackFamily(modelName(trace.model));
+      if (!fallback) {
+        const index = exhausted ?? retry[0], response = responses[ticket.pending.indexOf(index)];
+        throw new Error(named(replies[index] === '' ? 'Translator returned an empty response' : nativeFailure(response, trace), index));
+      }
+      return requestsFor({ ...ticket, replies, attempts, usage, trace: { ...ticket.trace, model: `claude-code/${fallback}`, fallbackFrom: trace.model } }, fallback, retry);
     }
     result = { ...finishTranslation(ticket.prepared, replies.map((text) => ({ stopReason: "stop", content: [{ type: "text", text }] }))), usage };
   } catch (error) {
@@ -182,7 +189,18 @@ function journalRows(sessionId, window = Infinity) {
       ...(typeof data.model === "string" && { model: data.model }), ...(typeof data.thinkingLevel === "string" && { thinkingLevel: data.thinkingLevel }),
     });
   }
+  // Task/selection display identities are public tool/agent ids, not invented
+  // transcript UUIDs. Keep them independently of optional child-row links.
+  for (const data of done.values()) if (validDisplay(data.display)) {
+    const { display, direction, original, translated, turnId, inputDisplay, submitted } = data;
+    rows.set(`${display.kind}:${display.id}:${inputDisplay ? 'input' : direction}:${turnId ?? ''}`,
+      { display, direction, original, translated, turnId, ...(inputDisplay && { inputDisplay, submitted }) });
+  }
   return [...rows.values()];
+}
+
+function validDisplay(value) {
+  return value && ['tool', 'agent'].includes(value.kind) && typeof value.id === 'string' && ROW.test(value.id);
 }
 
 // Where Claude Code keeps transcripts: found by session ID alone, never by a path
@@ -271,6 +289,11 @@ function lineage(input, candidates) {
   }
   return chain;
 }
+// Task translations may share the exact-input cache, but they are never evidence
+// of what a person typed. Preserve legacy human records without a source field.
+const humanInput = (record) => !record.display && !record.agentId && !record.subagent &&
+  !['agent.spawn', 'session.send', 'subagent'].includes(record.source);
+
 // The person's recent translated prompts, from the input cache's newest window:
 // another session's prompt history, which earlier releases saved in English, maps
 // to the originals too.
@@ -278,7 +301,7 @@ function recentInputs() {
   const kept = [];
   let bytes = 0;
   for (const record of readRecords(historyPath(), CACHE_WINDOW).toReversed()) {
-    if (record.status !== "translated" || typeof record.original !== "string" || typeof record.translated !== "string" || !record.translated.trim()) continue;
+    if (!humanInput(record) || record.status !== "translated" || typeof record.original !== "string" || typeof record.translated !== "string" || !record.translated.trim()) continue;
     // They map a stored English back only, and replay nothing.
     const { original, translated, submitted } = record;
     const entry = { original, translated, ...(typeof submitted === "string" && { submitted }) };
@@ -303,7 +326,11 @@ function displayRows(input) {
   // ancestor's journal that cannot be read lends nothing; the session's own fails.
   const lent = (id) => { try { return journalRows(id, CACHE_WINDOW); } catch { return []; } };
   const rows = new Map();
-  for (const row of [...chain.toReversed().flatMap(lent), ...journalRows(input.sessionId)]) { rows.delete(row.row); rows.set(row.row, row); }
+  for (const row of [...chain.toReversed().flatMap(lent), ...journalRows(input.sessionId)]) {
+    const key = row.display ? `display:${row.display.kind}:${row.display.id}:${row.inputDisplay ? 'input' : row.direction}:${row.turnId ?? ''}` : `row:${row.row}`;
+    rows.delete(key);
+    rows.set(key, row);
+  }
   const kept = [];
   let bytes = 0;
   for (const row of [...rows.values()].toReversed()) {
@@ -444,7 +471,7 @@ async function restoreHistory() {
       const map = new Map();
       try {
         for (const r of readRecords(journalPath(sessionId))) {
-          if (r.direction !== "input" || r.status !== "translated" || typeof r.original !== "string") continue;
+          if (!humanInput(r) || r.direction !== "input" || r.status !== "translated" || typeof r.original !== "string") continue;
           for (const english of new Set([r.submitted, r.translated])) {
             if (typeof english === "string" && english.trim() && english !== r.original) map.set(english, [...(map.get(english) ?? []), { original: r.original, at: Date.parse(r.completedAt) }]);
           }
@@ -501,14 +528,17 @@ export async function runBridge(input, { complete, signal } = {}) {
   if (input.operation === "rows") return displayRows(input);
   if (input.operation === "ids") return surfaceIds(input);
   if (input.operation === "finish") return finishNative(input);
-  const config = validateConfig(applySettings(loadConfig(), input.modes));
+  const config = validateConfig(applySettings(loadConfig(undefined, 'claude'), input.modes));
   const locked = inputLocked();
   if (locked) config.enabled = false;
   const persistent = !memoryOnly();
   if (input.operation === "config") return { status: "config", config, persistent, inputLocked: locked };
-  if (!["input", "output"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
+  if (!["input", "output", "task-display"].includes(input.operation) || typeof input.text !== "string") throw new Error("Invalid translation operation");
   checkSession(input.sessionId);
-  const output = input.operation === "output";
+  const inputDisplay = input.operation === "task-display", output = input.operation !== "input";
+  // A Chinese task preview belongs to Input, not the final-answer Output switch.
+  // It never appends an instruction, enters the input cache or becomes submission.
+  if (inputDisplay) config.outputEnabled = config.enabled;
   // Session settings override translation defaults, never the main model.
   // Explicit follow clears a configured pin; absent overrides retain defaults.
   const model = config.claudeModel ?? sessionModel(input.model);
@@ -517,6 +547,9 @@ export async function runBridge(input, { complete, signal } = {}) {
     sessionId: input.sessionId, turnId: input.turnId, ...(typeof input.lease === "string" && input.lease && { lease: input.lease }), requestId: randomUUID(),
     receivedAt: new Date().toISOString(), original: input.text,
     source: input.source, imageCount: input.imageCount || 0,
+    ...(inputDisplay && { inputDisplay: true, ...(typeof input.submitted === "string" && { submitted: input.submitted }) }),
+    ...(validDisplay(input.display) && { display: { kind: input.display.kind, id: input.display.id } }),
+    ...(typeof input.agentId === 'string' && ROW.test(input.agentId) && { agentId: input.agentId }),
     model: config.claudeBackend === "pi" ? (config.model ? `${config.provider}/${config.model}` : "Pi configured default")
       : model && `claude-code/${model}`,
     thinkingLevel: config.thinkingLevel,
@@ -544,7 +577,7 @@ export async function runBridge(input, { complete, signal } = {}) {
     const translate = output ? translateOutput : translatePrompt;
     const pi = complete ? { complete } : piCompletion();
     const result = await translate(input.text, {
-      config, history: store.history, complete: pi.complete, fallback: pi.fallback, signal,
+      config, history: store.history, complete: pi.complete, fallback: pi.fallback, signal, task: inputDisplay,
       onStart: () => store.record({ status: "started" }),
     });
     if (pi.used?.fallback) Object.assign(trace, { model: pi.used.fallback, fallbackFrom: trace.model });
@@ -553,7 +586,7 @@ export async function runBridge(input, { complete, signal } = {}) {
 
   try {
     // A mod that completes several requests at once (`parts`) gets a long answer in parts.
-    const prepared = prepareTranslation(input.text, { config, output, split: output && input.parts === true });
+    const prepared = prepareTranslation(input.text, { config, output, split: output && input.parts === true, task: inputDisplay });
     if (prepared.status === "skipped") return prepared;
     store.record({ status: "started" });
     signal?.throwIfAborted();

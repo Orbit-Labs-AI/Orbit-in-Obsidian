@@ -24,7 +24,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The real interactive Pi terminal, driven through tmux, against a local Messages
 // API fixture: /tree and /fork set the editor to a prompt's stored row, which
 // holds the English, and the person gets the original back.
-test("real Pi terminal: /tree and /fork to a translated prompt put its original in the editor", {
+test("real Pi terminal: original history, Escape-retained output, later turns and explicit Ctrl+Alt+C", {
   skip: !cli || !existsSync(cli) ? "Pi not installed; set PI_SDK_PATH to run" : tmux.status !== 0 && "tmux not installed", timeout: 90000,
 }, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "translator-pi-tui-")));
@@ -33,6 +33,8 @@ test("real Pi terminal: /tree and /fork to a translated prompt put its original 
   cpSync(join(source, "package.json"), join(copy, "package.json"));
   mkdirSync(agent);
   mkdirSync(work);
+  const requests = [], gates = new Map();
+  let nextAnswer = "Result ready.";
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -40,7 +42,18 @@ test("real Pi terminal: /tree and /fork to a translated prompt put its original 
     const system = JSON.stringify(input.system ?? "");
     const last = input.messages.at(-1).content;
     const text = typeof last === "string" ? last : last.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-    const reply = system.includes("prompt translator") ? text.replace("请检查", "Please check.") : "Result ready.";
+    requests.push(input);
+    const output = system.includes("response translator");
+    if (output && gates.has(text)) {
+      const gate = gates.get(text);
+      gate.started = true;
+      res.on("close", () => { gate.closed = true; });
+      await gate.promise;
+      if (res.destroyed) return;
+    }
+    const reply = system.includes("prompt translator") ? text.replace("请检查", "Please check.") : output
+      ? text.replace("First completed answer.", "第一个完成的回答。").replace("Second completed answer.", "第二个完成的回答。")
+        .replace("Third completed answer.", "第三个完成的回答。").replace("Fourth completed answer.", "第四个完成的回答。") : nextAnswer;
     const usage = { input_tokens: 20, output_tokens: 4 };
     const events = [{ type: "message_start", message: { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: input.model, content: [],
       stop_reason: null, stop_sequence: null, usage } },
@@ -102,7 +115,52 @@ test("real Pi terminal: /tree and /fork to a translated prompt put its original 
     await keys("Enter");
     await waitScreen(/Forked to new session/);
     assert.equal(editor(), "请检查", "/fork puts the original back, not the stored English");
+    await keys(...Array(10).fill("BSpace"));
+    await type("/translator output on");
+    await keys("Enter");
+    await waitScreen(/Output: ON/);
+    const hold = (text) => { const gate = Promise.withResolvers(); gates.set(text, gate); return gate; };
+    const waitStarted = async (gate) => {
+      for (let i = 0; i < 100 && !gate.started; i++) await sleep(100);
+      assert.equal(gate.started, true, screen());
+    };
+    nextAnswer = "First completed answer.";
+    const first = hold(nextAnswer);
+    await type("First lifecycle fixture.");
+    await keys("Enter");
+    await waitStarted(first);
+    await keys("Escape");
+    assert.ok(!first.closed, "Real Escape must not cancel a completed answer's translation request");
+    nextAnswer = "Second completed answer.";
+    await type("Second lifecycle fixture.");
+    await keys("Enter");
+    await waitScreen(/第二个完成的回答/);
+    first.resolve();
+    await waitScreen(/第一个完成的回答/);
+    await waitScreen(/for “First completed answer\./);
+
+    nextAnswer = "Third completed answer.";
+    const third = hold(nextAnswer);
+    await type("Explicit cancellation fixture.");
+    await keys("Enter");
+    await waitStarted(third);
+    // Programmatically send the actual Ctrl+Alt+C CSI-u key through the terminal,
+    // not a direct invocation of the registered extension callback.
+    tm("send-keys", "-t", "t", "-l", "\x1b[99;7u");
+    await waitScreen(/Original answer retained/);
+    for (let i = 0; i < 100 && !third.closed; i++) await sleep(50);
+    assert.equal(third.closed, true, "Explicit translation cancellation aborts its HTTP exchange");
+    third.resolve();
+    nextAnswer = "Fourth completed answer.";
+    await type("Continue after explicit cancellation.");
+    await keys("Enter");
+    await waitScreen(/第四个完成的回答/);
+    assert.ok(!screen().includes("第三个完成的回答"), "A cancelled request cannot publish a late success");
+    for (const request of requests.filter((request) => !JSON.stringify(request.system).includes("translator"))) {
+      assert.ok(!/第一个完成的回答|第二个完成的回答|第三个完成的回答|第四个完成的回答/.test(JSON.stringify(request)), "Display translations never enter later model requests");
+    }
   } finally {
+    for (const gate of gates.values()) gate.resolve();
     try { tm("kill-server"); } catch { /* Already gone. */ }
     if (socketPath) rmSync(socketPath, { force: true }); // tmux may leave its socket file behind.
     server.closeAllConnections();
