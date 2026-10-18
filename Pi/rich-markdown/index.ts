@@ -18,6 +18,7 @@ import { DEMO, BLOCK_DEMO, MATH_DEMO, INLINE_DEMO } from './src/demo.ts';
 import { restoreBackground } from './src/background.ts';
 import { ThumbnailCache } from './src/thumbnail-cache.ts';
 import type { PreviewStore } from './src/preview.ts';
+import { showStatus } from './src/status.ts';
 
 interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean }
 const defaults: Config = { enabled: true, math: 'auto', prompt: true };
@@ -249,52 +250,43 @@ export default function richMarkdown(pi: ExtensionAPI) {
         }
         return;
       }
-      if (command === 'status' || command === 'setup') {
-        const stats = math?.status();
-        const pictures = thumbnails?.status();
-        const images = adapter?.mathStatus();
+      if (command === 'status') {
+        await showStatus(tui, ctx.ui, host => {
+          const protocol = tui.getCapabilities().images;
+          return {
+            version: RELEASE_VERSION, piVersion: VERSION, enabled: config.enabled,
+            adapterReady: Boolean(adapter) && !stopped, mathPreference: config.math,
+            showImages: settings?.getShowImages(), prompt: config.prompt, mode: host.mode,
+            terminal: terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
+              placeholderSupport(process.env, protocol)), cell: tui.getCellDimensions(),
+              showImages: true, fullscreen: host.mode === 'fullscreen' }),
+            math: math?.status(), thumbnails: thumbnails?.status(), images: adapter?.mathStatus(), startupError,
+          };
+        });
+      } else if (command === 'setup') {
         const protocol = tui.getCapabilities().images;
         const mode = terminal instanceof tui.TuiMainScreen ? 'regular' : terminal instanceof tui.TuiAltScreen ? 'fullscreen' : settings?.getTuiMode();
         const cells = tui.getCellDimensions();
         const report = terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
           placeholderSupport(process.env, protocol)), cell: cells, showImages: config.math === 'auto' && (settings?.getShowImages() ?? false),
           fullscreen: mode === 'fullscreen' });
-        if (command === 'setup') {
-          const owner = generation;
-          const dependencies = await inspectTerminalSetup();
-          if (stopped || owner !== generation) return;
-          ctx.ui.notify([
-            `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
-            `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
-            `Math path: ${report.path}.`,
-            report.reason,
-            ...report.setup.map((line, index) => `${index + 1}. ${line}`),
-            `Installed compatible terminals: ${dependencies.terminals.map(item => item.name).join(', ') || 'none found in checked locations'}.`,
-            dependencies.reason,
-            ...dependencies.guidance,
-            ...(dependencies.install ? ['Run /rich-markdown setup install to review and optionally install Ghostty.'] : []),
-            'No other Pi plugins are required. Renderer libraries are package dependencies, not competing math extensions.',
-            'Setup is read-only. Only setup install can offer an installation, after confirmation.',
-          ].join('\n'), 'info');
-          return;
-        }
-        const reason = !adapter || !config.enabled ? 'Extension is inactive.' : config.math === 'unicode' ? 'Text math was explicitly selected.' :
-          report.reason;
+        const owner = generation;
+        const dependencies = await inspectTerminalSetup();
+        if (stopped || owner !== generation) return;
         ctx.ui.notify([
-          `Rich Markdown ${RELEASE_VERSION}: ${adapter && config.enabled ? 'on' : 'off'}; Pi ${VERSION}.`,
-          `Terminal: ${report.program}; TUI: ${mode ?? 'unknown'}; cell ${cells.widthPx}×${cells.heightPx}px.`,
-          `Math: ${config.math}; path: ${report.path}; show images: ${settings?.getShowImages() ?? false}; LaTeX guideline: ${config.prompt ? 'on' : 'off'}.`,
-          reason,
-          ...(command === 'status' && report.setup.length ? [`Setup: /rich-markdown setup`] : []),
-          'TUI: full-row colored cards, supported Mermaid diagrams, and local raster thumbnails. /rich-markdown demo blocks checks them together.',
-          'Inline labels: CJK punctuation recovery; code and escaped markers stay literal.',
-          'Text math fallback: aligned fractions, radical overbars, scripts, limits and matrices. /rich-markdown demo math shows them.',
-          images?.images ? `Kitty formulas: ${images.images} retained; ${Math.round(images.bytes / 1024)} KiB.` : '',
-          stats ? `MathJax jobs: ${stats.completed}; pending: ${stats.pending}; fallbacks: ${stats.failures}; last job: ${stats.lastJobMs ?? 'not measured'} ms.` : '',
-          stats?.disabled ? 'Math worker stopped after failures; text remains available. /reload retries.' : '',
-          pictures ? `Thumbnails: ${pictures.completed}; pending: ${pictures.pending}; failed jobs: ${pictures.failures}.` : '',
-          startupError ?? '',
-        ].filter(Boolean).join('\n'), 'info');
+          `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
+          `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
+          `Math path: ${report.path}.`,
+          report.reason,
+          ...report.setup.map((line, index) => `${index + 1}. ${line}`),
+          `Installed compatible terminals: ${dependencies.terminals.map(item => item.name).join(', ') || 'none found in checked locations'}.`,
+          dependencies.reason,
+          ...dependencies.guidance,
+          ...(dependencies.install ? ['Run /rich-markdown setup install to review and optionally install Ghostty.'] : []),
+          'No other Pi plugins are required. Renderer libraries are package dependencies, not competing math extensions.',
+          'Setup is read-only. Only setup install can offer an installation, after confirmation.',
+        ].join('\n'), 'info');
+        return;
       } else if (command === 'clear-images') {
         adapter?.clearImages();
         refresh();

@@ -20,6 +20,9 @@ function fixture(t, overrides = {}) {
   const adapter = installAdapter(tui, '1.3.0', {
     enabled: () => state.enabled,
     images: () => state.images,
+    // Exercise native image rows regardless of inherited Ghostty/Kitty metadata.
+    // Placeholder rendering has separate coverage in kitty-*.test.mjs.
+    placeholders: () => false,
     foreground: () => '#ffffff',
     math: request => { state.requests.push(request); return image; },
     warn: () => state.warning++,

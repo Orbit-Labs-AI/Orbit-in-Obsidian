@@ -95,7 +95,7 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 /rich-markdown clear-images
 ```
 
-- `status`: renderer, protocol, cell size, fallback reason, retained images, queue/failure counts and last worker-job latency. The latency is client-side job time, not an end-to-end guarantee.
+- `status` (also `/rich-markdown` with no argument): a theme-aware, read-only status overlay. The summary groups effective rendering, terminal capability and preferences; press `d` for worker/image diagnostics and configuration commands. See [Reading the status screen](#reading-the-status-screen).
 - `setup`: terminal-specific guidance and installed Ghostty/Kitty/Homebrew detection, **without changing anything**. In Apple Terminal it explains the Ghostty/Kitty requirement. Never force `PI_IMAGE_PROTOCOL` on an unsupported terminal; Pi settings override environment variables.
 - `setup install`: the same optional Ghostty offer for existing users, with a native confirmation dialog displaying the exact command. Already installed compatible terminals are skipped. No other Pi plugins or runtimes are installed; no terminal/Pi settings or package registrations are changed. Start only while Pi is idle; duplicate setup commands are rejected. Reload/exit cancels an active installer process. This is TUI-only and is never invoked automatically.
 - `demo`, `demo math`, `demo blocks`: synthetic, display-only samples, including the Gaussian integral, Basel sum, small-angle approximation, matrices, code, Mermaid and pink/blue/green surfaces. No model request or context entry is made.
@@ -107,6 +107,31 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 - `clear-images`: frees owned Kitty images and reuploads on the next render; useful after an external terminal-side clear.
 
 Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`): `enabled: true`, `math: "auto"`, `prompt: true` by default. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected. RPC, JSON and print mode get neither rendering hooks nor the prompt guideline.
+
+### Reading the status screen
+
+The default summary fits a typical 80-column terminal and separates four groups:
+
+- **Overview:** whether the renderer is on, off or unavailable; the effective math mode; and a short reason for that choice. Off/unavailable means native Pi rendering, not an active Rich Markdown image path. A stopped math worker is a visible warning; cached images may remain.
+- **Terminal & capability:** terminal name, regular/fullscreen TUI mode, detected protocol and potential image support. Capability is **not** a claim that images are enabled or that a formula has already rendered.
+- **Preferences:** automatic/text math, Pi's `terminal.showImages`, and the LaTeX prompt guideline for future TUI turns. An enabled guideline is labeled inactive when the renderer is off or not initialized.
+- **Commands:** terminal guidance and a formula demo to run after closing the overlay. Diagnostics also lists the existing preference and image-recovery commands; the screen itself never runs them.
+
+Default keys:
+
+| Key | Action |
+| --- | --- |
+| `d` | Switch between summary and diagnostics; start at the top of the selected view |
+| `Esc`, `Enter`, `Ctrl+C` or `q` | Close and return focus to Pi |
+| `Up` / `Down` | Scroll one row when content does not fit |
+| `PageUp` / `PageDown` | Scroll a page |
+| `Home` / `End` | Go to the top / bottom |
+
+Pi's configured `tui.select.*` cancel, confirm and navigation keys are respected; `q`, `d`, `Home` and `End` are local shortcuts. The footer shows the configured keys and visible row range when scrolling is needed. Narrow screens wrap labels/values using Unicode terminal widths; short screens scroll with a fixed footer. Extremely small screens shorten the frame/hints, but keyboard close and navigation remain available. Only ordinary terminal text, box drawing and arrows are used—no Nerd Font or proprietary font is required. Colors follow Pi's theme, including changes while the overlay is open.
+
+Diagnostics separates runtime versions/cell size, MathJax jobs, retained Kitty images and local thumbnails. **`Unavailable` is not zero; `Not measured` is not `0 ms`.** Last-job time is client-side worker time, not end-to-end display latency. Pi's reported cell dimensions may be defaults, not a confirmed measurement. Retained image counts do not prove current image rendering. State is read from memory on host redraws, without a polling timer.
+
+Opening, navigating and closing status does not save preferences, edit terminal settings, add session/model-context entries, call a model or start rendering jobs. The status screen never invokes `setup install`; guided installation remains a separate, explicitly approved action.
 
 ## Rendering and terminal support
 
@@ -173,7 +198,7 @@ node --check scripts/install.mjs
 
 The full suite requires macOS/Linux, Pi SDK/TUI exactly 1.3.0 and the repository Translator card. Host discovery does not depend on the author's home directory. Set `PI_SDK_PATH` to the desired SDK's `dist/index.js`; TUI resolves from that same installation. A standalone copy needs `PI_TRANSLATOR_CARD_PATH` pointing to Translator's `pi/card.mjs`. Missing dependencies **fail**, not silently skip. Type checking resolves declarations in memory, without generated host files. Native Windows full-suite execution is unsupported; its no-filesystem fallback is tested with mocks, never a real network share.
 
-Tests use synthetic content, isolated configuration, real Pi components/extension loading, xterm cell emulation and mocked HTTPS; no credentials or paid model calls. Coverage includes streaming closure, real custom/Translator cards, immutable source, literal code, source-copy/prompt controls, image-setting reload, wrapping/ANSI attributes, both TUI modes, same-size redraw/resume, resize/overlays, cache/worker limits, containment/SSRF, preview consent and cleanup. See the release notes for actual counts and unresolved platform checks. Automated protocol/cell tests do **not** establish physical graphics quality or browser appearance. Installer tests use synthetic package/app inventories, isolated settings and mocked npm/Homebrew commands; real Node child processes test cancellation and argument handling. They do not install a desktop terminal or prove a live Homebrew/distro download succeeds.
+Tests use synthetic content, isolated configuration, real Pi components/extension loading, xterm cell emulation and mocked HTTPS; no credentials or paid model calls. Coverage includes streaming closure, real custom/Translator cards, immutable source, literal code, source-copy/prompt controls, image-setting reload, wrapping/ANSI attributes, both TUI modes, same-size redraw/resume, resize/overlays, status command loading and keyboard focus/scroll/close, status theme/Unicode/narrow-screen handling and inactive/fallback states, cache/worker limits, containment/SSRF, preview consent and cleanup. See the release notes for actual counts and unresolved platform checks. Automated protocol/cell tests do **not** establish physical graphics quality or browser appearance. Installer tests use synthetic package/app inventories, isolated settings and mocked npm/Homebrew commands; real Node child processes test cancellation and argument handling. They do not install a desktop terminal or prove a live Homebrew/distro download succeeds.
 
 Run `node scripts/benchmark.mjs` for synthetic closed-formula-to-placeholder timing through the real assistant component, worker and 32 ms repaint scheduler (no terminal transport/GPU). Optional synthetic proofs: `node test/kitty-proof.mjs` composites actual transmitted PNGs into a cell grid; `FORCE_COLOR=3 node test/render-proof.mjs` makes text-cell proofs (`--math` / `--inline` variants). Both print a private temporary directory; remove it when finished. These are not live screenshots. System-font fallback can differ from a terminal. Manually check all demos in Ghostty/Kitty and Apple Terminal, and `preview demo` in a browser. If a browser harness blocks local files, do not bypass it with a server.
 

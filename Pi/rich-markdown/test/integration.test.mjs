@@ -10,6 +10,7 @@ import { renderedCells } from './terminal.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hasImage = lines => lines.some(line => line.includes('\x1b_G'));
+const { KeybindingsManager } = await import(sdkFile('core/keybindings.js').href);
 
 // Real SDK + jiti extension loading, isolated configuration, no credentials/model calls.
 test('actual Pi extension loading, assistant/user rendering, commands, reload, and JSON isolation', async t => {
@@ -73,6 +74,7 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   const errors = [];
   const confirmations = [];
   const editors = [];
+  const statusScreens = [];
   let repaintCount = 0;
   const host = { invalidate() {}, requestRender() { repaintCount++; } };
   const uiContext = {
@@ -80,6 +82,20 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
     notify(message, level) { notifications.push({ message, level }); },
     async confirm(title, message) { confirmations.push({ title, message }); return false; },
     async editor(title, text) { editors.push({ title, text }); return 'discarded edit'; },
+    async custom(factory, options) {
+      assert.equal(options.overlay, true);
+      assert.equal(options.overlayOptions.maxHeight, '100%');
+      let closed = 0;
+      const statusHost = { ...host, mode: 'regular', terminal: { columns: 86, rows: 40 } };
+      const screen = await factory(statusHost, this.theme, new KeybindingsManager(), () => { closed++; });
+      const summary = screen.render(86).map(strip).join('\n');
+      screen.handleInput('d');
+      const details = screen.render(86).map(strip).join('\n');
+      statusScreens.push({ summary, details });
+      screen.handleInput('\x1b');
+      assert.equal(closed, 1, 'status resolves through the supplied custom-UI callback');
+      screen.dispose();
+    },
     setWidget(_key, factory) { if (typeof factory === 'function') factory(host); },
   };
   tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: false });
@@ -117,12 +133,23 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.ok(userCells.every(row => row.every(cell => !cell.bgDefault && cell.bg === userBackground)),
     'the actual user component must keep its background across every column');
 
+  const branchBeforeStatus = JSON.stringify(manager.getBranch());
+  const settingsBeforeStatus = settingsManager.getSettings();
+  const noticesBeforeStatus = notifications.length;
   await command('status');
-  assert.match(notifications.at(-1).message, /show images: true/);
+  assert.match(statusScreens.at(-1).summary, /Pi images\s+On · terminal.showImages/);
+  assert.match(statusScreens.at(-1).details, /MathJax · local worker/);
+  assert.equal(notifications.length, noticesBeforeStatus, 'status uses an overlay, not a transcript notification');
+  assert.equal(JSON.stringify(manager.getBranch()), branchBeforeStatus, 'status never appends session/context records');
+  assert.deepEqual(settingsManager.getSettings(), settingsBeforeStatus, 'status does not change native settings');
+  await assert.rejects(readFile(join(temp, 'rich-markdown.json')), { code: 'ENOENT' });
+  await command('');
+  assert.equal(statusScreens.length, 2, 'the bare command opens the same status screen');
   await command('setup');
   assert.match(notifications.at(-1).message, /Setup is read-only/);
   assert.match(notifications.at(-1).message, /No other Pi plugins are required/);
-  assert.equal(confirmations.length, 0, 'read-only setup must not offer an installation');
+  assert.equal(confirmations.length, 0, 'neither status nor read-only setup may offer an installation');
+  assert.equal(statusScreens.length, 2, 'setup keeps its notification behavior alongside the status overlay');
   await command('demo');
   const demoEntry = manager.getBranch().find(entry => entry.type === 'custom' && entry.customType === 'fhgs-rich-markdown-demo');
   assert.equal(demoEntry?.data.version, manifest.version);
@@ -207,9 +234,18 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   await command('off');
   assert.equal(JSON.parse(await readFile(join(temp, 'rich-markdown.json'), 'utf8')).enabled, false);
   assert.match(assistant.render(80).map(strip).join('\n'), /```js/);
+  await command('status');
+  assert.match(statusScreens.at(-1).summary, /Renderer\s+Off · native Pi/);
+  assert.match(statusScreens.at(-1).summary, /Math now\s+Native Pi/);
+  assert.doesNotMatch(statusScreens.at(-1).summary, /Math now\s+Images/);
   await command('on');
   await command('math unicode');
   assert.equal(JSON.parse(await readFile(join(temp, 'rich-markdown.json'), 'utf8')).math, 'unicode');
+  const preferencesBeforeStatus = await readFile(join(temp, 'rich-markdown.json'), 'utf8');
+  await command('status');
+  assert.match(statusScreens.at(-1).summary, /Math now\s+Text only/);
+  assert.match(statusScreens.at(-1).summary, /Text math was explicitly selected/);
+  assert.equal(await readFile(join(temp, 'rich-markdown.json'), 'utf8'), preferencesBeforeStatus);
   await command('math auto');
   await pause(60);
 
@@ -225,6 +261,9 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.equal(reloads, 0);
   await command('images off');
   assert.equal(settingsManager.getShowImages(), false, 'reload updates Pi’s own manager, not just the plugin copy');
+  await command('status');
+  assert.match(statusScreens.at(-1).summary, /Pi images\s+Off · terminal.showImages/);
+  assert.match(statusScreens.at(-1).summary, /Pi images are off/);
   await command('images on');
   assert.equal(settingsManager.getShowImages(), true);
   assert.equal(reloads, 2);
@@ -233,16 +272,31 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   await assert.rejects(stat(lastPreview), { code: 'ENOENT' });
   assert.deepEqual(errors, []);
   await command('status');
-  assert.ok(notifications.at(-1).message.includes(`Rich Markdown ${manifest.version}: on`));
+  assert.match(statusScreens.at(-1).summary, /Renderer\s+On · rich Markdown/);
+  assert.ok(statusScreens.at(-1).details.includes(`Rich Markdown ${manifest.version} · Pi 1.3.0`));
   assert.equal(notifications.filter(item => item.level === 'warning').length, 2, 'only the explicitly tested busy setup/image warnings');
+  await writeFile(join(temp, 'rich-markdown.json'), '{"enabled":"invalid"}');
+  await session.reload();
+  await command('status');
+  assert.match(statusScreens.at(-1).summary, /Renderer\s+Unavailable/);
+  assert.match(statusScreens.at(-1).summary, /Math now\s+Native Pi/);
+  assert.match(statusScreens.at(-1).summary, /Invalid rich-markdown.json/);
+  assert.match(statusScreens.at(-1).details, /Worker\s+Unavailable/);
+  assert.deepEqual(errors, [], 'startup failure still permits the read-only status screen');
   await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
   assert.equal(tui.Markdown.prototype.render, oldRender);
   assert.equal(tui.Box.prototype.render, oldBox);
   assert.equal(tui.Text.prototype.render, oldText);
-  await session.bindExtensions({ mode: 'json', onError: error => errors.push(error) });
-  assert.equal(tui.Markdown.prototype.render, oldRender, 'non-TUI sessions must not install the adapter');
-  await command('setup install');
-  assert.match(notifications.at(-1).message, /TUI-only/);
-  assert.equal(confirmations.length, 1, 'non-TUI setup must not ask to install an application');
+  const screensBeforeNonTui = statusScreens.length;
+  for (const mode of ['json', 'rpc', 'print']) {
+    await session.bindExtensions({ mode, uiContext, onError: error => errors.push(error) });
+    await command('status');
+    assert.match(notifications.at(-1).message, /TUI-only renderer/);
+    assert.equal(statusScreens.length, screensBeforeNonTui, `${mode} must not open custom terminal UI`);
+    assert.equal(tui.Markdown.prototype.render, oldRender, 'non-TUI sessions must not install the adapter');
+    await command('setup install');
+    assert.match(notifications.at(-1).message, /TUI-only/);
+    assert.equal(confirmations.length, 1, `${mode} setup must not ask to install an application`);
+  }
   assert.deepEqual(errors, []);
 });
