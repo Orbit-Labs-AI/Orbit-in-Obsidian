@@ -137,9 +137,12 @@ export interface DraftOptions {
   host: TUI;
   cwd: string;
   enabled(): boolean;
+  /** Keep the old dock opt-in while sharing bounded image access with input. */
+  dock?(): boolean;
   showImages(): boolean;
   markdownTheme(): ConstructorParameters<Tui['Markdown']>[3];
   useDraft(component: Markdown): void;
+  useInput?(component: Markdown): void;
   clearMath(): void;
   requestRender(): void;
 }
@@ -151,6 +154,7 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
   let disposed = false;
   let source = '', parsed = parseDraft('');
   let markdown: Markdown | undefined;
+  const inputViews = new Map<string, Markdown>();
   const native = new Map<string, { image: InstanceType<Tui['Image']>; key: string }>();
   const repaint = () => { if (!disposed) options.requestRender(); };
   const images = new DraftImages({ cwd: options.cwd, onChange: repaint,
@@ -174,13 +178,85 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     if (next !== source) {
       source = next;
       parsed = parseDraft(source);
+      inputViews.clear();
       options.clearMath();
       markdown?.setText(parsed.markdown);
     }
     images.update(options.showImages() ? parsed.images : []);
-    for (const href of native.keys()) if (!options.showImages() || !parsed.images.includes(href)) removeNative(href);
+    for (const href of native.keys()) if (!options.showImages() || options.dock?.() === false || !parsed.images.includes(href)) removeNative(href);
+  }
+  function imageCard(href: string, width: number, height: number, pixels: boolean): string[] {
+    const theme = options.ui.theme;
+    const fit = (text: string) => tui.truncateToWidth(text, width, '…');
+    const caption = `[Image · ${imageName(href)}]`;
+    if (!options.showImages() || !parsed.images.includes(href)) return [fit(theme.fg('muted', caption))];
+    const state = images.get(href);
+    if (state?.state !== 'ready') {
+      const hint = state?.state === 'blocked' ? 'Ctrl+Alt+I to allow preview' :
+        state?.state === 'unavailable' ? 'preview unavailable' : 'loading preview…';
+      return [fit(theme.fg('muted', `${caption} · ${hint}`))];
+    }
+    const lines = [fit(theme.fg('muted', caption))];
+    const remaining = Math.min(6, height - 1);
+    if (remaining < 1) return lines;
+    const cell = tui.getCellDimensions(), protocol = tui.getCapabilities().images;
+    const safeWidth = protocol === 'iterm2' ? Math.floor(remaining * cell.heightPx *
+      state.dimensions!.widthPx / (state.dimensions!.heightPx * cell.widthPx)) : 48;
+    // Native image reservation rows are safe only in the bounded dock. The
+    // scrollable input uses ordinary ANSI cells so clipping cannot orphan pixels.
+    if (pixels && safeWidth >= 1 && usableProtocol(protocol, options.host.mode === 'fullscreen')) {
+      const maxWidth = Math.max(1, Math.min(48, width, safeWidth));
+      const key = `${remaining}:${maxWidth}:${state.mime}`;
+      let cached = native.get(href);
+      if (cached?.key !== key) {
+        removeNative(href);
+        cached = { key, image: new tui.Image(state.data!, state.mime!, { fallbackColor: text => options.ui.theme.fg('dim', text) },
+          { maxWidthCells: maxWidth, maxHeightCells: remaining, filename: imageName(href) }, state.dimensions) };
+        native.set(href, cached);
+      }
+      try {
+        const bitmap = cached.image.render(width);
+        if (bitmap.length <= remaining) lines.push(...bitmap);
+      } catch { lines.push(fit(theme.fg('dim', 'Image preview unavailable'))); }
+    } else {
+      const aspect = 2 * cell.widthPx / cell.heightPx;
+      const columns = Math.max(1, Math.min(32, width,
+        Math.floor(2 * remaining * state.dimensions!.widthPx / (state.dimensions!.heightPx * aspect))));
+      const thumb = thumbnails.get(`data:${state.mime};base64,${state.data}`, columns, aspect);
+      const mode = tui.getTerminalColorMode();
+      const bitmap = thumb ? renderThumbnail(thumb, {
+        foreground: (r, g, b) => tui.foregroundAnsi(tui.rgbColor(r, g, b), mode),
+        background: (r, g, b) => tui.backgroundAnsi(tui.rgbColor(r, g, b), mode),
+      }) : [];
+      if (bitmap.length && bitmap.length <= remaining) lines.push(...bitmap);
+      else lines.push(fit(theme.fg('dim', 'Image ready · pixel preview needs a compatible terminal')));
+    }
+    return lines;
   }
   const result = {
+    renderInput(text: string, width: number): string[] {
+      if (disposed || !options.enabled() || !options.useInput || width < 1) return [];
+      sync();
+      const part = parseDraft(text);
+      if (part.limited) return [];
+      const imageOnly = part.images.length > 0 && Lexer.lex(part.markdown).every(token =>
+        token.type === 'space' || token.type === 'def' || token.type === 'paragraph' &&
+          token.raw.trim().split('\n').filter(line => line.trim()).every(line => /^\*\*Image · .*\*\*$/.test(line)));
+      const lines: string[] = [];
+      if (!imageOnly) {
+        let component = inputViews.get(part.markdown);
+        if (!component) {
+          if (inputViews.size >= 128) inputViews.clear();
+          component = new tui.Markdown(part.markdown, 0, 0, options.markdownTheme());
+          options.useInput(component);
+          inputViews.set(part.markdown, component);
+        }
+        lines.push(...component.render(width));
+        while (lines.length && !tui.stripTerminalSequences(lines.at(-1)!).trim()) lines.pop();
+      }
+      for (const href of part.images) lines.push(...imageCard(href, width, 5, false));
+      return lines;
+    },
     async approveImages() {
       if (disposed || !options.enabled() || !options.showImages()) return;
       sync();
@@ -195,7 +271,7 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     render(width: number): string[] {
       if (disposed || width < 1) return [];
       sync();
-      if (!source.trim()) return [];
+      if (!source.trim() || options.dock?.() === false) return [];
       const theme = options.ui.theme;
       const fit = (text: string) => tui.truncateToWidth(text, width, '…');
       const rows = options.host.terminal?.rows ?? 40;
@@ -219,57 +295,12 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
       if (!options.showImages()) return lines;
       for (const href of parsed.images) {
         if (lines.length >= height - 1) break;
-        const state = images.get(href);
-        const caption = `Image · ${imageName(href)}`;
-        if (state?.state !== 'ready') {
-          const hint = state?.state === 'blocked' ? 'Ctrl+Alt+I to allow preview' :
-            state?.state === 'unavailable' ? 'preview unavailable' : 'loading preview…';
-          lines.push(fit(theme.fg('muted', `${caption} · ${hint}`)));
-          continue;
-        }
-        lines.push(fit(theme.fg('muted', caption)));
-        const remaining = Math.min(6, height - lines.length - 1);
-        if (remaining < 1) continue;
-        const cell = tui.getCellDimensions();
-        const protocol = tui.getCapabilities().images;
-        // Pi's iTerm2 encoder uses integer-cell width + height=auto. Round DOWN
-        // so the actual pixels, not just reservation rows, fit above the editor.
-        const safeWidth = protocol === 'iterm2' ? Math.floor(remaining * cell.heightPx *
-          state.dimensions!.widthPx / (state.dimensions!.heightPx * cell.widthPx)) : 48;
-        if (safeWidth >= 1 && usableProtocol(protocol, options.host.mode === 'fullscreen')) {
-          const maxWidth = Math.max(1, Math.min(48, width, safeWidth));
-          const key = `${remaining}:${maxWidth}:${state.mime}`;
-          let cached = native.get(href);
-          if (cached?.key !== key) {
-            removeNative(href);
-            cached = { key, image: new tui.Image(state.data!, state.mime!, { fallbackColor: text => options.ui.theme.fg('dim', text) },
-              { maxWidthCells: maxWidth, maxHeightCells: remaining, filename: imageName(href) }, state.dimensions) };
-            native.set(href, cached);
-          }
-          try {
-            const bitmap = cached.image.render(width);
-            // Keep escape sequences AND every empty reservation row intact.
-            if (bitmap.length <= remaining) lines.push(...bitmap);
-          } catch {
-            lines.push(fit(theme.fg('dim', 'Image preview unavailable')));
-          }
-        } else {
-          const aspect = 2 * cell.widthPx / cell.heightPx;
-          const columns = Math.max(1, Math.min(32, width,
-            Math.floor(2 * remaining * state.dimensions!.widthPx / (state.dimensions!.heightPx * aspect))));
-          const thumb = thumbnails.get(`data:${state.mime};base64,${state.data}`, columns, aspect);
-          const mode = tui.getTerminalColorMode();
-          const bitmap = thumb ? renderThumbnail(thumb, {
-            foreground: (r, g, b) => tui.foregroundAnsi(tui.rgbColor(r, g, b), mode),
-            background: (r, g, b) => tui.backgroundAnsi(tui.rgbColor(r, g, b), mode),
-          }) : [];
-          if (bitmap.length && bitmap.length <= remaining) lines.push(...bitmap);
-          else lines.push(fit(theme.fg('dim', 'Image ready · pixel preview needs a compatible terminal')));
-        }
+        lines.push(...imageCard(href, width, height - lines.length - 1, true));
       }
       return lines;
     },
     invalidate() {
+      inputViews.clear();
       markdown = undefined; // Rebuild with the active theme, not saved ANSI colors.
       for (const entry of native.values()) entry.image.invalidate();
     },
@@ -280,6 +311,7 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
       images.dispose();
       thumbnails.dispose();
       options.clearMath();
+      inputViews.clear();
       source = '';
       parsed = parseDraft('');
       markdown = undefined;

@@ -2,6 +2,30 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Added
+
+- Add live Markdown/LaTeX **inside the default input field**. Completed whole blocks render when the caret is outside their source or at the block end; entering a block reveals its full original source. A rendered-block click anchors to its source start, and vertical entry reveals the first/last source position. Plain text stays native. This is block-oriented live preview, not arbitrary formula-glyph-to-TeX caret mapping.
+- Add `/rich-markdown input rich|source` and `/rich-markdown assist on|off`. Deterministic local assistance continues lists/tasks/quotes with the configured newline keys (Shift+Enter/Ctrl+J by default), exits empty markers, pairs delimiters with owned-closer type-through/empty-pair Backspace, and completes unambiguous math-only `frac`, `sqrt` and Greek-letter prefixes with Tab. Enter still submits; there is no snippet placeholder navigation, model call or semantic prose inference.
+
+### Changed
+
+- Default to `input: "rich"`, `assist: true` and **`draft: false`**. Respect any explicitly saved `draft` boolean; missing `draft` now defaults to false. `/rich-markdown draft on|off` controls only the separate dock, not in-field rendering or assistance. `input source` retains native input without assistance; `assist off` retains rendering without typing changes.
+- Keep the same native `CustomEditor` instance through guarded Pi 1.3.0 layout, hit-test and private-method wrappers, with no editor factory replacement. Preserve the paste registry/expansion, undo, history and application/extension shortcuts. Rendering never changes source submission; only explicit typing assistance edits source. Custom editors and native autocomplete retain native input; code/literal regions, command drafts, paste and IME batches are not assisted.
+- Reuse bounded local images and exact-file consent for both input and dock. In-field cards use scroll-safe ANSI thumbnails/text labels (WebP may remain text); the opt-in dock can still use native pixel image protocols. Attachment metadata, uploads and model-attachment behavior are unchanged; a card is not proof of an attachment.
+
+### Safety and limits
+
+- Bound input projection to 16,384 source characters, 128 blocks and 256 rendered rows per block, with source fallback. Keep the native input viewport limit of 30% terminal height with a minimum limit of five rows; the dock alone retains the 18-row/35% tail viewport and oversized-source paused notice.
+- Render completed input LaTeX with separately owned Kitty placements or structural text/source fallback. Input, dock and transcript placements stay independent; input admits eight math image requests across all blocks per projection pass, while input/dock share a bounded transient math worker/cache separate from the transcript.
+- Preserve exact-file identity/metadata checks, image read/size limits and stale-result rejection. Reference removal revokes its bytes/consent; clearing/submitting, disabling all draft views or image display, or unloading clears applicable access. `draft off` alone does not revoke images still used by rich input. No remote input-image fetching or preview uploads are added.
+
+### Notes
+
+- Add regression coverage in `test/editor.test.mjs` and `test/editor-assist.test.mjs` for block/source navigation, native input preservation, graphics ownership, assistance and conservative fallbacks. Update both guides and the rendering design; no new test counts or pass results are claimed here. Physical-terminal graphics and IME remain unverified.
+- This is **Unreleased development**, not a new 0.0.7 release. Package/runtime versions remain **0.0.7**, dependencies and Pi requirements are unchanged, and existing 0.0.7 installations are not updated automatically. The dated history and verification below describe the earlier snapshots, not this feature.
+
 ## 0.0.7 — 2026-10-18
 
 ### Added
