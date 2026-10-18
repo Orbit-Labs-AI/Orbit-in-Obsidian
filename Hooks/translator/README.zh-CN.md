@@ -85,7 +85,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** 0.7.0 候选版本在 Pi **1.3.0**、Claude Code CLI **2.1.302** 和桌面应用自带引擎 **2.1.299**（应用 **2.42304.0**）上测试。2026-10-18 查询 npm 时，Pi 1.3.0 与 CLI 2.1.302 均为 latest。没有重测更早的最低版本。详见[验证记录](docs/testing.md#verification-record-for-070)（英文）。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** 0.7.0 在 Pi **1.3.0**、Claude Code CLI **2.1.302** 和桌面应用自带引擎 **2.1.299**（应用 **2.42304.0**）上测试。2026-10-18 查询 npm 时，Pi 1.3.0 与 CLI 2.1.302 均为 latest。没有重测更早的最低版本。详见[验证记录](docs/testing.md#verification-record-for-070)（英文）。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
@@ -511,7 +511,7 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 
 ### 从早期版本升级
 
-**从 0.6.x 升级到 0.7.0 候选版本。** 无需重装或迁移配置；已有平铺默认值和会话设置仍有效。使用 `translator --host pi …` / `--host claude …` 配置独立默认值。子代理请使用 Pi 1.3.0。更新后执行 Pi `/reload` 和 Claude `/reload-plugins`（尤其是桌面应用），或新建会话。更新前先完成或取消正在进行的翻译：旧的进行中 continuation 契约可能被安全拒绝，不会提交不完整输入。扫描器契约让旧的带版本缓存条目不再自动复用，但不删除日志。本 checkout 是发布候选，不代表 npm 0.7.0 已发布。
+**从 0.6.x 升级到 0.7.0。** 无需重新运行安装器或迁移配置；已有平铺默认值和会话设置仍有效。使用 `translator --host pi …` / `--host claude …` 配置独立默认值。子代理请使用 Pi 1.3.0。更新后执行 Pi `/reload` 和 Claude `/reload-plugins`（尤其是桌面应用），或新建会话。更新前先完成或取消正在进行的翻译：旧的进行中 continuation 契约可能被安全拒绝，不会提交不完整输入。扫描器契约让旧的带版本缓存条目不再自动复用，但不删除日志。安装已发布的软件包请运行 `npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.0`，然后重新加载宿主。
 
 **从 0.6.0（`prompt-translate`）升级到 0.6.1（`translator`）。** 所有名称都已更改，安装器不会删除旧条目。请执行一次以下步骤，然后重启 Claude Code 并重载 Pi：
 
@@ -626,7 +626,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 和 `test/pi-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 和 Pi 终端界面；未安装 tmux 或对应 agent 时会跳过并说明原因。
 
-[0.7.0 候选版本验证记录](docs/testing.md#verification-record-for-070)（英文）记录实际本地测试、当前 CLI / 桌面引擎覆盖、审查修复，以及仍存在的发布 / GUI 验收边界。
+[0.7.0 验证记录](docs/testing.md#verification-record-for-070)（英文）记录实际本地测试、当前 CLI / 桌面引擎覆盖、审查修复，以及仍存在的 GUI 验收边界。
 
 ## 延伸阅读
 

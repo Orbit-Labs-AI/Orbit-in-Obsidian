@@ -2,19 +2,21 @@
 
 ## Verification record for 0.7.0
 
-Local candidate: **2026-10-18**, macOS **27.2**, Node **26.12.0**, Pi **1.3.0**,
+Local release verification: **2026-10-18**, macOS **27.2**, Node **26.12.0**, Pi **1.3.0**,
 Claude Code CLI **2.1.302**, tmux **3.8**. The installed desktop app is
 **2.42304.0**, bundling Claude Code **2.1.299**; the CLI and desktop engine are
 separate test targets. Pi 1.3.0 and Claude CLI 2.1.302 matched npm `latest` when
-checked on this date. This is an **unpublished local 0.7.0 milestone candidate**.
+checked on this date. The user explicitly authorized the **0.7.0 milestone**,
+GitHub/npm publication and local installation. Publication identifiers and final
+artifact hashes belong in the release PR and GitHub Release.
 
-Final assembled `npm run test:all`: **1,345 Node tests passed, 0 failed,
+Final release-snapshot `npm run test:all`: **1,350 Node tests passed, 0 failed,
 0 skipped**, followed by successful plugin validation and **61 native Claude
 plugin tests passed**. Generated shared-copy parity passed. This supersedes the
-earlier candidate's 1,265/59 result. All model responses came from localhost
+earlier candidates' 1,265/59 and 1,345/61 results. All model responses came from localhost
 fixtures; no paid calls, private prompt histories or personal configuration
 changes were used. Counts include unit, integration and actual-host tests, not
-1,345 manual end-to-end experiences.
+1,350 manual end-to-end experiences.
 
 The follow-up covers one API-response retry, completed-output ownership,
 English-to-Chinese task previews without changing English dispatch, explicit
@@ -38,12 +40,20 @@ tests** also passed. These check the bundled engine, actual terminal execution
 and desktop-shaped remote render requests, not the app's physical painting.
 The CLI 2.1.302 executes the same tests in the complete suite.
 
+A bounded release review found an unanchored Pi chain ownership ticket:
+`{previous}` alone could match any unrelated direct child. The parent now blocks
+placeholder-only chain tasks while Input is on, omits their ownership with Input
+off, and children reject inherited wildcard tickets. All **56 targeted tests**
+passed, including an actual custom JSON child with legacy wildcard metadata.
+The final suites above ran from an exported committed source snapshot containing
+that fix, not from the dirty mixed-tool checkout.
+
 ### New regression coverage
 
 | Contract | Evidence |
 |---|---|
 | Independent common/Pi/Claude defaults, flat-file compatibility, partial layers, explicit follow versus inheritance, reset, malformed fields, environment lock and canonical locked writes | `defaults.test.mjs`, `control.test.mjs`, existing adapter settings tests |
-| Atomic Pi single/parallel/chain task preparation, English Chinese-preview without rewriting submission, protected `{previous}`, failure/cancel, nested IDs, immutable tool results/chain handoffs, output cards and resume/reload | `pi-subagents.test.mjs`, `pi-subagents-host.test.mjs`, `pi-subagents-process.test.mjs`; real SDK fixtures, **4 actual official-example cases** (including Chinese chain reports) and **2 custom JSON-child cases**, with `pi-handoff.test.mjs` covering exact assignment matching |
+| Atomic Pi single/parallel/chain task preparation, English Chinese-preview without rewriting submission, protected `{previous}`, failure/cancel, nested IDs, immutable tool results/chain handoffs, output cards and resume/reload | `pi-subagents.test.mjs`, `pi-subagents-host.test.mjs`, `pi-subagents-process.test.mjs`; real SDK fixtures, **4 actual official-example cases** (including Chinese chain reports) and **3 custom JSON-child cases**, with `pi-handoff.test.mjs` covering exact assignment matching |
 | Claude agent launches, identifiable parent-to-child SendMessage, nested/peer exclusions, delivered reports, background notifications, selections before turn completion, pending-state concurrency and reload | `claude-tasks.test.mjs`, `claude-safety-regression.test.mjs`, native plugin tests on both CLI and bundled engines |
 | Conservative input versus tolerant output paths/names, complete mixed-script paths, bounded answer preface but strict task instructions, already-Chinese sections absent from requests, exact restoration, malformed masks and long-answer batching | `output-filtering.test.mjs`, `task-display.test.mjs`, language/literal/core/bridge/Pi tests, generated scanner parity, existing corpus fixtures and **100 deterministic recombinations in both directions** |
 | Task records cannot restore human prompt history/recall; multiple task/tool records do not collapse under an absent UUID on journal restore | `bridge.test.mjs`; two findings from read-only review fixed with regressions |
@@ -103,7 +113,7 @@ Pi support uses 1.3.0's documented mutable `tool_call` input and notification-on
 - Review was read-only and bounded; the two reproduced findings above are fixed.
   This is not a blanket clean/security review claim.
 
-### Candidate packaging and release gates
+### Packaging and release gates
 
 The final complete suite and the desktop-engine checks above were rerun after
 all runtime/scanner fixes, with both manifests still at 0.7.0. Documentation was
@@ -112,18 +122,22 @@ then reconciled with the observed results.
 | Check | Result |
 |---|---|
 | `npm pack --dry-run --json --ignore-scripts` | **49 files**, version **0.7.0**; includes `pi/subagents.mjs`, `pi/handoff.mjs` and generated runtime mirrors; no tests, personal config/history or generated host declarations |
-| Local documentation check | **289 relative links/anchors**, **15 documents**, **4 reciprocal README pairs**; all **18 startup-default command examples** executed successfully against a temporary config |
+| Local documentation check | Relative links/anchors across **15 documents** and **4 reciprocal README pairs** checked; all **18 startup-default command examples** executed successfully against a temporary config. The release PR records the final exported-tree link count. |
 | `bash -n install.sh`, `git diff --check` | Passed, including the task-preview/path-protection follow-up |
-| `node --test scripts/release-policy.test.mjs` | **25 passed**, no failures/skips |
-| Authorized local milestone dry run using `checkVersion` / `releaseNotes` | Cached `origin/main` **0.6.16 → 0.7.0**, matching package/plugin manifests and both dated changelogs passed; this is not a PR approval |
-| `node scripts/release-policy.mjs --base origin/main --head HEAD --branch translator` | **Not passed**: `A release must change exactly one tool; found 0`. This validator reads committed trees, not the uncommitted candidate; current `HEAD` is not a Translator release commit |
+| `node --test scripts/release-policy.test.mjs` from current `origin/main` | **31 passed**, no failures/skips |
+| Authorized local milestone policy precheck against `origin/main` | **Passed** on the isolated committed Translator tree: **0.6.16 → 0.7.0**, matching package/plugin manifests and dated bilingual changelogs. This local dry run is not the required PR approval record. |
+| Formal merge/tag gate | The publisher must read the exact authorized milestone comment from `yhyfhgs` on the PR, validate its current head, merge with a merge commit, then validate that merge against its first parent. Record those results in the PR/Release. |
 
-No commit, branch switch, PR, tag, push, publication or user installation was
-performed. The checkout remains on `split-explorer` with unrelated dirty work
-preserved. A real release must isolate the Translator changes on its authorized
-tool branch, rerun validation on the committed candidate, and satisfy the
-maintainer's exact milestone PR-approval and merge/tag workflow. The explicit
-request to prepare 0.7.0 permits this local minor-version dry run, not publication.
+The earlier uncommitted-tree validator failed with `found 0`; it was not a
+release check pass. Release preparation now uses a temporary Git index and
+committed Translator-only trees on the existing `translator` line, based on
+released `origin/main`. The original `split-explorer` checkout, its index and
+unrelated work are preserved; no second clone/worktree or stash is needed.
+GitHub returned **403** for branch protection on the current private-repository
+plan; local checks are not server-side protection. No Codex review was requested
+(the organization suspension remains in force), and no human/self-approval
+review is fabricated. The milestone comment records the user's explicit release
+authorization, not a separate independent review.
 
 ## Verification record for 0.6.16
 

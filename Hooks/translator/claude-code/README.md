@@ -428,7 +428,7 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host fixtures distinguish explicit output cancellation from ordinary headless interruption in both backends. No paid
-model calls are made by these fixtures. The [0.7.0 candidate verification record](../docs/testing.md#verification-record-for-070)
+model calls are made by these fixtures. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 records actual suites on the CLI and bundled desktop engine, task/selection
 coverage, review fixes and remaining GUI/release acceptance boundaries.
 

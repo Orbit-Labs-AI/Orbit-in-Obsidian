@@ -213,7 +213,7 @@ physical-terminal tests. The [0.7.0 verification record](../docs/testing.md#veri
 reports the complete passing suite on Pi 1.3.0, including task boundaries,
 asymmetric filtering, literal safety, long parts, cache integrity and real
 steer/follow-up delivery ordering. Older minimum hosts were not retested for this
-candidate. SDK contract fixtures and actual spawned-child cases are distinguished above; neither uses live paid models.
+release. SDK contract fixtures and actual spawned-child cases are distinguished above; neither uses live paid models.
 
 See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 

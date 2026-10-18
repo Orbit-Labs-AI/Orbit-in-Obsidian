@@ -85,7 +85,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** The 0.7.0 candidate is tested on Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299** (app **2.42304.0**). Pi 1.3.0 and CLI 2.1.302 were the npm latest versions checked on 2026-10-18. Older minimums were not retested. See the [verification record](docs/testing.md#verification-record-for-070). Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** Version 0.7.0 is tested on Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299** (app **2.42304.0**). Pi 1.3.0 and CLI 2.1.302 were the npm latest versions checked on 2026-10-18. Older minimums were not retested. See the [verification record](docs/testing.md#verification-record-for-070). Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -511,7 +511,7 @@ npm replaces the package directory on every update, so an npm install keeps `con
 
 ### Upgrading from earlier versions
 
-**From 0.6.x to the 0.7.0 candidate.** No reinstall or configuration migration is needed; existing flat defaults and session settings remain valid. Configure independent defaults with `translator --host pi …` / `--host claude …`. Use Pi 1.3.0 for subagents. After updating, run Pi `/reload` and Claude `/reload-plugins` (especially in the desktop app), or start new sessions. Finish or cancel active translations before updating: old in-flight continuation contracts can be rejected safely, without submitting partial input. The scanner contract invalidates automatic reuse of older versioned cache entries without deleting logs. This checkout is a release candidate, not evidence that npm 0.7.0 is published.
+**From 0.6.x to 0.7.0.** No installer rerun or configuration migration is needed; existing flat defaults and session settings remain valid. Configure independent defaults with `translator --host pi …` / `--host claude …`. Use Pi 1.3.0 for subagents. After updating, run Pi `/reload` and Claude `/reload-plugins` (especially in the desktop app), or start new sessions. Finish or cancel active translations before updating: old in-flight continuation contracts can be rejected safely, without submitting partial input. The scanner contract invalidates automatic reuse of older versioned cache entries without deleting logs. For the released package, run `npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.0`, then reload your hosts.
 
 **From 0.6.0 (`prompt-translate`) to 0.6.1 (`translator`).** Everything was renamed, and the installer does not remove the old entries. Do this once, then restart Claude Code and reload Pi:
 
@@ -625,7 +625,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` and `test/pi-tui.test.mjs` drive the real Claude Code and Pi terminals through tmux and are skipped, saying so, when tmux or that agent is not installed.
 
-The [0.7.0 candidate verification record](docs/testing.md#verification-record-for-070) records the actual local suites, current CLI/desktop engine coverage, review fixes and remaining release/GUI acceptance boundaries.
+The [0.7.0 verification record](docs/testing.md#verification-record-for-070) records the actual local suites, current CLI/desktop engine coverage, review fixes and remaining GUI acceptance boundaries.
 
 ## Further reading
 

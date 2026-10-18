@@ -6,7 +6,11 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ## Unreleased
 
-The local 0.7.0 candidate is prepared below; it has not been published.
+No unreleased changes.
+
+## 0.7.0 — 2026-10-18
+
+### Highlights
 
 - **No wildcard child ownership.** With Input on, Pi chain tasks must include fixed non-whitespace task text outside `{previous}`; a placeholder-only task is blocked with an explanation. Such tickets are never published or accepted, so unrelated direct JSON children still translate even if they inherit older wildcard metadata. Input off preserves the original task without claiming child ownership.
 
@@ -18,8 +22,6 @@ The local 0.7.0 candidate is prepared below; it has not been published.
 - **Chinese previews for English subagent instructions.** Pi and Claude now show Chinese task instructions under Input, independently of Output, while dispatching existing English byte-for-byte. Chinese tasks still become English before delivery. Mixed-task previews retain existing Chinese, do not skip short English instructions as answer prefaces, and never become human prompt history or model context. Display-only translation failure warns and keeps valid English; cancellation still prevents dispatch.
 - **Mixed-script path protection.** Explicit hard-ended paths such as `./src/组件Panel.vue` and `C:\项目\My文档.md` are masked whole; output additionally protects multilingual relative paths adjoining Chinese. The scanner is now `literal-whitelist-v9`. Ambiguous prose stays translatable; names/symbols outside recognized syntax need backticks for exact byte protection.
 - **Actual Pi subprocess verification.** New local-fixture tests run the unmodified official subagent example in single, parallel and chain modes. Claude real-child tests now verify unchanged English instructions, Chinese previews, history and resume. No paid completions or personal configuration are used.
-
-## 0.7.0 — 2026-10-18
 
 ### Added
 
@@ -39,7 +41,7 @@ The local 0.7.0 candidate is prepared below; it has not been published.
 
 ### Verification and release status
 
-- This is the explicitly requested **0.7.0 milestone candidate**, not a published npm/GitHub release. Package and plugin versions match. See the [verification record](docs/testing.md#verification-record-for-070) for actual checks and outstanding release gates.
+- This is the explicitly authorized **0.7.0 milestone**, with matching package and plugin versions. See the [verification record](docs/testing.md#verification-record-for-070) for local checks and acceptance limits; the GitHub Release records the release PR, merge commit and published artifact.
 - Tested hosts: Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299**. Official Mods APIs and generated declarations were checked. Host tests use isolated local model fixtures; Pi subagent integration covers both a synthetic tool with the real SDK and actual child processes launched by the official example. Manual desktop painting, live-model quality, arbitrary third-party subagent schemas and older minimum hosts are not claimed verified.
 
 ## 0.6.16 — 2026-10-16
