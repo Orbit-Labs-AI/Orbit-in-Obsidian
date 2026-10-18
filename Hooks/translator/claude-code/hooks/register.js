@@ -26,10 +26,14 @@ let visibleSessionId;
 const completedOutputs = new Map();
 const ANSWERS = { plugin: 'translator', key: 'answers' };
 const PROMPTS = { plugin: 'translator', key: 'prompts' };
+const TASKS = { plugin: 'translator', key: 'tasks' }; // tool/agent display records, never tool results
+const taskUpdates = new Map();
+const loopMember = (sessionId, agentId) => agentId ? `${member(sessionId)}:agent:${agentId}` : member(sessionId);
+const loopKey = (sessionId, agentId) => `${sessionId}:${agentId ?? ''}`;
 // Claude Code reloads this module whenever its files change (an update, a branch
 // switch), mid-turn too: the old copy finishes the hooks it is running while the
 // new one, with fresh variables, takes every later event. What both copies must
-// agree on lives in the session's $.state, one member per session:
+// agree on lives in $.state, keyed by session and, where needed, agent/turn:
 const WAITING = { plugin: 'translator', key: 'waiting' }; // translated prompts not stored yet
 const REPLY = { plugin: 'translator', key: 'reply' }; // this turn's last reply row
 const HANDLED = { plugin: 'translator', key: 'handled' }; // the answer steps taken for translation
@@ -61,7 +65,7 @@ async function isCommand($, e, text) {
   if (!name) return false;
   try { return (await $.command.list()).some((command) => command.name === name); } catch { return true; }
 }
-let stepRows; // main-loop rows for the current provider step, bound to its session
+const stepRows = new Map(); // one active provider step per session/agent loop
 let historyRestored; // the history file's pass of this copy of the module
 
 // Serialize work per key. A rejected operation cannot poison the queue or block
@@ -186,23 +190,26 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
 // The native completions a worker asks for, four at a time: every part of a long
 // answer at once. Each is one isolated $.model.complete: no tools, transcript,
 // recursive Claude process, or main-model change. The worker judges each reply.
-async function completeAll($, requests, signal) {
+async function completeAll($, requests, signal, budgets, remaining) {
   const responses = [];
   let next = 0;
-  const ask = async (request) => {
+  const ask = async (request, budget, attempts = 1) => {
     try {
       const response = await abortable($.model.complete(request, { signal }), signal);
-      // A request's own deadline ends it as `aborted`; the task's stop is cancellation.
-      return response?.reason === 'aborted' && !signal?.aborted ? { ...response, reason: 'timeout' } : response;
+      // Only a configured request deadline can turn a host abort into a timeout.
+      // The plugin's Cancel and an unloaded/aborted dispatch must never retry.
+      return { ...response, ...(response?.reason === 'aborted' && request.timeoutMs > 0 && !signal?.aborted && { reason: 'timeout' }), attempts };
     } catch (error) {
-      // A reply cap the model cannot produce is refused before sending, naming its limit.
+      // Local cap validation makes no API request, but still consumes the bounded
+      // plugin-call budget. A provider error resolves as api-error per the SDK;
+      // other rejections are local configuration/allowlist/dispatch faults.
       const limit = Number(/can produce in one reply \((\d+)\)/.exec(error?.message ?? '')?.[1]);
-      if (limit > 0 && limit < request.maxTokens && !signal?.aborted) return ask({ ...request, maxTokens: limit });
-      return { isAnswered: false, reason: signal?.aborted ? 'aborted' : 'api-error', status: null, detail: String(error?.message ?? '') };
+      if (attempts < budget && limit > 0 && limit < request.maxTokens && !signal?.aborted) return ask({ ...request, maxTokens: limit }, budget, attempts + 1);
+      return { isAnswered: false, reason: signal?.aborted ? 'aborted' : 'local-error', detail: String(error?.message ?? ''), attempts };
     }
   };
   const work = async () => {
-    for (let index = next++; index < requests.length; index = next++) responses[index] = await ask(requests[index]);
+    for (let index = next++; index < requests.length; index = next++) responses[index] = await ask(requests[index], Math.min(remaining, budgets?.[index] ?? remaining));
   };
   await Promise.all(Array.from({ length: Math.min(4, requests.length) }, work));
   return responses;
@@ -219,7 +226,7 @@ async function worker($, input, signal, onAsk) {
       if (rounds === 2) throw new Error('Translation worker unexpectedly requested another completion');
       if (signal?.aborted || await moved()) return { status: 'cancelled' };
       onAsk?.();
-      const responses = await completeAll($, Array.isArray(result.requests) ? result.requests : [result.request], signal);
+      const responses = await completeAll($, Array.isArray(result.requests) ? result.requests : [result.request], signal, result.attemptsRemaining, 2 - rounds);
       // Never finish/cache a late successful response from a cancelled call.
       if (signal?.aborted || await moved()) return { status: 'cancelled' };
       result = await invoke($, { operation: 'finish', sessionId: input.sessionId, continuation: result.continuation, responses }, signal);
@@ -285,8 +292,8 @@ async function showRecord($, data, task) {
   if (await $.session.id() !== task.sessionId || !(await isLive($, task))) return;
   const output = data.direction === 'output';
   const text = [
-    `[${noticeTitle(data.direction, data)}]`,
-    output ? 'Original answer:' : 'Original prompt:', data.original,
+    `[${noticeTitle(data.inputDisplay ? 'input' : data.direction, data)}]`,
+    data.inputDisplay ? 'Original task:' : output ? 'Original answer:' : 'Original prompt:', data.original,
     data.error ? 'Translation error:' : output ? 'Chinese translation (not sent to model):' : 'English translation:',
     data.error || data.translated,
     ...(data.submitted && data.submitted !== data.translated ? ['Actual submitted prompt:', data.submitted] : []),
@@ -377,17 +384,20 @@ async function outputWarning($, message) {
 // turn.complete. A step is its turn and index, so a turn continued by a Stop hook
 // gets its next answer translated even when the text repeats; turn.complete's
 // fallback (no step) takes a turn only when no step of it was taken.
-async function claimAnswer($, sessionId, turnId, step) {
-  const key = `${sessionId}:${turnId}`, steps = completedOutputs.get(key);
+async function claimAnswer($, sessionId, turnId, step, agentId) {
+  const key = `${loopKey(sessionId, agentId)}:${turnId}`, steps = completedOutputs.get(key);
   if (step === undefined ? steps : steps?.includes(step)) return false;
   completedOutputs.set(key, [...(steps || []), step]);
   if (completedOutputs.size > 64) completedOutputs.delete(completedOutputs.keys().next().value);
   try {
-    const ref = { ...HANDLED, id: member(sessionId) };
-    const { value } = await $.state.get(ref);
-    const taken = value?.turnId === turnId ? (Array.isArray(value.steps) ? value.steps : []) : [];
-    if (value?.turnId === turnId && (step === undefined || taken.includes(step))) return false;
-    await $.state.set(ref, { turnId, steps: [...taken, step] });
+    const ref = { ...HANDLED, id: `${loopMember(sessionId, agentId)}:turn:${turnId}` };
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const { value, version } = await $.state.get(ref);
+      const taken = value?.turnId === turnId ? (Array.isArray(value.steps) ? value.steps : []) : [];
+      if (value?.turnId === turnId && (step === undefined || taken.includes(step))) return false;
+      const written = await $.state.set(ref, { turnId, steps: [...taken, step] }, { ifVersion: version });
+      if (written.isSet) break;
+    }
   } catch { /* This copy's own record still applies. */ }
   return true;
 }
@@ -663,13 +673,15 @@ async function lookUp($, row) {
 async function placeRows($, sessionId, result) {
   if (await $.session.id() !== sessionId) return;
   for (const entry of Array.isArray(result.recall) ? result.recall : []) recallFor(sessionId).remember(entry, { replay: false });
-  await Promise.all(result.rows.map((entry) => {
+  await Promise.all(result.rows.map(async (entry) => {
+    if (entry.display) await placeTask($, sessionId, entry);
+    if (!entry.row) return;
     if (entry.direction === 'output') return $.state.set({ ...ANSWERS, id: `row:${entry.row}` }, { translated: entry.translated });
     recallFor(sessionId).remember(entry);
     return $.state.set({ ...PROMPTS, id: `row:${entry.row}` }, promptRecord(entry));
   }));
   if (result.rows.length) {
-    addUnmapped(sessionId, result.rows);
+    addUnmapped(sessionId, result.rows.filter((entry) => entry.row));
     void mapRows($, sessionId).catch(() => {});
   }
   if (typeof result.parent === 'string') await inherit($, sessionId, result.parent);
@@ -693,11 +705,35 @@ async function inherit($, sessionId, parent) {
 
 // Answers are translated after their turn, one at a time per session, so the
 // person goes on at once, and an interrupt, a later turn or a session change never
-// stops the translation of an answer already complete; Cancel does. The jobs start
-// at turn.complete, whose dispatch an interrupt does not end. A run that draws
-// nowhere (-p, an SDK host with no surface) would exit first, so its turn still
-// waits for the translation.
+// stops the translation of an answer already complete; Cancel does. Ordinary jobs
+// start at turn.complete; selection steps use a host timer before then. A run that
+// draws nowhere waits in its step so native notices are flushed before exit.
 const outputQueues = new Map();
+// A timer created inside turn.step still inherits that dispatch's abort while
+// the step waits. Start this event-driven runner at session.start instead: its
+// model/worker calls belong to that session dispatch, never the waiting step.
+// No polling or model work runs while idle. Reload drops the old environment;
+// PENDING and the answer lease let the next copy resume unfinished work.
+let outputRunner, wakeOutput;
+const queuedOutputs = [];
+function startOutputRunner($) {
+  if (outputRunner) return;
+  $.clock.after(0, async () => {
+    if (outputRunner) return;
+    outputRunner = true;
+    while (true) {
+      if (!queuedOutputs.length) await new Promise((resolve) => { wakeOutput = resolve; });
+      wakeOutput = undefined;
+      for (const { job, resolve, reject } of queuedOutputs.splice(0)) runAnswer($, job).then(resolve, reject);
+    }
+  });
+}
+function queueOutput(job) {
+  return new Promise((resolve, reject) => {
+    queuedOutputs.push({ job, resolve, reject });
+    wakeOutput?.();
+  });
+}
 async function drawsLater($) {
   try { return (await $.session.surfaces()).length > 0; } catch { return false; }
 }
@@ -706,24 +742,33 @@ async function drawsLater($) {
 // and only when it ends the answer. Text alone never identifies a reply.
 async function replyRow($, job) {
   if (job.rows.length) return job.rows.at(-1).uuid;
-  const { value } = await $.state.get({ ...REPLY, id: member(job.sessionId) });
-  return value?.uuid && value.text.trim() && job.answer.trimEnd().endsWith(value.text.trim()) ? value.uuid : undefined;
+  const { value } = await $.state.get({ ...REPLY, id: loopMember(job.sessionId, job.agentId) });
+  return value?.uuid && (!job.agentId || value.turnId === job.turnId) && value.text.trim() && job.answer.trimEnd().endsWith(value.text.trim()) ? value.uuid : undefined;
 }
-// `signal` is the turn's: where the turn waits, an interrupt stops it (the host
-// would end its calls anyway).
 async function scheduleAnswer($, job, signal) {
-  if (!(await claimAnswer($, job.sessionId, job.turnId, job.step))) return;
+  if (!(await claimAnswer($, job.sessionId, job.turnId, job.step, job.agentId))) return;
   // A bypass counts as taken: turn.complete may carry only an English last row
   // of a Chinese answer. Skip before model/mode reads or worker startup.
   if (!needsTranslation(job.answer, { output: true })) return;
-  const { rows, ...work } = { ...job, row: await replyRow($, job) };
-  if (!(await drawsLater($))) return translateAnswer($, work, signal);
-  await changePending($, job.sessionId, (jobs) => [...jobs, { ...work, owner: '' }]);
+  const { rows, ...work } = { ...job, row: job.display?.kind === 'tool' ? undefined : job.row ?? await replyRow($, job) };
+  const wait = !(await drawsLater($)) && !job.selection && job.display?.kind !== 'tool';
+  // A host/copy with no running session-start callback keeps its safe legacy path.
+  if (wait && !outputRunner) return translateAnswer($, work, signal);
+  await changePending($, job.sessionId, (jobs) => [...jobs, { ...work, owner: wait ? COPY : '' }]);
+  if (wait) {
+    try { await abortable(queueOutput(work), signal); } catch (error) { if (!signal?.aborted) throw error; }
+    return;
+  }
+  // A selection waits inside this turn, so turn.complete may be hours away.
+  // Return the step before the callback starts: waiting here would keep its
+  // model/process calls inside the abortable provider-step dispatch.
+  if (job.selection) $.clock.after(0, () => resumePending($, job.sessionId).catch(() =>
+    outputWarning($, 'Output translation unavailable; original selection retained.')));
 }
 // The lease of an answer this copy is about to translate (the worker's holdLease):
 // while another copy that is still alive translates it, this waits; `done` when
 // that copy translated it. release() ends it, as this copy's unload would.
-const leaseKey = (job) => `${job.turnId}:${job.step ?? ''}`;
+const leaseKey = (job) => `${job.agentId ? `agent:${job.agentId}:` : ''}${job.turnId}:${job.step ?? ''}`;
 async function leaseAnswer($, job) {
   const stream = $.process.spawn({ argv: ['node', await workerFile($)], input: JSON.stringify({ operation: 'lease', sessionId: job.sessionId, lease: leaseKey(job) }) });
   stream.result.catch(() => {});
@@ -741,23 +786,31 @@ const runAnswer = ($, job) => serialized(outputQueues, job.sessionId, async () =
   try { if (!lease.done) await translateAnswer($, { ...job, lease: leaseKey(job) }); } finally { lease.release(); }
 })
   .catch(() => outputWarning($, 'Output translation/recording unavailable; original answer retained.'))
-  .finally(() => changePending($, job.sessionId, (jobs) => jobs.filter((entry) => !(entry.turnId === job.turnId && entry.step === job.step))));
-async function pendingFor($, sessionId) {
-  try { const { value } = await $.state.get({ ...PENDING, id: member(sessionId) }); return Array.isArray(value) ? value : []; }
-  catch { return []; }
-}
+  .finally(() => changePending($, job.sessionId, (jobs) => jobs.filter((entry) => leaseKey(entry) !== leaseKey(job))).catch(() => {}));
 const changePending = ($, sessionId, change) => serialized(pendingUpdates, sessionId, async () => {
-  try { await $.state.set({ ...PENDING, id: member(sessionId) }, change(await pendingFor($, sessionId)).slice(-20)); } catch { /* Display only. */ }
+  // Dispatch reads are snapshots. A plain read/modify/write can erase another
+  // child or selection's pending job even inside this copy's serialized queue.
+  // A missed conditional write refreshes the host snapshot for the next read.
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const { value, version } = await $.state.get({ ...PENDING, id: member(sessionId) });
+    const jobs = change(Array.isArray(value) ? value : []).slice(-128);
+    const written = await $.state.set({ ...PENDING, id: member(sessionId) }, jobs, { ifVersion: version });
+    if (written.isSet) return;
+  }
+  throw new Error('Pending translations changed too often');
 });
 // Answers taken but not translated: this turn's, and those of another copy of this
 // module, whose work a reload ends. Started at turn.complete and session.start.
-async function resumePending($, sessionId) {
-  const jobs = (await pendingFor($, sessionId)).filter((job) => job.owner !== COPY);
-  if (!jobs.length) return;
-  await changePending($, sessionId, (list) => list.map((job) => ({ ...job, owner: COPY })));
-  for (const job of jobs) void runAnswer($, job);
+async function resumePending($, sessionId, wait = false) {
+  let jobs = [];
+  await changePending($, sessionId, (list) => {
+    jobs = list.filter((job) => job.owner !== COPY);
+    return list.map((job) => ({ ...job, owner: COPY }));
+  });
+  const running = jobs.map((job) => runAnswer($, job));
+  if (wait) await Promise.all([...running, outputQueues.get(sessionId)]);
 }
-async function translateAnswer($, { sessionId, turnId, answer, row, model, lease }, signal) {
+async function translateAnswer($, { sessionId, turnId, answer, row, model, lease, agentId, display }, signal) {
   if (signal?.aborted) return;
   const here = async () => await $.session.id() === sessionId;
   const task = beginTranslation($, sessionId, 'output', signal);
@@ -765,11 +818,14 @@ async function translateAnswer($, { sessionId, turnId, answer, row, model, lease
     const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
     if (!(await isLive($, task))) return;
     const result = await worker($, { operation: 'output', sessionId, turnId, text: answer, model: model || await sessionModel($), modes,
-      ...(row && { row }), ...(lease && { lease }) }, task.stop.signal, task.show);
+      ...(row && { row }), ...(lease && { lease }), ...(agentId && { agentId }), ...(display && { display }) }, task.stop.signal, task.show);
     if (!(await isLive($, task)) || result.status === 'cancelled') return;
     // The translation is complete. Host state/notice writes are asynchronous
     // and cannot be rolled back, so stop offering cancellation before them.
     task.commit();
+    if (result.status === 'translated' && typeof result.data?.translated === 'string' && display) {
+      await placeTask($, sessionId, { ...result.data, display, original: answer, turnId });
+    }
     if (result.status === 'translated' && typeof result.data?.translated === 'string' && row) {
       try {
         await $.state.set({ ...ANSWERS, id: `row:${row}` }, { translated: result.data.translated });
@@ -784,18 +840,138 @@ async function translateAnswer($, { sessionId, turnId, answer, row, model, lease
     if (!task.stop.signal.aborted) throw error;
   } finally { task.finish(); }
 }
-// A final answer is a main-loop step with text and no tool calls that ends the
-// turn. An answer cut at the output cap goes on in the next step, which the engine
+// A final answer is a main-loop step ending the turn, or visible text beside only
+// end-selection tools. An answer cut at the output cap goes on in the next step, which the engine
 // asks for, so its text and rows carry over and are translated as one answer.
 const CUT = ['max_tokens', 'model_context_window_exceeded'];
-const carries = new Map(); // sessionId -> { turnId, answer, rows }
+const carries = new Map(); // loop -> { turnId, answer, rows }
+const SELECTION_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
 async function noteStep($, e, result, sessionId, rows, signal) {
-  const carry = carries.get(sessionId)?.turnId === e.turnId ? carries.get(sessionId) : undefined;
-  carries.delete(sessionId);
-  if (result.toolUses?.length || !result.answer?.trim() || result.stopReason === 'refusal' || !result.stopReason) return;
+  const key = loopKey(sessionId, e.agentId);
+  const carry = carries.get(key)?.turnId === e.turnId ? carries.get(key) : undefined;
+  carries.delete(key);
+  const selection = result.toolUses?.length > 0 && result.toolUses.every((tool) => SELECTION_TOOLS.includes(tool.name));
+  if ((result.toolUses?.length && !selection) || !result.answer?.trim() || result.stopReason === 'refusal' || !result.stopReason) return;
   const answer = carry ? `${carry.answer}\n${result.answer}` : result.answer, all = [...(carry?.rows || []), ...rows];
-  if (CUT.includes(result.stopReason)) return void carries.set(sessionId, { turnId: e.turnId, answer, rows: all });
-  await scheduleAnswer($, { sessionId, turnId: e.turnId, step: e.index, answer, rows: all, model: e.model }, signal);
+  if (CUT.includes(result.stopReason)) return void carries.set(key, { turnId: e.turnId, answer, rows: all });
+  await scheduleAnswer($, { sessionId, turnId: e.turnId, step: e.index, answer, rows: all, model: e.model, ...(selection && { selection: true }) }, signal);
+}
+
+// Display records for task inputs, selections and delivered child reports. They
+// never replace a tool result, a notification, a child step or turn.complete.text.
+const taskId = (display, direction) => `${display.kind}:${display.id}:${direction}`;
+async function placeTask($, sessionId, data) {
+  const { display, original, translated, turnId, inputDisplay, submitted } = data;
+  const direction = inputDisplay ? 'input' : data.direction;
+  if (!display || typeof original !== 'string' || typeof translated !== 'string') return;
+  const id = `${member(sessionId)}:${taskId(display, direction)}`;
+  await serialized(taskUpdates, id, async () => {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const { value, version } = await $.state.get({ ...TASKS, id });
+      const kept = (Array.isArray(value) ? value : []).filter((entry) => entry.turnId !== turnId || entry.original !== original);
+      const written = await $.state.set({ ...TASKS, id }, [...kept, { original, translated, turnId, ...(inputDisplay && { inputDisplay }), ...(typeof submitted === 'string' && { submitted }) }].slice(-16), { ifVersion: version });
+      if (written.isSet) return;
+    }
+  });
+}
+async function taskDrawing($, e, drawn) {
+  let display, direction = 'output', original;
+  if (e.component === 'AskUserQuestion') display = { kind: 'tool', id: e.requestId };
+  else if (e.component === 'ToolUse') { display = { kind: 'tool', id: e.props.tool_use_id ?? e.requestId }; direction = 'input'; }
+  else if (e.component === 'ToolResult' && ['Agent', 'Task'].includes(e.props.tool) && !e.props.isErrored && !e.props.isInterrupted) {
+    const output = e.props.output;
+    if (typeof output?.agentId === 'string' && output.status === 'completed') {
+      display = { kind: 'agent', id: output.agentId };
+      original = textOf(output.content).trim();
+    }
+  } else if (e.component === 'UserMessage' && e.props.origin?.kind === 'task-notification' && e.props.task?.status === 'completed') {
+    display = { kind: 'agent', id: e.props.task.id };
+    original = e.props.text?.trim();
+  }
+  if (!display?.id) return drawn;
+  const id = `${member(await $.session.id())}:${taskId(display, direction)}`;
+  const { value } = await $.state.get({ ...TASKS, id });
+  const entry = (Array.isArray(value) ? value : []).findLast((item) => original === undefined || holdsPrompt(original, item.original));
+  const followUp = display.kind === 'agent' && direction === 'output'
+    ? (await $.state.get({ ...TASKS, id: `${member(await $.session.id())}:${taskId(display, 'input')}` })).value?.at(-1) : undefined;
+  if (!entry && !followUp) return drawn;
+  const { Box, Text, Markdown } = $.ui.resolve(e);
+  const additions = [];
+  if (followUp) additions.push(Box({ flexDirection: 'column', children: [
+    Text({ dimColor: true, children: `${TOOL} · Input · Latest child task · display only` }),
+    Markdown({ text: followUp.inputDisplay ? followUp.translated : followUp.original }),
+  ] }));
+  if (entry) {
+    const text = direction === 'input' && !entry.inputDisplay ? entry.original : entry.translated;
+    additions.push(Box({ flexDirection: 'column', children: [Text({ dimColor: true,
+      children: direction === 'input' ? `${TOOL} · Input · Chinese task · display only` : displayLabel(direction) }),
+      // Older desktop engines reject unbounded Markdown around a question dialog.
+      e.component === 'AskUserQuestion' ? Text({ children: text }) : Markdown({ text })] }));
+  }
+  const addition = Box({ flexDirection: 'column', children: additions });
+  // AskUserQuestion requires the native reference exactly once, after our text.
+  return Box({ flexDirection: 'column', children: e.component === 'AskUserQuestion' ? [addition, drawn] : [drawn, addition] });
+}
+// Foreground children can disappear from agent.list once completed. The public
+// spawn result still identifies them and their parent; remember only that exact
+// id, never infer ancestry from a name or from a translated report.
+const childRef = (sessionId, id) => `${member(sessionId)}:child:${id}`;
+async function rememberChild($, sessionId, id, parentId) {
+  const value = { parentId: parentId ?? '' }, key = childRef(sessionId, id);
+  await $.state.set({ ...MEMORY, id: key }, value);
+  if (await $.env.get('TRANSLATOR_NO_PERSIST') !== '1') await $.store.set(key, value);
+}
+async function knownChild($, sessionId, id) {
+  const key = childRef(sessionId, id), { value } = await $.state.get({ ...MEMORY, id: key });
+  return value ?? (await $.env.get('TRANSLATOR_NO_PERSIST') !== '1' ? await $.store.get(key) : undefined);
+}
+const sendingTasks = new Set(); // resumes inside session.send must not translate twice
+async function translateTask($, text, model, source, display, signal) {
+  const input = needsTranslation(text), reverse = needsTranslation(text, { output: true, task: true });
+  if (!input && !reverse) return text;
+  const sessionId = await $.session.id(), task = beginTranslation($, sessionId, 'input', signal);
+  try {
+    const modes = await abortable(inSessionQueue(sessionId, () => modesFor($, sessionId)), task.stop.signal);
+    const request = { sessionId, text, model: model || await sessionModel($), modes, source, ...(display && { display }) };
+    let submitted = text, data;
+    if (input) {
+      const result = await worker($, { ...request, operation: 'input' }, task.stop.signal, task.show);
+      if (!(await isLive($, task)) || result.status === 'cancelled') throw new Error('translation cancelled');
+      if (result.status === 'skipped') return text; // Explicit Input off.
+      if (result.status !== 'translated' || typeof result.text !== 'string' || !result.data) throw new Error(result.error || 'translation unavailable');
+      submitted = result.text;
+      data = result.data;
+    }
+    if (reverse) {
+      try {
+        const preview = await worker($, { ...request, operation: 'task-display', submitted }, task.stop.signal, task.show);
+        if (preview.status === 'cancelled') task.stop.abort();
+        if (!(await isLive($, task))) throw new Error('translation cancelled');
+        if (preview.status === 'translated' && preview.data) data = preview.data;
+        else if (preview.status !== 'skipped') throw new Error(preview.error || 'translation unavailable');
+      } catch (error) {
+        if (!(await isLive($, task))) throw error;
+        // Display failure cannot replace a valid English instruction with Chinese
+        // or prevent its delivery. The original and its failure journal remain.
+        await outputWarning($, 'Chinese task preview unavailable; English task retained.');
+      }
+    }
+    if (!(await isLive($, task))) throw new Error('translation cancelled');
+    task.commit();
+    if (data) {
+      if (display) await placeTask($, sessionId, { ...data, display, direction: 'input', original: text, submitted });
+      await showRecord($, data, task);
+    }
+    if (!(await isLive($, task))) throw new Error('translation cancelled');
+    return submitted; // NEVER the reverse translation, even when it is cached/drawn.
+  } finally { task.finish(); }
+}
+// A bounded, readable copy of the question and its choices, not a rewrite of
+// labels (which are answer values) or the tool's structured arguments.
+function questionText(questions) {
+  return (Array.isArray(questions) ? questions : []).map((question) => [question.question,
+    ...(Array.isArray(question.options) ? question.options : []).map((option) => [option.label, option.description].filter((s) => typeof s === 'string').join(': '))]
+    .filter((s) => typeof s === 'string').join('\n')).join('\n\n');
 }
 
 export function register(on, options) {
@@ -809,6 +985,7 @@ export function register(on, options) {
       if (!/\brefused\b/.test(error?.message)) $.ui.log(`${TOOL}: /translator was not registered: ${error?.message ?? error}`, { to: 'debug' });
     }
     const sessionId = await $.session.id();
+    startOutputRunner($);
     try { await adopt($, sessionId); } finally { void resumePending($, sessionId).catch(() => {}); }
     // Claude Code's prompt history file still holds the English that earlier
     // releases saved: each line whose original is known gets it (the worker's
@@ -927,6 +1104,67 @@ export function register(on, options) {
     return next(taken.length ? { ...e, prompt: textOf(content) } : e);
   }).catch(($, e, next) => next(e));
 
+  // Optional public events: an older host rejecting a registration must not
+  // prevent the ordinary prompt/output hooks from loading. No private events.
+  try {
+    on('agent.spawn', async ($, e, next) => {
+      const sessionId = await $.session.id();
+      // A resumed spawn's prompt is non-rewritable. Its parent-to-child send
+      // already prepared this exact text before entering the host's resume path.
+      if ([...sendingTasks].some((send) => send.sessionId === sessionId && send.parentId === e.parentAgentId && send.text === e.prompt)) return next(e);
+      if (e.workflow && needsTranslation(e.prompt)) {
+        const config = await invoke($, { operation: 'config', modes: await modesFor($, await $.session.id()) });
+        if (config.config?.enabled !== false) return { deny: 'Task NOT sent: this host cannot rewrite workflow agent prompts.' };
+        return next(e);
+      }
+      const prompt = await translateTask($, e.prompt, e.model ?? e.parentModel, 'agent.spawn',
+        e.tool_use_id ? { kind: 'tool', id: e.tool_use_id } : undefined, next.signal);
+      const spawned = await next(prompt === e.prompt ? e : { ...e, prompt });
+      if (spawned.agentId) {
+        try { await rememberChild($, sessionId, spawned.agentId, e.parentAgentId); }
+        catch { await outputWarning($, 'Child identity could not be recorded; later follow-up translation may be unavailable.'); }
+      }
+      return spawned;
+    }).catch(($, e, next) => {
+      if (next.called) throw new Error('Downstream task launch failed');
+      return { deny: 'Task NOT sent: translation, recording, or preview failed.' };
+    });
+  } catch { /* The host does not offer agent.spawn; ordinary translation remains available. */ }
+  try {
+    on('session.send', async ($, e, next) => {
+      if (!needsTranslation(e.text) && !needsTranslation(e.text, { output: true, task: true })) return next(e);
+      // Only a parent's task sent to a known local child. Child reports to the
+      // parent, peers and external sessions are not task input and stay intact.
+      const agents = await $.agent.list();
+      const targets = agents.filter((agent) => [agent.id, agent.name, agent.teammateId].includes(e.to));
+      const sessionId = await $.session.id();
+      const remembered = !targets.length && await knownChild($, sessionId, e.to);
+      const target = targets.length === 1 ? targets[0] : remembered && { id: e.to, parentId: remembered.parentId || undefined };
+      if (!target || target.parentId !== e.agentId) return next(e);
+      const text = await translateTask($, e.text, undefined, 'session.send', { kind: 'agent', id: target.id }, next.signal);
+      const sending = { sessionId, parentId: e.agentId, text };
+      sendingTasks.add(sending);
+      try { return await next(text === e.text ? e : { ...e, text }); }
+      finally { sendingTasks.delete(sending); }
+    }).catch(($, e, next) => {
+      if (next.called) throw new Error('Downstream task delivery failed');
+      return { isDelivered: false, reason: 'Task NOT sent: translation, recording, or preview failed.' };
+    });
+  } catch { /* No session.send on this host: no unsafe tool-result rewrite fallback. */ }
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    try {
+      const text = questionText(e.questions), sessionId = await $.session.id();
+      if (text.trim() && e.tool_use_id) {
+        await scheduleAnswer($, { sessionId, turnId: `question:${e.tool_use_id}`, step: 'question', answer: text, rows: [],
+          agentId: e.agentId, display: { kind: 'tool', id: e.tool_use_id } });
+      }
+    } catch { /* An optional drawing never blocks the question or changes its answer. */ }
+    return next(e);
+  }).catch(($, e, next) => {
+    if (next.called) throw new Error('Downstream question failed');
+    return next(e);
+  });
+
   // A turn's reply rows start here: a row of an earlier turn never carries this
   // turn's answer. A subagent's run raises one too on newer engines.
   on('turn.start', async ($, e, next) => {
@@ -944,17 +1182,26 @@ export function register(on, options) {
   // and the step's reply rows are stored while it streams.
   on('turn.step', async function* ($, e, next) {
     const sessionId = await $.session.id();
-    const rows = { sessionId, rows: [] };
-    if (!e.agentId) stepRows = rows;
+    const key = loopKey(sessionId, e.agentId), rows = { sessionId, turnId: e.turnId, rows: [] };
+    stepRows.set(key, rows);
     try {
       const result = yield* next(e);
-      if (!e.agentId) {
-        try { await noteStep($, e, result, sessionId, rows.rows, next.signal); }
-        catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
-      }
+      try {
+        // A question's tool dispatch waits for the user's choice and is aborted
+        // with it. Start its display job from the completed provider step instead,
+        // including textless question steps and child questions, never raw reports.
+        const questions = result.toolUses?.filter((tool) => tool.name === 'AskUserQuestion') ?? [];
+        for (const tool of questions) {
+          const answer = questionText(tool.input?.questions);
+          if (tool.id && answer.trim()) await scheduleAnswer($, { sessionId, turnId: `question:${tool.id}`, step: 'question',
+            answer, rows: [], agentId: e.agentId, display: { kind: 'tool', id: tool.id } });
+        }
+        if (!e.agentId) await noteStep($, e, result, sessionId, rows.rows, next.signal);
+        if (questions.length) $.clock.after(0, () => resumePending($, sessionId).catch(() => {}));
+      } catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
       return result;
     } finally {
-      if (stepRows === rows) stepRows = undefined;
+      if (stepRows.get(key) === rows) stepRows.delete(key);
       if (!e.agentId) {
         await Promise.allSettled([...links]);
         void mapRows($, sessionId).catch(() => {});
@@ -965,10 +1212,10 @@ export function register(on, options) {
     const stored = await next(e);
     try {
       const text = textOf(stored.message.content);
-      if (!e.agentId && stored.uuid && text.trim()) {
-        const sessionId = await $.session.id();
-        if (stepRows?.sessionId === sessionId) stepRows.rows.push({ uuid: stored.uuid, text });
-        await $.state.set({ ...REPLY, id: member(sessionId) }, { uuid: stored.uuid, text });
+      if (stored.uuid && text.trim()) {
+        const sessionId = await $.session.id(), rows = stepRows.get(loopKey(sessionId, e.agentId));
+        if (rows) rows.rows.push({ uuid: stored.uuid, text });
+        await $.state.set({ ...REPLY, id: loopMember(sessionId, e.agentId) }, { uuid: stored.uuid, text, ...(rows && { turnId: rows.turnId }) });
       }
     } catch { /* Bookkeeping only; without an id the native notice remains. */ }
     return stored;
@@ -979,27 +1226,43 @@ export function register(on, options) {
   on('session.append', { door: 'prompt' }, placePrompt).catch(($, e, next) => next(e));
   on('session.append', { message: { name: 'queued_command' } }, placePrompt).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId) return next(e);
     let sessionId;
     try {
       sessionId = await $.session.id();
-      // A turn that ended on a cut answer (the engine stops resuming) shows what came.
-      const carry = carries.get(sessionId)?.turnId === e.turnId ? carries.get(sessionId) : undefined;
-      carries.delete(sessionId);
-      if (carry && ['answer', 'error'].includes(e.reason)) {
+      const key = loopKey(sessionId, e.agentId);
+      // Child turn.complete is the delivered report, including host safety
+      // framing, rather than a raw pre-review provider step. Never rewrite it.
+      const carry = carries.get(key)?.turnId === e.turnId ? carries.get(key) : undefined;
+      carries.delete(key);
+      if (e.agentId) {
+        if (e.reason === 'answer' && !e.isAborted && e.answer) await scheduleAnswer($, {
+          sessionId, agentId: e.agentId, turnId: e.turnId, answer: e.answer, rows: [], model: e.usage?.model,
+          display: { kind: 'agent', id: e.agentId },
+        }, next.signal);
+      } else if (carry && ['answer', 'error'].includes(e.reason)) {
         await scheduleAnswer($, { sessionId, turnId: e.turnId, step: 'cut', answer: carry.answer, rows: carry.rows, model: e.usage?.model }, next.signal);
       } else if (e.reason === 'answer' && !e.isAborted && e.answer) {
         await scheduleAnswer($, { sessionId, turnId: e.turnId, answer: e.answer, rows: [], model: e.usage?.model }, next.signal);
       }
     } catch { await outputWarning($, 'Output translation/recording unavailable; original answer retained.'); }
-    finally { if (sessionId) await resumePending($, sessionId).catch(() => {}); }
+    finally { if (sessionId) await resumePending($, sessionId, !e.isAborted && e.reason !== 'aborted' && !(await drawsLater($))).catch(() => {}); }
     return next(e);
   });
 
+  on('ui.render', { component: ['ToolUse', 'ToolResult', 'AskUserQuestion'] }, async ($, e, next) => {
+    const drawn = await next(e);
+    try {
+      await noteSurface($, e);
+      // A plugin-created question can have no provider step. A real render is
+      // another safe dispatch to start its queued display, without delaying UI.
+      if (e.component === 'AskUserQuestion') void resumePending($, await $.session.id()).catch(() => {});
+      return await taskDrawing($, e, drawn);
+    } catch { return drawn; }
+  });
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const drawn = await next(e);
     await noteSurface($, e);
-    if (e.props.isSummary || !e.props.text.trim() || !e.requestId) return drawn;
+    if (e.props.isSummary || typeof e.props.text !== 'string' || !e.props.text.trim() || !e.requestId) return drawn;
     const { value } = await $.state.get({ ...ANSWERS, id: `row:${e.requestId}` });
     if (typeof value?.translated !== 'string') {
       void lookUp($, e.requestId).catch(() => {});
@@ -1023,6 +1286,10 @@ export function register(on, options) {
   // draws a prompt from its own copy of what was sent (the desktop app) shows the
   // original in the row: the row gets the English, as the transcript holds it.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    if (e.props.origin?.kind === 'task-notification') {
+      const drawn = await next(e);
+      try { await noteSurface($, e); return await taskDrawing($, e, drawn); } catch { return drawn; }
+    }
     if (!e.requestId) return next(e);
     await noteSurface($, e);
     let { value } = await $.state.get({ ...PROMPTS, id: `row:${e.requestId}` });

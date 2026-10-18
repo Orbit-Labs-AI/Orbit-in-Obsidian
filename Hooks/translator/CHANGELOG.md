@@ -4,6 +4,42 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+The local 0.7.0 candidate is prepared below; it has not been published.
+
+- **Completed output survives ordinary interruptions.** Pi RPC, print/JSON and completed subagent batches now retain translations across run aborts, like the TUI. Claude starts question displays outside the waiting dialog and keeps headless output in a session-owned runner, preserving normal transcript notices. Explicit translation Cancel and safe shutdown/navigation boundaries still apply.
+- **One automatic API retry in both directions.** API/transport failures, empty/incomplete replies and configured timeouts retry once per input/output part. Refusal fallback shares that two-attempt budget; cancellation, local config/storage and damaged literals do not retry. Claude's own HTTP retries are separate; lowering a native token cap consumes the plugin budget.
+- **Child-session ownership is explicit.** Pi's hash-only prepared-task handoff avoids duplicate report translation and preserves original Chinese chain results without suppressing unrelated/custom JSON sessions. Claude remembers exact completed-child spawn identities so real `SendMessage` follow-ups translate, including after process restart. Unknown launchers without public task/results or without Translator remain outside parent-display guarantees.
+- **Conservative language fixes.** `./old.ts改为new.ts` no longer hides the Chinese instruction as a filename. Uppercase warnings such as `DO NOT DELETE BACKUPS` are no longer mistaken for technical acronyms in output/task previews. Known technical labels and already-Chinese sections still skip redundant work.
+
+- **Chinese previews for English subagent instructions.** Pi and Claude now show Chinese task instructions under Input, independently of Output, while dispatching existing English byte-for-byte. Chinese tasks still become English before delivery. Mixed-task previews retain existing Chinese, do not skip short English instructions as answer prefaces, and never become human prompt history or model context. Display-only translation failure warns and keeps valid English; cancellation still prevents dispatch.
+- **Mixed-script path protection.** Explicit hard-ended paths such as `./src/组件Panel.vue` and `C:\项目\My文档.md` are masked whole; output additionally protects multilingual relative paths adjoining Chinese. The scanner is now `literal-whitelist-v9`. Ambiguous prose stays translatable; names/symbols outside recognized syntax need backticks for exact byte protection.
+- **Actual Pi subprocess verification.** New local-fixture tests run the unmodified official subagent example in single, parallel and chain modes. Claude real-child tests now verify unchanged English instructions, Chinese previews, history and resume. No paid completions or personal configuration are used.
+
+## 0.7.0 — 2026-10-18
+
+### Added
+
+- **Subagent input and output.** Pi 1.3.0 translates the documented `subagent` tool's single, parallel and chain task arguments atomically before dispatch, protects `{previous}`, and draws completed public child answers in labelled display-only cards. Claude Code translates agent launches and identifiable parent-to-child follow-ups, including resumed/nested agents, and draws delivered child reports at child rows, matching Agent results or background notifications. Original tool results, report delivery and chain handoffs stay unchanged; no display translation enters model context. Cancellation/failure blocks undispatched task batches, not already-running children. Unknown Pi schemas and non-rewritable Claude workflow prompts fail closed when input translation is needed; remote children without local completion events cannot supply local output translations.
+- **Independent startup defaults.** `translator --host pi …` and `translator --host claude …` persist Input, Instruction, Output, Model, Thinking and cache defaults independently under `hosts.pi` / `hosts.claude`. New sessions, Pi `/new` and Claude `/clear` start from those defaults; resumed branch/session overrides still win. `model follow` explicitly masks inherited pins; `inherit` / `reset` remove overrides. Old flat configuration and unscoped commands retain their common-default meaning. Locked atomic updates preserve symlinks, unknown fields and the other host.
+
+### Fixed
+
+- **Answers beside choice boxes no longer wait for the choice.** Steps whose tools are only `AskUserQuestion` and/or `ExitPlanMode` can start display translation before the turn ends. Questions/options also get annotations, with one unchanged native dialog reference and compatible plain-text decoration. Ordinary operational-tool chatter stays excluded; selection values and permission/plan approval controls never change. Optional task-event registration does not prevent the rest of the mod from loading on an older engine.
+- **Parallel and resumed displays stay separate.** Pending jobs use version-checked state updates; task/tool drawings carry kind, ID, direction and turn identities instead of merging under a missing transcript UUID. Completed displays restore from journals, while cancellation/session-generation checks reject stale results. Claude uses delivered child completion reports, not raw pre-review output.
+- **Agent tasks never become human prompt history.** Task/display provenance is excluded from Claude's history restoration and composer recall, even when tasks share the input cache. Legacy human records still work.
+
+### Changed
+
+- **Conservative input, tolerant output.** Input retains conservative literal boundaries. Output additionally masks ASCII paths/filenames against Chinese edges, contextual technical identifiers and a single Titlecase name between Han prose. Already-Chinese source units are protected and restored byte for byte instead of being sent for translation again; remaining English stays batched. A leading English preface of at most 12 words before an otherwise Chinese body of at least 80 unmasked Han characters skips the whole answer. Substantial English, English conclusions and standalone `OK` still translate. Missing/duplicated literal or Chinese-section placeholders fail safely; there is no repair-model call.
+- The scanner version is **`literal-whitelist-v9`**. Older versioned input-cache entries are no longer reused automatically; journals are not deleted. No reinstall or flat-config migration is required. Finish/cancel active translations before updating, then use Pi `/reload` and Claude `/reload-plugins` or new sessions; an incompatible old continuation fails closed.
+
+### Verification and release status
+
+- This is the explicitly requested **0.7.0 milestone candidate**, not a published npm/GitHub release. Package and plugin versions match. See the [verification record](docs/testing.md#verification-record-for-070) for actual checks and outstanding release gates.
+- Tested hosts: Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299**. Official Mods APIs and generated declarations were checked. Host tests use isolated local model fixtures; Pi subagent integration covers both a synthetic tool with the real SDK and actual child processes launched by the official example. Manual desktop painting, live-model quality, arbitrary third-party subagent schemas and older minimum hosts are not claimed verified.
+
 ## 0.6.16 — 2026-10-16
 
 ### Fixed

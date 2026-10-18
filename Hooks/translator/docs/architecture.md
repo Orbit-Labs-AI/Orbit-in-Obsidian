@@ -2,17 +2,13 @@
 
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
-prompt or an answer. The translation contract below is implemented in 0.6.10;
-see the [0.6.10 verification record](testing.md#verification-record-for-0610).
-0.6.12 keeps its scanner rules and cache contract and makes the time limit
-optional. 0.6.13 keeps them too and lists Claude Code's `/translator` before any
-hook runs. 0.6.14 keeps them as well and asks another model once for a native
-Claude Code reply cut short before its end marker. 0.6.15 keeps them too and draws the
-original of a prompt folded into a long turn in the desktop app at once. 0.6.16
-keeps them as well: Claude Code stores a prompt's row in English while its prompt
-history keeps the typed text and gets back the originals of lines earlier releases
-saved in English, translates each answer after its turn in one copy of the mod,
-and sends a long native answer in parts.
+prompt, task or answer. The **0.7.0** candidate adds independent host defaults,
+Pi/Claude subagent boundaries, pending-selection display, and asymmetric
+input/output filtering (`literal-whitelist-v9`), including Chinese display previews
+for English task instructions without rewriting their English submission. See the
+[0.7.0 verification record](testing.md#verification-record-for-070) for tested
+hosts and evidence limits. Earlier history, cancellation, reload and long-answer
+contracts remain except where the current behavior below explicitly extends them.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
 directories, and no Pi hook is left at the package root. See the
 [user guide](../README.md) for installation and settings.
@@ -53,7 +49,8 @@ translator/
 │   ├── index.ts                      # Extension entry; card renderer and event wiring
 │   ├── card.mjs                      # Translation card (only the Chinese, as Markdown); RPC/headless preview
 │   ├── input.mjs                     # input: replace/block; user lifecycle: delivered originals
-│   ├── output.mjs                    # turn_end: display-only final-answer translation
+│   ├── output.mjs                    # turn_end and completed tasks: display-only translation
+│   ├── subagents.mjs                 # Atomic task preparation; immutable child results/cards
 │   ├── controls.mjs                  # Unified command, lifecycle, validated branch settings
 │   ├── settings.mjs                  # Native five-option panel, model search, thinking feedback
 │   ├── widget.mjs                    # Below-editor toggle bar + native mouse hit testing
@@ -108,7 +105,14 @@ translator/
 │   ├── bridge.test.mjs               # Native two-phase worker / failure boundaries
 │   ├── backend.test.mjs              # Subprocess isolation, output limits, cancellation
 │   ├── cli.test.mjs                  # stdout/stderr/exit-code protocol
-│   ├── control.test.mjs              # All global controls and damaged-cache recovery
+│   ├── control.test.mjs              # Common/host defaults, commands and atomic updates
+│   ├── defaults.test.mjs             # Host isolation, legacy config, precedence and reset
+│   ├── output-filtering.test.mjs     # Tolerant output spans, Chinese masking, bounded preface
+│   ├── pi-subagents.test.mjs         # Task schemas, atomicity, operators, cancellation and cards
+│   ├── pi-subagents-host.test.mjs    # Real Pi 1.3.0 SDK with offline subagent tool fixture
+│   ├── pi-subagents-process.test.mjs # Real CLI + unmodified example, actual local-provider children
+│   ├── task-display.test.mjs         # Task previews, multilingual paths, history isolation
+│   ├── claude-tasks.test.mjs         # Real Agent/SendMessage, background delivery and choices
 │   ├── entrypoints.test.mjs          # Relocation and symlinked entry points
 │   ├── install.test.mjs              # Installer matrix, migration, conflicts, rollback
 │   ├── layout.test.mjs               # Directory/manifest/config-location invariants
@@ -234,34 +238,43 @@ declarations or local data.
 
 Both adapters and the shared core use `needsTranslation` from the same preflight
 scanner. It applies Unicode script tests to the **residual**: text outside the
-certain literal spans identified by `splitLiterals`, not all visible characters.
-The same identified spans are masked before either an input or output completion.
-There is no separate, more permissive post-translation language classifier.
-Anything uncertain remains visible to the model instead of being hidden inside
-a guessed literal:
+literal spans identified by `splitLiterals`, not all visible characters.
+Input uses conservative boundaries; output deliberately adds tolerant resource
+and contextual-name spans. Detection and request masking use those same spans.
+`outputSegments` further protects already-Chinese source units. There is no
+post-translation language classifier or semantic audit:
 
 - Input is translated when Han remains in the residual. Quoted Chinese prose
   stays in the residual: an English prompt quoting Chinese takes the translation
   path, although the model may keep an exact quoted value. Input whose Chinese
   is only in recognized code, filenames, paths or literal-like names skips,
   including a bare `报告.md` with no English prose alongside it.
-- Output is translated when the residual reads as English: it holds an English
-  prose word, or it has no Han but still has a Latin word such as plain `OK`.
-  Acronyms, camelCase, flags, versions, dotfiles and code-like words do not make
-  an otherwise Chinese answer English. The exact, case-sensitive names/labels
-  `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens`, including surrounding
-  punctuation/emphasis, are also recognized for that output decision. This
-  small list is not blanket Titlecase handling or a Han-ratio shortcut; it does
-  not itself mask those plain words. Plain `OK` or `Mermaid` output still
-  translates, while scanner-recognized literal-only output does not. Other
-  plain-word names (`Orbit`) and slash-joined prose (`clone/fork/download`) still
-  count as English prose.
+- Output masks ASCII paths/filenames even against Chinese edges, contextual
+  technical identifiers and the exact labels `Markdown`, `Mermaid`, `Downloads`,
+  `Token`, `Tokens`. A single Titlecase name directly between Han prose (spaces
+  allowed) is protected too. Standalone `OK`, `Thanks`, `Mermaid` and ordinary
+  English remain eligible. Source units split at unprotected line/sentence
+  boundaries; units without English prose become protected spans restored byte
+  for byte. English units stay batched, not one completion per line. A mixed
+  sentence with substantive English remains eligible. The only whole-answer
+  tolerance is a leading preface of at most 12 English words before an otherwise
+  Chinese body with at least 80 unmasked Han characters. An English conclusion
+  or substantial English section still translates without resending the Chinese
+  body. This intentionally favors display usability over translating every short
+  English introduction; it is not an arbitrary Chinese-majority exemption.
 - Empty and literal-only text skips in both directions. Examples include
   `报告.md`, `./文档/报告.md`, `用户表_v2`, `LABEL=中文` and `@张三`.
   Raw negative fast paths (no Han for input, no Latin for output) avoid
   unnecessary scanning without changing the preflight contract. Bounded token
   matching and linear edge trimming avoid unbounded backtracking; performance
   regression verification for the changed scanner is pending.
+
+Task previews use the same output mask/gate with `task: true`: no answer-preface
+exemption, and `{previous}` remains an opaque chain operator. Existing Chinese
+sections stay out of the request. Explicit paths with a terminal extension
+protect mixed-script segments (`./src/组件Panel.vue`, `C:\项目\My文档.md`);
+output also protects hard-ended multilingual relative paths adjoining Chinese.
+Bare ambiguous glued instructions still remain prose.
 
 Language decisions run **only before translation**, before Pi config/history/
 trace work and before Claude model/mode reads or worker startup, for both Claude
@@ -272,8 +285,9 @@ never part of visible-output preflight; the original answer remains unchanged.
 ### Shared scanner and restoration safety
 
 The pure `splitLiterals` scanner identifies conservative, non-overlapping spans
-for both residual detection and masking. The 0.6.10 scanner/prompt contract bump
-isolates older versioned cache entries. Protected categories are:
+for input residual detection and masking; output extends the same scanner as
+above. The 0.7.0 `literal-whitelist-v9` contract bump isolates older versioned
+cache entries without deleting logs. The conservative base categories are:
 
 - Explicit syntax, which may hold Han: backtick/tilde fences (blockquoted and
   unclosed too), inline backticks with exact runs, `pre`/`code`/`script`/`style`
@@ -290,7 +304,7 @@ isolates older versioned cache entries. Protected categories are:
   `LABEL=中文` and `@张三`. These are masked for actual translation too, not just
   excluded from a language decision.
 
-Boundaries must leave uncertain prose visible: Han glued to Latin letters
+Input boundaries must leave uncertain prose visible: Han glued to Latin letters
 (`请查看data.csv`, `…/docs然后`), Han tied to a name by `：` or `、`, a link/path
 ending in Han without a file extension or closing separator, a mention that runs
 into a sentence, an email with a Chinese local part, or prose joined only by
@@ -341,10 +355,11 @@ longer than `OUTPUT_PART_LENGTH` (2,000 characters) is translated in parts: by
 - Each part carries the placeholders it holds and goes out with the output
   system prompt, at most four at a time. Preflight inspects the source part before
   any completion; a part with no English prose, including a literal-only part,
-  is kept without a request. Each part needing translation gets one completion,
-  with its own deadline when `timeoutMs` is set, and completed/nonempty response
-  and exact-placeholder requirements. A failure stops the translation rather than requesting a repair.
-  The only second request is for that part alone: in `translateOutput` and
+  is kept without a request. Each part gets at most two completion attempts,
+  each with its own configured deadline. API/transport errors, empty/incomplete
+  replies and timeouts retry once on the same model. Local configuration,
+  persistence and literal-restoration faults and explicit cancellation never retry.
+  Refusal fallback shares that budget: in `translateOutput` and
   `translatePrompt`, a reply the provider reports as a refusal
   (`rawStopReason: "refusal"`) is asked once of the caller's `fallback`. Pi passes
   the model `translationModel(ctx, config, true)` picks; Claude Code's Pi backend
@@ -356,7 +371,7 @@ longer than `OUTPUT_PART_LENGTH` (2,000 characters) is translated in parts: by
   completed parts are joined with the original cuts. Neither a draft part nor
   the joined answer is checked for language or semantic quality, and there is
   no joined-answer audit call. Usage is added up field by field.
-- The first failure aborts the parts still running, starts no other, and names
+- The first final failure (after any allowed retry) aborts the parts still running, starts no other, and names
   its part (`… (part 2 of 4)`). A caller's cancellation aborts them all and is
   reported as `cancelled`.
 
@@ -387,6 +402,23 @@ silently renaming resources. An accepted fresh result can replace it; append-onl
 history retains the old record while later lookups use the replacement. Readers
 ignore torn lines and non-object JSON values without rewriting the journal or
 discarding valid neighbors. Cache acceptance is not a semantic quality guarantee.
+
+### Independent host defaults
+
+`loadConfig(path = configPath(), host)` accepts `pi` / `claude`; omitting `host`
+retains standalone/common behavior. Existing flat files remain valid. Precedence:
+built-ins → common fields → `hosts[host]` → branch/session patches → input-disable
+environment lock. Each host layer is partial, validates known types/ranges and
+atomic Pi provider/model pairs, and preserves unknown data. `null` model pins
+explicitly follow, whereas an absent field inherits.
+
+`updateConfig` performs a locked canonical read/modify/write, preserving symlinks,
+permissions, unknown fields and other hosts. `control.mjs` exposes all five
+settings plus cache under `--host pi|claude`; `inherit` and `reset` remove selected
+overrides rather than copying current defaults. `reset all` removes all known
+fields, including backend/timeout, but keeps unknown fields. Slash commands still
+write only session/branch overrides. A new session starts from its host defaults;
+resume restores its own overrides. Settings operations make no model calls.
 
 ### Unified session settings
 
@@ -467,10 +499,32 @@ a configuration change alone.
    the handler returns once `ctx.signal` aborts or `hasPendingMessages()` is true
    (checked every 100 ms): the translation keeps its own controller, and its entry
    follows with `answerStart`, the answer's first line, when later message rows
-   came first. Elsewhere `ctx.signal` also cancels (RPC has no key to cancel
-   with), and without a UI the run waits. Navigation, a session switch, `/reload`
+   came first. RPC also releases the wait without cancelling completed output;
+   print/JSON waits before exiting even when the producing operation aborts. Navigation, a session switch, `/reload`
    or shutdown first records a `cancelled` card for each running job. A config
    error warns once and adds no card.
+
+`subagents.mjs` hooks Pi 1.3.0's documented mutable `tool_call.event.input` for the
+`subagent` tool's single, parallel and chain schemas. It prepares every task
+before mutating the dispatch payload; input-conversion/recording failure or
+cancellation blocks the entire batch. An English task keeps its exact submission,
+while Input also builds its Chinese preview with the output translator, even
+when Output is off. Mixed-task previews protect already-Chinese sections. The
+record keeps `original`, English `translated`/`submitted`, and Chinese
+`displayText` separate; display-only failures record `displayError` and retain
+valid English. Only real Chinese-to-English translations enter the input cache.
+Only task strings needing English conversion change. `{previous}` is protected and the original previous
+result remains the chain handoff. A malformed/custom shape fails closed with
+Input on rather than partially translating. After successful execution,
+notification-only `tool_execution_end` selects completed public child answers
+and invokes the output pipeline with tool-call/task identities. Results and
+provider-visible context stay untouched. Labelled `subagent-input-translation`
+and `output-translation` custom entries persist task displays;
+generation/session guards, deduplication,
+owned cancellation and explicit prepared-task handoffs prevent stale
+or duplicate display. See the [Pi contract](../pi/README.md#subagents). Tests use
+both a real SDK with a synthetic tool and an actual Pi CLI running the unmodified
+official example: real child processes, isolated agents and a localhost provider.
 
 Successful input display has a separate delivery lifetime. A live in-memory
 queue matches exact submitted text and image bytes at public `message_start`,
@@ -539,12 +593,16 @@ editor text with the original while it is still exactly that English. Pairs come
 `session_before_switch`, which precedes the refill, and from each delivered
 prompt. Another editor class or module instance keeps Pi's behaviour.
 
-A TUI Pi exports its process ID as `TRANSLATOR_PI_PARENT` at `session_start`. A
-JSON-mode Pi whose inherited marker names its direct parent process (read once
-per process, so a `/reload` that sets the marker for this process does not change
-it) is a nested run, a subagent tool's `pi -p` child: both handlers leave it
-untranslated, since nobody reads its translations and they would change what the
-parent's tool returns. A `pi -p` the person runs (text mode) translates.
+`handoff.mjs` publishes `TRANSLATOR_PI_HANDOFF` only for supported prepared
+subagent calls. It contains parent PID plus SHA-256 hashes and UTF-16 lengths of
+task segments, never source text. A direct JSON child checks its actual initial
+prompt (raw or the example's `Task: ` wrapper), including exact repeated
+`{previous}` substitution, before delegating input/final-report display to the
+parent. Other sessions translate normally; a PID alone suppresses nothing.
+Nested subagent handlers remain active. Metadata is captured once across reload,
+and pending assignments are removed at tool completion/invalidation. No files
+are created, including with no-session persistence. Modified launchers or later
+argument rewrites that do not match cannot claim this coordination.
 
 The `session_start` handler mounts `translation-controls` with
 `ctx.ui.setWidget(..., { placement: "belowEditor" })` only in TUI mode. The entry
@@ -592,7 +650,7 @@ and completion validation are therefore split across the existing Node worker:
    / `output` goes to the worker on **JSON stdin** with `parts: true`, the model
    (`$.session.model()`; for an answer, the step's `TurnStepInput.model`) and the
    session settings, read per request.
-2. Worker loads file defaults and applies validated session overrides via the
+2. Worker loads common plus `hosts.claude` defaults and applies validated session overrides via the
    same pure `hooks/settings.js` helper used by the controls, then reapplies the
    input environment lock. `modes` retains the existing three boolean fields and
    adds `translatorModel` and `thinkingLevel`; a saved value the configuration no
@@ -617,7 +675,7 @@ and completion validation are therefore split across the existing Node worker:
    No transcript/tools are inherited, and no Claude process is spawned. Owned
    cancellation and host dispatch signals are propagated; a session switch
    blocks submission. A cap the model refuses before sending ("can produce in
-   one reply (N)") is asked again with N. A request its own deadline ended
+   one reply (N)") is asked again with N, consuming the same two-call budget. A request its own deadline ended
    returns `aborted` while the task is live; the mod passes it on as `timeout`.
    A cancelled native response is never sent to `finish`.
 4. Mod sends `finish`, the same session ID, continuation and the responses, in
@@ -632,8 +690,8 @@ and completion validation are therefore split across the existing Node worker:
    without its end marker was cut short (by the output limit, or by the model's
    safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway, a
    stop `$.model.complete` does not report), and a reply the model could not
-   give (`api-error` without a status, 429, 5xx or 404, or `empty-reply`) is
-   treated alike. `finish` then returns `prepared` once more for those parts only: the
+   give (`api-error`, `empty-reply`, marker-only text or `timeout`) is
+   treated alike. Cancellation/local errors and damaged literals do not retry. `finish` then returns `prepared` once more for those parts only: the
    same masked prompts for another model family (`sonnet`, or `haiku` when the
    translator already is a Sonnet model) with fresh end markers, and a
    continuation that keeps the parts already translated and whose trace names
@@ -641,8 +699,9 @@ and completion validation are therefore split across the existing Node worker:
    `finish`; its answers are final, the worker never prepares a third round, and
    the mod refuses one. `usage` sums every reply, and the record names the
    fallback model as `model` even when only some parts needed it. A version 1
-   continuation, which the 0.6.15 worker prepared for one request while the
-   files were updated, is finished as a one-part version 2. Any other failure names its
+   continuation is finished as a one-part version 2 only if its scanner/prompt
+   contract is current. A contract mismatch (including an old in-flight request
+   across the 0.7.0 scanner change) fails closed. Any other failure names its
    part (`… (part 2 of 4)`) when there are several: a timeout is `Translation
    timed out`, an API error carries its status and type. No language or semantic
    check or other additional completion follows. Storage paths are recomputed;
@@ -674,9 +733,10 @@ around a prompt (`system-reminder`, `widget_context_hint`, `session-mentions`
 and the like) are peeled from its start and end before the gate and the
 translation.
 
-`turn.step` wraps every main-loop provider step. A step with text, no tool calls
-and a stop reason is an answer, unless the reason is `refusal`, which the engine
-continues. `max_tokens` and `model_context_window_exceeded` mark a cut the engine
+`turn.step` wraps every main-loop provider step. A step with text and a stop
+reason is an answer when it has no tool calls or its tools are exclusively
+`AskUserQuestion` / `ExitPlanMode`. Other tool chatter and selection mixed with
+operational tools skip. `refusal` is not an answer; the engine continues it. `max_tokens` and `model_context_window_exceeded` mark a cut the engine
 also continues: the text and reply rows carry into the next step and are
 translated with it, or by `turn.complete` when the turn ends without it (reason
 `answer` or `error`). Each step is claimed once, by turn ID and step index, in
@@ -695,11 +755,58 @@ after a reload, which ends the old copy's work. A session change stops only
 prompt translations: an answer's goes on, its drawing lands in whatever session is
 open (a `/branch` shows the same rows) and its journal link redraws it later, but
 its notice and warnings appear only in its own session. With no surface (`-p`, an SDK host that attaches none) the process would
-exit first, so the step awaits the translation under its own `next.signal`.
+exit first, so the step awaits a session-start-owned output runner. Its event-driven
+`$.clock.after` callback owns the model/process calls; interruption releases the
+step's wait without cancelling those calls. Creating a timer inside `turn.step`
+is insufficient: the host still ties that timer to the step's cancellation.
+Normal headless runs keep waiting so native notices flush before exit. No polling
+runs while idle; pending jobs and leases preserve reload/deduplication behavior.
 
-Display state is keyed only by the last stored response UUID, never by a text
-hash. A synthetic fallback without a stored UUID keeps the native notice only;
-repeated last rows cannot attach a whole answer's translation to another answer.
+Main-answer display state uses the last stored response UUID, never a text hash.
+A synthetic main-answer fallback without a stored UUID keeps the native notice
+only. Task/tool displays instead use explicit identities with kind, ID,
+direction and turn; journal restore must not collapse them under an absent UUID.
+
+### Claude subagents and pending choices
+
+`agent.spawn` rewrites only the task prompt before launch, using the same input
+settings and fail-closed worker. `session.send` rewrites a follow-up only when
+`$.agent.list()` identifies one local recipient as the sender's child via
+`parentId`, or a persisted exact identity returned by a completed spawn (the live
+list may no longer contain that child). The host normalizes `e.to` to its string spelling; ambiguous names,
+peers, external sessions and reports sent back to the parent are not rewritten.
+Non-rewritable workflow tasks deny when translation is needed; absent optional
+agent hooks cannot make the whole mod fail to load but provide no task guarantee.
+
+English and mixed-language tasks additionally use the bridge's `task-display`
+operation. It selects output masking with `task: true` but gates it on Input,
+not Output, and sets `inputDisplay` on a display-only output trace. It never
+feeds the input cache or replaces the submitted task. `translateTask` returns
+only the separately retained English submission. Rendering/journal restoration
+uses the effective Input display identity so a preview supersedes its original
+annotation without leaking into human history. Parent-to-child follow-ups have
+a native notice and a latest-task annotation at completed Agent results. A
+failed display translation warns and retains valid English; cancellation still
+blocks undispatched work.
+
+Child output comes from delivered, successful `turn.complete` reports, never a
+raw pre-review provider step. Child rows, parent Agent tool results and background
+notifications may draw translations; the delivered reports, native result bytes,
+permissions and parent/child model context are unchanged. Unique task/display
+identities survive parallel completion, reload and resume. Task originals share
+the input cache but are excluded from human history restoration and recall by
+provenance (`task`/`agent`/display metadata or task source).
+
+Selection steps start their pending display jobs through `$.clock.after` before
+`turn.complete`, so a dialog waiting for the person cannot starve translation.
+Queue writes use `$.state.set` with `ifVersion` and retry stale snapshots rather
+than losing concurrent child/choice work. `AskUserQuestion` annotations use the
+official dialog contract: the returned tree contains the native `next(e)`
+reference exactly once, with the annotation above it. Plain `Text`, not Markdown,
+keeps the annotation acceptable to the older bundled desktop engine. Translation
+text never changes option values, selection controls or approval behavior.
+`ToolUse`/`ToolResult` task render hooks preserve `next` behavior on drawing errors.
+See [Claude task and selection details](../claude-code/README.md#subagent-input-and-display-only-output).
 
 ### Claude prompt rows and history
 
@@ -775,7 +882,9 @@ the current Input gate, checks exact source and source-literal integrity, and
 records/reuses the translation without a completion, even with automatic cache
 off or an older contract, applying the current language suffix once. Edits
 follow the regular translation path; unknown or ambiguous originals are never
-guessed.
+guessed. Task/display/agent records are excluded before creating human recall
+pairs or restoring history lines, including task entries in the shared cache;
+legacy human records without task provenance remain supported.
 
 ### Claude journal links, restore and forks
 
@@ -894,8 +1003,9 @@ while the holder lives and answers `done` once a translated result has written
 Reads of `$.state` in one dispatch see the moment of its
 first read, so `turn.step` reads nothing before the step ends. The mod runs the
 worker beside it (`$.plugin.root`), unless `bridgePath` names another, and the
-worker accepts requests from older copies: a refused reload leaves the previous
-copy translating, and a session setting saved by another version is ignored.
+worker accepts compatible requests from older copies: a refused reload leaves
+the previous copy loaded, but a changed scanner/prompt continuation contract
+fails closed. An invalid session setting saved by another version is ignored.
 
 The native settings `Pane` is keyboard-first: each setting is a row with a plain
 hotkey `Button` (`1`/`2`/`3` toggle the switches, `m` and `t` step the model and
@@ -918,8 +1028,8 @@ A running translation adds a Cancel translation button to the above-prompt band
 model call is due, or after 250 ms, so a bypass, a cache hit or a switched-off
 direction never flashes it. No arbitrary Ctrl shortcut is intercepted. The mod
 owns per-task controllers: a prompt's also follows its dispatch `next.signal`,
-which an interrupt aborts, while an answer translated after its turn follows none
-(with no surface, the waiting step's `next.signal`). There is no `turn.abort`
+which an interrupt aborts, while completed output follows only its own cancellation
+controller, including jobs owned by the headless session-start runner. There is no `turn.abort`
 hook. Old-session prompt tasks are cancelled on refresh. The worker's reply limit
 grows with the request (4 MiB plus eight times its input), since a long answer's
 parts come back several times over. Translation worker calls use
@@ -934,9 +1044,9 @@ guards input submission after recording; cancellation is not an undo action.
 
 Native-kit/Node tests cover button actions in both directions, host-signal and
 session invalidation, and an answer translated after its turn that outlives an
-interrupt. Real Claude fixtures verify, in a `-p` run whose step waits, that a
-plugin's `$.turn.abort` closes the pending native HTTP exchange or ends the
-optional Pi child. This is not a physical Escape-key claim: the focused pane may
+interrupt. Real Claude fixtures separately verify explicit Cancel closing the
+native HTTP exchange or optional Pi child, and ordinary stream-json interruption
+preserving completed-output translation with no attached surface. This is not a physical Escape-key claim: the focused pane may
 consume Escape to close itself.
 
 ### Claude's optional Pi backend

@@ -10,6 +10,9 @@ import { applySettings, DEFAULTS } from '../hooks/settings.js'
 type SurfaceIds = Record<string, { ids: string[]; text?: string }>
 function setup(on, options: { workerThrows?: boolean; failure?: boolean; truncated?: boolean; malformed?: boolean; nonzero?: boolean; unknown?: boolean; noPersist?: boolean; native?: boolean; toastThrows?: boolean; noModel?: boolean; translated?: boolean; inputTranslated?: boolean; beforeConfig?: (request: { sessionId: string; modes: Record<string, boolean> }) => Promise<void>; configFailureOnce?: boolean; storeFailureOnce?: boolean; rows?: object[]; rowsFailures?: number; surfaceIds?: SurfaceIds; storedAfter?: number; surfaces?: string[]; registerDeny?: string; fallbacks?: number } = {}) {
   const clock = mock.clock(on)
+  // Detached output starts on a zero-delay dispatch; keep longer display timers
+  // on the deterministic clock, but let immediate callbacks settle naturally.
+  on('clock.after', { ms: 0 }, () => ({ value: undefined }))
   const calls = [], entered = [], reads = [], registered = [], opened = [], statuses = [], logs = [], store = new Map()
   let id = 'session-a', model = 'claude-opus-5-5'
   let configFailed = false, storeFailed = false, idAsks = 0, rowAsks = 0, finishes = 0
@@ -120,12 +123,48 @@ test('independent modes are keyed by the active session, including after clear/r
   expect(next.text).toContain('Output OFF')
 })
 
-test('subagent answers and interrupted turns never reach the output translator', async ($, on) => {
-  const h = setup(on)
+test('child reports translate for display without changing turn.complete; interrupted turns stay untouched', async ($, on) => {
+  const h = setup(on, { translated: true })
   const finish = { turnId: 'turn', reason: 'answer', answer: 'Finished.', durationMs: 1, isAborted: false } as const
-  await $.turn.complete({ ...finish, agentId: 'child' })
+  await $.command.run({ command: 'translator', args: 'output on' })
+  const out = await $.turn.complete({ ...finish, agentId: 'child' })
+  expect(out.text).toBe('Finished.')
+  await $.turn.complete({ ...finish, turnId: 'aborted', agentId: 'child', isAborted: true, reason: 'aborted' })
   await $.turn.complete({ ...finish, isAborted: true, reason: 'aborted' })
-  expect(h.calls).toEqual([])
+  const calls = h.calls.filter((call) => call.operation === 'output')
+  expect(calls.length).toBe(1)
+  expect(calls[0].display).toEqual({ kind: 'agent', id: 'child' })
+})
+
+for (const tool of ['AskUserQuestion', 'ExitPlanMode']) test('visible answer with ' + tool + ' retains chunks, result and choice arguments', async ($, on) => {
+  const h = setup(on, { translated: true })
+  const uses = [{ id: 'toolu_selection', name: tool, input: { untouched: true } }]
+  on('turn.step', async function* (_, e) {
+    yield { kind: 'text', index: 0, text: 'Choose a next step.' }
+    return { turnId: e.turnId, index: e.index, answer: 'Choose a next step.', toolUses: uses, stopReason: 'tool_use', usage: null }
+  })
+  await $.command.run({ command: 'translator', args: 'output on' })
+  const stream = $.turn.step({ turnId: 'selection', index: 0, model: 'claude-test', messageCount: 1 })
+  let chunk = await stream.next()
+  expect(chunk.value.text).toBe('Choose a next step.')
+  while (!chunk.done) chunk = await stream.next()
+  expect(chunk.value.toolUses).toEqual(uses)
+  await $.turn.complete({ ...finish, turnId: 'selection', answer: 'Choose a next step.' })
+  expect(h.calls.filter((call) => call.operation === 'output').length).toBe(1)
+})
+
+test('agent.spawn changes only task prose and preserves the spawned child result', async ($, on) => {
+  const h = setup(on, { inputTranslated: true })
+  const entered = []
+  on('agent.spawn', (_, e) => { entered.push(e); return { agentId: 'child', model: 'sonnet' } })
+  const event = { tool_use_id: 'toolu_child', prompt: '请检查', description: 'task', subagentType: 'Explore', parentModel: 'sonnet',
+    provider: { plugin: 'engine', tier: 'core' }, background: true, fork: false, permissionMode: 'plan' } as const
+  const out = await $.agent.spawn(event)
+  expect(out).toEqual({ agentId: 'child', model: 'sonnet' })
+  expect(entered[0].prompt).toBe(ENGLISH)
+  expect(entered[0].background).toBe(true)
+  expect(entered[0].permissionMode).toBe('plan')
+  expect(h.calls.filter((call) => call.operation === 'input').length).toBe(1)
 })
 
 test('entirely Chinese prose bypasses the worker and metadata reads even with output enabled', async ($, on) => {
@@ -355,6 +394,22 @@ test('native completion uses the isolated model API and failures still block inp
   expect(requests[0].prompt).toBe('masked source')
   expect(requests[0].system).toBe('isolated rules')
   expect(h.calls.map(r => r.operation)).toEqual(['input', 'finish'])
+})
+
+for (const lowerCap of [false, true]) test(`local native validation is not an API retry; cap correction is bounded (${lowerCap})`, async ($, on) => {
+  const h = setup(on, { native: true })
+  const requests = []
+  on('model.complete', (_, e) => {
+    requests.push(e)
+    return { deny: lowerCap ? `can produce in one reply (${requests.length === 1 ? 4096 : 1024})` : 'model not allowed' }
+  })
+  const result = await $.prompt.submit(prompt)
+  expect(result.drop).toContain('Prompt NOT sent')
+  expect(requests.map(r => r.maxTokens)).toEqual(lowerCap ? [32000, 4096] : [32000])
+  const response = h.calls.find(r => r.operation === 'finish').responses[0]
+  expect(response.reason).toBe('local-error')
+  expect(response.attempts).toBe(lowerCap ? 2 : 1)
+  expect(h.entered).toEqual([])
 })
 
 // The worker asks again once, on another model, for a reply cut short; a third

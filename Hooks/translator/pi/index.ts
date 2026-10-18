@@ -5,6 +5,8 @@ import { Box, Editor, Input, Markdown, SelectList, SettingsList, Spacer, Text, d
 // enter Node's native module cache and otherwise survive /reload after upgrades.
 const { createInputHandler, ENTRY_TYPE, QUEUE_KEY } = require("./input.mjs");
 const { createOutputHandler, OUTPUT_ENTRY_TYPE } = require("./output.mjs");
+const { createSubagentHandler, SUBAGENT_INPUT_ENTRY_TYPE } = require("./subagents.mjs");
+const { childHandoff } = require("./handoff.mjs");
 const { originalsInEditor, originalsInHistory } = require("./history.mjs");
 const { createTranslationCard } = require("./card.mjs");
 const { createControls } = require("./controls.mjs");
@@ -22,15 +24,11 @@ interface TranslationEntry {
   submitted?: string;
   reused?: boolean;
   direction?: string;
+  displayText?: string;
+  displayError?: string;
   answerStart?: string;
+  subagent?: { toolCallId: string; parentToolCallId?: string; mode: string; index: number; agent: string };
 }
-
-// The TUI Pi that started this one directly, as its Translator marked itself: read
-// once per process, so a /reload, which sets the marker for this process, does not
-// change it. A subagent tool runs such a child in JSON mode (`--mode json -p`).
-const PARENT = Symbol.for("orbit-labs.translator.parent");
-const inherited = ((globalThis as any)[PARENT] ??= { pid: process.env.TRANSLATOR_PI_PARENT }).pid;
-const nestedRun = inherited === String(process.ppid);
 
 export default function (pi: ExtensionAPI) {
   // Machine-owned runs opt out before controls, config, history or hooks can
@@ -39,7 +37,7 @@ export default function (pi: ExtensionAPI) {
 
   // The prompt card holds only the Chinese original and the answer card only the
   // Chinese translation: the English of each is already in the transcript.
-  for (const type of [ENTRY_TYPE, OUTPUT_ENTRY_TYPE]) pi.registerEntryRenderer<TranslationEntry>(type, (entry, { expanded }, theme) =>
+  for (const type of [ENTRY_TYPE, OUTPUT_ENTRY_TYPE, SUBAGENT_INPUT_ENTRY_TYPE]) pi.registerEntryRenderer<TranslationEntry>(type, (entry, { expanded }, theme) =>
     createTranslationCard(entry.data, { output: type === OUTPUT_ENTRY_TYPE, expanded }, theme,
       { Box, Text, Spacer, Markdown, markdownTheme: getMarkdownTheme() }));
   const controls = createControls(pi, {
@@ -50,9 +48,15 @@ export default function (pi: ExtensionAPI) {
   });
   const input = createInputHandler(pi, controls);
   const output = createOutputHandler(pi, controls);
-  // A subagent run of a TUI Pi: nobody sees its translations, so it is left as it
-  // is, in both directions. A person's own `pi -p` (from the shell) translates.
-  input.nested = output.nested = (ctx: ExtensionContext) => nestedRun && ctx.mode === "json";
+  const subagents = createSubagentHandler(pi, output, controls);
+  const handoff = childHandoff();
+  input.nested = handoff.input;
+  output.ownedByParent = handoff.output;
+  // A parent PID is not a child-ownership contract: another tool or SDK session
+  // may launch Pi without returning supported subagent details. Never suppress
+  // that session's translation merely because it inherited a parent's marker.
+  // Supported tools still prepare tasks/display reports in the parent; a child
+  // with Translator loaded also keeps its own normal input/output behavior.
   // The editor history keeps the originals when Pi refills it from English rows.
   const originals = originalsInHistory(Editor, InteractiveMode);
   // /tree and /fork put a prompt's stored English in the editor; its original takes its place.
@@ -65,7 +69,6 @@ export default function (pi: ExtensionAPI) {
     unlisten?.();
     unlisten = undefined;
     if (ctx.mode === "tui" && ctx.hasUI) {
-      process.env.TRANSLATOR_PI_PARENT = String(process.pid);
       // Esc or Alt+Up puts Pi's queue back in the editor; the originals follow.
       unlisten = ctx.ui.onTerminalInput?.(() => { input.afterKey(ctx); return undefined; });
     }
@@ -79,11 +82,16 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_end", (_event, ctx) => input.flush(ctx));
   pi.on("agent_settled", input.settled);
   pi.on("turn_end", output);
+  // Public mutable arguments before execution; read-only completed results after
+  // execution. Never return translated content from a tool_result hook.
+  pi.on("tool_call", subagents.toolCall);
+  pi.on("tool_execution_end", subagents.toolEnd);
   const clearStatuses = (ctx: ExtensionContext) => {
     try {
       if (ctx.hasUI) {
         ctx.ui.setStatus(ENTRY_TYPE, undefined);
         ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, undefined);
+        ctx.ui.setStatus(SUBAGENT_INPUT_ENTRY_TYPE, undefined);
         ctx.ui.setWidget(QUEUE_KEY, undefined);
       }
     } catch { /* A stale UI must not keep a translation alive. */ }
@@ -91,6 +99,7 @@ export default function (pi: ExtensionAPI) {
   const invalidateTranslations = (ctx: ExtensionContext) => {
     input.invalidate();
     output.invalidate();
+    subagents.invalidate();
     clearStatuses(ctx);
   };
   // Invalidate before the leaf changes: a preceding post-navigation handler
@@ -104,16 +113,18 @@ export default function (pi: ExtensionAPI) {
     unlisten?.();
     input.dispose();
     output.dispose();
+    subagents.dispose();
     clearStatuses(ctx);
   });
   // Own both directions independently of Pi's operation signal: idle input
   // preprocessing is not part of the main agent's abort lifetime, and an
   // answer's translation outlives its turn.
   function cancelTranslations(ctx: ExtensionContext) {
-    const inputs = input.cancel(), outputs = output.cancel();
+    const tasks = subagents.cancel();
+    const inputs = input.cancel() + tasks.inputs, outputs = Math.max(output.cancel(), tasks.outputs);
     try {
       const messages = [
-        ...(inputs ? [`Cancelled ${inputs} input translation(s). Prompt NOT sent.`] : []),
+        ...(inputs ? [`Cancelled ${inputs} input translation(s). Prompt/task NOT sent.`] : []),
         ...(outputs ? [`Cancelled ${outputs} output translation(s). Original answer retained.`] : []),
       ];
       if (ctx.hasUI) ctx.ui.notify(messages.join(" ") || "No pending translations.", "info");

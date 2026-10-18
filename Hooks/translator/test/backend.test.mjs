@@ -51,6 +51,26 @@ test("backend failure does not expose private stderr in the caller's transcript"
   });
 });
 
+test("a nonzero Pi exit retains a structured API failure for one retry, never arbitrary stderr", async (t) => {
+  fixture(t, `
+    console.error('PRIVATE synthetic stderr');
+    console.log(JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'HTTP 503 fixture unavailable', content: [] } }));
+    process.exitCode = 1;
+  `);
+  const response = await completeWithPi(context, { config: DEFAULTS });
+  assert.equal(response.stopReason, "error");
+  assert.equal(response.errorMessage, "HTTP 503 fixture unavailable");
+  assert.ok(!JSON.stringify(response).includes("PRIVATE"));
+  const { translatePrompt } = await import("../shared/core.mjs");
+  let calls = 0;
+  const result = await translatePrompt("请检查", { config: DEFAULTS, complete: () => {
+    calls++;
+    return calls === 1 ? response : { stopReason: "stop", content: [{ type: "text", text: "Please check." }] };
+  } });
+  assert.equal(calls, 2);
+  assert.equal(result.status, "translated");
+});
+
 test("backend malformed output fails instead of fabricating an assistant result", async (t) => {
   fixture(t, "console.log('not JSON'); console.log('{}');");
   await assert.rejects(completeWithPi(context, { config: DEFAULTS }), /no assistant response/);

@@ -1,12 +1,12 @@
 // A deterministic "perfect translator" for the hard-prompt corpus: it finds the
 // case a masked text came from and answers with that case's reference translation
 // under the same placeholders. References must retain every literal byte.
-import { splitLiterals } from "../../shared/literals.mjs";
+import { protectLiterals } from "../../shared/core.mjs";
 
 const TOKEN = /__PT_[a-f0-9]{8}_\d+__/gu;
 
 export function referenceTranslator(cases, target) {
-  const table = cases.map((item) => ({ item, literals: splitLiterals(item.source).filter((part) => part.literal).map((part) => part.text) }));
+  const table = cases.map((item) => ({ item, literals: protectLiterals(item.source, { output: target === "chinese" }).state.literals.map((part) => part.value) }));
   return (masked) => {
     for (const { item, literals } of table) {
       // A placeholder's random prefix never occurs in the source; token-like text

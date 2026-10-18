@@ -39,7 +39,7 @@ function expands(pi, text) {
 }
 
 // Kept separate from TUI rendering so the hook can be tested without Pi.
-export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) {
+export function createInputHandler(pi, { getConfig = () => loadConfig(undefined, "pi") } = {}) {
   let pending = 0;
   let disposed = false, generation = 0;
   const active = new Set();
@@ -149,7 +149,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig() } = {}) 
       if (waiting.length) prune(ctx);
       // A '!' line Enter runs goes to the shell before this hook; one Pi sends the
       // model (Alt+Enter) is a prompt. A run another Pi started is not the person's.
-      if (event.source === "extension" || expands(pi, event.text) || handler.nested?.(ctx) || !needsTranslation(event.text)) return bypass(event, ctx);
+      if (event.source === "extension" || expands(pi, event.text) || handler.nested?.(ctx, event) || !needsTranslation(event.text)) return bypass(event, ctx);
       sessionManager = ctx.sessionManager;
       sessionId = sessionManager.getSessionId();
       assertCurrent();

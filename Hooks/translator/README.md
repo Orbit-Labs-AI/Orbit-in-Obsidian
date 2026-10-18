@@ -42,7 +42,8 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 **Translation**
 
 - **Chinese in, English out (Input).** A prompt with Chinese prose is translated by a separate request that sees only that prompt, and the translation is sent instead. Preflight sets aside certain literals and names; if no Chinese prose remains, including literal-only input, the prompt passes through without a translation call or record. Quoted Chinese prose remains translatable.
-- **Answers in Chinese (Output).** Optionally, each final answer is also translated into Chinese for you to read, without holding up the agent: Claude Code translates it after the turn, and Pi waits for it only until you interrupt or send more. Preflight skips answers with no English prose to translate, including literal-only answers; plain `OK` still translates. The model never sees that translation.
+- **Answers in Chinese (Output).** Optionally, translate final answers for display only. Claude Code also translates answers beside pending selection boxes, without waiting for the selection. Already-Chinese sections and literals are protected; a brief English preface before an otherwise Chinese answer skips. Substantive English still translates, and plain `OK` still translates.
+- **Subagent tasks and reports.** Pi single/parallel/chain tasks and Claude Code agent launches and identifiable parent-to-child follow-ups get input translation. Completed child reports get display-only translations; parent-visible tool results and chain handoffs stay unchanged. See [Subagents and selection dialogs](#subagents-and-selection-dialogs).
 - **A language instruction (Instruction).** Optionally, translated prompts ask the model to reason in English and answer in Simplified Chinese.
 - **Faithful, minimal edits.** The translator fixes only obvious typos and grammar slips; it does not rephrase, answer, summarize or expand.
 - **Reuse.** Submitting an identical prompt again reuses its earlier translation instead of calling a model.
@@ -50,7 +51,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 **Precision**
 
 - **Shared preflight masking.** In both directions, one scanner identifies certain code, math, URLs, emails, filenames (including bare Chinese filenames), paths, literal-like identifiers/settings/mentions and Markdown link targets before translation. These spans are masked and restored byte for byte; ambiguous prose stays visible to the translator.
-- **Structural safety, not a language audit.** A response must be completed and nonempty, and every placeholder must return exactly once with protected input blocks in order. Each fresh input translation or output part needing translation gets one completion, with no AI audit or repair call; only a reply a model's safeguards stopped and, in Claude Code, a reply cut short or one an overloaded or unavailable model could not give is asked once more, of another model family. Translation results are not checked again for language or semantic quality.
+- **Structural safety, not a language audit.** A response must be completed and nonempty, and every placeholder must return exactly once with protected input blocks in order. Each fresh input translation or output part gets one completion and at most one automatic retry for API/transport failures, empty or incomplete replies, or request timeouts. Explicit cancellation, local configuration/storage errors and damaged literals never trigger a retry; there is no AI audit or repair call. Translation results are not checked again for language or semantic quality.
 - **Small requests.** Short placeholders, and code that never reaches the translator, keep translation requests cheap.
 
 **Safety**
@@ -63,7 +64,7 @@ The model gets:    Please check the null-pointer issue in `src/app.ts`; do not m
 
 - **One command.** `/translator` opens a native settings panel with Input, Instruction, Output, Model and Thinking; subcommands such as `/translator output on` set each one directly. In Claude Code it is listed like your own skills, including in the desktop app's menu before a session starts.
 - **Translator-only model and thinking.** Translations follow your session's model by default, at their own thinking level (`medium`), and you can pin another model. Neither setting touches the main conversation.
-- **Per session, with defaults.** Settings apply to the current Pi branch or Claude Code session. The `translator` command sets the defaults for new sessions.
+- **Independent host defaults.** `/translator` changes the current Pi branch or Claude Code session. `translator --host pi …` and `translator --host claude …` independently persist all five defaults for new sessions, including after Pi `/new` or Claude `/clear`.
 - **One set of names.** Both agents use the same names: Input, Instruction and Output.
 
 **Display and records**
@@ -84,7 +85,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version.
 ## Requirements
 
 - **Node.js 22.19 or newer**, available as `node` on your `PATH`. The tool has no npm dependencies.
-- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; the installer refuses older versions. Version 0.6.16 was tested on Pi 1.2.0 and Claude Code 2.1.300; its desktop-app tests also ran on Claude Code 2.1.295, the build the desktop app bundles. Earlier records cover Pi 1.1.0 and Claude Code 2.1.293, 2.1.294, 2.1.296 and 2.1.299; those older builds were not retested for this patch. See the [verification record](docs/testing.md#verification-record-for-0616). The Claude Code integration uses the Mods API.
+- At least one host: **Pi 1.0.4 or newer**, or **Claude Code 2.1.292 or newer**; these remain the installer's minimums for ordinary translation. **Pi subagent support requires the Pi 1.3.0 public tool contract.** The 0.7.0 candidate is tested on Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299** (app **2.42304.0**). Pi 1.3.0 and CLI 2.1.302 were the npm latest versions checked on 2026-10-18. Older minimums were not retested. See the [verification record](docs/testing.md#verification-record-for-070). Claude uses the official Mods API; remote-render tests do not claim manual GUI acceptance.
 - **macOS or Linux.** It has been exercised on macOS; Windows is not supported, and the installer refuses to run there. No `sudo` is needed.
 - A working model login in your agent. Translations run on your agent's own model, so they use your usual account; the installer itself never calls a model or touches credentials.
 
@@ -172,18 +173,40 @@ Sending a recalled prompt **unchanged replays its saved translation**, with the 
 
 ### Default settings for new sessions
 
-The installer adds a `translator` command that changes the defaults in `config.json`:
+The installed `translator` shell command changes defaults in `config.json`, without calling a model. Use a host scope to avoid changing the other agent:
 
 ```sh
-translator                           # show the current defaults
-translator input on
-translator instruction on
-translator output off
-translator cache off
-# translator <input|instruction|output|cache> [on|off|toggle|status]
+translator --host pi status
+translator --host pi input on
+translator --host pi instruction on
+translator --host pi output off
+translator --host pi model provider/model-id
+translator --host pi thinking low
+translator --host claude input on
+translator --host claude instruction off
+translator --host claude output on
+translator --host claude model sonnet
+translator --host claude thinking medium
+translator --host claude cache off
+translator --host pi model follow       # explicitly follow even if common defaults pin a model
+translator --host pi model inherit      # remove the host pin; inherit common defaults
+translator --host claude reset output   # restore inheritance for one field
+translator --host claude reset all      # all known fields, including backend and timeout
+translator                             # show common defaults
+translator output off                  # legacy common-default command
 ```
 
-It changes only the field you name. Concurrent invocations serialize read/modify/write on the canonical config path and preserve symlinks, permissions and unknown fields. Branch/session settings take precedence. It does not translate text or change other agent settings; external writers must also respect the lock to prevent lost updates.
+Each host supports `input|instruction|output|cache [on|off|toggle|status|inherit]`, `model [follow|MODEL|status|inherit]`, and `thinking [low|medium|high|xhigh|max|status|inherit]`. Pi models use `provider/model`; native Claude accepts an alias/full ID, while Claude's Pi backend uses `provider/model`. Unscoped `model` changes the common Pi-backend pin. `reset` accepts `all`, the five settings, or `cache`. `reset all` keeps unknown fields.
+
+Host defaults are partial overrides under `hosts.pi` / `hosts.claude`; unscoped commands retain their common-default meaning. Each invocation changes only the requested fields, under the canonical file lock, preserving symlinks, permissions, unrelated hosts and unknown fields. Existing branch/session overrides still win; resuming a session restores them. A genuinely new session, Pi `/new`, or Claude `/clear` starts from its host defaults. Slash commands remain session-only. External writers must respect the lock too.
+
+### Subagents and selection dialogs
+
+- **Chinese task previews (Input).** Chinese task prose is translated to English before delivery; English tasks are delivered byte-for-byte, without an added language instruction. Both get a Chinese task preview: existing Chinese is retained and English prose is translated for display only, even when Output is off. Mixed tasks retain their original Chinese sections. This may add a separate display completion; literal-only tasks still skip. The short-English-preface exemption for answers does not apply to task instructions. Display-translation failure warns and retains the valid English task; cancellation still prevents undispatched work. Your own prompt history keeps exactly what you typed, in either language; generated tasks/previews never become human recall entries.
+- **Pi 1.3.0:** the parent translates the documented `subagent` tool's `task`, every `tasks[].task`, or every `chain[].task` before dispatch. A failed Chinese-to-English conversion, recording failure or cancelled preparation blocks the whole batch. Agent names, directories, trust flags and `{previous}` operators stay intact; the chain receives original previous results. Completed successful child answers appear in labelled cards. Unknown custom shapes are blocked with an explanation while Input is on, not guessed. An explicit task-hash handoff coordinates matching direct JSON children without suppressing unrelated child sessions or retranslating chain results. See [Pi's supported contract](pi/README.md#subagents).
+- **Claude Code:** `agent.spawn` handles foreground/background/nested agents and teammates; `session.send` handles identifiable parent-to-child follow-ups, including resumed children. Completed, non-aborted reports translate for child rows, matching Agent results or background notifications. Other peer messages and child-to-parent delivery remain unchanged. Unsupported, non-rewritable workflow prompts fail closed; remote children without local completion events cannot display a local translation. See [Claude's task contract](claude-code/README.md#subagent-input-and-display-only-output).
+- **Selection boxes:** an answer whose tools are only `AskUserQuestion` / `ExitPlanMode` translates while the selection waits. Question text/options receive an annotation above the unchanged native question, using the official dialog render contract. Approval controls, option values and the user's answer are never rewritten. Ordinary operational-tool chatter still skips.
+- **Interruption and display:** Cancel stops translation, not already-dispatched children. Failures retain original answers/results. Parallel identities, repeat events and reloads are de-duplicated; completed task/selection drawings restore from journals. Pi navigation/reload invalidates pending work; Claude's completed-answer jobs can outlive a turn or session switch. Quitting still ends unfinished work. No tool result is replaced, and no display translation enters parent/child model context.
 
 ## How translation works
 
@@ -194,7 +217,7 @@ Your prompt
        |-- no Chinese prose / literal-only --> unchanged, no translation call or record
        `-- Chinese prose
             |-- exact source + current scanner/prompt contract cached --> literal-integrity reuse
-            `-- mask identified literals --> one isolated completion
+            `-- mask identified literals --> isolated completion (at most one API retry)
                    --> completed/nonempty response + placeholder count/block-order safety
                          |-- failure --> prompt blocked (no repair call)
                          `-- restore literals --> record + optional language instruction
@@ -206,7 +229,7 @@ The model's final answer ----------------------------------> left unchanged
   |-- output off --> no translation
   `-- shared preflight scanner
        |-- no English prose / literal-only --> no translation call or record
-       `-- English prose --> mask literals --> one completion per part + response/literal safety
+       `-- English prose --> mask literals --> completion per part (at most one API retry) + response/literal safety
                                                 --> restored translation shown/stored only
 ```
 
@@ -216,11 +239,14 @@ The model's final answer ----------------------------------> left unchanged
 
 Language decisions happen **only before translation**, locally and before a translation call or record. Both directions use the same preflight scanner to identify certain literal spans and inspect the remaining prose. If translation is needed, those same spans are masked before the request; filenames and literal-like names are not merely ignored by detection and then exposed to the model.
 
-- **Input** is sent as typed when no Chinese prose remains. `Read 报告.md` costs no translation call, and `报告.md` alone now skips too. Quoted Chinese prose is still translatable: `Change the title to “你好”` takes the translation path, and the model may keep an exact quoted value. Quotes alone do not make arbitrary prose a protected literal.
-- **Output** is skipped when no English prose needs translating. Acronyms, camelCase names, flags, versions, dotfiles, mentions and ASCII links or paths do not make an otherwise Chinese answer English, so `已合并 PR #3，见 docs/config.md` stays as it is, while `已完成 API checks` is translated. The exact, case-sensitive technical names and labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens` are also set aside in Chinese answers: `已保存 Markdown 文档和 Mermaid 图源` and `已保存到 iCloud Downloads；Token 用量未增加` make no translation request. This small output-classification list does not mask those plain words or exempt arbitrary capitalized words, and does not use the proportion of Chinese characters. Other plain English words, including unrecognized names such as `Orbit`, still count as prose. Adding `Please review the diagram` still triggers translation. A plain answer such as `OK` or `Mermaid` still translates; it is not a scanner-recognized literal-only answer.
+- **Ordinary prompt input** is sent as typed when no Chinese prose remains. `Read 报告.md` costs no translation call, and `报告.md` alone now skips too. Quoted Chinese prose is still translatable: `Change the title to “你好”` takes the translation path, and the model may keep an exact quoted value. Quotes alone do not make arbitrary prose a protected literal.
+- **Output deliberately favors avoiding repeat translation.** In addition to the conservative scanner, it masks ASCII filenames/paths even when glued to Chinese (`已保存README.md文件`), contextual acronyms/identifiers and the exact labels `Markdown`, `Mermaid`, `Downloads`, `Token` and `Tokens`. A single Titlecase name directly between Han prose, allowing spaces (`已更新 Orbit 的文档`), is treated as a name. These are real protected spans, not just gate exceptions. `已完成 API checks` still translates; ordinary standalone `OK`, `Thanks` and `Mermaid` still translate.
+- **Already-Chinese sections are not sent again.** Source units split only at unprotected line/sentence boundaries. Units with no English prose are masked and restored byte for byte alongside literals; adjacent English remains batched, not one model call per line. A mixed sentence with substantive English remains eligible. If the only English is a leading preface of at most 12 words before an otherwise Chinese body with at least 80 unmasked Han characters, the whole answer skips. This intentionally tolerant display policy can leave a short English preface visible. It is not a general Chinese-majority exemption: an English conclusion or a substantial English section still translates, without resending the Chinese body.
 - **Literal-only text skips in both directions**, even without any prose in the other language. Examples include `报告.md`, `./文档/报告.md`, `用户表_v2`, `LABEL=中文` and `@张三`. Skipping makes no translation call or translation log and adds no language instruction.
 
-Ambiguous prose remains visible to the model rather than being treated as one protected name: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`, `配置、README.md`), a link or path that ends in Chinese without a file extension (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence (`@李四麻烦今天合并一下`), an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). A doubtful case costs a translation rather than a missed one. Exact strings outside the recognized syntax can be wrapped in backticks for protection.
+Known technical acronyms such as `API` remain protected in Chinese output, but uppercase instructions such as `DO NOT DELETE BACKUPS` stay visible for translation. A path-like token such as `./old.ts改为new.ts` keeps its intervening Chinese instruction visible; wrap an actual filename of that form in backticks.
+
+For **input**, ambiguous prose remains visible to the model rather than being treated as one protected name: Chinese glued straight to Latin letters (`请查看data.csv`, `…/docs然后`) or tied to a name by `：` or `、` (`问题：src/app.ts`, `配置、README.md`), a link or path that ends in Chinese without a file extension (`https://example.com/文档里的第三节`, `D:\备份里面`), a mention that runs on into a sentence (`@李四麻烦今天合并一下`), an address with a Chinese local part, and a join by slashes or `#` alone (`English/中文`, `src/组件/按钮`, `问题#3`). A doubtful case costs a translation rather than a missed one. Explicit, hard-ended paths such as `./src/组件Panel.vue` and `C:\项目\My文档.md` are protected as a whole, including mixed-script segments. Output also protects hard-ended multilingual relative paths next to Chinese prose, such as `已保存src/中文Panel.vue并完成验证。`, rather than exposing only their ASCII tail. Exact strings outside the recognized syntax, including ambiguous names or standalone symbol sequences, can be wrapped in backticks for protection.
 
 `请检查 报告.md` is translated with the filename masked and then restored. Neither the draft nor the restored text is passed through a language gate afterward; literal content cannot trigger a language rejection.
 
@@ -240,7 +266,7 @@ It must not rewrite, polish, expand or guess. Meaning, tone, detail, negation, c
 
 ### What is protected locally
 
-The shared preflight scanner masks only syntax and names identified as **certain literals**, for both input and output. Its boundaries are conservative so that prose is not hidden inside a guessed name. Everything uncertain goes to the translator, which keeps it or translates it; this is not a complete parser for arbitrary source text.
+The shared scanner's **input** boundaries remain conservative so prose is not hidden inside a guessed name. Output adds the tolerant spans and already-Chinese sections described above; detection and actual request masking agree. The table describes the common conservative base. Neither pass is a complete parser for arbitrary source text.
 
 | Masked locally | Examples and boundaries |
 |---|---|
@@ -253,11 +279,11 @@ The shared preflight scanner masks only syntax and names identified as **certain
 
 **Not protected as a whole:** ambiguous names and paths, JSON, ordinary HTML tags and attributes, arbitrary command-line values, quoted prose, indented text and formulas without delimiters. Recognized literals inside them may still be masked. The translator is instructed to keep exact values and translate prose, but those instructions are not a byte-integrity guarantee for unmasked text.
 
-After the single completion, only response and restoration safety is checked locally:
+After completion, only response and restoration safety is checked locally:
 
 - **Completed, nonempty response.** Incomplete, empty or failed responses are rejected. Native Claude also requires its unique terminal marker before accepting a response.
 - **Every placeholder comes back exactly once.** Placeholders are short (`__PT_` and 8 random hex digits, never present in your text) to keep token use low. Input word order may move an inline literal; protected fenced code blocks keep their relative order. A display-only answer translation may move any literal. Exact source bytes are restored only after these checks.
-- **No AI audit or repair call.** Each fresh input translation or output part needing translation gets one completion. A response or placeholder failure blocks input or leaves the original answer unchanged, without a second model call. The exceptions are a reply a model's safeguards stopped and, in Claude Code, a reply cut short before its end marker or one an overloaded or unavailable model could not give: each is asked once more of another model family, as [described under Configuration](#configuration).
+- **One API retry, no AI audit or repair call.** API/transport failures, empty/incomplete replies and configured request timeouts get at most one retry per input or output part. Explicit Cancel, local configuration/storage faults and placeholder failures do not retry. A final failure blocks input or retains the original answer. Refusal fallback and retry share the same two-attempt budget; see [Configuration](#configuration).
 
 There is **no post-translation language or semantic check**: input is not rejected for remaining Chinese, and output is not required to contain Han characters. This also applies to restored literals and joined long-answer parts. Literal content cannot cause language rejection. A structurally accepted result may still be untranslated, inaccurate or otherwise poor; Translator makes no semantic quality guarantee.
 
@@ -276,7 +302,7 @@ Pi and the shared worker use `shared/literals.mjs`. Claude's sandbox uses a gene
 A translation request takes longer the more it has to write. So in Pi, in Claude Code (both backends) and in the command-line tool, an answer longer than 2,000 characters once literals are masked is translated in parts of about equal length, up to four at a time: a 7,000-character answer takes about as long as a 2,000-character one. A `timeoutMs` you set bounds each part separately.
 
 - Parts are cut between paragraphs, or between lines inside a block too long for one part, never inside masked code. A single line longer than 2,000 characters stays whole. The Chinese is joined back in order, with the original spacing and indentation.
-- Each part needing translation gets exactly one completion (with its own deadline when `timeoutMs` is set), a completed/nonempty response requirement and exact placeholder restoration checks. Preflight keeps parts with no English prose, including literal-only parts, without a request. Neither a part nor the joined answer is rechecked for language, and there is no audit or repair call.
+- Each part needing translation gets one completion, plus at most one API retry (with a fresh deadline per attempt when `timeoutMs` is set), a completed/nonempty response requirement and exact placeholder restoration checks. Preflight keeps parts with no English prose, including literal-only parts, without a request. Neither a part nor the joined answer is rechecked for language, and there is no audit or repair call.
 - If a part fails, the others stop, a warning names the part, for example `Translation timed out (part 2 of 4)`, and the answer stays as it is. Cancelling stops every part.
 - Each part is translated without the others, so a term may be worded differently in two parts.
 - In Claude Code a part cut short is asked again, of another model family, by itself; the parts already translated are kept. Without `timeoutMs` a request has no deadline of its own, though the provider still ends a single reply after about ten minutes.
@@ -284,7 +310,7 @@ A translation request takes longer the more it has to write. So in Pi, in Claude
 ### Translation reuse
 
 - A cached translation is reused only for **exactly** the same original text under the same scanner/prompt contract. Whitespace, line breaks and punctuation count; there is no fuzzy matching.
-- Only results accepted by response and literal-restoration checks are cached, never incomplete, cancelled or failed ones. The 0.6.10 contract bump isolates older versioned entries without deleting their history. A cache entry is not a semantic quality endorsement.
+- Only results accepted by response and literal-restoration checks are cached, never incomplete, cancelled or failed ones. The 0.7.0 scanner contract bump isolates older versioned entries without deleting their history. A cache entry is not a semantic quality endorsement.
 - Pi and Claude Code share the cache stored next to the configuration file. Changing the main model, translator model, translator thinking or backend does not clear or bypass it: the same valid cached input can still be reused. To compare models with fresh translations, turn the cache off.
 - The language instruction is added after a cache hit, never twice. Reused records are marked `reused` and do not count usage again.
 - Pi reuses records from the active branch only, not abandoned branches. The prompt history of both agents keeps what you typed, as described in [Prompt history keeps your Chinese](#prompt-history-keeps-your-chinese).
@@ -319,13 +345,16 @@ Settings live in `config.json` in the tool directory, or in `~/.agents/translato
 | `claudeBackend` | `"native"` or `"pi"`, `"native"` | Claude Code translates with its own completion API, or with an installed Pi |
 | `claudeModel` | non-empty string or `null`, `null` | Claude Code translation model. `null` follows the session's current model, including `/model` switches; an alias or full ID pins that model, subject to Claude's model allowlist |
 | `thinkingLevel` | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`, `"medium"` | Thinking level for translations, independent of the session's own: effort in Claude Code, reasoning level in Pi |
+| `hosts` | object, absent by default | Optional `pi` and `claude` partial overrides using the same fields above/below. Model/provider pairs must be set or reset together; unknown fields are preserved |
 | `timeoutMs` | `null` or an integer from `1` to `120000`, `null` | `null` sets no deadline: a translation runs until it finishes or you cancel it. A number is the deadline in milliseconds for each translation request, including start-up time for the Pi subprocess backend; a request past it fails with `Translation timed out`. Each part of a [long answer](#long-answers) is a request of its own |
 
-Settings are applied in this order, later ones winning: built-in defaults, the configuration file, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart. Code updates reach Claude Code by themselves and Pi at `/reload` (see [Moving or updating your clone](#moving-or-updating-your-clone)); **registration changes need a restart**.
+For example, `"hosts": { "pi": { "appendLanguageInstruction": true, "outputEnabled": false }, "claude": { "appendLanguageInstruction": false, "outputEnabled": true, "claudeModel": "sonnet" } }` can be added to the existing configuration object. Existing flat files need no migration. The standalone translation CLI uses common defaults, not either host layer.
+
+Settings are applied in this order, later ones winning: built-in defaults, common top-level configuration, the matching `hosts.pi` or `hosts.claude` layer, branch/session overrides for the three switches **plus translator model and thinking**, and finally `TRANSLATOR_DISABLE=1`, which turns input translation off. Unset session fields retain file defaults; explicit `model follow` clears the file's model pin for that scope. The file is read for every request, so edits take effect without a restart. Code updates reach Claude Code by themselves and Pi at `/reload` (see [Moving or updating your clone](#moving-or-updating-your-clone)); **registration changes need a restart**.
 
 The Pi `provider` and `model` override changes only the model used for Pi translations. The standalone command-line tool and Claude Code's Pi backend have no Pi session model, so they use **Pi's global default model** or the file override; Claude's Pi backend can also use a session `provider/model` pin. They pass `thinkingLevel` as `--thinking`. Claude Code's native backend ignores Pi model defaults, uses its effective `claudeModel` (including a session pin or explicit `follow`), and never reads Pi's configuration or credentials. With the Pi backend, Pi manages its own login. The installer does not check model logins, so confirm that your agent itself works after installing.
 
-Claude Code's native translations run without tools or history, at `thinkingLevel` effort, with a 32,000-token output limit that thinking shares (a model's own lower limit, when Claude Code names it, instead). Because the API does not report why a reply stopped, each request asks for a unique end marker, and a reply without it is never used, so a truncated translation never reaches the model. A reply without the marker was cut short: by the output limit, or by the model's safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway, even of ordinary prompts. Translator then sends the same masked request once more to another model family (Sonnet, or Haiku when the translator already is a Sonnet model), and that answer is final; for a long answer, only the parts cut short are asked again. A reply the model could not give at all, because it was rate-limited, overloaded or unavailable (HTTP 429, 5xx or 404) or answered without text, gets the same single fallback. The journal records the fallback model as `model`, also when only some parts of a long answer needed it, the first one as `fallbackFrom`, and every reply in `usage`. In Pi, a reply its provider reports as a refusal is asked once of the newest model of another family from the same provider. Claude Code's Pi backend and the command-line tool ask the other family by name (`sonnet`, or `haiku` after a Sonnet model) at the provider that answered, which Pi resolves to a model; Claude Code's journal records it as above. The marker is removed before anything is shown or cached. A very long prompt may fail to translate on both models; split it or use the Pi backend. A partial translation is never submitted.
+Claude Code's native translations run without tools or history, at `thinkingLevel` effort, with a 32,000-token output limit that thinking shares (a model's own lower limit, when Claude Code names it, instead). Because the API does not report why a reply stopped, each request asks for a unique end marker, and a reply without it is never used, so a truncated translation never reaches the model. A reply without the marker was cut short: by the output limit, or by the model's safeguards, which since 2026-10-14 stop some Opus 5.5 translations partway, even of ordinary prompts. Translator then sends the same masked request once more to another model family (Sonnet, or Haiku when the translator already is a Sonnet model), and that answer is final; for a long answer, only the parts cut short are asked again. A reply the model could not give at all, because it was rate-limited, overloaded or unavailable (HTTP 429, 5xx or 404) or answered without text, gets the same single fallback. Request timeouts and other API/transport failures, including empty replies containing only the end marker, use that same single retry. Pi retries these response failures once on the same model, reserving the alternate family for refusals. These are at most two Translator-level completion attempts per part; Claude may internally retry HTTP transport calls, and lowering a rejected native token cap consumes the same budget. Explicit cancellation and local configuration, persistence or literal-integrity errors never retry. The journal records the fallback model as `model`, also when only some parts of a long answer needed it, the first one as `fallbackFrom`, and every reply in `usage`. In Pi, a reply its provider reports as a refusal is asked once of the newest model of another family from the same provider. Claude Code's Pi backend and the command-line tool ask the other family by name (`sonnet`, or `haiku` after a Sonnet model) at the provider that answered, which Pi resolves to a model; Claude Code's journal records it as above. The marker is removed before anything is shown or cached. A very long prompt may fail to translate on both models; split it or use the Pi backend. A partial translation is never submitted.
 
 ### The language instruction
 
@@ -370,7 +399,7 @@ This is an explicit, process-wide opt-out, not a fallback after translation fail
 
 ## Data and privacy
 
-**Isolated does not mean offline.** Each translation request is sent to your configured model provider, and it contains the text being translated, with code and other protected literals masked. It never includes your conversation history, tool results, hidden reasoning or images. Your original answer always stays in the main conversation; its Chinese translation is only shown and stored.
+**Isolated does not mean offline.** Each translation request is sent to your configured model provider, and it contains the text being translated, with code and other protected literals masked. It never includes conversation history, arbitrary tool results, hidden reasoning or images. Subagent support sends only the selected task or completed public report, not the child's full conversation. Task originals share the input cache but never supply human prompt-history restoration or composer recall. Your original answer always stays in the main conversation; its Chinese translation is only shown and stored.
 
 The tool keeps **plain-text records** on your machine:
 
@@ -482,6 +511,8 @@ npm replaces the package directory on every update, so an npm install keeps `con
 
 ### Upgrading from earlier versions
 
+**From 0.6.x to the 0.7.0 candidate.** No reinstall or configuration migration is needed; existing flat defaults and session settings remain valid. Configure independent defaults with `translator --host pi …` / `--host claude …`. Use Pi 1.3.0 for subagents. After updating, run Pi `/reload` and Claude `/reload-plugins` (especially in the desktop app), or start new sessions. Finish or cancel active translations before updating: old in-flight continuation contracts can be rejected safely, without submitting partial input. The scanner contract invalidates automatic reuse of older versioned cache entries without deleting logs. This checkout is a release candidate, not evidence that npm 0.7.0 is published.
+
 **From 0.6.0 (`prompt-translate`) to 0.6.1 (`translator`).** Everything was renamed, and the installer does not remove the old entries. Do this once, then restart Claude Code and reload Pi:
 
 1. Remove the old entries: the `~/.agents/hooks/prompt-translate` and `~/.local/bin/agent-translate` links, the `skills/local-translation` link in each Claude Code account, and the `…/prompt-translate/pi/index.ts` entry in Pi's `settings.json`.
@@ -538,7 +569,8 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 | In Claude Code, a session's Input or Output switched off by itself | Before this version, a digit typed into an empty prompt box pressed the matching button after a short pause (1 Input, 2 Instruction, 3 Output), and the change was saved for the session. The buttons no longer have keys; check `/translator status` and switch the setting back |
 | In Claude Code, Up shows the English of an older prompt | Entries that releases before this one saved hold the English. Translator swaps in the original when it knows it (prompts of this session and your recent prompts from the input cache), as you open the entry from an empty box; prompts sent now are saved as typed |
 | In Claude Code, earlier drawings vanished after `/resume`, `/branch` or `← for agents` | Update to this version: it loads the drawings and settings of the session a conversation continues |
-| A mostly Chinese answer is still translated | Update to 0.6.9 and reload if only `Markdown`, `Mermaid`, `Downloads` or `Token`/`Tokens` caused it. Other English prose or an unrecognized plain-word name still triggers translation; the gate does not skip merely because most characters are Chinese. Wrap exact literal names in backticks when appropriate |
+| A mostly Chinese answer is still translated | 0.7.0 masks paths, contextual names and existing Chinese sections, and skips a bounded English preface. Substantive English elsewhere still translates, without resending the Chinese body. Use backticks for exact ambiguous strings |
+| A final choice box leaves an answer untranslated in Claude Desktop | Use 0.7.0 and `/reload-plugins` or a new session. Selection-only steps now start translation while the choice waits; native choices and approval controls remain intact |
 | An English answer containing Chinese names or phrases is translated | Expected: Chinese in an answer does not stop the translation while English prose remains, and the translator keeps names and paths |
 | An English prompt quoting Chinese is translated | Expected: quoted Chinese counts as prose. The translator keeps a quoted literal value; wrap it in backticks to keep the prompt out of translation |
 | A translation leaves prose untranslated or uses an unexpected language | There is no post-translation language audit or repair call. Review the result, try another translator model, and disable the input cache to force a fresh translation; wrap exact literal strings in backticks when appropriate |
@@ -549,7 +581,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 ## Limitations
 
 - Preflight Chinese detection looks for Han characters, so Japanese kanji also count. It runs only before translation. Completed/nonempty responses and literal integrity do not guarantee meaning, completeness of the translation or the requested language; preserved literal content never triggers language rejection.
-- Hidden reasoning, tool calls, subagents' answers, unfinished answers and the text of a step that also calls tools are never translated; an answer cut at the output limit and continued by the agent is translated as one. Text that other templates or plugins add after this tool runs is outside its guarantees.
+- Hidden reasoning, arbitrary tool output, failed/aborted child reports and unfinished answers are not translated. Supported subagent tasks/reports and Claude selection-only steps are covered as described above; operational-tool chatter still skips. Text added afterward by another template/plugin, custom subagent schemas and remote workflows without public local events are outside the contract.
 - Slash commands, skills and prompt templates go out as typed, arguments included: Claude Code never applies a rewrite of a command's line, and Pi splits a template's arguments itself. A line that only starts with a slash, such as a path (`/tmp …`) or a mistyped command, is translated.
 - In Claude Code, settings `UserPromptSubmit` hooks see the English. Other mods' `prompt.submit` hooks beneath Translator, `turn.start` and a queued prompt's `attachment.prompt` see the text you typed.
 - Successful originals require delivery evidence. Pi's public API has no input-to-queue ID: exact text and image matching is conservative, and different originals with indistinguishable pending translations, conflicting bypassed inputs, or host-normalized images/text can cause the card to be omitted. Persistent journals and enabled caches remain available. Queue discard, navigation, reload or session replacement never reconstruct pending cards from history; previously delivered cards remain.
@@ -557,7 +589,7 @@ To support another host, call `translatePrompt` and `translateOutput` from `shar
 - Claude Code's safe and bare modes, disabled hooks, an untrusted workspace or an organization policy can stop the plugin from loading. With hooks disabled, `/translator` comes from the mod's `SKILL.md` alone, and the model replies that Translator is not running; safe and bare modes skip your skills too, so `/translator` is not available there. A new installation should check `/translator status` before relying on it.
 - In Claude Code, the originals and Chinese answers drawn in the transcript come back after a restart only from the session journal, so memory-only mode (`TRANSLATOR_NO_PERSIST=1`) shows them only until Claude Code exits. Their notices remain in the transcript view.
 - A running Pi picks up a code update only at `/reload` or a restart: Pi lets only commands reload extensions.
-- Claude Code translates an answer after its turn. A reload of the mod during that translation leaves it to the old copy while that copy still runs and otherwise starts it again in the new one, never both; a switch to another session (`/clear`, `/resume`, `/branch`) lets it finish; quitting Claude Code first loses it, as a `started` record without a result shows. A one-shot `claude -p` run, which nothing draws, still waits for the translation before it ends.
+- Claude Code translates an answer after its turn. A reload of the mod during that translation leaves it to the old copy while that copy still runs and otherwise starts it again in the new one, never both; a switch to another session (`/clear`, `/resume`, `/branch`) lets it finish; quitting Claude Code first loses it, as a `started` record without a result shows. A one-shot `claude -p` run, which nothing draws, still waits for the translation before it ends. Headless SDK interruption releases the step's wait, not the session-owned output job; the host may nevertheless delay accepting its next prompt until that job finishes. A copy whose session-start runner has not initialized retains the legacy waiting-step path and its dispatch cancellation boundary.
 - A conversation that continues under a new session ID without naming the session it came from (`--fork-session`, the desktop app's Rewind) is tied to it by the rows it draws: once it draws a row that session linked, the session's drawings and Translator settings come along. Until then, when none of the rows it shows has a drawing, and in a run that nothing draws (`claude -p`, an SDK host without a surface), it starts from the file defaults.
 - A few rare Claude Code turns finish without a regular model step. Their answers are translated through a de-duplicated fallback, and whether its transcript notice is saved depends on the host; see the [Claude Code adapter guide](claude-code/README.md).
 
@@ -593,7 +625,7 @@ When the Pi SDK or Claude Code is missing, the matching integration tests are sk
 
 `test/claude-tui.test.mjs` and `test/pi-tui.test.mjs` drive the real Claude Code and Pi terminals through tmux and are skipped, saying so, when tmux or that agent is not installed.
 
-The [testing guide](docs/testing.md#verification-record-for-0616) records the 1,073 passing Node tests, 56 passing Claude plugin tests, test matrix and remaining evidence boundaries for 0.6.16.
+The [0.7.0 candidate verification record](docs/testing.md#verification-record-for-070) records the actual local suites, current CLI/desktop engine coverage, review fixes and remaining release/GUI acceptance boundaries.
 
 ## Further reading
 

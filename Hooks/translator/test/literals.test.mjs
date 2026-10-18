@@ -291,7 +291,7 @@ const plainFixtures = [
 ].map(([name, zh, en]) => ({ name, parts: [prose(zh, en)] }));
 
 test("literal rules invalidate the previous masking contract", () => {
-  assert.equal(LITERAL_RULES_VERSION, "literal-whitelist-v6");
+  assert.equal(LITERAL_RULES_VERSION, "literal-whitelist-v9");
 });
 
 test("empty input has no artificial segments or protected markers", () => {
@@ -474,6 +474,7 @@ for (const [name, text] of [
   ["English words joined by slashes", "请运行 clone/fork/download 之一。"],
   ["an English word after a lone slash", "改一下项目/docs 再说。"],
   ["underscore emphasis", "这一步 _really_ 重要。"],
+  ["uppercase instruction, not an acronym", "检查/tmp/test 目录里的 .gitignore，DO NOT MERGE 这个分支。"],
 ]) {
   test(`mixed answers are translated for display: ${name}`, async () => {
     let calls = 0, starts = 0;
@@ -498,7 +499,7 @@ for (const [name, text] of [
   ["Chinese with an ASCII path, a dotted name and a version", "用 Node.js 运行 scripts/check-repository.py，版本是 v0.6.3。"],
   ["Chinese with a link glued on both sides", "请阅读https://example.com/docs，然后总结"],
   ["Chinese with a wikilink and a fence", "见 [[项目/Orbit/README]]：\n```js\nrun()\n```"],
-  ["Chinese with a dotfile, a capitalized warning and a path glued after Chinese", "检查/tmp/test 目录里的 .gitignore，DO NOT MERGE 这个分支。"],
+  ["Chinese with a dotfile, technical acronyms and a path glued after Chinese", "检查/tmp/test 目录里的 .gitignore，保留 CLI 和 API。"],
 ]) {
   test(`entirely Chinese answers skip output translation unchanged: ${name}`, async () => {
     let calls = 0, starts = 0;
