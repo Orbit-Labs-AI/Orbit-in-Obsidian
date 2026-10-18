@@ -16,7 +16,10 @@
     "agent"
   ],
   "private": true,
+  "type": "module",
   "scripts": {
-    "test": "python3 -m unittest discover -s test -v"
+    "test": "npm run test:cli && npm run test:extension",
+    "test:cli": "python3 -m unittest discover -s test -v",
+    "test:extension": "node --test test/extension.test.mjs"
   }
 }
