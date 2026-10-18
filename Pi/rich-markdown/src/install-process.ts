@@ -7,32 +7,47 @@ export interface InstallProcessOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-/** Snapshot only numeric process relationships, never command arguments or environment. */
-function descendants(root: number): Map<number, number> {
-  const found = new Map<number, number>();
+interface ProcessIdentity { pid: number; parent: number; group: number; started: string }
+
+/** Read bounded IDs/start times only, never command arguments or environment. */
+function processTable(): Map<number, ProcessIdentity> | undefined {
   try {
-    const output = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], {
+    const output = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,lstart='], {
       encoding: 'utf8', timeout: 1000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, LC_ALL: 'C' },
     });
-    const children = new Map<number, { pid: number; group: number }[]>();
+    const found = new Map<number, ProcessIdentity>();
     for (const line of output.split('\n').slice(0, 16_384)) {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/u.exec(line);
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s*$/u.exec(line);
       if (!match) continue;
-      const [, pid, parent, group] = match.map(Number);
-      if (pid <= 1 || pid === process.pid) continue;
-      const list = children.get(parent) ?? [];
-      list.push({ pid, group });
-      children.set(parent, list);
+      const [pid, parent, group] = match.slice(1, 4).map(Number);
+      if (![pid, parent, group].every(Number.isSafeInteger) || pid <= 1 || pid === process.pid || group <= 1) continue;
+      found.set(pid, { pid, parent, group, started: match[4].replace(/\s+/gu, ' ') });
     }
-    const pending = [root];
-    for (let index = 0; index < pending.length; index++) {
-      for (const child of children.get(pending[index]) ?? []) {
-        if (child.pid === root || found.has(child.pid)) continue;
-        found.set(child.pid, child.group);
-        pending.push(child.pid);
-      }
+    return found;
+  } catch { return undefined; } // Unverifiable descendants must never be signalled from cached IDs.
+}
+
+function sameProcess(current: ProcessIdentity | undefined, original: ProcessIdentity): boolean {
+  return current?.started === original.started && current.group === original.group;
+}
+
+function descendants(table: Map<number, ProcessIdentity>, root: number): Map<number, ProcessIdentity> {
+  const children = new Map<number, ProcessIdentity[]>();
+  for (const entry of table.values()) {
+    const list = children.get(entry.parent) ?? [];
+    list.push(entry);
+    children.set(entry.parent, list);
+  }
+  const found = new Map<number, ProcessIdentity>();
+  const pending = [root];
+  for (let index = 0; index < pending.length; index++) {
+    for (const child of children.get(pending[index]) ?? []) {
+      if (child.pid === root || found.has(child.pid)) continue;
+      found.set(child.pid, child);
+      pending.push(child.pid);
     }
-  } catch { /* Minimal systems may lack ps; the owned group and SIGINT forwarding still apply. */ }
+  }
   return found;
 }
 
@@ -46,32 +61,41 @@ export function runInstallCommand(command: string, args: string[], options: Inst
       env: { ...process.env, ...options.env, NONINTERACTIVE: '1', HOMEBREW_NO_AUTO_UPDATE: '1',
         HOMEBREW_NO_ANALYTICS: '1', HOMEBREW_NO_ENV_HINTS: '1', HOMEBREW_NO_SUDO: '1' },
     });
+    const initial = grouped && child.pid ? processTable()?.get(child.pid) : undefined;
+    const root = initial?.parent === process.pid && initial.group === child.pid ? initial : undefined;
+    let closed = false;
     let killed = false;
     let escalation: ReturnType<typeof setTimeout> | undefined;
-    // Brew gives commands their own process groups. Retain those observed before
-    // interrupting the launcher, so its early exit does not orphan known children.
-    const tracked = new Map<number, number>();
-    const snapshot = () => {
-      if (grouped && child.pid) for (const [pid, group] of descendants(child.pid)) tracked.set(pid, group);
-    };
+    const liveChild = () => !closed && child.exitCode === null && child.signalCode === null;
+    // Brew uses separate groups; retain identities across reparenting, not bare PIDs.
+    const tracked = new Map<number, ProcessIdentity>();
     const kill = (signal: NodeJS.Signals) => {
+      const direct = () => { if (liveChild()) { try { child.kill(signal); } catch { /* Already exited. */ } } };
+      if (!grouped || !root) { direct(); return; }
+      const table = processTable();
+      if (!table) { direct(); return; }
+      const rootAlive = liveChild() && sameProcess(table.get(root.pid), root);
+      // Never discover children beneath a recycled launcher PID.
+      if (rootAlive) for (const [pid, entry] of descendants(table, root.pid)) tracked.set(pid, entry);
+      for (const [pid, original] of tracked) if (!sameProcess(table.get(pid), original)) tracked.delete(pid);
+      const verified = [...tracked.values(), ...(rootAlive ? [root] : [])];
+      // A group needs a freshly verified leader. If it has exited, signal only
+      // verified individual survivors, never its stale group number.
+      const groups = new Set(verified.filter(entry => entry.pid === entry.group).map(entry => entry.group));
       const send = (pid: number) => { try { process.kill(pid, signal); } catch { /* Already exited. */ } };
-      if (!grouped || !child.pid) { try { child.kill(signal); } catch { /* Already exited. */ } return; }
-      const groups = new Set([child.pid]);
-      for (const [pid, group] of tracked) if (pid === group) groups.add(group);
       for (const group of groups) send(-group);
-      for (const [pid, group] of tracked) if (!groups.has(group)) send(pid);
+      for (const entry of verified) if (!groups.has(entry.group)) send(entry.pid);
     };
     const abort = () => {
       if (killed) return;
       killed = true;
-      snapshot();
       kill('SIGINT'); // Homebrew forwards Interrupt to its command's separate group.
-      escalation = setTimeout(() => { snapshot(); kill('SIGKILL'); }, 1000);
+      escalation = setTimeout(() => kill('SIGKILL'), 1000);
     };
     const timeout = setTimeout(abort, options.timeout ?? 15 * 60_000);
     options.signal?.addEventListener('abort', abort, { once: true });
     const cleanup = () => {
+      closed = true;
       clearTimeout(timeout);
       if (killed) kill('SIGKILL');
       clearTimeout(escalation);

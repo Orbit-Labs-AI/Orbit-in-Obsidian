@@ -109,9 +109,20 @@ export function bundleFiles(root) {
 export function bundleMatches(target, files) {
   try {
     if (!lstatSync(target).isDirectory()) return false;
+    // Target-parent aliases are supported; links within the bundle are not.
+    const root = realpathSync(target);
     return files.every(file => {
-      const path = join(target, file.name);
-      return lstatSync(path).isFile() && digest(path) === file.hash;
+      const parts = file.name.split('/');
+      if (parts.some(part => !part || part === '.' || part === '..')) return false;
+      let path = root;
+      for (const [index, part] of parts.entries()) {
+        path = join(path, part);
+        const stat = lstatSync(path);
+        if (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) return false;
+        const fromRoot = relative(root, realpathSync(path));
+        if (!fromRoot || fromRoot === '..' || fromRoot.startsWith('../') || isAbsolute(fromRoot)) return false;
+      }
+      return digest(path) === file.hash;
     });
   } catch { return false; }
 }

@@ -31,7 +31,7 @@ function snapshot(root) {
     const stat = lstatSync(path);
     entries.push([relative(root, path), stat.mode & 0o777,
       stat.isSymbolicLink() ? ['link', readlinkSync(path)] : stat.isDirectory() ? ['directory'] :
-        ['file', readFileSync(path).toString('hex')]]);
+        stat.isFile() ? ['file', readFileSync(path).toString('hex')] : ['special', stat.mode]]);
     if (stat.isDirectory()) for (const name of readdirSync(path).sort()) visit(join(path, name));
   }
   visit(root);
@@ -78,6 +78,7 @@ function fixture(t) {
     'package-lock.json': JSON.stringify(lock),
     'index.ts': 'export default function fixture() {}\n',
     'src/math-worker.mjs': 'throw new Error("The synthetic worker must never be executed");\n',
+    'src/nested/deep/fixture.mjs': 'export {};\n',
     'assets/fixture.txt': 'synthetic asset\n',
     'scripts/fixture.mjs': 'export {};\n',
     'docs/fixture.md': '# Synthetic guide\n',
@@ -408,6 +409,75 @@ for (const kind of ['incomplete', 'different']) {
   });
 }
 
+for (const name of ['src', 'src/nested/deep', 'src/math-worker.mjs']) {
+  for (const complete of [false, true]) {
+    test(`a checkout-linked ${name} with ${complete ? 'complete' : 'missing'} dependencies is refused before commands or settings changes`, async t => {
+      const f = fixture(t);
+      mkdirSync(join(f.root, '../../.git'));
+      f.seedCopy();
+      if (complete) f.seedDependencies();
+      f.settings({ packages: ['npm:unrelated'], future: 'preserve' });
+      const files = bundleFiles(f.root);
+      assert.equal(bundleMatches(f.target, files), true);
+      const path = join(f.target, name);
+      rmSync(path, { recursive: true });
+      symlinkSync(join(f.root, name), path);
+      const before = snapshot(f.base);
+      await assert.rejects(f.install({ yes: true, ghostty: true }), /different or incomplete source copy/u);
+      assert.equal(bundleMatches(f.target, files), false);
+      assert.deepEqual(snapshot(f.base), before);
+      assert.equal(f.calls.inspect, 0);
+      noActions(f);
+    });
+  }
+}
+
+test('a source-directory symlink is refused even when it stays inside the target', async t => {
+  const f = fixture(t);
+  f.seedCopy();
+  f.seedDependencies();
+  const directory = join(f.target, 'src/nested/deep');
+  const linked = join(f.target, 'assets/linked-source');
+  write(join(linked, 'fixture.mjs'), readFileSync(join(directory, 'fixture.mjs')));
+  rmSync(directory, { recursive: true });
+  symlinkSync(linked, directory);
+  const before = snapshot(f.base);
+  await assert.rejects(f.install({ yes: true }), /different or incomplete source copy/u);
+  assert.equal(bundleMatches(f.target, bundleFiles(f.root)), false);
+  assert.deepEqual(snapshot(f.base), before);
+  noActions(f);
+});
+
+for (const name of ['src', 'src/nested/deep', 'src/math-worker.mjs']) {
+  test(`a FIFO at bundle component ${name} is refused without reading it or mutating settings`, async t => {
+    const f = fixture(t);
+    f.seedCopy();
+    f.seedDependencies();
+    f.settings({ packages: ['npm:unrelated'] });
+    const path = join(f.target, name);
+    rmSync(path, { recursive: true });
+    execFileSync('mkfifo', [path], { timeout: 5000 });
+    const before = snapshot(f.base);
+    await assert.rejects(f.install({ yes: true }), /different or incomplete source copy/u);
+    assert.equal(bundleMatches(f.target, bundleFiles(f.root)), false);
+    assert.deepEqual(snapshot(f.base), before);
+    noActions(f);
+  });
+}
+
+test('bundle paths must stay below the target without absolute or traversal components', t => {
+  const f = fixture(t);
+  f.seedCopy();
+  const file = bundleFiles(f.root).find(item => item.name === 'index.ts');
+  write(join(f.base, 'stable copy-sibling/index.ts'), readFileSync(file.from));
+  const before = snapshot(f.base);
+  for (const name of ['../stable copy-sibling/index.ts', relative(f.target, file.from),
+    '/index.ts', './index.ts', 'src/../index.ts', 'index.ts/', '', '.']) {
+    assert.equal(bundleMatches(f.target, [{ ...file, name }]), false, name);
+  }
+  assert.deepEqual(snapshot(f.base), before);
+});
+
 test('stable copy includes package assets and LICENSE but excludes dependencies, Git and private state', async t => {
   const f = fixture(t);
   for (const name of ['node_modules/source-only/package.json', '.git/config', '.pi/background-tasks/log.txt',
@@ -691,6 +761,22 @@ test('a symlinked target parent cannot bypass the Git checkout boundary', async 
   assert.deepEqual(snapshot(f.base), before);
   noActions(f);
 });
+
+for (const existed of [false, true]) {
+  test(`a safe symlinked target parent supports a ${existed ? 'matching' : 'new'} canonical copy`, async t => {
+    const f = fixture(t);
+    const alias = join(f.base, 'stable parent alias');
+    symlinkSync(dirname(f.target), alias);
+    if (existed) { f.seedCopy(); f.seedDependencies(); }
+    const directory = join(alias, relative(dirname(f.target), f.target));
+    const result = await f.install({ yes: true, directory });
+    assert.equal(result.target, f.target);
+    assert.equal(bundleMatches(directory, bundleFiles(f.root)), true);
+    assert.deepEqual(readJSON(f.settingsPath).packages, [f.target]);
+    assert.deepEqual(f.calls.order, existed ? ['smoke', 'lock'] : ['npm', 'smoke', 'lock']);
+    assert.equal(readlinkSync(alias), dirname(f.target));
+  });
+}
 
 test('linked dependencies are never repaired through an unregistered target', async t => {
   const f = fixture(t);
