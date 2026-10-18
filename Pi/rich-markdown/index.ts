@@ -11,10 +11,14 @@ import { installAdapter } from './src/adapter.ts';
 import { MathCache } from './src/math-cache.ts';
 import { placeholderSupport } from './src/kitty.ts';
 import { terminalReport, usableProtocol } from './src/terminal.ts';
+import { inspectTerminalSetup } from './src/setup.ts';
+import { installationCommand, offerTerminalInstallation } from './src/setup-install.ts';
+import { runInstallCommand } from './src/install-process.ts';
 import { DEMO, BLOCK_DEMO, MATH_DEMO, INLINE_DEMO } from './src/demo.ts';
 import { restoreBackground } from './src/background.ts';
 import { ThumbnailCache } from './src/thumbnail-cache.ts';
 import type { PreviewStore } from './src/preview.ts';
+import { showStatus } from './src/status.ts';
 
 interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean }
 const defaults: Config = { enabled: true, math: 'auto', prompt: true };
@@ -22,7 +26,7 @@ const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
 const MATH_DEMO_ENTRY = 'fhgs-rich-markdown-math-demo';
-const RELEASE_VERSION = '0.0.5';
+const RELEASE_VERSION = '0.0.6';
 const MATH_GUIDELINE =
   'Write mathematics as LaTeX: $...$ for inline math and $$...$$ for display math. Do not replace formulas with Unicode symbols or plain-text notation.';
 
@@ -41,6 +45,8 @@ export default function richMarkdown(pi: ExtensionAPI) {
   let generation = 0;
   let stopped = true;
   let hinted = false;
+  let setupController: AbortController | undefined;
+  let installProcess: ReturnType<typeof runInstallCommand> | undefined;
   const configPath = join(getAgentDir(), 'rich-markdown.json');
 
   function refresh() {
@@ -184,6 +190,9 @@ export default function richMarkdown(pi: ExtensionAPI) {
   pi.on('session_shutdown', async () => {
     stopped = true;
     generation++;
+    setupController?.abort();
+    setupController = undefined;
+    await installProcess?.catch(() => undefined);
     clearTimeout(repaint);
     repaint = undefined;
     adapter?.dispose();
@@ -202,51 +211,82 @@ export default function richMarkdown(pi: ExtensionAPI) {
   });
 
   pi.registerCommand('rich-markdown', {
-    description: 'Rich rendering: status/setup, demo [math|blocks], source, preview/export, on/off, math auto|text, images on/off, prompt on/off',
+    description: 'Rich rendering: status, setup [install], demo [math|blocks], source, preview/export, on/off, math auto|text, images on/off, prompt on/off',
     handler: async (args, ctx) => {
       const command = args.trim() || 'status';
       if (ctx.mode !== 'tui') {
         ctx.ui.notify('Rich Markdown is a TUI-only renderer; RPC/JSON/print output is unchanged.', 'info');
         return;
       }
-      if (command === 'status' || command === 'setup') {
-        const stats = math?.status();
-        const pictures = thumbnails?.status();
-        const images = adapter?.mathStatus();
+      if (command === 'setup install') {
+        if (setupController || !ctx.isIdle()) {
+          ctx.ui.notify('Wait until Pi is idle and any previous setup has finished, then retry.', 'warning');
+          return;
+        }
+        const owner = generation;
+        const controller = new AbortController();
+        setupController = controller;
+        try {
+          const result = await offerTerminalInstallation({
+            signal: controller.signal,
+            confirm: async recipe => {
+              const approved = await ctx.ui.confirm('Install optional Ghostty with Homebrew?',
+                `${installationCommand(recipe)}\n\nThis downloads an external application and may install Homebrew dependencies. It does not install Homebrew, other Pi plugins, or change terminal/Pi settings. The current terminal will not gain graphics support. Decline to keep text math and browser preview.`);
+              return approved && !stopped && generation === owner && ctx.isIdle();
+            },
+            progress: () => ctx.ui.notify('Installing Ghostty (up to 15 minutes). Reload/exit cancels the process; Homebrew may leave partial changes. Package-manager output is not added to this conversation.', 'info'),
+            run: async (command, args, options) => {
+              const job = runInstallCommand(command, args, options);
+              installProcess = job;
+              try { return await job; } finally { if (installProcess === job) installProcess = undefined; }
+            },
+          });
+          if (!stopped && generation === owner) ctx.ui.notify(
+            [result.message, ...result.report.guidance].join('\n'), result.status === 'failed' ? 'warning' : 'info');
+        } catch {
+          if (!stopped && generation === owner) ctx.ui.notify('Terminal setup could not complete. No automatic retry is made.', 'warning');
+        } finally {
+          if (setupController === controller) setupController = undefined;
+        }
+        return;
+      }
+      if (command === 'status') {
+        await showStatus(tui, ctx.ui, host => {
+          const protocol = tui.getCapabilities().images;
+          return {
+            version: RELEASE_VERSION, piVersion: VERSION, enabled: config.enabled,
+            adapterReady: Boolean(adapter) && !stopped, mathPreference: config.math,
+            showImages: settings?.getShowImages(), prompt: config.prompt, mode: host.mode,
+            terminal: terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
+              placeholderSupport(process.env, protocol)), cell: tui.getCellDimensions(),
+              showImages: true, fullscreen: host.mode === 'fullscreen' }),
+            math: math?.status(), thumbnails: thumbnails?.status(), images: adapter?.mathStatus(), startupError,
+          };
+        });
+      } else if (command === 'setup') {
         const protocol = tui.getCapabilities().images;
         const mode = terminal instanceof tui.TuiMainScreen ? 'regular' : terminal instanceof tui.TuiAltScreen ? 'fullscreen' : settings?.getTuiMode();
         const cells = tui.getCellDimensions();
         const report = terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
           placeholderSupport(process.env, protocol)), cell: cells, showImages: config.math === 'auto' && (settings?.getShowImages() ?? false),
           fullscreen: mode === 'fullscreen' });
-        if (command === 'setup') {
-          ctx.ui.notify([
-            `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
-            `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
-            `Math path: ${report.path}.`,
-            report.reason,
-            ...report.setup.map((line, index) => `${index + 1}. ${line}`),
-            'No terminal configuration or Pi source files are changed by setup.',
-          ].join('\n'), 'info');
-          return;
-        }
-        const reason = !adapter || !config.enabled ? 'Extension is inactive.' : config.math === 'unicode' ? 'Text math was explicitly selected.' :
-          report.reason;
+        const owner = generation;
+        const dependencies = await inspectTerminalSetup();
+        if (stopped || owner !== generation) return;
         ctx.ui.notify([
-          `Rich Markdown ${RELEASE_VERSION}: ${adapter && config.enabled ? 'on' : 'off'}; Pi ${VERSION}.`,
-          `Terminal: ${report.program}; TUI: ${mode ?? 'unknown'}; cell ${cells.widthPx}×${cells.heightPx}px.`,
-          `Math: ${config.math}; path: ${report.path}; show images: ${settings?.getShowImages() ?? false}; LaTeX guideline: ${config.prompt ? 'on' : 'off'}.`,
-          reason,
-          ...(command === 'status' && report.setup.length ? [`Setup: /rich-markdown setup`] : []),
-          'TUI: full-row colored cards, supported Mermaid diagrams, and local raster thumbnails. /rich-markdown demo blocks checks them together.',
-          'Inline labels: CJK punctuation recovery; code and escaped markers stay literal.',
-          'Text math fallback: aligned fractions, radical overbars, scripts, limits and matrices. /rich-markdown demo math shows them.',
-          images?.images ? `Kitty formulas: ${images.images} retained; ${Math.round(images.bytes / 1024)} KiB.` : '',
-          stats ? `MathJax jobs: ${stats.completed}; pending: ${stats.pending}; fallbacks: ${stats.failures}; last job: ${stats.lastJobMs ?? 'not measured'} ms.` : '',
-          stats?.disabled ? 'Math worker stopped after failures; text remains available. /reload retries.' : '',
-          pictures ? `Thumbnails: ${pictures.completed}; pending: ${pictures.pending}; failed jobs: ${pictures.failures}.` : '',
-          startupError ?? '',
-        ].filter(Boolean).join('\n'), 'info');
+          `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
+          `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
+          `Math path: ${report.path}.`,
+          report.reason,
+          ...report.setup.map((line, index) => `${index + 1}. ${line}`),
+          `Installed compatible terminals: ${dependencies.terminals.map(item => item.name).join(', ') || 'none found in checked locations'}.`,
+          dependencies.reason,
+          ...dependencies.guidance,
+          ...(dependencies.install ? ['Run /rich-markdown setup install to review and optionally install Ghostty.'] : []),
+          'No other Pi plugins are required. Renderer libraries are package dependencies, not competing math extensions.',
+          'Setup is read-only. Only setup install can offer an installation, after confirmation.',
+        ].join('\n'), 'info');
+        return;
       } else if (command === 'clear-images') {
         adapter?.clearImages();
         refresh();
@@ -319,7 +359,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
         saveConfig({ ...config, prompt: command === 'prompt on' });
         ctx.ui.notify(`LaTeX prompt guideline ${config.prompt ? 'enabled' : 'disabled'}.`, 'info');
       } else {
-        ctx.ui.notify('Usage: /rich-markdown [status|setup|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
+        ctx.ui.notify('Usage: /rich-markdown [status|setup [install]|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
       }
     },
   });

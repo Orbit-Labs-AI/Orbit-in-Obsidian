@@ -104,7 +104,7 @@ For persistent use, manually copy it to a fresh stable directory outside the bra
 
 A display-only renderer for **Pi exactly 1.3.0**: richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
 
-The available **0.0.4** source is imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
+[Rich Markdown **0.0.6**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.6) adds a read-only status overlay and explicitly approved guided installation. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps

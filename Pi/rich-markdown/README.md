@@ -2,13 +2,48 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Rich Markdown (richmd) 0.0.5** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
+**Rich Markdown (richmd) 0.0.6** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
 
 **For typeset equations like a mathematical document, run Pi directly in Ghostty or Kitty. Apple Terminal cannot display those pixels; no Pi setting can add an image protocol to it.** Prose remains terminal text, not proportional browser typography. Other terminals retain readable structural text and an explicit private browser preview.
 
 ## Requirements and installation
 
 Requires **Node.js 22.19+** and **Pi SDK/TUI exactly 1.3.0**. The guarded, reversible adapter uses a small private Markdown API surface; other Pi versions retain native rendering with a warning. Pi supplies its peers: do not install a second SDK/TUI copy. Dependencies are pinned in `package-lock.json`; no build, system TeX, browser engine or dependency lifecycle scripts are required.
+
+### Guided installation
+
+**The guided installer is included starting with 0.0.6.** From the tagged source checkout, run:
+
+```sh
+cd Pi/rich-markdown
+./install.sh --check
+./install.sh
+```
+
+For an unpacked standalone archive, run the same commands from its root instead. `node scripts/install.mjs` is equivalent to `./install.sh`; `npm run setup -- --check` is also supported. There is deliberately **no npm install/postinstall hook**, startup prompt, or automatic installation when Pi loads the plugin.
+
+The installer detects and explains the plan before asking for approval:
+
+- **Node.js and Pi:** require Node.js 22.19+ and the existing Pi SDK/TUI exactly 1.3.0. Missing/incompatible hosts stop setup; it never installs or upgrades Pi or Node. `PI_SDK_PATH` can select a nonstandard host installation.
+- **Renderer libraries:** inspect the pinned dependency metadata and native Resvg package. Missing/incompatible dependencies are installed with npm from `package-lock.json`, without lifecycle scripts, development dependencies or duplicate Pi peers. Complete dependencies are reused; a synthetic PNG smoke check must pass before registration. npm must already be available.
+- **Ghostty / Kitty:** inspect executable PATH entries and macOS system/user application bundles. An existing Ghostty **or Kitty**, or evidence of a direct compatible terminal session, skips additional terminal installation. Environment hints are not a graphics test; uncommon application locations may need manual setup.
+- **Optional Ghostty:** on a local Mac with neither terminal found and Homebrew available, offer `brew install --cask ghostty` separately. It repackages the official signed macOS DMG. Homebrew itself is never installed. Missing Homebrew, SSH, Linux distro differences and unsupported platforms receive [official installation guidance](https://ghostty.org/docs/install/binary), not downloaded shell scripts, new repositories or automatic privilege escalation. The plugin installer supports macOS/Linux; native Windows stays manual.
+- **Other Pi plugins:** none are required. MathJax, KaTeX and Resvg are package dependencies, not separate Pi extensions. Competing math renderers are not installed or removed.
+
+Approved installation copies only this package and its license into `<agent-dir>/local/rich-markdown-<version>` by default, outside Git. An identical copy is reused; a different/incomplete source copy is never overwritten. Every bundle path component must be a real directory or regular file, not a symlink into a checkout or elsewhere. Use `--dir` to choose a fresh directory, including when testing an Unreleased change against an existing installation of the same version. Broken dependencies in a registered copy are not repaired in place. Only the personal Rich Markdown package entry is added/replaced, preserving object-form resource filters and unrelated settings under Pi's settings lock. Existing settings are backed up with mode `0600` under `<agent-dir>/backups/`. Concurrent changes to this package's registration stop the update. Local `file://` registrations are recognized too. Multiple known personal registrations or a known personal `extensions` entry must be resolved/migrated first; project, command-line, wildcard and automatically discovered extension copies remain your responsibility. Preserved disabled filters stay disabled; review them in `pi config` if needed.
+
+```sh
+# Non-interactive: approve only the plugin, not an external terminal.
+./install.sh --yes --without-ghostty
+# Separately approve Ghostty if missing, supported, and Homebrew is available.
+./install.sh --yes --with-ghostty
+# Preview a different destination; never modify an active source directory.
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-next"
+```
+
+`--check` makes no writes, network requests, command executions or consent prompts. Without `--yes`, non-interactive use cancels without changes. `--yes` alone does not approve Ghostty; `--with-ghostty` is separate, invocation-local consent. Both approvals skip an already installed compatible terminal. Each package-manager command has a 15-minute deadline; failures leave the copy for inspection, never register a failed renderer, and do not roll back package-manager changes. A failed optional terminal install does not undo a successfully installed plugin. Ctrl+C cancels installer subprocesses. Open Ghostty/Kitty yourself, return to the same folder, and run `pi --continue`; installing it does not upgrade Apple Terminal or move a running session. Run `/reload`, then `/rich-markdown setup` and `/rich-markdown demo math`. Text math and browser preview remain available when optional installation is declined.
+
+### Manual installation and development
 
 Try one invocation from an Orbit-Tools checkout, without another Rich Markdown copy loaded:
 
@@ -22,12 +57,12 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.5"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.6"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.5^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.6^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.5 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
-  git show rich-markdown-v0.0.5:LICENSE > "$install_dir/LICENSE"
+  git archive rich-markdown-v0.0.6 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git show rich-markdown-v0.0.6:LICENSE > "$install_dir/LICENSE"
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
@@ -40,6 +75,7 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 ```text
 /rich-markdown status
 /rich-markdown setup
+/rich-markdown setup install
 /rich-markdown demo
 /rich-markdown demo math
 /rich-markdown demo blocks
@@ -59,8 +95,9 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 /rich-markdown clear-images
 ```
 
-- `status`: renderer, protocol, cell size, fallback reason, retained images, queue/failure counts and last worker-job latency. The latency is client-side job time, not an end-to-end guarantee.
-- `setup`: terminal-specific guidance, **without changing anything**. In Apple Terminal it explains the Ghostty/Kitty requirement. Never force `PI_IMAGE_PROTOCOL` on an unsupported terminal; Pi settings override environment variables.
+- `status` (also `/rich-markdown` with no argument): a theme-aware, read-only status overlay. The summary groups effective rendering, terminal capability and preferences; press `d` for worker/image diagnostics and configuration commands. See [Reading the status screen](#reading-the-status-screen).
+- `setup`: terminal-specific guidance and installed Ghostty/Kitty/Homebrew detection, **without changing anything**. In Apple Terminal it explains the Ghostty/Kitty requirement. Never force `PI_IMAGE_PROTOCOL` on an unsupported terminal; Pi settings override environment variables.
+- `setup install`: the same optional Ghostty offer for existing users, with a native confirmation dialog displaying the exact command. Already installed compatible terminals are skipped. No other Pi plugins or runtimes are installed; no terminal/Pi settings or package registrations are changed. Start only while Pi is idle; duplicate setup commands are rejected. Reload/exit cancels an active installer process. This is TUI-only and is never invoked automatically.
 - `demo`, `demo math`, `demo blocks`: synthetic, display-only samples, including the Gaussian integral, Basel sum, small-angle approximation, matrices, code, Mermaid and pink/blue/green surfaces. No model request or context entry is made.
 - `source`: opens the last completed assistant answer's original Markdown/LaTeX in Pi's native editor for selection/copy. Edits are discarded; nothing is sent. This is the source-copy alternative to selecting raster placeholders.
 - `preview` / `export`: generate a private temporary HTML document from **only the last completed assistant answer**, excluding user messages, thinking and tools. `preview` also opens it on macOS; other platforms report its path. `demo` selects synthetic content. This is not a permanent export.
@@ -70,6 +107,31 @@ For persistent use, install a tagged snapshot in a fresh stable directory **outs
 - `clear-images`: frees owned Kitty images and reuploads on the next render; useful after an external terminal-side clear.
 
 Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`): `enabled: true`, `math: "auto"`, `prompt: true` by default. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected. RPC, JSON and print mode get neither rendering hooks nor the prompt guideline.
+
+### Reading the status screen
+
+The default summary fits a typical 80-column terminal and separates four groups:
+
+- **Overview:** whether the renderer is on, off or unavailable; the effective math mode; and a short reason for that choice. Off/unavailable means native Pi rendering, not an active Rich Markdown image path. A stopped math worker is a visible warning; cached images may remain.
+- **Terminal & capability:** terminal name, regular/fullscreen TUI mode, detected protocol and potential image support. Capability is **not** a claim that images are enabled or that a formula has already rendered.
+- **Preferences:** automatic/text math, Pi's `terminal.showImages`, and the LaTeX prompt guideline for future TUI turns. An enabled guideline is labeled inactive when the renderer is off or not initialized.
+- **Commands:** terminal guidance and a formula demo to run after closing the overlay. Diagnostics also lists the existing preference and image-recovery commands; the screen itself never runs them.
+
+Default keys:
+
+| Key | Action |
+| --- | --- |
+| `d` | Switch between summary and diagnostics; start at the top of the selected view |
+| `Esc`, `Enter`, `Ctrl+C` or `q` | Close and return focus to Pi |
+| `Up` / `Down` | Scroll one row when content does not fit |
+| `PageUp` / `PageDown` | Scroll a page |
+| `Home` / `End` | Go to the top / bottom |
+
+Pi's configured `tui.select.*` cancel, confirm and navigation keys are respected; `q`, `d`, `Home` and `End` are local shortcuts. The footer shows the configured keys and visible row range when scrolling is needed. Narrow screens wrap labels/values using Unicode terminal widths; short screens scroll with a fixed footer. Extremely small screens shorten the frame/hints, but keyboard close and navigation remain available. Only ordinary terminal text, box drawing and arrows are used—no Nerd Font or proprietary font is required. Colors follow Pi's theme, including changes while the overlay is open.
+
+Diagnostics separates runtime versions/cell size, MathJax jobs, retained Kitty images and local thumbnails. **`Unavailable` is not zero; `Not measured` is not `0 ms`.** Last-job time is client-side worker time, not end-to-end display latency. Pi's reported cell dimensions may be defaults, not a confirmed measurement. Retained image counts do not prove current image rendering. State is read from memory on host redraws, without a polling timer.
+
+Opening, navigating and closing status does not save preferences, edit terminal settings, add session/model-context entries, call a model or start rendering jobs. The status screen never invokes `setup install`; guided installation remains a separate, explicitly approved action.
 
 ## Rendering and terminal support
 
@@ -102,6 +164,8 @@ Kitty Unicode placeholder cells carry the grid and a stable per-session image ID
 
 ## Privacy and resource limits
 
+Explicit, approved installation contacts the configured npm registry or Homebrew/application download services and uses their normal caches; it does not send conversation content or make model calls. Package-manager output is discarded by the installer rather than saved in Pi's transcript. Package managers may retain their own logs/caches and install their own dependencies. Homebrew auto-update, analytics and sudo use (`HOMEBREW_NO_SUDO=1`) are disabled for the installer subprocess, not as global preferences. Subprocesses have no interactive stdin; password/authentication requirements fail rather than being automated. Cancellation sends SIGINT and then SIGKILL to owned process groups and observed descendants, including Homebrew's separate command groups. Before each signal, a bounded `ps` snapshot rechecks process IDs, groups and start times, never arguments or environment. Missing or changed metadata prevents descendant/group signals; only the still-live direct child has a fallback signal. Inspection and POSIX signalling are not atomic, and start-time precision is platform-limited, so cleanup remains best-effort if processes escape or cannot be verified. This is not an OS sandbox. Setup does not launch apps, change shell profiles, force graphics protocols, or install anything on session startup. Local settings backups can contain private settings: keep them private and remove them yourself when no longer needed.
+
 Formula source and TUI rasters stay in memory, apart from the graphics stream sent to the terminal. They are not added to messages or deliberately logged/saved. Terminal logging, scrollback and terminal-managed image caches are outside the plugin's control. Worker diagnostics are discarded. A renderer is not an OS sandbox.
 
 Automatic local thumbnails are confined to the working directory. Unsupported platforms and network/UNC paths are rejected **before filesystem access**. Symlinks and opened descriptors are checked using `/usr/sbin/lsof` on macOS or `/proc/self/fd` on Linux; missing verification retains references. FIFOs/non-regular files are rejected. Unsupported platforms, including native Windows, do not read unverifiable local images.
@@ -128,11 +192,13 @@ npm ci --ignore-scripts --legacy-peer-deps
 npm run check
 npm test
 npm audit --omit=dev
+bash -n install.sh
+node --check scripts/install.mjs
 ```
 
 The full suite requires macOS/Linux, Pi SDK/TUI exactly 1.3.0 and the repository Translator card. Host discovery does not depend on the author's home directory. Set `PI_SDK_PATH` to the desired SDK's `dist/index.js`; TUI resolves from that same installation. A standalone copy needs `PI_TRANSLATOR_CARD_PATH` pointing to Translator's `pi/card.mjs`. Missing dependencies **fail**, not silently skip. Type checking resolves declarations in memory, without generated host files. Native Windows full-suite execution is unsupported; its no-filesystem fallback is tested with mocks, never a real network share.
 
-Tests use synthetic content, isolated configuration, real Pi components/extension loading, xterm cell emulation and mocked HTTPS; no credentials or paid model calls. Coverage includes streaming closure, real custom/Translator cards, immutable source, literal code, source-copy/prompt controls, image-setting reload, wrapping/ANSI attributes, both TUI modes, same-size redraw/resume, resize/overlays, cache/worker limits, containment/SSRF, preview consent and cleanup. See the release notes for actual counts and unresolved platform checks. Automated protocol/cell tests do **not** establish physical graphics quality or browser appearance.
+Tests use synthetic content, isolated configuration, real Pi components/extension loading, xterm cell emulation and mocked HTTPS; no credentials or paid model calls. Coverage includes streaming closure, real custom/Translator cards, immutable source, literal code, source-copy/prompt controls, image-setting reload, wrapping/ANSI attributes, both TUI modes, same-size redraw/resume, resize/overlays, status command loading and keyboard focus/scroll/close, status theme/Unicode/narrow-screen handling and inactive/fallback states, cache/worker limits, containment/SSRF, preview consent and cleanup. See the release notes for actual counts and unresolved platform checks. Automated protocol/cell tests do **not** establish physical graphics quality or browser appearance. Installer tests use synthetic package/app inventories, isolated settings and mocked npm/Homebrew commands; real Node child processes test cancellation and argument handling. They do not install a desktop terminal or prove a live Homebrew/distro download succeeds.
 
 Run `node scripts/benchmark.mjs` for synthetic closed-formula-to-placeholder timing through the real assistant component, worker and 32 ms repaint scheduler (no terminal transport/GPU). Optional synthetic proofs: `node test/kitty-proof.mjs` composites actual transmitted PNGs into a cell grid; `FORCE_COLOR=3 node test/render-proof.mjs` makes text-cell proofs (`--math` / `--inline` variants). Both print a private temporary directory; remove it when finished. These are not live screenshots. System-font fallback can differ from a terminal. Manually check all demos in Ghostty/Kitty and Apple Terminal, and `preview demo` in a browser. If a browser harness blocks local files, do not bypass it with a server.
 
@@ -140,7 +206,7 @@ Run `node scripts/benchmark.mjs` for synthetic closed-formula-to-placeholder tim
 
 Version 0.0.4 was the first repository source release. The earlier local sequence **0.0.1 → 0.0.2 → 0.0.3** is documented history, not independently recoverable Git releases. See the [changelog](CHANGELOG.md) and [import provenance](docs/provenance.md). Development uses `rich-markdown`; release tags are `rich-markdown-v<version>`. Existing package identity, commands and persisted entry IDs are retained. Dependency/Pi versions are independent of the plugin version; old demo entries are not migrated.
 
-Use `off` for immediate native fallback. To roll back, register only the previous stable package path and reload. To uninstall a stable copy, run `pi remove /absolute/path/to/that/copy`, then `/reload`. For legacy `local/rich-markdown`, remove only that package entry from Pi settings. After unloading, optionally remove that package directory and `<agent-dir>/rich-markdown.json`. Do not remove other extensions, settings or conversations. Inspect leftover `pi-rich-preview-` temporary directories after a crash before deleting them. Saved synthetic demo entries remain.
+Use `off` for immediate native fallback. To roll back, register only the previous stable package path and reload. To uninstall a stable copy, run `pi remove /absolute/path/to/that/copy`, then `/reload`. For legacy `local/rich-markdown`, remove only that package entry from Pi settings. After unloading, optionally remove that package directory and `<agent-dir>/rich-markdown.json`. Do not remove other extensions, settings or conversations. Inspect leftover `pi-rich-preview-` temporary directories after a crash before deleting them. Saved synthetic demo entries remain. Ghostty/Kitty and Homebrew are independent applications: removing Rich Markdown does not uninstall them or their dependencies. Installer-created settings backups and failed stable copies are retained for deliberate inspection/cleanup; do not restore an old settings backup over newer unrelated changes.
 
 ## License
 
