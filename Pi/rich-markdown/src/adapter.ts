@@ -38,6 +38,7 @@ interface Formula {
   imageData?: MathImage;
 }
 interface Frame {
+  draft: boolean;
   generation: number;
   depth: number;
   context?: MarkdownTransformContext;
@@ -57,6 +58,8 @@ export interface AdapterOptions {
   images(): boolean;
   foreground(context: MarkdownTransformContext): string;
   math(request: MathRequest): MathImage | undefined;
+  /** Separate bounded worker/cache for transient, never-transcript drafts. */
+  draftMath?(request: MathRequest): MathImage | undefined;
   /** Unicode virtual placements (Kitty/Ghostty) are available. */
   placeholders?(): boolean;
   /** Zero-width escape sink for image transmission; defaults to stdout. */
@@ -124,6 +127,11 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     enabled: placeholderMath,
     write: options.sequence,
   });
+  // Draft placements are disposable: editing must not consume the transcript's
+  // retained-image budget or delete pixels from an already displayed answer.
+  const draftKitty = new KittyTransport({ enabled: placeholderMath, write: options.sequence });
+  const drafts = new WeakSet<object>();
+  let draftSignature = '';
   let environment = '';
   const MAX_COMPONENT_IMAGES = 64;
 
@@ -147,7 +155,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     inline: boolean): { lines: string[]; columns: number } | undefined {
     if (!frame.context || source.length > 8192 || width < (inline ? 6 : 8) ||
         (inline && (frame.tables > 0 || frame.inlineDisabled)) ||
-        frame.images >= MAX_COMPONENT_IMAGES || frame.context.messageType === 'assistant-thinking') return undefined;
+        frame.images >= (frame.draft ? 8 : MAX_COMPONENT_IMAGES) || frame.context.messageType === 'assistant-thinking') return undefined;
     if (!placeholderMath()) return undefined;
     const cell = tui.getCellDimensions();
     if (!(cell.widthPx >= 4 && cell.widthPx <= 256 && cell.heightPx >= 4 && cell.heightPx <= 256)) return undefined;
@@ -156,7 +164,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     frame.images++;
     const maxColumns = Math.max(1, Math.min(inline ? 24 : 200, Math.floor(width)));
     const foreground = formulaColor(component, frame);
-    const result = options.math({
+    const result = (frame.draft ? options.draftMath : options.math)?.({
       source,
       foreground,
       emPx: Math.max(8, Math.min(64, cell.heightPx)),
@@ -164,9 +172,10 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         maxColumns, maxRows: inline ? 1 : 32 },
     });
     if (!result?.columns || !result.rows || result.columns > maxColumns) return undefined;
-    const id = kitty.id(JSON.stringify([source, result.columns, result.rows, cell.widthPx, cell.heightPx, inline, foreground]));
-    if (!kitty.transmit(id, result.data, result.columns, result.rows)) return undefined;
-    const lines = kitty.placeholders(id, result.columns, result.rows);
+    const transport = frame.draft ? draftKitty : kitty;
+    const id = transport.id(JSON.stringify([source, result.columns, result.rows, cell.widthPx, cell.heightPx, inline, foreground]));
+    if (!transport.transmit(id, result.data, result.columns, result.rows)) return undefined;
+    const lines = transport.placeholders(id, result.columns, result.rows);
     if (!lines) return undefined;
     if (inline) {
       const run = stripVTControlCharacters(lines[0]);
@@ -247,7 +256,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     const reference = tui.wrapTextWithAnsi(component.renderInlineTokens([token], style), inner);
     const frame = frames.get(component);
     const cell = tui.getCellDimensions();
-    const thumbnail = width >= 12 && !frame?.context?.isStreaming && frame?.context?.messageType !== 'assistant-thinking'
+    const thumbnail = width >= 12 && !frame?.draft && !frame?.context?.isStreaming && frame?.context?.messageType !== 'assistant-thinking'
       ? options.thumbnail?.(token.href ?? '', Math.min(64, inner), 2 * cell.widthPx / cell.heightPx) : undefined;
     if (!thumbnail) return panel(tui, width, 'Image · reference', reference, paint(component));
     const mode = tui.getTerminalColorMode();
@@ -280,12 +289,22 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     if (nextEnvironment !== environment) {
       environment = nextEnvironment;
       kitty.reset();
+      draftKitty.reset();
       generation++;
+    }
+    const draft = drafts.has(this);
+    if (draft) {
+      const signature = `${width}:${this.text}`;
+      if (signature !== draftSignature) {
+        draftSignature = signature;
+        draftKitty.reset();
+        originalInvalidate.call(this);
+      }
     }
     const surfaceKey = JSON.stringify([ownSurface?.sample, parentSurface?.sample, surfaces.depth > 0]);
     if (!frame || frame.generation !== generation || frame.surfaceKey !== surfaceKey) originalInvalidate.call(this);
     if (!frame || !this.cachedLines || this.cachedText !== this.text || this.cachedWidth !== width || frame.generation !== generation || frame.surfaceKey !== surfaceKey) {
-      frame = { generation, depth: 0, formulas: new Map(), images: 0, tables: 0, surfaceKey,
+      frame = { draft, generation, depth: 0, formulas: new Map(), images: 0, tables: 0, surfaceKey,
         inlineWidth: Math.max(1, width - this.paddingX * 2), inlineDisabled: false, inlineRuns: new Map(),
         colored: Boolean(ownSurface?.code || parentSurface?.code), inBox: surfaces.depth > 0,
         canvas: ownSurface?.rgb ?? parentSurface?.rgb };
@@ -401,7 +420,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       const completeMath = token.type === 'latexBlock' && !token.pending;
       // Non-placeholder image backends need native, top-level reservation rows.
       // Completed expressions can upgrade while the rest of the answer streams.
-      if (topLevel && !this.defaultTextStyle?.bgColor && !frame.inBox && (completeMath || isMathFence) && token.text && frame.context &&
+      if (topLevel && !frame.draft && !this.defaultTextStyle?.bgColor && !frame.inBox && (completeMath || isMathFence) && token.text && frame.context &&
           frame.context.messageType !== 'assistant-thinking' && !placeholderMath() &&
           this.options.renderLatex !== false && options.images() && tui.getCapabilities().images &&
           frame.formulas.size < 64 && token.text.length <= 8192) {
@@ -427,7 +446,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         const lang = token.lang?.split(/\s+/)[0] || 'code';
         const code = token.text ?? '';
         let label = lang.toLowerCase() === 'mermaid' ? 'Mermaid · source' : lang;
-        if (lang.toLowerCase() === 'mermaid' && options.diagrams?.() !== false && !frame.context?.isStreaming && completeFence) {
+        if (lang.toLowerCase() === 'mermaid' && !frame.draft && options.diagrams?.() !== false && !frame.context?.isStreaming && completeFence) {
           const drawing = diagrams.render(code, Math.max(1, width), tui, theme);
           label = drawing.label;
           if (drawing.lines) {
@@ -459,12 +478,20 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       return markdown;
     },
     invalidate() { generation++; },
-    attachTerminal(terminal: { write(text: string): void }) { kitty.attach(terminal); },
+    useDraft(component: object) { drafts.add(component); },
+    clearDraft() { draftKitty.reset(); draftSignature = ''; },
+    attachTerminal(terminal: { write(text: string): void }) {
+      // Unwind in reverse order before reattaching nested writer observers.
+      draftKitty.detachTerminal();
+      kitty.attach(terminal);
+      draftKitty.attach(terminal);
+    },
     mathStatus() { return kitty.status(); },
-    clearImages() { kitty.reset(); generation++; },
+    clearImages() { kitty.reset(); draftKitty.reset(); generation++; },
     dispose() {
       if (disposed) return;
       disposed = true;
+      draftKitty.dispose();
       kitty.dispose();
       // Purge placeholders even from components retained across /reload.
       for (const ref of live) {

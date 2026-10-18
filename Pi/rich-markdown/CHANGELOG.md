@@ -2,6 +2,26 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Added
+
+- Add an enabled-by-default, read-only live draft dock immediately **above** Pi's native editor, controlled by `draft: true` and `/rich-markdown draft on|off`. Formatted Markdown and completed LaTeX appear while typing; raw source remains editable below. This is not a full in-place WYSIWYG editor: no editor replacement/input hook, preserving native input and existing custom editors.
+- Preview up to four local standalone paths or Markdown image references as compact basenames/cards, including quoted/escaped paths, `@`, `~/` and local file URLs. Use native image previews when protocol and `terminal.showImages` allow, with ANSI thumbnail/text fallback elsewhere; underlying path text is preserved.
+- Compact eligible standalone image-path lines in Pi's default editor as filename labels. Move the cursor inside a path to reveal its source; the line end compacts it again. Keep native cursor markers, undo, paste expansion and submission, skip custom editors/autocomplete, and restore source rendering with `draft off`.
+- Add **Ctrl+Alt+I** confirmation for exact canonical files outside the working directory, including Pi clipboard temporary paths. Authorization binds verified file metadata, never a folder. In-directory reads remain automatic when images are enabled; transcript thumbnail containment is unchanged.
+
+### Safety and limits
+
+- Keep draft rendering display-only: no uploads, remote fetching, network/UNC paths or input `data:` images, no prompt/submission changes or new session entries. An image card does not prove image bytes are attached to a model request; Pi inserts paths on clipboard image paste. Denied/unavailable images retain labels.
+- Clear the dock on empty/submitted/off drafts, revoke exact-file consent and cached bytes when references are removed, and ignore stale reads/approvals. Limit drafts to 16,384 source characters with a paused notice above that limit, and a tail viewport capped at 18 rows / 35% terminal height. Limit images to four, 8 MiB each / 16 MiB total original bytes, four million pixels / 8,192 pixels per side, with serial five-second reads.
+- Give draft formulas separate worker/cache and transport budgets from transcript graphics; draft changes do not invalidate transcript layout caches. Incomplete math and ordinary code remain literal; live Mermaid stays code instead of recomputing diagrams on every keystroke.
+- Share raster-structure/frame-size validation between native previews and thumbnails; sanitize PNG metadata and GIF frames, cancel stale native consent dialogs, and constrain actual iTerm2 image geometry before drawing above the editor.
+
+### Notes
+
+- Update both user guides and the rendering design with draft commands/defaults, privacy, limitations, cleanup and verification requirements. These are Unreleased development changes: existing 0.0.6 installations remain unchanged, with no version bump or release. Documentation updates do not establish host/visual test results.
+
 ## 0.0.6 — 2026-10-18
 
 ### Added

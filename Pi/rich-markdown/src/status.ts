@@ -14,6 +14,7 @@ export interface StatusState {
   mathPreference: 'auto' | 'unicode';
   showImages?: boolean;
   prompt: boolean;
+  draft?: boolean;
   mode?: string;
   /** Capability report, independent of the user's rendering preferences. */
   terminal: TerminalReport;
@@ -87,6 +88,7 @@ function sections(state: StatusState, details: boolean): Section[] {
         { label: 'Math', value: '/rich-markdown math auto|text' },
         { label: 'Pi images', value: '/rich-markdown images on|off (reloads Pi)' },
         { label: 'LaTeX prompt', value: '/rich-markdown prompt on|off' },
+        { label: 'Live draft', value: '/rich-markdown draft on|off · Ctrl+Alt+I approves external image previews' },
         { label: 'Reupload', value: '/rich-markdown clear-images' },
       ] },
     ];
@@ -110,6 +112,7 @@ function sections(state: StatusState, details: boolean): Section[] {
     { title: 'Preferences', rows: [
       { label: 'Math', value: state.mathPreference === 'auto' ? 'Auto · prefer images where supported' : 'Text · no formula images' },
       { label: 'Pi images', value: `${onOff(state.showImages)} · terminal.showImages` },
+      { label: 'Live draft', value: `${onOff(state.draft)} · ${active ? 'preview above the source editor' : 'inactive while renderer is off/unavailable'}` },
       { label: 'LaTeX prompt', value: `${onOff(state.prompt)} · ${state.prompt && (!state.enabled || state.showImages === undefined) ? 'not applied while off/uninitialized' : 'guideline for future TUI turns'}` },
     ] },
     { title: 'Commands · after closing', rows: [

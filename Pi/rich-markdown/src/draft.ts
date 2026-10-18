@@ -1,0 +1,289 @@
+import { basename, join } from 'node:path';
+import { homedir } from 'node:os';
+import { Lexer, type Token, type Tokens } from 'marked';
+import type { ExtensionUIContext } from '@earendil-works/pi-coding-agent';
+import type { Markdown, TUI } from '@earendil-works/pi-tui';
+import { DraftImages } from './draft-images.ts';
+import { ThumbnailCache } from './thumbnail-cache.ts';
+import { renderThumbnail } from './thumbnails.ts';
+import { usableProtocol } from './terminal.ts';
+
+type Tui = typeof import('@earendil-works/pi-tui');
+const MAX_SOURCE = 16_384;
+const raster = /\.(?:png|jpe?g|gif|webp)$/i;
+const control = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
+const escapeMarkdown = (text: string) => text.replace(/[\\`*_[\]<>!]/g, '\\$&');
+
+/** Local references only; no shell execution, environment substitution or URL fetch. */
+function localReference(value: string): string | undefined {
+  if (value.startsWith('@')) value = value.slice(1);
+  if (!value || value.length > 8192 || control.test(value) || /^[\\/]{2}/.test(value)) return;
+  if (/^[a-z][a-z\d+.-]*:/i.test(value)) {
+    if (!/^file:\/\/\//i.test(value)) return;
+    try {
+      const url = new URL(value);
+      if (url.hostname || url.search || url.hash || !raster.test(url.pathname)) return;
+    } catch { return; }
+  } else if (!raster.test(value) || /[<>|]/.test(value)) return;
+  return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value;
+}
+
+/** Recognize complete shell-quoted/escaped drop paths, never evaluate them. */
+function pathLine(line: string): string[] | undefined {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('`') || trimmed.startsWith('![')) return;
+  const words: string[] = [];
+  let word = '', quote = '', started = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const char = trimmed[i];
+    if (char === '\\' && quote !== "'") {
+      if (i + 1 >= trimmed.length) return;
+      word += trimmed[++i]; started = true;
+    } else if (quote) {
+      if (char === quote) quote = ''; else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char; started = true;
+    } else if (/\s/.test(char)) {
+      if (started) { words.push(word); word = ''; started = false; }
+    } else { word += char; started = true; }
+  }
+  if (quote) return;
+  if (started) words.push(word);
+  const paths = words.map(localReference);
+  if (paths.length && paths.every(path => path !== undefined)) return paths as string[];
+  // Native clipboard file paths can contain unquoted spaces. Require an
+  // explicit path prefix, not a prose sentence ending with an image name.
+  if (/^(?:@?(?:\/|\.\.?\/|~\/)|file:\/\/\/)/i.test(trimmed) && !/["'\\]/.test(trimmed)) {
+    const path = localReference(trimmed);
+    if (path) return [path];
+  }
+}
+
+export function imageName(href: string): string {
+  try {
+    const path = /^file:/i.test(href) ? decodeURIComponent(new URL(href).pathname) : href;
+    return basename(path).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 160) || 'Image';
+  } catch { return 'Image'; }
+}
+
+/** The resulting Markdown is a view, never a replacement for editor text. */
+export function parseDraft(source: string, onImageLine?: (line: number, paths: string[]) => void):
+  { markdown: string; images: string[]; limited: boolean } {
+  if (source.length > MAX_SOURCE) return { markdown: '', images: [], limited: true };
+  const images: string[] = [];
+  const label = (href: string) => {
+    const path = localReference(href);
+    if (path && !images.includes(path) && images.length < 4) images.push(path);
+    return `**Image · ${escapeMarkdown(path ? imageName(path) : 'external reference')}**`;
+  };
+  function inline(raw: string, tokens?: Token[]): string {
+    if (!tokens) return raw;
+    let cursor = 0, output = '';
+    for (const token of tokens) {
+      const offset = raw.indexOf(token.raw, cursor);
+      if (offset < 0) continue;
+      output += raw.slice(cursor, offset);
+      output += token.type === 'image' ? label(token.href) :
+        token.type === 'codespan' || token.type === 'html' ? token.raw :
+        inline(token.raw, 'tokens' in token ? token.tokens : undefined);
+      cursor = offset + token.raw.length;
+    }
+    return output + raw.slice(cursor);
+  }
+  const hasCode = (tokens?: Token[]): boolean => Boolean(tokens?.some(token =>
+    token.type === 'codespan' || ('tokens' in token && hasCode(token.tokens))));
+  let sourceOffset = 0, sourceLine = 0;
+  const markdown = Lexer.lex(source).map(token => {
+    const offset = onImageLine ? source.indexOf(token.raw, sourceOffset) : -1;
+    if (offset >= 0) sourceLine += source.slice(sourceOffset, offset).split('\n').length - 1;
+    const tokenLine = sourceLine;
+    if (offset >= 0) {
+      sourceOffset = offset + token.raw.length;
+      sourceLine += token.raw.split('\n').length - 1;
+    }
+    if (token.type === 'code' || token.type === 'html' || /\$|\\[([]/.test(token.raw)) return token.raw;
+    if (token.type === 'paragraph') {
+      // Keep code spans intact, even when a multiline span crosses a path line.
+      if (!hasCode(token.tokens)) {
+        const lines = token.raw.split('\n');
+        if (lines.some(line => pathLine(line))) {
+          return lines.map((line, index) => {
+            const paths = pathLine(line);
+            if (!paths) return inline(line, Lexer.lexInline(line));
+            const result = paths.map(label).join('\n\n');
+            if (offset >= 0 && paths.every(path => images.includes(path))) onImageLine?.(tokenLine + index, paths);
+            return result;
+          }).join('\n');
+        }
+      }
+    }
+    if (token.type === 'list') return inline(token.raw, token.items.flatMap((item: Tokens.ListItem) => item.tokens));
+    return inline(token.raw, 'tokens' in token ? token.tokens : undefined);
+  }).join('');
+  return { markdown, images, limited: false };
+}
+
+/** Source line numbers eligible for compact labels in Pi's default editor. */
+export function draftImageLines(source: string): Map<number, string[]> {
+  const lines = new Map<number, string[]>();
+  if (!/^\s*(?:\/[\w-]+(?:\s|$)|!(?!\[))/.test(source)) {
+    parseDraft(source, (line, paths) => lines.set(line, paths));
+  }
+  return lines;
+}
+
+export interface DraftOptions {
+  ui: Pick<ExtensionUIContext, 'getEditorText' | 'confirm' | 'theme'>;
+  host: TUI;
+  cwd: string;
+  enabled(): boolean;
+  showImages(): boolean;
+  markdownTheme(): ConstructorParameters<Tui['Markdown']>[3];
+  useDraft(component: Markdown): void;
+  clearMath(): void;
+  requestRender(): void;
+}
+
+/** Read-only dock: no editor factory, input hook, timer polling or context entry.
+ * Native editor redraws sample the draft after editing, paste, undo or history.
+ * Image/equation completions request their own bounded repaint. */
+export function createDraftPreview(tui: Tui, options: DraftOptions) {
+  let disposed = false;
+  let source = '', parsed = parseDraft('');
+  let markdown: Markdown | undefined;
+  const native = new Map<string, { image: InstanceType<Tui['Image']>; key: string }>();
+  const repaint = () => { if (!disposed) options.requestRender(); };
+  const images = new DraftImages({ cwd: options.cwd, onChange: repaint,
+    dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined });
+  const thumbnails = new ThumbnailCache({ cwd: options.cwd, onChange: repaint,
+    dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined });
+
+  function removeNative(href: string) {
+    const image = native.get(href)?.image;
+    native.delete(href);
+    const id = image?.getImageId();
+    if (id !== undefined) {
+      try { options.host.terminal.write(tui.deleteKittyImage(id)); } catch { /* Closing terminal. */ }
+    }
+  }
+  function sync() {
+    const text = options.enabled() ? options.ui.getEditorText() : '';
+    // Shell and slash commands are not Markdown prompts. Absolute image paths
+    // contain a further slash and remain eligible for file-reference previews.
+    const next = /^\s*(?:\/[\w-]+(?:\s|$)|!(?!\[))/.test(text) ? '' : text;
+    if (next !== source) {
+      source = next;
+      parsed = parseDraft(source);
+      options.clearMath();
+      markdown?.setText(parsed.markdown);
+    }
+    images.update(options.showImages() ? parsed.images : []);
+    for (const href of native.keys()) if (!options.showImages() || !parsed.images.includes(href)) removeNative(href);
+  }
+  const result = {
+    async approveImages() {
+      if (disposed || !options.enabled() || !options.showImages()) return;
+      sync();
+      await images.approve(async (names, signal) => {
+        const accepted = await options.ui.confirm('Allow local draft image previews?',
+          names.join('\n') + '\n\nRead only these exact files for this draft. Nothing is uploaded or added to the model request by this preview. Removing the reference revokes permission.', { signal });
+        // An open dialog does not necessarily redraw the editor. Recheck now.
+        if (!disposed) sync();
+        return accepted && !disposed;
+      });
+    },
+    render(width: number): string[] {
+      if (disposed || width < 1) return [];
+      sync();
+      if (!source.trim()) return [];
+      const theme = options.ui.theme;
+      const fit = (text: string) => tui.truncateToWidth(text, width, '…');
+      const rows = options.host.terminal?.rows ?? 40;
+      const height = Math.max(1, Math.min(18, Math.floor(rows * 0.35)));
+      if (parsed.limited) return [fit(theme.fg('muted', 'Live preview paused · draft exceeds 16,384 characters'))];
+      if (height < 3) return [fit(theme.fg('muted', 'Live draft · source below'))];
+      if (!markdown) {
+        markdown = new tui.Markdown(parsed.markdown, 0, 0, options.markdownTheme());
+        options.useDraft(markdown);
+      }
+      const lines = [fit(theme.fg('accent', 'Live draft · source below'))];
+      const body = markdown.render(width);
+      const imageRows = options.showImages() && parsed.images.length ? Math.min(height - 3, 7) : 0;
+      const textRows = Math.max(1, height - 1 - imageRows);
+      // Tail follows typing; truncated output is explicitly labeled. Draft math
+      // uses ordinary Kitty cells or text, never native image reservation rows.
+      if (body.length > textRows) {
+        if (textRows > 1) lines.push(fit(theme.fg('dim', '… earlier draft content')));
+        lines.push(...body.slice(-(textRows > 1 ? textRows - 1 : 1)));
+      } else lines.push(...body);
+      if (!options.showImages()) return lines;
+      for (const href of parsed.images) {
+        if (lines.length >= height - 1) break;
+        const state = images.get(href);
+        const caption = `Image · ${imageName(href)}`;
+        if (state?.state !== 'ready') {
+          const hint = state?.state === 'blocked' ? 'Ctrl+Alt+I to allow preview' :
+            state?.state === 'unavailable' ? 'preview unavailable' : 'loading preview…';
+          lines.push(fit(theme.fg('muted', `${caption} · ${hint}`)));
+          continue;
+        }
+        lines.push(fit(theme.fg('muted', caption)));
+        const remaining = Math.min(6, height - lines.length - 1);
+        if (remaining < 1) continue;
+        const cell = tui.getCellDimensions();
+        const protocol = tui.getCapabilities().images;
+        // Pi's iTerm2 encoder uses integer-cell width + height=auto. Round DOWN
+        // so the actual pixels, not just reservation rows, fit above the editor.
+        const safeWidth = protocol === 'iterm2' ? Math.floor(remaining * cell.heightPx *
+          state.dimensions!.widthPx / (state.dimensions!.heightPx * cell.widthPx)) : 48;
+        if (safeWidth >= 1 && usableProtocol(protocol, options.host.mode === 'fullscreen')) {
+          const maxWidth = Math.max(1, Math.min(48, width, safeWidth));
+          const key = `${remaining}:${maxWidth}:${state.mime}`;
+          let cached = native.get(href);
+          if (cached?.key !== key) {
+            removeNative(href);
+            cached = { key, image: new tui.Image(state.data!, state.mime!, { fallbackColor: text => options.ui.theme.fg('dim', text) },
+              { maxWidthCells: maxWidth, maxHeightCells: remaining, filename: imageName(href) }, state.dimensions) };
+            native.set(href, cached);
+          }
+          try {
+            const bitmap = cached.image.render(width);
+            // Keep escape sequences AND every empty reservation row intact.
+            if (bitmap.length <= remaining) lines.push(...bitmap);
+          } catch {
+            lines.push(fit(theme.fg('dim', 'Image preview unavailable')));
+          }
+        } else {
+          const aspect = 2 * cell.widthPx / cell.heightPx;
+          const columns = Math.max(1, Math.min(32, width,
+            Math.floor(2 * remaining * state.dimensions!.widthPx / (state.dimensions!.heightPx * aspect))));
+          const thumb = thumbnails.get(`data:${state.mime};base64,${state.data}`, columns, aspect);
+          const mode = tui.getTerminalColorMode();
+          const bitmap = thumb ? renderThumbnail(thumb, {
+            foreground: (r, g, b) => tui.foregroundAnsi(tui.rgbColor(r, g, b), mode),
+            background: (r, g, b) => tui.backgroundAnsi(tui.rgbColor(r, g, b), mode),
+          }) : [];
+          if (bitmap.length && bitmap.length <= remaining) lines.push(...bitmap);
+          else lines.push(fit(theme.fg('dim', 'Image ready · pixel preview needs a compatible terminal')));
+        }
+      }
+      return lines;
+    },
+    invalidate() {
+      markdown = undefined; // Rebuild with the active theme, not saved ANSI colors.
+      for (const entry of native.values()) entry.image.invalidate();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const href of native.keys()) removeNative(href);
+      images.dispose();
+      thumbnails.dispose();
+      options.clearMath();
+      source = '';
+      parsed = parseDraft('');
+      markdown = undefined;
+    },
+  };
+  return result;
+}

@@ -32,6 +32,8 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   const oldRender = tui.Markdown.prototype.render;
   const oldBox = tui.Box.prototype.render;
   const oldText = tui.Text.prototype.render;
+  const oldInputLayout = sdk.CustomEditor.prototype.layoutText;
+  const oldInputVisual = sdk.CustomEditor.prototype.buildVisualLineMap;
   const oldCaps = tui.getCapabilities();
   t.after(async () => {
     if (session) {
@@ -75,6 +77,8 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   const confirmations = [];
   const editors = [];
   const statusScreens = [];
+  const widgets = new Map();
+  let draftText = '';
   let repaintCount = 0;
   const host = { invalidate() {}, requestRender() { repaintCount++; } };
   const uiContext = {
@@ -96,7 +100,13 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
       assert.equal(closed, 1, 'status resolves through the supplied custom-UI callback');
       screen.dispose();
     },
-    setWidget(_key, factory) { if (typeof factory === 'function') factory(host); },
+    getEditorText() { return draftText; },
+    setEditorComponent() { assert.fail('The live preview must not replace an existing custom editor'); },
+    setEditorText() { assert.fail('The live preview must not rewrite source'); },
+    setWidget(key, factory) {
+      if (typeof factory === 'function') widgets.set(key, factory(host));
+      else widgets.delete(key);
+    },
   };
   tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: false });
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
@@ -107,10 +117,37 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.deepEqual(errors, []);
   assert.deepEqual(notifications, []);
   assert.notEqual(tui.Markdown.prototype.render, oldRender);
+  assert.notEqual(sdk.CustomEditor.prototype.layoutText, oldInputLayout);
+  const nativeInput = new sdk.CustomEditor({ terminal: { rows: 40 }, requestRender() {} },
+    { borderColor: text => text, selectList: {} }, new KeybindingsManager());
+  const imagePath = '/synthetic/long/directory/image.png';
+  nativeInput.setText(imagePath);
+  assert.match(nativeInput.render(80).map(strip).join('\n'), /\[Image · image.png\]/u);
+  assert.equal(nativeInput.getText(), imagePath);
   const command = async args => {
     const runner = session.extensionRunner;
     await runner.getCommand('rich-markdown').handler(args, runner.createCommandContext());
   };
+  const liveDraft = widgets.get('fhgs-rich-markdown-renderer');
+  assert.ok(liveDraft, 'actual extension registers its draft component');
+  draftText = '**Live draft**';
+  assert.doesNotMatch(liveDraft.render(80).map(strip).join('\n'), /\*\*Live draft\*\*/);
+  assert.match(liveDraft.render(80).map(strip).join('\n'), /Live draft/);
+  assert.equal(draftText, '**Live draft**');
+  assert.equal(session.messages.length, 0);
+  assert.ok(session.extensionRunner.getShortcuts({}).has('ctrl+alt+i'));
+  await command('draft off');
+  assert.deepEqual(liveDraft.render(80), []);
+  assert.match(nativeInput.render(80).map(strip).join('\n'), /\/synthetic\/long\/directory\/image.png/);
+  assert.equal(JSON.parse(await readFile(join(temp, 'rich-markdown.json'), 'utf8')).draft, false);
+  await command('draft on');
+  assert.match(liveDraft.render(80).map(strip).join('\n'), /Live draft/);
+  assert.match(nativeInput.render(80).map(strip).join('\n'), /\[Image · image.png\]/u);
+  draftText = '';
+  assert.deepEqual(liveDraft.render(80), []);
+  // Undo the deliberate configuration fixture so the pre-existing read-only
+  // status assertions still begin with no persisted Rich Markdown preferences.
+  await rm(join(temp, 'rich-markdown.json'));
   const source = '## Heading\n\n### Subheading\n\n- List\n\n```js\nconst n = 2;\n```\n\n$$\\underbrace{x+x}_{2x}$$';
   const message = { role: 'assistant', content: [{ type: 'text', text: source }], stopReason: 'stop' };
   const originalMessage = JSON.stringify(message);
@@ -287,6 +324,8 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.equal(tui.Markdown.prototype.render, oldRender);
   assert.equal(tui.Box.prototype.render, oldBox);
   assert.equal(tui.Text.prototype.render, oldText);
+  assert.equal(sdk.CustomEditor.prototype.layoutText, oldInputLayout);
+  assert.equal(sdk.CustomEditor.prototype.buildVisualLineMap, oldInputVisual);
   const screensBeforeNonTui = statusScreens.length;
   for (const mode of ['json', 'rpc', 'print']) {
     await session.bindExtensions({ mode, uiContext, onError: error => errors.push(error) });
@@ -294,6 +333,7 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
     assert.match(notifications.at(-1).message, /TUI-only renderer/);
     assert.equal(statusScreens.length, screensBeforeNonTui, `${mode} must not open custom terminal UI`);
     assert.equal(tui.Markdown.prototype.render, oldRender, 'non-TUI sessions must not install the adapter');
+    assert.equal(sdk.CustomEditor.prototype.layoutText, oldInputLayout);
     await command('setup install');
     assert.match(notifications.at(-1).message, /TUI-only/);
     assert.equal(confirmations.length, 1, `${mode} setup must not ask to install an application`);

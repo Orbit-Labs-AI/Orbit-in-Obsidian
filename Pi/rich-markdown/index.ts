@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import {
-  getAgentDir, getMarkdownTheme, SettingsManager, VERSION,
+  CustomEditor, getAgentDir, getMarkdownTheme, SettingsManager, VERSION,
   type ExtensionAPI, type ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import * as tui from '@earendil-works/pi-tui';
@@ -19,9 +19,11 @@ import { restoreBackground } from './src/background.ts';
 import { ThumbnailCache } from './src/thumbnail-cache.ts';
 import type { PreviewStore } from './src/preview.ts';
 import { showStatus } from './src/status.ts';
+import { createDraftPreview } from './src/draft.ts';
+import { installDraftInput } from './src/draft-input.ts';
 
-interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean }
-const defaults: Config = { enabled: true, math: 'auto', prompt: true };
+interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean; draft: boolean }
+const defaults: Config = { enabled: true, math: 'auto', prompt: true, draft: true };
 const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
@@ -35,11 +37,15 @@ export default function richMarkdown(pi: ExtensionAPI) {
   let context: ExtensionContext | undefined;
   let adapter: ReturnType<typeof installAdapter> | undefined;
   let math: MathCache | undefined;
+  let draftMath: MathCache | undefined;
+  let draft: ReturnType<typeof createDraftPreview> | undefined;
+  let draftInput: ReturnType<typeof installDraftInput> | undefined;
   let thumbnails: ThumbnailCache | undefined;
   let panelShade: { key: string; prefix: string } | undefined;
   let terminal: tui.TUI | undefined;
   let settings: SettingsManager | undefined;
   let repaint: ReturnType<typeof setTimeout> | undefined;
+  let draftRepaint: ReturnType<typeof setTimeout> | undefined;
   let startupError: string | undefined;
   let previews: PreviewStore | undefined;
   let generation = 0;
@@ -55,10 +61,22 @@ export default function richMarkdown(pi: ExtensionAPI) {
       repaint = undefined;
       if (stopped) return;
       adapter?.invalidate();
+      draft?.invalidate();
       terminal?.invalidate();
       terminal?.requestRender();
     }, 32);
     repaint.unref();
+  }
+
+  function refreshDraft() {
+    if (stopped || draftRepaint) return;
+    draftRepaint = setTimeout(() => {
+      draftRepaint = undefined;
+      if (stopped) return;
+      draft?.invalidate();
+      terminal?.requestRender();
+    }, 32);
+    draftRepaint.unref();
   }
 
   function loadConfig() {
@@ -68,7 +86,8 @@ export default function richMarkdown(pi: ExtensionAPI) {
         throw new Error('Invalid rich-markdown.json; expected enabled:boolean and math:auto|unicode.');
       }
       config = { enabled: value.enabled, math: value.math as Config['math'],
-        prompt: typeof value.prompt === 'boolean' ? value.prompt : true };
+        prompt: typeof value.prompt === 'boolean' ? value.prompt : true,
+        draft: typeof value.draft === 'boolean' ? value.draft : true };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') config = { ...defaults };
       else throw error;
@@ -147,6 +166,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
         foreground: renderContext => tui.colorToHex(
           ctx.ui.theme.colors[renderContext.messageType === 'user' ? 'userMessageText' : 'text']),
         math: request => math?.get(request),
+        draftMath: request => (draftMath ??= new MathCache(refreshDraft)).get(request),
         diagrams: () => settings?.getMermaidRenderingMode() !== 'off',
         thumbnail: (href, columns, aspect) => settings?.getShowImages() ? thumbnails?.get(href, columns, aspect) : undefined,
         resolveLink: href => {
@@ -166,14 +186,30 @@ export default function richMarkdown(pi: ExtensionAPI) {
           if (!stopped) ctx.ui.notify('Rich Markdown fell back to native rendering for incompatible content.', 'warning');
         }),
       });
+      draftInput ??= installDraftInput(CustomEditor, tui, VERSION,
+        () => config.enabled && config.draft && !stopped, text => ctx.ui.theme.fg('muted', text));
       ctx.ui.setWidget(WIDGET, host => {
         terminal = host;
         if (host.terminal) adapter?.attachTerminal(host.terminal);
-        return { render: () => [], invalidate() {} };
+        draft?.dispose();
+        draft = createDraftPreview(tui, {
+          ui: ctx.ui, host, cwd: ctx.cwd,
+          enabled: () => config.enabled && config.draft && !stopped,
+          showImages: () => settings?.getShowImages() ?? false,
+          markdownTheme: getMarkdownTheme,
+          useDraft: component => adapter?.useDraft(component),
+          clearMath: () => adapter?.clearDraft(),
+          requestRender: refreshDraft,
+        });
+        return draft;
       });
       refresh();
     } catch (error) {
       startupError = error instanceof Error ? error.message : 'Rich Markdown could not start.';
+      draft?.dispose();
+      draft = undefined;
+      draftInput?.dispose();
+      draftInput = undefined;
       adapter?.dispose();
       adapter = undefined;
       math?.dispose();
@@ -195,6 +231,14 @@ export default function richMarkdown(pi: ExtensionAPI) {
     await installProcess?.catch(() => undefined);
     clearTimeout(repaint);
     repaint = undefined;
+    clearTimeout(draftRepaint);
+    draftRepaint = undefined;
+    draft?.dispose();
+    draft = undefined;
+    draftInput?.dispose();
+    draftInput = undefined;
+    await draftMath?.dispose();
+    draftMath = undefined;
     adapter?.dispose();
     adapter = undefined;
     await math?.dispose();
@@ -210,8 +254,13 @@ export default function richMarkdown(pi: ExtensionAPI) {
     await oldPreviews?.dispose();
   });
 
+  pi.registerShortcut('ctrl+alt+i', {
+    description: 'Approve exact local files for the current Rich Markdown draft preview',
+    handler: async ctx => { if (ctx.mode === 'tui') await draft?.approveImages(); },
+  });
+
   pi.registerCommand('rich-markdown', {
-    description: 'Rich rendering: status, setup [install], demo [math|blocks], source, preview/export, on/off, math auto|text, images on/off, prompt on/off',
+    description: 'Rich rendering: status, setup [install], demo [math|blocks], source, preview/export, on/off, draft on/off, math auto|text, images on/off, prompt on/off',
     handler: async (args, ctx) => {
       const command = args.trim() || 'status';
       if (ctx.mode !== 'tui') {
@@ -256,7 +305,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
           return {
             version: RELEASE_VERSION, piVersion: VERSION, enabled: config.enabled,
             adapterReady: Boolean(adapter) && !stopped, mathPreference: config.math,
-            showImages: settings?.getShowImages(), prompt: config.prompt, mode: host.mode,
+            showImages: settings?.getShowImages(), prompt: config.prompt, draft: config.draft, mode: host.mode,
             terminal: terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
               placeholderSupport(process.env, protocol)), cell: tui.getCellDimensions(),
               showImages: true, fullscreen: host.mode === 'fullscreen' }),
@@ -351,6 +400,9 @@ export default function richMarkdown(pi: ExtensionAPI) {
       } else if (command === 'on' || command === 'off') {
         saveConfig({ ...config, enabled: command === 'on' });
         ctx.ui.notify(`Rich Markdown ${command}.`, 'info');
+      } else if (command === 'draft on' || command === 'draft off') {
+        saveConfig({ ...config, draft: command === 'draft on' });
+        ctx.ui.notify(`Live draft preview and compact image labels ${config.draft ? 'on' : 'off'}. Editor text is unchanged.`, 'info');
       } else if (command === 'math auto' || command === 'math unicode' || command === 'math text') {
         saveConfig({ ...config, math: command === 'math auto' ? 'auto' : 'unicode' });
         await refreshSettings();
@@ -359,7 +411,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
         saveConfig({ ...config, prompt: command === 'prompt on' });
         ctx.ui.notify(`LaTeX prompt guideline ${config.prompt ? 'enabled' : 'disabled'}.`, 'info');
       } else {
-        ctx.ui.notify('Usage: /rich-markdown [status|setup [install]|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
+        ctx.ui.notify('Usage: /rich-markdown [status|setup [install]|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|draft on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
       }
     },
   });

@@ -61,6 +61,7 @@ async function harness(t) {
         f.dialogs.push({ name, title, message, reply });
         return reply.promise;
       },
+      getEditorText() { return ''; },
       setWidget(_key, factory) { factory({ invalidate() {}, requestRender() {} }); },
     },
   });
@@ -114,7 +115,7 @@ async function harness(t) {
   } };
   const adapter = { installAdapter() {
     f.adapters++;
-    return { transform: text => text, invalidate() {}, dispose() { f.disposed++; } };
+    return { transform: text => text, invalidate() {}, clearDraft() {}, useDraft() {}, dispose() { f.disposed++; } };
   } };
   const jiti = createJiti(import.meta.url, {
     fsCache: false, moduleCache: false, tryNative: false,
@@ -130,6 +131,10 @@ async function harness(t) {
   factory({
     on(event, handler) { assert.equal(handlers.has(event), false); handlers.set(event, handler); },
     registerCommand(name, command) { assert.equal(commands.has(name), false); commands.set(name, command); },
+    registerShortcut(key, shortcut) {
+      assert.equal(key, 'ctrl+alt+i');
+      assert.equal(typeof shortcut.handler, 'function');
+    },
     registerMarkdownTransformer() {}, registerEntryRenderer() {},
   });
   assert.ok(commands.has('rich-markdown'));
