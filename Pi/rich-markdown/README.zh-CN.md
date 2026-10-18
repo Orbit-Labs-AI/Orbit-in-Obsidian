@@ -10,6 +10,41 @@
 
 要求 **Node.js 22.19+**，且 **Pi SDK/TUI 必须恰好为 1.3.0**。带保护、可恢复的适配器使用少量私有 Markdown API；其他 Pi 版本会保留原生渲染并显示警告。Pi 提供 peer 依赖，不要另装第二套 SDK/TUI。依赖固定在 `package-lock.json`；不需要构建、系统 TeX、浏览器引擎或依赖生命周期脚本。
 
+### 引导式安装
+
+**引导式安装器目前属于 Unreleased 开发内容；已发布的 0.0.5 标签仍使用下方手动安装步骤。** 在包含安装器的源码工作副本（或未来发布归档）中运行：
+
+```sh
+cd Pi/rich-markdown
+./install.sh --check
+./install.sh
+```
+
+独立发布归档解包后，在其根目录运行相同命令即可。`node scripts/install.mjs` 等同于 `./install.sh`，也支持 `npm run setup -- --check`。特意**不设置 npm install/postinstall 钩子**，不会在 Pi 启动时弹出安装提示，也不会在加载插件时自动安装软件。
+
+安装器先检测并说明计划，再请求批准：
+
+- **Node.js 与 Pi**：要求 Node.js 22.19+ 和已安装、恰好为 1.3.0 的 Pi SDK/TUI。缺失或不兼容的宿主会中止安装；不会安装或升级 Pi、Node。非标准宿主位置可通过 `PI_SDK_PATH` 指定。
+- **渲染库**：检查锁定版本的依赖元数据与原生 Resvg 包。缺失或不兼容时，通过 npm 根据 `package-lock.json` 安装，不运行生命周期脚本、不安装开发依赖或第二套 Pi peer。完整依赖直接复用；登记前必须通过合成 PNG 冒烟检查。npm 必须已经可用。
+- **Ghostty／Kitty**：检查 PATH 中的可执行文件及 macOS 系统／用户应用包。已有 Ghostty **或 Kitty**，或环境表明正在直接使用兼容终端时，跳过额外终端安装。环境提示不等于图形能力验证；非常规应用位置可能需要手动设置。
+- **可选 Ghostty**：本地 Mac 上未找到两种终端且 Homebrew 可用时，单独询问是否执行 `brew install --cask ghostty`。该 cask 重新打包官方签名 macOS DMG，不会安装 Homebrew 本身。缺少 Homebrew、SSH、Linux 发行版差异及不支持平台会获得[官方安装指引（英文）](https://ghostty.org/docs/install/binary)，而不是下载并执行 shell 脚本、添加软件源或自动提权。插件安装器支持 macOS／Linux，原生 Windows 仍需手动安装。
+- **其他 Pi 插件**：没有必需项。MathJax、KaTeX 和 Resvg 是包依赖，不是独立 Pi 扩展；不会安装或删除可能冲突的数学渲染插件。
+
+批准后，默认仅将本包及许可证复制到 Git 工作副本之外的 `<agent-dir>/local/rich-markdown-<version>`。已有相同源码副本会复用，不覆盖不同或不完整的源码副本。可用 `--dir` 选择新目录；对同版本已有安装测试 Unreleased 变更时也应这样做。已登记副本的损坏依赖不会原位修复。只新增／替换个人 Rich Markdown 包条目，使用 Pi 的设置锁，保留对象形式的资源过滤条件和无关设置。已有设置以 `0600` 权限备份到 `<agent-dir>/backups/`；安装期间若该包登记发生并发变化，则停止更新。也识别本地 `file://` 登记。多个已知个人登记或已知个人 `extensions` 条目必须先解决重复／完成迁移；项目、命令行、通配符及自动发现的扩展副本仍需用户自行管理。已有禁用过滤规则会保留，必要时使用 `pi config` 检查。
+
+```sh
+# Non-interactive: approve only the plugin, not an external terminal.
+./install.sh --yes --without-ghostty
+# Separately approve Ghostty if missing, supported, and Homebrew is available.
+./install.sh --yes --with-ghostty
+# Preview a different destination; never modify an active source directory.
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-next"
+```
+
+`--check` 不写文件、不联网、不执行命令、不弹出确认。非交互环境未提供 `--yes` 时，取消且不修改内容。单独使用 `--yes` 不批准 Ghostty；`--with-ghostty` 是仅限本次调用的独立授权。即使批准了两项，已有兼容终端仍会跳过。每个包管理器命令最多运行 15 分钟；失败时保留副本供检查，不登记验证失败的渲染器，也不回滚包管理器已完成的变更。可选终端安装失败不会撤销已成功安装的插件。Ctrl+C 会取消安装器子进程。请自行打开 Ghostty／Kitty、回到同一目录并运行 `pi --continue`；安装不会升级 Apple Terminal，也不会迁移正在运行的会话。运行 `/reload`，再运行 `/rich-markdown setup` 和 `/rich-markdown demo math`。拒绝可选安装后，仍可使用文本公式和浏览器预览。
+
+### 手动安装与开发
+
 在 Orbit-Tools 仓库中进行单次试用，确保没有同时加载另一份 Rich Markdown：
 
 ```sh
@@ -40,6 +75,7 @@ pi -e ./Pi/rich-markdown/index.ts
 ```text
 /rich-markdown status
 /rich-markdown setup
+/rich-markdown setup install
 /rich-markdown demo
 /rich-markdown demo math
 /rich-markdown demo blocks
@@ -60,7 +96,8 @@ pi -e ./Pi/rich-markdown/index.ts
 ```
 
 - `status`：显示渲染器、协议、单元格尺寸、回退原因、保留图像数量、队列／失败数和最近 worker 任务耗时。耗时是客户端任务时间，不是端到端保证。
-- `setup`：提供终端相关建议，**不修改任何设置**。在 Apple Terminal 中解释 Ghostty／Kitty 的要求。不要在不支持的终端强制 `PI_IMAGE_PROTOCOL`；Pi 设置优先于环境变量。
+- `setup`：提供终端相关建议并检测已安装的 Ghostty／Kitty／Homebrew，**不修改任何内容**。在 Apple Terminal 中解释 Ghostty／Kitty 的要求。不要在不支持的终端强制 `PI_IMAGE_PROTOCOL`；Pi 设置优先于环境变量。
+- `setup install`：为已有用户提供同样的可选 Ghostty 安装，原生确认对话框显示完整命令。已有兼容终端会跳过。不安装其他 Pi 插件或运行时，不修改终端／Pi 设置或包登记。仅能在 Pi 空闲时启动，拒绝并发重复设置命令；重载／退出会取消活跃安装进程。仅支持 TUI，绝不自动调用。
 - `demo`、`demo math`、`demo blocks`：仅显示合成示例，包括高斯积分、巴塞尔级数、小角近似、矩阵、代码、Mermaid 和粉／蓝／绿背景；不请求模型，也不进入模型上下文。
 - `source`：在 Pi 原生编辑器中打开最后一条已完成助手回答的原始 Markdown／LaTeX，以便选择和复制。编辑结果丢弃，不发送任何内容。这是选择栅格占位符之外的源码复制方式。
 - `preview`／`export`：**只从最后一条已完成助手回答**生成私密临时 HTML，排除用户消息、思考和工具。macOS 上 `preview` 还会打开文件，其他平台显示路径；`demo` 改用合成内容。这不是永久导出。
@@ -102,6 +139,8 @@ Kitty Unicode 占位单元格携带图像网格及会话内稳定的图像 ID。
 
 ## 隐私与资源限制
 
+显式批准的安装会访问已配置的 npm registry 或 Homebrew／应用下载服务，并使用其正常缓存；不发送会话内容，也不调用模型。安装器丢弃包管理器输出，不将其保存到 Pi 会话。包管理器可能保留自己的日志／缓存，并安装自身所需依赖。仅对安装器子进程禁用 Homebrew 自动更新、分析上报和 sudo 使用（`HOMEBREW_NO_SUDO=1`），不修改全局偏好。子进程没有交互式标准输入；需要密码／认证时会失败，不自动处理。取消时先发送 SIGINT，再向所拥有的进程组及已观察到的后代发送 SIGKILL，包括 Homebrew 单独建立的命令进程组。有上限的 `ps` 快照只读取数字进程关系，不读取参数或环境。进程检查不可用或程序在观察前逃逸时，清理仅为尽力而为；这不是操作系统沙箱。设置流程不启动应用、不修改 shell 配置、不强制图形协议，也不在会话启动时安装内容。本地设置备份可能含私密信息，请保持私密，并在不再需要时自行删除。
+
 公式源码和 TUI 栅格保留在内存中，另会通过图形字节流发往终端；不会加入消息或主动记录／保存。终端日志、滚动历史和终端自身的图像缓存不受插件控制。worker 诊断被丢弃。渲染器不是操作系统沙箱。
 
 自动本地缩略图被限制在工作目录内。不支持的平台和网络／UNC 路径在**任何文件系统访问之前**拒绝。检查符号链接及实际打开的描述符：macOS 使用 `/usr/sbin/lsof`，Linux 使用 `/proc/self/fd`；缺少验证时保留引用。拒绝 FIFO／非普通文件。包括原生 Windows 在内的不支持平台不会读取无法验证的本地图像。
@@ -128,11 +167,13 @@ npm ci --ignore-scripts --legacy-peer-deps
 npm run check
 npm test
 npm audit --omit=dev
+bash -n install.sh
+node --check scripts/install.mjs
 ```
 
 完整测试要求 macOS／Linux、恰好为 1.3.0 的 Pi SDK/TUI 和仓库中的 Translator 卡片。宿主发现不依赖作者的主目录。`PI_SDK_PATH` 指向目标 SDK 的 `dist/index.js`，TUI 从同一安装解析；独立副本还需设置 `PI_TRANSLATOR_CARD_PATH` 指向 Translator 的 `pi/card.mjs`。缺依赖会**失败**，不会静默跳过。类型检查在内存中解析声明，不生成宿主文件。不支持原生 Windows 完整测试；使用 mock 测试其无文件系统回退，不访问真实网络共享。
 
-测试使用合成内容、隔离配置、真实 Pi 组件／扩展加载、xterm 单元格模拟及模拟 HTTPS，不使用凭据或付费模型调用。覆盖流式闭合、真实自定义／Translator 卡片、源码不变、字面代码、源码复制／提示词控制、图像偏好重载、换行／ANSI 属性、两种 TUI 模式、相同尺寸重绘／恢复、缩放／覆盖层、缓存／worker 限制、目录范围／SSRF、预览授权及清理。实际数量和未完成的平台检查见发布说明；自动协议／单元格测试**不能**证明真实图像质量或浏览器外观。
+测试使用合成内容、隔离配置、真实 Pi 组件／扩展加载、xterm 单元格模拟及模拟 HTTPS，不使用凭据或付费模型调用。覆盖流式闭合、真实自定义／Translator 卡片、源码不变、字面代码、源码复制／提示词控制、图像偏好重载、换行／ANSI 属性、两种 TUI 模式、相同尺寸重绘／恢复、缩放／覆盖层、缓存／worker 限制、目录范围／SSRF、预览授权及清理。实际数量和未完成的平台检查见发布说明；自动协议／单元格测试**不能**证明真实图像质量或浏览器外观。安装器测试使用合成包／应用清单、隔离设置及模拟 npm／Homebrew 命令；通过真实 Node 子进程验证取消与参数处理。这些测试不会安装桌面终端，也不能证明真实 Homebrew／发行版下载一定成功。
 
 运行 `node scripts/benchmark.mjs` 可测量合成公式从闭合到出现占位符的耗时，经过真实助手组件、worker 和 32 毫秒重绘调度，不包含终端传输／GPU。可选合成图：`node test/kitty-proof.mjs` 将实际传输的 PNG 合成为单元格网格；`FORCE_COLOR=3 node test/render-proof.mjs` 生成文本单元格图（可加 `--math`／`--inline`）。两者打印私密临时目录，结束后自行删除；它们不是实时截图，系统字体回退可能不同于终端。请在 Ghostty／Kitty 和 Apple Terminal 中人工检查全部演示，并在浏览器检查 `preview demo`。如果浏览器工具阻止本地文件，不要启动服务器绕过限制。
 
@@ -140,7 +181,7 @@ npm audit --omit=dev
 
 0.0.4 是首次仓库源码发布。更早的本地序列 **0.0.1 → 0.0.2 → 0.0.3** 只是记录的历史，不是可独立恢复的 Git 发布。参见[更新日志](CHANGELOG.zh-CN.md)及[导入来源（英文）](docs/provenance.md)。开发分支为 `rich-markdown`，发布标签为 `rich-markdown-v<version>`。保留包身份、命令和持久化条目 ID。依赖／Pi 版本独立于插件版本，旧演示条目不迁移。
 
-使用 `off` 可立即回退为原生渲染。回滚时只登记上一稳定包路径并重新加载。卸载稳定副本运行 `pi remove /absolute/path/to/that/copy`，再 `/reload`；旧式 `local/rich-markdown` 只需从 Pi 设置移除对应条目。卸载后可按需删除该包目录和 `<agent-dir>/rich-markdown.json`，不要删除其他扩展、设置或会话。崩溃后先检查遗留的 `pi-rich-preview-` 临时目录再删除。已保存的合成演示条目保留。
+使用 `off` 可立即回退为原生渲染。回滚时只登记上一稳定包路径并重新加载。卸载稳定副本运行 `pi remove /absolute/path/to/that/copy`，再 `/reload`；旧式 `local/rich-markdown` 只需从 Pi 设置移除对应条目。卸载后可按需删除该包目录和 `<agent-dir>/rich-markdown.json`，不要删除其他扩展、设置或会话。崩溃后先检查遗留的 `pi-rich-preview-` 临时目录再删除。已保存的合成演示条目保留。Ghostty／Kitty 与 Homebrew 是独立应用：移除 Rich Markdown 不会卸载它们或其依赖。安装器产生的设置备份及失败稳定副本会保留，供自行检查／清理；不要用旧设置备份覆盖较新的无关变更。
 
 ## 许可证
 

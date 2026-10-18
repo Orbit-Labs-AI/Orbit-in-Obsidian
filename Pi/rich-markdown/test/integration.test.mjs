@@ -119,6 +119,10 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
 
   await command('status');
   assert.match(notifications.at(-1).message, /show images: true/);
+  await command('setup');
+  assert.match(notifications.at(-1).message, /Setup is read-only/);
+  assert.match(notifications.at(-1).message, /No other Pi plugins are required/);
+  assert.equal(confirmations.length, 0, 'read-only setup must not offer an installation');
   await command('demo');
   const demoEntry = manager.getBranch().find(entry => entry.type === 'custom' && entry.customType === 'fhgs-rich-markdown-demo');
   assert.equal(demoEntry?.data.version, manifest.version);
@@ -211,6 +215,9 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
 
   const busyContext = session.extensionRunner.createCommandContext();
   busyContext.isIdle = () => false;
+  await session.extensionRunner.getCommand('rich-markdown').handler('setup install', busyContext);
+  assert.match(notifications.at(-1).message, /Wait until Pi is idle/);
+  assert.equal(confirmations.length, 1, 'busy setup must not show a second consent dialog');
   await session.extensionRunner.getCommand('rich-markdown').handler('images off', busyContext);
   assert.match(notifications.at(-1).message, /unchanged/);
   assert.equal(notifications.at(-1).level, 'warning');
@@ -227,12 +234,15 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.deepEqual(errors, []);
   await command('status');
   assert.ok(notifications.at(-1).message.includes(`Rich Markdown ${manifest.version}: on`));
-  assert.equal(notifications.filter(item => item.level === 'warning').length, 1, 'only the explicitly tested busy-command warning');
+  assert.equal(notifications.filter(item => item.level === 'warning').length, 2, 'only the explicitly tested busy setup/image warnings');
   await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
   assert.equal(tui.Markdown.prototype.render, oldRender);
   assert.equal(tui.Box.prototype.render, oldBox);
   assert.equal(tui.Text.prototype.render, oldText);
   await session.bindExtensions({ mode: 'json', onError: error => errors.push(error) });
   assert.equal(tui.Markdown.prototype.render, oldRender, 'non-TUI sessions must not install the adapter');
+  await command('setup install');
+  assert.match(notifications.at(-1).message, /TUI-only/);
+  assert.equal(confirmations.length, 1, 'non-TUI setup must not ask to install an application');
   assert.deepEqual(errors, []);
 });
