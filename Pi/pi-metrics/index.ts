@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { formatRate, formatTime, renderFooter } from "./footer.ts";
+import { footerDetails, formatRate, formatTime, layoutFooter, type FooterState } from "./footer.ts";
 import {
   branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
   RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
@@ -47,7 +47,8 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   let timer: ReturnType<typeof setInterval> | undefined;
   let detachAbort: (() => void) | undefined;
   let redraw: (() => void) | undefined;
-  let footerEnabled = true, recordingError = false;
+  let footerEnabled = true, footerCollapsed = false, recordingError = false;
+  let footerSnapshot: (() => FooterState) | undefined;
   let stats: { key: string; totals: ReturnType<typeof sessionTotals>; context: ReturnType<typeof snapshotContext> } | undefined;
 
   pi.registerFlag("metrics-no-footer", { description: "Record Pi Metrics without replacing the footer", type: "boolean", default: false });
@@ -82,26 +83,57 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     if (stats?.key !== key) stats = { key, totals: sessionTotals(ctx.sessionManager.getEntries()), context: snapshotContext(ctx.getContextUsage()) };
     return stats;
   }
+  function displayState(ctx: ExtensionContext): FooterState {
+    const current = getStats(ctx);
+    return {
+      cwd: ctx.cwd, branch: null, name: ctx.sessionManager.getSessionName(),
+      model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model", thinking: ctx.thinkingLevel,
+      active: meter?.view(), latest, run: run?.view() ?? latestRun, retainedEffectiveTps,
+      context: current.context, totals: current.totals, statuses: new Map(), recordingError, collapsed: footerCollapsed,
+    };
+  }
+  function toggleFooter(): void {
+    // Never reclaim or enable a footer owned by another extension from a shortcut.
+    if (!footerEnabled || !redraw) return;
+    footerCollapsed = !footerCollapsed;
+    redraw();
+  }
+  pi.registerShortcut("alt+m", { description: "Collapse/expand the Metrics footer", handler: async (_ctx) => toggleFooter() });
+
   function installFooter(ctx: ExtensionContext): void {
     if (ctx.mode !== "tui" || !footerEnabled) return;
     ctx.ui.setFooter((tui, _theme, footerData) => {
       const request = () => tui.requestRender();
       redraw = request;
+      const snapshot = () => ({ ...displayState(context), branch: footerData.getGitBranch(), statuses: footerData.getExtensionStatuses() });
+      footerSnapshot = snapshot;
+      let button = { start: 0, end: 0 };
+      let renderedWidth = 0;
       const unsubscribe = footerData.onBranchChange(request);
       return {
-        invalidate() { stats = undefined; },
+        invalidate() { stats = undefined; button = { start: 0, end: 0 }; },
         dispose() {
           unsubscribe();
+          button = { start: 0, end: 0 };
           if (redraw === request) redraw = undefined;
+          if (footerSnapshot === snapshot) footerSnapshot = undefined;
         },
         render(width) {
-          const current = getStats(context);
-          return renderFooter({
-            cwd: context.cwd, branch: footerData.getGitBranch(), name: context.sessionManager.getSessionName(),
-            model: context.model ? `${context.model.provider}/${context.model.id}` : "no model", thinking: context.thinkingLevel,
-            active: meter?.view(), latest, run: run?.view() ?? latestRun, retainedEffectiveTps, context: current.context, totals: current.totals,
-            statuses: footerData.getExtensionStatuses(), recordingError,
-          }, context.ui.theme, width);
+          const layout = layoutFooter(snapshot(), context.ui.theme, width);
+          button = layout.toggle;
+          renderedWidth = width;
+          return layout.lines;
+        },
+        handleMouse(event) {
+          if (tui.mode !== "fullscreen" || redraw !== request || event.width !== renderedWidth || event.y !== 0 ||
+              event.x < button.start || event.x >= button.end || event.button !== "left" || event.ctrl || event.alt || event.shift) return;
+          // Claim press so the host does not begin transcript selection. Activate only
+          // on click (release inside), not twice across a press/release sequence.
+          if (event.type === "press") return { handled: true, render: false };
+          if (event.type === "click") {
+            toggleFooter();
+            return { handled: true, render: true };
+          }
         },
       };
     });
@@ -200,6 +232,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     restore(ctx);
     footerEnabled = !pi.getFlag("metrics-no-footer");
+    footerCollapsed = false;
     installFooter(ctx);
   });
   pi.on("session_tree", (_event, ctx) => restore(ctx));
@@ -216,6 +249,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       run = undefined;
       completed = undefined;
       redraw = undefined;
+      footerSnapshot = undefined;
     }
   });
   pi.on("agent_start", (_event, ctx) => {
@@ -333,7 +367,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   pi.on("session_info_changed", refresh);
 
   pi.registerCommand("metrics", {
-    description: "Show branch performance summary, or /metrics footer on|off",
+    description: "Branch summary, details, or footer on|off|collapse|expand|toggle",
     handler: async (args, ctx) => {
       context = ctx;
       const action = args.trim();
@@ -347,7 +381,19 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         return;
       }
       if (!ctx.hasUI) return;
-      if (action) ctx.ui.notify("Usage: /metrics [footer on|off]", "warning");
+      if (["footer collapse", "footer expand", "footer toggle"].includes(action)) {
+        if (ctx.mode !== "tui") return;
+        if (!footerEnabled || !redraw) {
+          ctx.ui.notify("Metrics does not own the footer. Use /metrics footer on to enable it first.", "info");
+          return;
+        }
+        if (action === "footer toggle" || footerCollapsed !== (action === "footer collapse")) toggleFooter();
+      } else if (action === "details") {
+        const details = footerDetails(footerSnapshot?.() ?? displayState(ctx), ctx.ui.theme)
+          + (footerSnapshot ? "" : "\nFooter is disabled or replaced; Git branch and extension statuses are unavailable.");
+        if (ctx.mode === "tui") await ctx.ui.editor("Pi Metrics · details · edits are discarded, nothing is sent", details);
+        else ctx.ui.notify(details, "info");
+      } else if (action) ctx.ui.notify("Usage: /metrics [details|footer on|off|collapse|expand|toggle]", "warning");
       else ctx.ui.notify(branchSummary(ctx), "info");
     },
   });
