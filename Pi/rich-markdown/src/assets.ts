@@ -1,0 +1,158 @@
+import { lookup } from 'node:dns/promises';
+import { get } from 'node:https';
+import { BlockList, isIP } from 'node:net';
+import { open, realpath, readlink, type FileHandle } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { constants } from 'node:fs';
+import { resolve, relative, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const LIMIT = 8 * 1024 * 1024;
+const blocked = new BlockList();
+for (const [network, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) blocked.addSubnet(network, bits, 'ipv4');
+const globalV6 = new BlockList();
+globalV6.addSubnet('2000::', 3, 'ipv6');
+for (const [network, bits] of [['2001::', 32], ['2001:2::', 48], ['2001:10::', 28], ['2001:20::', 28], ['2001:db8::', 32], ['2002::', 16]] as const) {
+  blocked.addSubnet(network, bits, 'ipv6');
+}
+
+export function isPublicAddress(address: string): boolean {
+  const version = isIP(address);
+  return version === 4 ? !blocked.check(address, 'ipv4') : version === 6 &&
+    globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
+}
+
+export function rasterData(bytes: Buffer): string {
+  if (bytes.length > LIMIT) throw new Error('Image size limit exceeded.');
+  const mime = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png' :
+    bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'jpeg' :
+    /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString()) ? 'gif' :
+    bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP' ? 'webp' : undefined;
+  if (!mime) throw new Error('Unsupported image format.');
+  return `data:image/${mime};base64,${bytes.toString('base64')}`;
+}
+
+const execFileAsync = promisify(execFile);
+function isInside(root: string, target: string) {
+  const child = relative(root, target);
+  return !isAbsolute(child) && child !== '..' && !child.startsWith('../');
+}
+
+/** Validate the opened descriptor, not another raceable pathname lookup. */
+export async function assertLocalDescriptor(file: FileHandle, root: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  let actual: string | undefined;
+  if (process.platform === 'linux') actual = await readlink(`/proc/self/fd/${file.fd}`);
+  else if (process.platform === 'darwin') {
+    const { stdout } = await execFileAsync('/usr/sbin/lsof', ['-nP', '-a', '-p', String(process.pid), '-d', String(file.fd), '-F0n'],
+      { encoding: 'utf8', timeout: 2000, maxBuffer: 8192, signal });
+    const names = stdout.split('\0').filter(field => field.startsWith('n'));
+    if (names.length === 1) actual = names[0].slice(1);
+  }
+  signal?.throwIfAborted();
+  if (!actual || !isAbsolute(actual) || actual.endsWith(' (deleted)') || !isInside(root, actual)) {
+    throw new Error('The opened image is outside the working directory or cannot be verified.');
+  }
+}
+
+export async function readLocalImage(href: string, cwd: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  // Reject before any filesystem operation: Windows file URLs can resolve UNC
+  // shares and trigger network access even if descriptor verification fails later.
+  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+    throw new Error('Local image verification is only supported on macOS and Linux.');
+  }
+  if (/^[a-z][a-z\d+.-]*:/i.test(href) && !href.startsWith('file:')) throw new Error('Not a local image.');
+  const reference = href.startsWith('file:') ? fileURLToPath(href) : decodeURIComponent(href);
+  if (/^[\\/]{2}/.test(reference)) throw new Error('Network image paths are not supported.');
+  const path = resolve(cwd, reference);
+  const [root, target] = await Promise.all([realpath(cwd), realpath(path)]);
+  if (!isInside(root, target)) throw new Error('Image is outside the working directory.');
+  signal?.throwIfAborted();
+  const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const metadata = await file.stat();
+    if (!metadata.isFile() || metadata.size > LIMIT) throw new Error('Image size limit exceeded.');
+    await assertLocalDescriptor(file, root, signal);
+    const bytes = Buffer.alloc(LIMIT + 1);
+    let total = 0;
+    while (total <= LIMIT) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await file.read(bytes, total, bytes.length - total, total);
+      if (!bytesRead) break;
+      total += bytesRead;
+    }
+    return rasterData(bytes.subarray(0, total));
+  } finally { await file.close(); }
+}
+
+/** Explicit approval only. Pin DNS to a public address; revalidate every redirect. */
+export async function readRemoteImage(href: string, redirects = 0, signal?: AbortSignal): Promise<string> {
+  const deadline = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
+  deadline.throwIfAborted();
+  const url = new URL(href);
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || redirects > 2) {
+    throw new Error('Only public HTTPS images without credentials are supported.');
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [{ address: host, family: isIP(host) }] : await new Promise<Array<{ address: string; family: number }>>((resolveLookup, reject) => {
+    const aborted = () => reject(new Error('Image lookup cancelled.'));
+    deadline.addEventListener('abort', aborted, { once: true });
+    lookup(host, { all: true, verbatim: true }).then(resolveLookup, reject).finally(() => deadline.removeEventListener('abort', aborted));
+  });
+  deadline.throwIfAborted();
+  if (!addresses.length || addresses.some(result => !isPublicAddress(result.address))) throw new Error('Private image addresses are blocked.');
+  const selected = addresses[0];
+  const response = await new Promise<{ bytes?: Buffer; redirect?: string }>((resolveResponse, reject) => {
+    const request = get(url, {
+      agent: false, family: selected.family,
+      lookup: (_host, _options, callback) => callback(null, selected.address, selected.family),
+      headers: { accept: 'image/png,image/jpeg,image/gif,image/webp', 'user-agent': 'Pi-Rich-Markdown/0.2' },
+      signal: deadline,
+    }, incoming => {
+      if ([301, 302, 303, 307, 308].includes(incoming.statusCode ?? 0) && incoming.headers.location) {
+        incoming.destroy();
+        try { resolveResponse({ redirect: new URL(incoming.headers.location, url).href }); }
+        catch { reject(new Error('Invalid image redirect.')); }
+        return;
+      }
+      if (incoming.statusCode !== 200 || Number(incoming.headers['content-length'] ?? 0) > LIMIT) {
+        incoming.destroy(); reject(new Error('Image response was rejected.')); return;
+      }
+      const parts: Buffer[] = [];
+      let size = 0;
+      incoming.on('data', (part: Buffer) => {
+        size += part.length;
+        if (size > LIMIT) { request.destroy(new Error('Image size limit exceeded.')); return; }
+        parts.push(part);
+      });
+      incoming.on('error', reject);
+      incoming.on('end', () => resolveResponse({ bytes: Buffer.concat(parts) }));
+    });
+    request.on('error', reject);
+  });
+  return response.redirect ? readRemoteImage(response.redirect, redirects + 1, signal) : rasterData(response.bytes!);
+}
+
+export async function loadImages(hrefs: string[], options: { cwd: string; remote?: boolean; signal?: AbortSignal }): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const deadline = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
+  let bytes = 0;
+  for (const href of [...new Set(hrefs)].slice(0, 12)) {
+    if (deadline.aborted) break;
+    try {
+      const embedded = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(href);
+      const data = embedded ? rasterData(Buffer.from(embedded[1], 'base64')) : /^https?:/i.test(href) ?
+        options.remote ? await readRemoteImage(href, 0, deadline) : undefined : await readLocalImage(href, options.cwd, deadline);
+      if (!data || bytes + data.length > 24 * 1024 * 1024) continue;
+      bytes += data.length;
+      result.set(href, data);
+    } catch { /* Preserve a labeled reference; never log paths, URLs, or source bytes. */ }
+  }
+  return result;
+}

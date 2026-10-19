@@ -21,6 +21,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动；还能显示 `.claude` 等隐藏文件夹，并通过可由 Git 同步的历史撤销更改、恢复已保存的分区 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、排除 TTFT 的解码速度估计、实时已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
+| [pi-notify](Pi/pi-notify/README.zh-CN.md) | 从命令行可靠地发出 macOS 通知——始终可见、自动关闭的提醒窗口，另有通知中心横幅、提示音与终端铃声，让已完成的智能体运行或脚本不再被忽略 | macOS 12+、Python 3.10+；附带 Pi 扩展 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
+| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富的终端 Markdown、结构化公式、Mermaid、本地缩略图及显式调用的私密浏览器预览；不改写源码和模型上下文 | Pi 版本恰好为 1.3.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
 ### Translator
 
@@ -37,8 +39,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 快速开始：
 
 ```sh
-git clone https://github.com/Orbit-Labs-AI/orbit-tools.git
-cd orbit-tools/Hooks/translator
+git clone https://github.com/Orbit-Labs-AI/Orbit-Tools.git
+cd Orbit-Tools/Hooks/translator
 ./install.sh
 ```
 
@@ -58,7 +60,7 @@ cd orbit-tools/Hooks/translator
 快速开始：
 
 ```sh
-cd orbit-tools/Obsidian/tweet-card
+cd Orbit-Tools/Obsidian/tweet-card
 ./install.sh /path/to/vault
 ```
 
@@ -78,7 +80,7 @@ cd orbit-tools/Obsidian/tweet-card
 快速开始：
 
 ```sh
-cd orbit-tools/Obsidian/split-explorer
+cd Orbit-Tools/Obsidian/split-explorer
 ./install.sh /path/to/vault
 ```
 
@@ -92,7 +94,7 @@ cd orbit-tools/Obsidian/split-explorer
 
 本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
 
-需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.4`](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.4) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
+需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.4`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.4) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
@@ -100,10 +102,25 @@ pi -e ./Pi/pi-metrics/index.ts
 
 持久使用时，请手动复制到切分支工作目录之外一个全新、稳定的目录。安装、指标定义、页脚冲突、隐私和验证边界见 [Pi Metrics 使用指南](Pi/pi-metrics/README.zh-CN.md)，版本历史见[更新日志](Pi/pi-metrics/CHANGELOG.zh-CN.md)。
 
+### Rich Markdown（richmd）
+
+仅影响显示的渲染器，要求 **Pi 版本恰好为 1.3.0**：增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
+
+可用的 **0.0.4** 源码导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
+
+```sh
+npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
+pi -e ./Pi/rich-markdown/index.ts
+```
+
+仓库外的稳定安装、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
+
 ## 仓库结构
 
+规范的 GitHub 仓库名和检出目录名分别为 `Orbit-Labs-AI/Orbit-Tools` 和 `Orbit-Tools`。旧的小写 GitHub 链接仍可解析；不要仅为更改拼写而创建第二份检出目录。
+
 ```text
-orbit-tools/
+Orbit-Tools/
 ├── README.md、README.zh-CN.md   # 本概览的英文与简体中文版本
 ├── CONTRIBUTING.md              # 贡献方式与文档规范
 ├── AGENTS.md                    # 给在本仓库工作的 AI coding agent 的说明
@@ -116,7 +133,9 @@ orbit-tools/
 ├── Gateways/
 │   └── wechat-gateway/          # 独立微信网关、测试与指南
 ├── Pi/
-│   └── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
+│   ├── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
+│   ├── pi-notify/               # macOS 通知与 Pi 适配器
+│   └── rich-markdown/           # 仅影响显示的丰富 Markdown、公式与私密预览
 ├── scripts/                     # 发布规则检查与离线测试
 └── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
 ```
@@ -165,11 +184,23 @@ npm --prefix Pi/pi-metrics run typecheck
 
 缺少 Pi 时，依赖宿主的测试会跳过；真实 fullscreen／regular 终端测试还需要 macOS／Linux 上的 tmux。可用 `npm --prefix Pi/pi-metrics run test:cli` 单独运行隔离的安装／卸载、JSON、重载与终端检查。类型检查需要 Pi SDK 和现有 TypeScript 编译器。[测试说明](Pi/pi-metrics/README.zh-CN.md#开发与测试)涵盖 `PI_SDK_PATH`、`PI_TSC_PATH`、本机已验证结果，以及尚待完成的桌面终端／provider 验证。
 
+Rich Markdown 完整测试要求 macOS／Linux，且 Pi SDK/TUI 版本必须恰好为 1.3.0；缺少必需的宿主测试依赖时会失败，而非跳过。不使用付费模型或个人设置：
+
+```sh
+cd Pi/rich-markdown
+npm ci --ignore-scripts --legacy-peer-deps
+npm run check
+npm test
+npm audit --omit=dev
+```
+
+宿主路径覆盖方式及尚需进行的视觉／平台检查见其[验证指南](Pi/rich-markdown/README.zh-CN.md#验证与移除)。
+
 仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 
