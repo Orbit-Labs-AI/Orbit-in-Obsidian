@@ -4,6 +4,7 @@ import { stripVTControlCharacters as strip } from 'node:util';
 import { tui, plainTheme, styledTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { typeset } from '../src/math-worker.mjs';
+import { MathCache } from '../src/math-cache.ts';
 import { DEMO, MATH_DEMO } from '../src/demo.ts';
 import { renderedCells } from './terminal.mjs';
 
@@ -19,6 +20,9 @@ function fixture(t, overrides = {}) {
   const adapter = installAdapter(tui, '1.3.0', {
     enabled: () => state.enabled,
     images: () => state.images,
+    // Exercise native image rows regardless of inherited Ghostty/Kitty metadata.
+    // Placeholder rendering has separate coverage in kitty-*.test.mjs.
+    placeholders: () => false,
     foreground: () => '#ffffff',
     math: request => { state.requests.push(request); return image; },
     warn: () => state.warning++,
@@ -106,6 +110,20 @@ test('top-level display math becomes a real multi-row Kitty image without changi
   assert.equal(state.warning, 0);
 });
 
+test('real raster-cache defensive copies reuse the same native block image ID', async t => {
+  const cache = new MathCache(() => {});
+  t.after(() => cache.dispose());
+  const { markdown } = fixture(t, { placeholders: () => false, math: request => cache.get(request) });
+  tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: false });
+  const component = markdown(String.raw`$$\\frac{1}{2}$$`);
+  component.render(80);
+  for (let attempt = 0; attempt < 150 && !cache.status().completed; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(cache.status().completed, 1);
+  const first = component.render(80);
+  assert.ok(first.some(isImage));
+  for (let render = 0; render < 10; render++) assert.deepEqual(component.render(80), first);
+});
+
 test('iTerm2 image rows remain empty before the final image anchor', t => {
   const { markdown } = fixture(t);
   tui.setCapabilities({ images: 'iterm2', trueColor: true, hyperlinks: false });
@@ -128,16 +146,18 @@ test('pending rasterization uses Unicode and updates when the image becomes read
   assert.ok(component.render(80).some(isImage));
 });
 
-test('streaming, nested, thinking, disabled images, and custom cards use text math', t => {
+test('non-placeholder backends keep nested and thinking math as text, but render closed streaming blocks', t => {
   const { markdown, state } = fixture(t);
   tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: false });
   for (const component of [
-    markdown(String.raw`$$\frac{1}{2}$$`, { context: { isStreaming: true } }),
     markdown(String.raw`$$\frac{1}{2}$$`, { context: { messageType: 'assistant-thinking' } }),
     markdown('> $$\\frac{1}{2}$$'),
     markdown('- Item\n\n  $$\\frac{1}{2}$$'),
-    new tui.Markdown(String.raw`$$\frac{1}{2}$$`, 0, 0, plainTheme),
   ]) assert.ok(!component.render(80).some(isImage));
+  assert.equal(state.requests.length, 0);
+  assert.ok(markdown(String.raw`$$\frac{1}{2}$$`, { context: { isStreaming: true } }).render(80).some(isImage));
+  assert.ok(new tui.Markdown(String.raw`$$\frac{1}{2}$$`, 0, 0, plainTheme).render(80).some(isImage));
+  state.requests.length = 0;
   state.images = false;
   assert.ok(!markdown(String.raw`$$\frac{1}{2}$$`).render(80).some(isImage));
   assert.equal(state.requests.length, 0);

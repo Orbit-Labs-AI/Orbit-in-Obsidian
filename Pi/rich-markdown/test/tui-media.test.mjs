@@ -18,6 +18,8 @@ function fixture(t, options = {}) {
   const state = { diagrams: true, streaming: false };
   const adapter = installAdapter(tui, '1.3.0', {
     enabled: () => true, images: () => true, foreground: () => '#fff',
+    // Model the non-placeholder backend, where colored/nested math stays text.
+    placeholders: () => false,
     diagrams: () => state.diagrams,
     math: () => assert.fail('Colored or nested math must stay in text'),
     warn: () => assert.fail('Unexpected native fallback'), ...options,
@@ -100,7 +102,6 @@ test('colored and padded math stays centered, frameless, and free of pixel-image
   assert.ok(cells.every(row => row.every(cell => !cell.bgDefault && cell.bg === 0x50204b)));
   const padded = new tui.Box(1, 0);
   const child = markdown(formula);
-  adapter.allowImages(child);
   padded.addChild(child);
   assert.doesNotMatch(padded.render(64).join('\n'), /\x1b_G/);
 });

@@ -1,6 +1,6 @@
 {
   "name": "fhgs-pi-rich-markdown",
-  "version": "0.0.4",
+  "version": "0.0.7",
   "private": true,
   "type": "module",
   "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi 1.3.0.",
@@ -14,6 +14,7 @@
   "engines": { "node": ">=22.19.0" },
   "pi": { "extensions": ["./index.ts"] },
   "scripts": {
+    "setup": "node scripts/install.mjs",
     "check": "node scripts/typecheck.mjs",
     "test": "node --test test/*.test.mjs"
   },
@@ -32,7 +33,8 @@
     "marked": "18.1.1",
     "marked-footnote": "1.4.0",
     "mathjax-full": "3.2.2",
-    "mermaid": "12.2.0"
+    "mermaid": "12.2.0",
+    "puppeteer-core": "25.14.0"
   },
   "overrides": {
     "@xmldom/xmldom": "0.9.12"

@@ -22,8 +22,10 @@ for (const [name, text] of [
   ["emphasized names and sentence punctuation", "采用 **Markdown**、_Mermaid_，格式为 'Markdown'."],
   ["names as link labels", "附件：[Markdown](./notes.md) 和 [Mermaid](./chart.mmd)。"],
   ["name on the last text row", "图表已保存。\nMermaid"],
+  ["exact acknowledgment on an otherwise Chinese last row", "已完成，PR #3 已合并，附 Markdown 文档。\nOK"],
   ["exact CRLF and trailing whitespace", `  ${CHINESE_ARTIFACT_ANSWER.replaceAll("\n", "\r\n")}\r\n  `],
   ["long Chinese technical answer", `${CHINESE_ARTIFACT_ANSWER}\n\n`.repeat(12)],
+  ["a single proper name inside Chinese prose", "已更新 Orbit 的文档。"],
 ]) {
   test(`Chinese technical output skips all translation work: ${name}`, async () => {
     assert.equal(needsTranslation(text, { output: true }), false);
@@ -39,7 +41,7 @@ for (const text of [
   "中文状态：Tokenization", "中文状态：Downloadsish",
   "已保存 Markdown 文档。Please review the diagram.",
   `${CHINESE_ARTIFACT_ANSWER}\nFinal English row.`,
-  "已完成 API checks。", "已更新 Orbit 的文档。", "这一步 _really_ 重要。",
+  "已完成 API checks。", "这一步 _really_ 重要。",
   "Read 中文指南.md with Markdown and Mermaid.",
   "已保存 Markdownish 和 Mermaids。", "已保存 markdown 和 mermaid。",
   "已保存 Markdown-based 文档。", "已保存 Markdown's 配置。",

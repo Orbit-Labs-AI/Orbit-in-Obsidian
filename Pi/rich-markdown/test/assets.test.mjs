@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { EventEmitter } from 'node:events';
 import https from 'node:https';
-import { isPublicAddress, rasterData, readLocalImage, assertLocalDescriptor, readRemoteImage, loadImages } from '../src/assets.ts';
+import { isPublicAddress, rasterData, readLocalImage, assertLocalDescriptor, assertExactLocalDescriptor, readRemoteImage, loadImages } from '../src/assets.ts';
 
 const png = await readFile(new URL('../assets/demo.png', import.meta.url));
 async function fixture(t) {
@@ -124,6 +124,38 @@ test('opened-descriptor validation rejects an ancestor symlink substitution even
     await rm(join(cwd, 'images'));
     await rename(join(cwd, 'saved'), join(cwd, 'images'));
     await assert.rejects(assertLocalDescriptor(descriptor, await realpath(cwd)), /outside/);
+  } finally { await descriptor.close(); }
+});
+
+test('exact descriptor authorization accepts only the canonical file, never a directory or sibling', async t => {
+  const { root, cwd } = await fixture(t);
+  await writeFile(join(root, 'outside.png'), png);
+  await writeFile(join(root, 'sibling.png'), png);
+  const target = await realpath(join(root, 'outside.png'));
+  const descriptor = await open(target, 'r');
+  try {
+    await assertExactLocalDescriptor(descriptor, target);
+    await assert.rejects(assertExactLocalDescriptor(descriptor, await realpath(root)), /exact authorized file/);
+    await assert.rejects(assertExactLocalDescriptor(descriptor, await realpath(join(root, 'sibling.png'))), /exact authorized file/);
+    await assert.rejects(assertLocalDescriptor(descriptor, await realpath(cwd)), /outside/);
+    await assert.rejects(readLocalImage('../outside.png', cwd), /outside/);
+  } finally { await descriptor.close(); }
+});
+
+test('exact descriptor verification rejects an ancestor substitution restored after opening', async t => {
+  const { root, cwd } = await fixture(t);
+  await mkdir(join(cwd, 'images'));
+  await mkdir(join(root, 'outside'));
+  await writeFile(join(cwd, 'images/p.png'), png);
+  await writeFile(join(root, 'outside/p.png'), png);
+  const target = await realpath(join(cwd, 'images/p.png'));
+  await rename(join(cwd, 'images'), join(cwd, 'saved'));
+  await symlink(join(root, 'outside'), join(cwd, 'images'));
+  const descriptor = await open(target, 'r');
+  try {
+    await rm(join(cwd, 'images'));
+    await rename(join(cwd, 'saved'), join(cwd, 'images'));
+    await assert.rejects(assertExactLocalDescriptor(descriptor, target), /exact authorized file/);
   } finally { await descriptor.close(); }
 });
 
