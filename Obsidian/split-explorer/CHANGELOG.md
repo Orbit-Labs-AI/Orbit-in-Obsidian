@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.0.3 — 2026-10-19
 
 Hidden folders, a split that travels with the vault, and a history that can be undone.
 

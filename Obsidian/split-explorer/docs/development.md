@@ -15,7 +15,7 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
 
-## Unreleased
+## 0.0.3 — 2026-10-19
 
 Earlier host observations below are prior-session evidence. Current offline regression tests and an isolated Obsidian 1.14.4 smoke check are recorded separately in the [test record](testing.md); current real Git-plugin synchronization and other host combinations remain unverified.
 

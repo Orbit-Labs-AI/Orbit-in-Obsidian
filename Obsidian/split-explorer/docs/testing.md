@@ -1,12 +1,12 @@
 # Split Explorer test record
 
-Verification for the current unreleased work, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
+Verification for 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
-## Unreleased verification — 2026-10-19
+## 0.0.3 verification — 2026-10-19
 
 - `npm --prefix Obsidian/split-explorer test`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS. This includes `node --check main.js`.
 - `bash -n Obsidian/split-explorer/install.sh`: passed.
-- `node --test scripts/release-policy.test.mjs`: **25 passed, 0 failed, 0 skipped**. No version-release candidate was prepared, so the release validator against `origin/main` was not run.
+- `node --test scripts/release-policy.test.mjs`: **31 passed, 0 failed, 0 skipped** after incorporating the newer released repository baseline (25 passed on the earlier baseline). The release PR records committed-candidate validation against `origin/main`.
 - `git diff --check`: passed. Bilingual language links, local documentation targets/anchors and shell examples were checked.
 - Editor diagnostics: no syntax errors; the available diagnostic provider was tree-sitter, **not a type checker**.
 
@@ -28,7 +28,7 @@ A read-only AI review identified three additional edge cases. The parent reprodu
 
 ### Current host checks
 
-Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate home/user-data directories and mock keychain. Only Split Explorer was installed in that instance. Tests used its API plus Playwright-driven settings buttons; screenshots confirmed the rules editor layout. The final source was copied into this synthetic vault and reloaded for a final smoke check. The separate instance was stopped afterward.
+Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate home/user-data directories and mock keychain. Only Split Explorer was installed in that instance. Tests used its API plus Playwright-driven settings buttons; screenshots confirmed the rules editor layout. The final 0.0.3 source was copied into this synthetic vault and reloaded after the release-review fixes. Hidden-note opening, unavailable-metadata omission, stale hidden-list rejection, a saved split, move/undo, settings rendering, reload persistence and unload cleanup all passed again. The browser was detached and the separate instance stopped afterward.
 
 | Check | Result |
 |---|---|
@@ -42,7 +42,7 @@ Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate h
 | Final-build reload reads existing history and rules; snapshot, move, undo and draft discard work | Pass |
 | Disabling removes indexed hidden items, closes the hidden note, and leaves their files and history on disk | Pass |
 
-**Still unverified for this change:** actual Obsidian Git automatic commit/pull/push, real multi-machine sync, current Chinese host rendering, current Iconic/Templater/theme interoperability, real mouse dragging, other operating systems and other Obsidian versions. The earlier session's Git-plugin/clone observations are historical evidence, not a pass for this implementation. No live vault was installed into, no release was published, and no paid model calls were made for verification.
+**Still unverified for this change:** actual Obsidian Git automatic commit/pull/push, real multi-machine sync, current Chinese host rendering, current Iconic/Templater/theme interoperability, real mouse dragging, other operating systems and other Obsidian versions. The earlier session's Git-plugin/clone observations are historical evidence, not a pass for this implementation. Functional host tests did not use the live vault. Release installation/readback is separate from those tests; no paid model calls were made for verification.
 
 ## Automated
 
