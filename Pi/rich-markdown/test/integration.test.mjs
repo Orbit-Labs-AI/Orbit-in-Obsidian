@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters as strip } from 'node:util';
 import { tui, sdk, sdkFile } from './host.mjs';
 import { renderedCells } from './terminal.mjs';
+import { discoverBrowser } from '../src/visual-browser.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hasImage = lines => lines.some(line => line.includes('\x1b_G'));
@@ -137,6 +138,7 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.equal(nativeInput.getText(), draftText);
   assert.equal(session.messages.length, 0);
   assert.ok(session.extensionRunner.getShortcuts({}).has('ctrl+alt+i'));
+  assert.ok(session.extensionRunner.getShortcuts({}).has('ctrl+alt+v'));
   await command('draft on');
   assert.match(liveDraft.render(80).map(strip).join('\n'), /Live draft/);
   await command('draft off');
@@ -210,10 +212,20 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.equal(entry.data.version, manifest.version);
   const { CustomEntryComponent } = await import(sdkFile('modes/interactive/components/custom-entry.js').href);
   const cards = new CustomEntryComponent(entry, session.extensionRunner.getEntryRenderer(entry.customType));
-  for (let attempt = 0; attempt < 100 && !cards.render(80).map(strip).join('\n').includes('Image · thumbnail'); attempt++) await pause(25);
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const text = cards.render(80).map(strip).join('\n');
+    if (text.includes('Bundled illustration') && !/Rendering locally|Loading local image/.test(text)) break;
+    await pause(25);
+  }
   const cardLines = cards.render(80);
-  assert.match(cardLines.map(strip).join('\n'), /Image · thumbnail/);
-  assert.match(cardLines.map(strip).join('\n'), /Mermaid · diagram/);
+  assert.match(cardLines.map(strip).join('\n'), /Bundled illustration/);
+  assert.match(cardLines.map(strip).join('\n'), /Mermaid/);
+  assert.match(cardLines.map(strip).join('\n'), /ANSI preview|Fit/);
+  assert.doesNotMatch(cardLines.map(strip).join('\n'), /Mermaid · source/);
+  await t.test('full-engine Mermaid reaches the real extension rendering path',
+    { skip: await discoverBrowser().then(() => false, () => 'Installed Chrome/Chromium unavailable') }, () => {
+      assert.doesNotMatch(cardLines.map(strip).join('\n'), /Visual unavailable/);
+    });
   assert.match(cardLines.map(strip).join('\n'), /After the colored cards/);
   assert.match(cardLines.map(strip).join('\n'), /Formatting: bold, strong, italic, bold italic, and strike\./);
   assert.doesNotMatch(cardLines.map(strip).join('\n'), /renderer failed/);
@@ -235,7 +247,8 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   await settingsManager.flush();
   await session.extensionRunner.emit({ type: 'ui_prompt_start' });
   cards.invalidate();
-  assert.doesNotMatch(cards.render(80).map(strip).join('\n'), /Image · thumbnail/);
+  assert.match(cards.render(80).map(strip).join('\n'), /Images disabled/);
+  assert.doesNotMatch(cards.render(80).map(strip).join('\n'), /ANSI preview|Fit ·/);
   settingsManager.setShowImages(true);
   await settingsManager.flush();
   await session.extensionRunner.emit({ type: 'ui_prompt_start' });

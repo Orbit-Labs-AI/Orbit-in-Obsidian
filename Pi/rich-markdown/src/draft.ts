@@ -143,7 +143,10 @@ export interface DraftOptions {
   markdownTheme(): ConstructorParameters<Tui['Markdown']>[3];
   useDraft(component: Markdown): void;
   useInput?(component: Markdown): void;
+  renderImage?(source: string, width: number, rows: number, scope: 'draft' | 'input'): string[];
   clearMath(): void;
+  /** Revoke derived visual data without disturbing transcript caches. */
+  clearVisuals?(): void;
   requestRender(): void;
 }
 
@@ -153,6 +156,7 @@ export interface DraftOptions {
 export function createDraftPreview(tui: Tui, options: DraftOptions) {
   let disposed = false;
   let source = '', parsed = parseDraft('');
+  let imageSelection = '[]';
   let markdown: Markdown | undefined;
   const inputViews = new Map<string, Markdown>();
   const native = new Map<string, { image: InstanceType<Tui['Image']>; key: string }>();
@@ -180,9 +184,16 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
       parsed = parseDraft(source);
       inputViews.clear();
       options.clearMath();
+      if (!source) options.clearVisuals?.();
       markdown?.setText(parsed.markdown);
     }
-    images.update(options.showImages() ? parsed.images : []);
+    const selected = options.showImages() ? parsed.images : [];
+    const selection = JSON.stringify(selected);
+    if (selection !== imageSelection) {
+      imageSelection = selection;
+      options.clearVisuals?.();
+    }
+    images.update(selected);
     for (const href of native.keys()) if (!options.showImages() || options.dock?.() === false || !parsed.images.includes(href)) removeNative(href);
   }
   function imageCard(href: string, width: number, height: number, pixels: boolean): string[] {
@@ -199,6 +210,10 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     const lines = [fit(theme.fg('muted', caption))];
     const remaining = Math.min(6, height - 1);
     if (remaining < 1) return lines;
+    if (options.renderImage && remaining > 1) {
+      lines.push(...options.renderImage(`data:${state.mime};base64,${state.data}`, width, remaining - 1, pixels ? 'draft' : 'input'));
+      return lines;
+    }
     const cell = tui.getCellDimensions(), protocol = tui.getCapabilities().images;
     const safeWidth = protocol === 'iterm2' ? Math.floor(remaining * cell.heightPx *
       state.dimensions!.widthPx / (state.dimensions!.heightPx * cell.widthPx)) : 48;
@@ -311,6 +326,7 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
       images.dispose();
       thumbnails.dispose();
       options.clearMath();
+      options.clearVisuals?.();
       inputViews.clear();
       source = '';
       parsed = parseDraft('');

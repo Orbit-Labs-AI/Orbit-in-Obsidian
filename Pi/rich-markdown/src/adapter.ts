@@ -1,4 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import type { VisualSource } from './visual-types.ts';
 import type { MarkdownTransformContext } from '@earendil-works/pi-coding-agent';
 import type { DefaultTextStyle, Image, MarkdownOptions, MarkdownTheme } from '@earendil-works/pi-tui';
 import type { MathImage, MathRequest } from './math-cache.ts';
@@ -46,6 +48,7 @@ interface Frame {
   context?: MarkdownTransformContext;
   formulas: Map<string, Formula>;
   images: number;
+  visuals: number;
   tables: number;
   inlineWidth: number;
   inlineDisabled: boolean;
@@ -72,7 +75,9 @@ export interface AdapterOptions {
   hint?(): void;
   background?(text: string): string;
   resolveLink?(href: string): string | undefined;
-  diagrams?(): boolean;
+  diagrams?(streaming?: boolean): boolean;
+  visual?(source: VisualSource, width: number, scope: 'transcript' | 'draft' | 'input'): string[];
+  clearVisual?(scope: 'draft' | 'input'): void;
   thumbnail?(href: string, columns: number, cellAspect: number): Thumbnail | undefined;
   warn(): void;
 }
@@ -135,7 +140,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
   const inputKitty = new KittyTransport({ enabled: placeholderMath, write: options.sequence });
   const drafts = new WeakSet<object>(), inputs = new WeakSet<object>();
   let draftSignature = '', inputSignature = '';
-  let inputEpoch = 0, inputAdmissions = 0;
+  let inputEpoch = 0, inputAdmissions = 0, inputVisualAdmissions = 0;
   let environment = '';
   const MAX_COMPONENT_IMAGES = 64;
 
@@ -262,6 +267,12 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     const reference = tui.wrapTextWithAnsi(component.renderInlineTokens([token], style), inner);
     const frame = frames.get(component);
     const cell = tui.getCellDimensions();
+    // Draft image cards must come through DraftImages, never transcript access.
+    if (options.visual && frame && !frame.draft && !frame.context?.isStreaming && frame.context?.messageType !== 'assistant-thinking') {
+      const bitmap = options.visual({ kind: 'image', source: token.href ?? '' }, inner,
+        frame.input ? 'input' : frame.draft ? 'draft' : 'transcript');
+      return panel(tui, width, 'Image', [...bitmap, ...reference], paint(component));
+    }
     const thumbnail = width >= 12 && !frame?.draft && !frame?.context?.isStreaming && frame?.context?.messageType !== 'assistant-thinking'
       ? options.thumbnail?.(token.href ?? '', Math.min(64, inner), 2 * cell.widthPx / cell.heightPx) : undefined;
     if (!thumbnail) return panel(tui, width, 'Image · reference', reference, paint(component));
@@ -272,6 +283,20 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     }, frame?.canvas ?? sampleBackground(paint(component).background)?.rgb);
     const indent = ' '.repeat(Math.max(0, Math.floor((inner - thumbnail.columns) / 2)));
     return panel(tui, width, 'Image · thumbnail', [...bitmap.map(line => indent + line), '', ...reference], paint(component));
+  }
+
+  /** Native Pi's text-only Mermaid transformer runs before extensions. Shield
+   * fence language tags only during that display transform, then restore them
+   * before lexing. Source, tokens, stored options and messages stay unchanged. */
+  function nativeRender(component: NativeMarkdown, width: number): string[] {
+    const saved = component.options;
+    if (!options.visual || !options.enabled() || options.diagrams?.() === false || !saved.transform) return originalRender.call(component, width);
+    const alias = `rich-mermaid-${randomUUID()}`;
+    const wrapped = { ...saved, transform: (text: string, columns: number) => saved.transform!(
+      text.replace(/^( {0,3}(?:`{3,}|~{3,})[ \t]*)mermaid(?=[ \t\r\n]|$)/gim, `$1${alias}`), columns).split(alias).join('mermaid') };
+    component.options = wrapped;
+    try { return originalRender.call(component, width); }
+    finally { if (component.options === wrapped) component.options = saved; }
   }
 
   function render(this: NativeMarkdown, width: number): string[] {
@@ -312,7 +337,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     if (!frame || frame.generation !== generation || frame.surfaceKey !== surfaceKey ||
         (input && frame.inputEpoch !== inputEpoch)) originalInvalidate.call(this);
     if (!frame || !this.cachedLines || this.cachedText !== this.text || this.cachedWidth !== width || frame.generation !== generation || frame.surfaceKey !== surfaceKey) {
-      frame = { draft, input, inputEpoch, generation, depth: 0, formulas: new Map(), images: 0, tables: 0, surfaceKey,
+      frame = { draft, input, inputEpoch, generation, depth: 0, formulas: new Map(), images: 0, visuals: 0, tables: 0, surfaceKey,
         inlineWidth: Math.max(1, width - this.paddingX * 2), inlineDisabled: false, inlineRuns: new Map(),
         colored: Boolean(ownSurface?.code || parentSurface?.code), inBox: surfaces.depth > 0,
         canvas: ownSurface?.rgb ?? parentSurface?.rgb };
@@ -325,7 +350,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     const previous = current;
     current = frame;
     try {
-      let lines = originalRender.call(this, width);
+      let lines = nativeRender(this, width);
       // Native wrapping can split a long unspaced word containing an inline
       // image. Never display scattered image fragments: redo this component
       // with selectable inline text. Normal whitespace-separated runs wrap as
@@ -336,8 +361,9 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         frame.inlineDisabled = true;
         frame.inlineRuns.clear();
         frame.images = 0;
+        frame.visuals = 0;
         frame.formulas.clear();
-        lines = originalRender.call(this, width);
+        lines = nativeRender(this, width);
       }
       const rendered = !frame.formulas.size ? lines : lines.flatMap(line => {
         const formula = frame!.formulas.get(stripVTControlCharacters(line).trim());
@@ -454,6 +480,13 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         const lang = token.lang?.split(/\s+/)[0] || 'code';
         const code = token.text ?? '';
         let label = lang.toLowerCase() === 'mermaid' ? 'Mermaid · source' : lang;
+        if (lang.toLowerCase() === 'mermaid' && options.visual && options.diagrams?.(frame.context?.isStreaming) !== false && completeFence &&
+            frame.context?.messageType !== 'assistant-thinking') {
+          const lines = frame.visuals++ < 8 && (!frame.input || inputVisualAdmissions++ < 8)
+            ? options.visual({ kind: 'mermaid', source: code }, Math.max(1, width - 4), frame.input ? 'input' : frame.draft ? 'draft' : 'transcript')
+            : ['Preview limit · open /rich-markdown view'];
+          return spaceAfter(panel(tui, width, 'Mermaid', lines, paint(this)), next);
+        }
         if (lang.toLowerCase() === 'mermaid' && !frame.draft && options.diagrams?.() !== false && !frame.context?.isStreaming && completeFence) {
           const drawing = diagrams.render(code, Math.max(1, width), tui, theme);
           label = drawing.label;
@@ -490,10 +523,11 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     useInput(component: object) { inputs.add(component); },
     beginInput(signature: string) {
       inputAdmissions = 0;
-      if (signature !== inputSignature) { inputSignature = signature; inputEpoch++; inputKitty.reset(); }
+      inputVisualAdmissions = 0;
+      if (signature !== inputSignature) { inputSignature = signature; inputEpoch++; inputKitty.reset(); options.clearVisual?.('input'); }
     },
-    clearInput() { inputKitty.reset(); inputSignature = ''; inputEpoch++; },
-    clearDraft() { draftKitty.reset(); draftSignature = ''; },
+    clearInput() { inputKitty.reset(); inputSignature = ''; inputEpoch++; options.clearVisual?.('input'); },
+    clearDraft() { draftKitty.reset(); draftSignature = ''; options.clearVisual?.('draft'); },
     attachTerminal(terminal: { write(text: string): void }) {
       // Unwind in reverse order before reattaching nested writer observers.
       inputKitty.detachTerminal();

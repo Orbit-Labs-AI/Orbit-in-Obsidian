@@ -132,7 +132,7 @@ async function harness(t) {
     on(event, handler) { assert.equal(handlers.has(event), false); handlers.set(event, handler); },
     registerCommand(name, command) { assert.equal(commands.has(name), false); commands.set(name, command); },
     registerShortcut(key, shortcut) {
-      assert.equal(key, 'ctrl+alt+i');
+      assert.ok(['ctrl+alt+i', 'ctrl+alt+v'].includes(key));
       assert.equal(typeof shortcut.handler, 'function');
     },
     registerMarkdownTransformer() {}, registerEntryRenderer() {},
