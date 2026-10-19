@@ -1,6 +1,48 @@
 # Split Explorer test record
 
-What was tested for the current release, 0.0.2, and how. Automated tests run with `npm test`; the behaviour inside Obsidian was checked live in a separate test instance, described below. The [development record](development.md) explains the decisions behind the behaviour tested here.
+Verification for the current unreleased work, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
+
+## Unreleased verification — 2026-10-19
+
+- `npm --prefix Obsidian/split-explorer test`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS. This includes `node --check main.js`.
+- `bash -n Obsidian/split-explorer/install.sh`: passed.
+- `node --test scripts/release-policy.test.mjs`: **25 passed, 0 failed, 0 skipped**. No version-release candidate was prepared, so the release validator against `origin/main` was not run.
+- `git diff --check`: passed. Bilingual language links, local documentation targets/anchors and shell examples were checked.
+- Editor diagnostics: no syntax errors; the available diagnostic provider was tree-sitter, **not a type checker**.
+
+### New automated coverage
+
+| File | Additional coverage |
+|---|---|
+| `hidden.test.mjs` | Allowlist names/paths and exclusions; nested hidden boundaries; case-insensitive protected paths and custom configuration paths; invalid paths; adapter indexing, missing-file fallback, and hiding during an in-flight index |
+| `history.test.mjs` | Payload/version validation; exact property-value and property-name checks; ordered rule reversal and ambiguous conflicts; undo/redo; snapshot observation coverage and explicit absence; renames; same-time numeric sequence ordering; cyclic descriptions |
+| `persistence.test.mjs` | Full plugin operations with an in-memory adapter: reload and undo, two-device journal exchange and remote undo, failed rule/settings/journal writes, overlapping note/folder operations, initial snapshots, omitted unavailable metadata, stale rule/hidden-item drafts and restore previews, failed-predecessor settings queues and fresh retries, actual front-matter pre-write values, renames after property removal, interrupted journal tails, unreadable history, history-off guards, idempotent Git attributes, and timer-only Git notification |
+| `rules.test.mjs` | Shared moves and device overrides, sharing rules, conflict markers including diff3 ancestor exclusion, and retained source line numbers |
+| `settings.test.mjs` | New defaults and validation, prototype-related property names, English/Chinese parity, and draft baselines surviving redraws |
+
+The two-device test copies synthetic persisted files between adapters; it does not perform a real Git pull or test Obsidian Git's network operations.
+
+### Release-review regressions
+
+A read-only AI review identified three additional edge cases. The parent reproduced all three with synthetic tests before fixing them: unavailable metadata recorded as property absence, a queued settings snapshot persisting a failed move's rule removal, and a hidden-items draft overwriting a newer visibility choice. All three regressions pass in the 105-test suite. The reviewer could inspect source but could not run Git or tests in its harness; this is not a human approval or an independent executed-test result.
+
+### Current host checks
+
+Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate home/user-data directories and mock keychain. Only Split Explorer was installed in that instance. Tests used its API plus Playwright-driven settings buttons; screenshots confirmed the rules editor layout. The final source was copied into this synthetic vault and reloaded for a final smoke check. The separate instance was stopped afterward.
+
+| Check | Result |
+|---|---|
+| Plugin enables, the two sections open, and the hidden-adapter capability check succeeds | Pass |
+| `.claude` shown in Agent, `.github` in Human; their contents are indexed; a hidden Markdown note opens in the editor | Pass |
+| Unsupported JSON appears with the native Detect all file extensions setting enabled | Pass |
+| Wildcard visibility still excludes `.git`, `.obsidian` and `.split-explorer-history` | Pass |
+| A note move writes its property; Undo removes it and restores the synthetic note body | Pass |
+| Saving a split includes explicit nulls; Restore opens a confirmation and restores the note after clicking Restore | Pass |
+| A rules draft survives an incoming disk update; Save refuses the stale draft; Discard reloads pulled rules; a fresh Save writes the rules | Pass |
+| Final-build reload reads existing history and rules; snapshot, move, undo and draft discard work | Pass |
+| Disabling removes indexed hidden items, closes the hidden note, and leaves their files and history on disk | Pass |
+
+**Still unverified for this change:** actual Obsidian Git automatic commit/pull/push, real multi-machine sync, current Chinese host rendering, current Iconic/Templater/theme interoperability, real mouse dragging, other operating systems and other Obsidian versions. The earlier session's Git-plugin/clone observations are historical evidence, not a pass for this implementation. No live vault was installed into, no release was published, and no paid model calls were made for verification.
 
 ## Automated
 

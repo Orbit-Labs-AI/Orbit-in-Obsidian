@@ -12,20 +12,31 @@
  * default). Other files and folders follow Agent rules, patterns in the style of
  * .gitignore: first the vault's own rules in `.split-explorer` at the vault root, which
  * travel with the vault, then this device's rules in the plugin settings. Anything without
- * a property or rule of its own follows its folder. Everything else is Human. Dragging items from one list to the other changes
- * their section; dragging within a list still moves files between folders.
+ * a property or rule of its own follows its folder. Everything else is Human. Dragging
+ * items from one list to the other changes their section; dragging within a list still
+ * moves files between folders. Moving a folder or another file that is not a note writes a
+ * rule line, to `.split-explorer` by default so that Git shares it.
+ *
+ * Every change made through the plugin is recorded in `.split-explorer-history/`, one JSON
+ * Lines file per random device ID and month to reduce Git conflicts. Any device can undo
+ * a supported recorded change, go back to before it, or
+ * restore a split that was saved.
  *
  * Obsidian has no public API for filtering the file explorer. The plugin wraps five
  * methods of the core explorer view (getSortedFolderItems, onFileOpen, revealActiveFile,
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
  * are missing. Closing the Agent section turns the split off: Files then lists
- * everything again.
+ * everything again. Obsidian also leaves files and folders whose names start with a dot
+ * out of the vault; for those the settings list, the plugin wraps the file system
+ * adapter's reconcileDeletion, so that they are indexed like any other file. `.git` and
+ * Obsidian's configuration folder never are.
  *
  * Plain CommonJS with no build step: this file is the source.
  */
 
 const {
-  ItemView, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, debounce, moment, setIcon,
+  AbstractInputSuggest, FileSystemAdapter, ItemView, Modal, Notice, Plugin, PluginSettingTab, Setting,
+  SettingGroup, TFile, TFolder, debounce, moment, normalizePath, setIcon, setTooltip,
 } = require('obsidian');
 
 const AGENT = 'agent';
@@ -37,10 +48,23 @@ const ICONS = { [AGENT]: 'bot', [HUMAN]: 'user' };
 const CORE_VIEW = 'file-explorer';
 const AGENT_VIEW = 'split-explorer-agent';
 const SET_UP_KEY = 'split-explorer-set-up';   // per device and vault: the Agent section was opened once
+const DEVICE_KEY = 'split-explorer-device';   // per device and vault: this device's ID in the history
 const VAULT_RULES_FILE = '.split-explorer';    // the vault's own Agent rules, at the vault root
+const HISTORY_DIR = '.split-explorer-history'; // the change history: one file per device and month
+const HISTORY_VERSION = 1;
+const GIT_ATTRIBUTES = '.gitattributes';
+const UNION_LINE = `${VAULT_RULES_FILE} merge=union`;
+const GIT_PLUGIN = 'obsidian-git';
 const EXPLORER_METHODS = ['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate'];
+const ADAPTER_METHODS = ['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath'];
+const NEVER_SHOWN = new Set(['.git']);         // with the configuration folder: hidden whatever the settings say
+const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
+const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore']);
+const RECENT_CHANGES = 5;                    // changes listed in the settings
+const HISTORY_PAGE = 50;                     // changes listed at a time in the history window
+const VAULT_RULES_HEADER = '# Split Explorer: Agent rules for this vault, written as in .gitignore';
 
 /* ---------- Settings ---------- */
 
@@ -49,21 +73,34 @@ const DEFAULTS = Object.freeze({
   rules: Object.freeze(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']),
   labels: true,
   position: 'below',                         // the Agent section's place: below or above Files
+  moves: 'vault',                            // where moving a folder or other file saves its rule line
+  hidden: Object.freeze([]),                 // hidden files and folders to show, as patterns
+  history: true,                             // record changes in the vault's history folder
+  author: '',                                // the name shown next to this device's changes
 });
 const POSITIONS = ['below', 'above'];
+const MOVE_TARGETS = ['vault', 'device'];
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeSettings(saved) {
-  const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules] };
-  if (typeof saved?.property === 'string' && saved.property.trim()) settings.property = saved.property.trim();
+  const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules], hidden: [...DEFAULTS.hidden] };
+  if (safePropertyKey(saved?.property)) settings.property = saved.property.trim();
   if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
   if (typeof saved?.labels === 'boolean') settings.labels = saved.labels;
   if (POSITIONS.includes(saved?.position)) settings.position = saved.position;
+  if (MOVE_TARGETS.includes(saved?.moves)) settings.moves = saved.moves;
+  if (Array.isArray(saved?.hidden)) settings.hidden = cleanLines(saved.hidden.filter((line) => typeof line === 'string'));
+  if (typeof saved?.history === 'boolean') settings.history = saved.history;
+  if (typeof saved?.author === 'string') settings.author = saved.author.trim().slice(0, 100);
   return settings;
 }
 
 function cleanLines(lines) {
   return lines.map((line) => line.trim()).filter(Boolean);
+}
+
+function sameLines(a, b) {
+  return a.length === b.length && a.every((line, index) => line === b[index]);
 }
 
 /* ---------- Strings ---------- */
@@ -78,26 +115,161 @@ const STRINGS = {
     },
     moveActive: { [AGENT]: 'Move current file to Agent section', [HUMAN]: 'Move current file to Human section' },
     showAgent: 'Show Agent section',
+    undoLast: 'Undo the last section change',
+    showHistory: 'Show the history of section changes',
+    saveSplit: 'Save the current split',
     empty: (property) => `Nothing here yet. Drag files or folders here from the Human list, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent.`,
     writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
     unsupported: 'Split Explorer could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
-    intro: 'Files appear in the Human section unless a note property or an Agent rule sends them to the Agent section. A folder shows in every section that has something inside it; no folders are added.',
-    agentSection: 'Agent section',
-    agentSectionDesc: 'Open the Agent section next to Files. Closing it turns the split off, and Files lists everything again.',
-    show: 'Show',
+    vaultWriteFailed: "Split Explorer couldn't save .split-explorer at the vault root.",
+    historyWriteFailed: "Split Explorer couldn't save its change history in .split-explorer-history. The change may have applied without an undo record; check disk permissions and save a restore point after fixing them.",
+    settingsWriteFailed: "Split Explorer couldn't save this device’s settings. Check disk permissions and try again.",
+    historyBlocked: 'This history is unreadable, contains an incomplete or unsupported record, or uses a different note property. Nothing was restored.',
+    stalePlan: 'The split changed after the preview. Nothing from this preview was applied; open Restore again to review the current changes.',
+    staleDraft: 'This list changed while you were editing. Copy your draft if needed, then discard it to reload the current list before saving.',
+    draftHelp: 'Edits apply only when you press Save. Discard draft reloads the current values; Git pulls never overwrite your draft.',
+    discard: 'Discard draft',
+    conflictNotice: '.split-explorer has a Git merge conflict. Until it is resolved, Split Explorer uses the lines from both sides; see Settings → Split Explorer.',
+    nothingToUndo: 'This device has no section change left to undo.',
+    undid: (summary) => `Undid: ${summary}`,
+    alreadyThere: 'Nothing to change: the split is already like that.',
+    restored: 'Restored the split. The restore is in the history, so it can be undone too.',
+    skipped: (list) => `Left as they are, because they were renamed, deleted or changed since: ${list}`,
+    savedSplit: 'Saved the current split in the history.',
+    historyOff: 'The change history is off. Turn it on in Settings → Split Explorer.',
+    intro: 'Split Explorer shows Files as two lists, Human and Agent, without moving anything on disk: a note’s property or an Agent rule decides where an item is listed, and everything else is Human.',
+    statusOn: (place) => `The split is on: the Agent section is ${place} Files.`,
+    statusOff: 'The split is off: Files lists every file.',
+    statusCounts: (agent, human) => `Agent lists ${agent} ${agent === 1 ? 'file' : 'files'}, Human ${human}.`,
+    place: { below: 'below', above: 'above' },
+    groupSections: 'Sections',
+    split: 'Split the file explorer',
+    splitDesc: 'Show the Agent section next to Files. Turn this off, or close the Agent tab, and Files lists everything again.',
     position: 'Agent section position',
     positionDesc: 'Where the Agent section sits. Changing it moves an open Agent section.',
     positionChoice: { below: 'Below Files', above: 'Above Files' },
-    property: 'Property',
-    propertyDesc: 'A note whose property is agent or human goes to that section. Moving a note sets this property, or removes it when the note’s folder already puts it there.',
-    vaultRules: 'Agent rules for this vault',
-    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. One pattern per line, as in .gitignore. Matching files and folders go to Agent, and everything in a matching folder follows it; a line starting with ! sends matches to Human, and the last matching line wins. Without a slash a pattern matches a name at any depth (AGENTS.md, *.prompt.md); with one it matches the path from the vault root (/00-System, Projects/*/Specs). * stays within a folder, ** crosses folders, # starts a comment. While this box is empty, no file is created.',
-    vaultWriteFailed: "Split Explorer couldn't save .split-explorer at the vault root.",
-    rules: 'Agent rules on this device',
-    rulesDesc: 'The same patterns, kept in this device’s plugin settings. They apply after the rules for this vault, so a line here wins. Moving a folder or a file that is not a note adds or removes a line here.',
     labels: 'Section labels',
     labelsDesc: 'Show “Agent” and “Human” above the two lists. Files and folders dropped on a label, or anywhere in the other list, move to that section.',
+    groupNotes: 'Notes',
+    property: 'Property',
+    propertyDesc: (property) => `A note with ${property}: agent is listed in Agent, ${property}: human in Human. Moving a note sets this property, or removes it when the note’s folder already puts it there. Changing the property name does not migrate existing notes; use the same name on each device.`,
+    groupRules: 'Folders and other files',
+    rulesIntro: 'Folders, images and other files that are not notes follow Agent rules, patterns written as in .gitignore. A match goes to Agent, a line starting with ! sends it to Human, and the last matching line wins. An item no rule matches follows its folder.',
+    patternHelp: 'Pattern examples',
+    patterns: [
+      ['AGENTS.md', 'Every item with this name, at any depth: a pattern without a slash matches names'],
+      ['*.prompt.md', 'Every name ending in .prompt.md'],
+      ['/00-System', 'This folder at the vault root and everything in it: a slash matches the path from the root'],
+      ['Projects/*/Specs', 'Specs one folder below Projects; * stays within one folder'],
+      ['Projects/**/Specs', 'Specs at any depth below Projects; ** crosses folders'],
+      ['Logs/', 'Only folders named Logs: a trailing slash limits a pattern to folders'],
+      ['!/00-System/Templates', 'Sends that folder back to Human'],
+      ['# note', 'A comment'],
+    ],
+    moves: 'Save moves in',
+    movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git shares with everyone who has the vault. On this device only, it stays in this device’s rules.',
+    movesChoice: { vault: 'This vault (.split-explorer)', device: 'This device only' },
+    vaultRules: 'Agent rules for this vault',
+    vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. While this box is empty, no file is created.',
+    vaultNone: 'There is no .split-explorer file yet.',
+    vaultCount: (n) => `.split-explorer holds ${n} ${n === 1 ? 'rule' : 'rules'}.`,
+    conflict: '.split-explorer has a Git merge conflict. Until it is resolved, the lines from both sides apply.',
+    resolve: 'Keep both sides',
+    rules: 'Agent rules on this device',
+    rulesDesc: 'The same patterns, kept in this device’s plugin settings. They apply after this vault’s rules, so a line here wins. Moves are saved here when Save moves in is set to This device only.',
+    shareName: 'Share this device’s rules',
+    share: 'Move to this vault’s rules',
+    shareDesc: (n) => `${n} ${n === 1 ? 'line applies' : 'lines apply'} only on this device. Move them to .split-explorer, and everyone who has the vault sees the same split.`,
+    check: 'Check an item',
+    checkDesc: 'Type the path of a file or folder to see its section and what decides it.',
+    checkPlaceholder: 'Projects/Specs',
+    explain: {
+      missing: 'There is no file or folder at this path.',
+      hidden: 'Obsidian leaves this hidden item out of the vault; choose to show it under Hidden folders.',
+      pending: (section) => `${section}: it is being moved there.`,
+      property: (section, property, value) => `${section}: its property ${property}: ${value}.`,
+      rule: (section, rule, where, line) => `${section}: the rule ${rule} in ${where}, line ${line}.`,
+      folder: (section, folder, rule, where, line) => `${section}, like its folder ${folder}: the rule ${rule} in ${where}, line ${line}.`,
+      default: 'Human: no property or rule places it or a folder above it.',
+    },
+    where: { vault: 'this vault’s rules', device: 'this device’s rules' },
+    groupHidden: 'Hidden folders',
+    hiddenIntro: 'Obsidian leaves out files and folders whose names start with a dot, such as .claude or .github. Choose the ones to show on this device: they are then listed and sorted into sections like any other folder.',
+    hiddenNone: 'There are no hidden folders at the vault root.',
+    hiddenChoice: { hidden: 'Hidden', [AGENT]: 'Show in Agent', [HUMAN]: 'Show in Human' },
+    hiddenGit: 'Git’s own data. Never shown.',
+    hiddenConfig: 'Obsidian’s settings folder. Never shown.',
+    hiddenHistory: 'Split Explorer’s change history. Never shown.',
+    hiddenList: 'Hidden items to show',
+    hiddenListDesc: 'One name or path per line, as in the Agent rules: .github shows every folder named .github, /Projects/App/.vscode only that one, and a line starting with ! hides a match again. A hidden folder inside another needs a line of its own. The choices above add lines here.',
+    hiddenNote: 'Notes in shown folders appear in search, the graph and links like any other note. JSON, YAML and other files that Obsidian cannot open are listed only when Files and links → Detect all file extensions is on.',
+    hiddenUnsupported: 'This version of Obsidian does not let Split Explorer show hidden folders.',
+    groupHistory: 'History',
+    history: 'Keep a change history',
+    historyDesc: 'Record every move, rules edit, undo and restore in .split-explorer-history at the vault root, one file per device and month. Git shares it like any other file, so every device can undo a change or restore an earlier split.',
+    author: 'Your name in the history',
+    authorDesc: (id) => `Shown next to the changes made on this device, for example your GitHub account. Without a name, the history shows this device’s ID, ${id}.`,
+    historyOpen: 'Show the history',
+    historyOpenDesc: 'Every recorded change, from every device that shares this vault.',
+    recent: 'Recent changes',
+    recentNone: 'No changes have been recorded yet.',
+    saveSplitDesc: 'Saves both rule lists and the property (or its absence) of notes whose metadata is available. Unobserved notes and notes created later are left untouched when restoring.',
+    save: 'Save',
+    show: 'Show',
+    groupGit: 'Git',
+    gitOn: 'The Git plugin is on. Include .split-explorer, .split-explorer-history/ and the classified notes in Git; ignored files are not synced. Split Explorer notifies its edit timer but never enables automatic sync or commits, pulls or pushes itself. Check the Git plugin’s sync settings and changed-file list.',
+    gitOff: 'The Git plugin is installed but turned off. The files are saved in the vault anyway, for the Git plugin or any other Git tool to commit.',
+    gitMissing: 'The Git plugin is not installed. The files are saved in the vault anyway, for any Git tool to commit.',
+    union: 'Merge .split-explorer line by line',
+    unionDesc: 'When two devices change .split-explorer between syncs, Git reports a merge conflict. With the line .split-explorer merge=union in .gitattributes, Git keeps the lines from both sides instead.',
+    unionAdd: 'Add to .gitattributes',
+    unionDone: 'The line is in .gitattributes.',
+    unionFailed: "Split Explorer couldn't update .gitattributes.",
+    modalTitle: 'History of section changes',
+    modalDesc: 'Undo reverts one change. Restore brings back the split as it was before a change, or a split that was saved.',
+    historyOffNote: 'The history is off: new changes are not recorded. Enable it to undo or restore, so those changes can be undone too.',
+    more: 'Show more',
+    undo: 'Undo',
+    redo: 'Redo',
+    restore: 'Restore…',
+    undoTip: 'Revert this change; items changed since are left as they are.',
+    redoTip: 'Apply the undone change again.',
+    restoreTip: 'Bring back the split as it was before this change, undoing it and every later change.',
+    restoreSnapshotTip: 'Bring back this saved split.',
+    undone: 'undone',
+    thisDevice: 'this device',
+    device: (id) => `device ${id}`,
+    cancel: 'Cancel',
+    confirmTitle: 'Restore the split?',
+    confirmBefore: (time) => `This brings back the split as it was before the change of ${time}, undoing it and every later change.`,
+    confirmSnapshot: (time, name) => (name ? `This brings back the split “${name}”, saved on ${time}.` : `This brings back the split saved on ${time}.`),
+    confirmChanges: 'It changes:',
+    confirmVault: 'this vault’s rules (.split-explorer)',
+    confirmDevice: 'this device’s rules',
+    confirmNotes: (n) => `the property of ${n} ${n === 1 ? 'note' : 'notes'}`,
+    confirmSkipped: (n) => `${n} ${n === 1 ? 'item was' : 'items were'} renamed or deleted since and ${n === 1 ? 'stays' : 'stay'} as ${n === 1 ? 'it is' : 'they are'}.`,
+    confirmUndo: 'The restore is recorded in the history, so it can be undone.',
+    snapshotTitle: 'Save the current split',
+    snapshotName: 'Name (optional)',
+    snapshotPlaceholder: 'Before reorganizing',
+    entry: {
+      move: (section, list) => `Moved to ${section}: ${list}`,
+      create: (section, list) => `Created in ${section}: ${list}`,
+      vaultRules: (added, removed) => `Edited this vault’s rules (+${added} −${removed})`,
+      deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device’s rules (+${added} −${removed})`,
+      share: 'Moved this device’s rules to this vault’s rules',
+      resolve: 'Resolved a Git merge conflict in .split-explorer',
+      undo: (summary) => (summary ? `Undid: ${summary}` : 'Undid a change'),
+      redo: (summary) => (summary ? `Redid: ${summary}` : 'Redid a change'),
+      restoreBefore: (time) => (time ? `Restored the split from before ${time}` : 'Restored an earlier split'),
+      restoreSnapshot: (name) => (name ? `Restored the saved split “${name}”` : 'Restored a saved split'),
+      snapshot: (name) => (name ? `Saved the split “${name}”` : 'Saved the split'),
+      first: 'The split before the first recorded change',
+      rename: (from, to) => `Renamed ${from} to ${to}`,
+      unknown: 'A change from a newer version of Split Explorer',
+    },
+    list: (shown, more) => (more ? `${shown.join(', ')} and ${more} more` : shown.join(', ')),
   },
   zh: {
     section: { [AGENT]: 'Agent', [HUMAN]: 'Human' },
@@ -105,26 +277,161 @@ const STRINGS = {
     moveManyTo: { [AGENT]: (n) => `把 ${n} 项移到 Agent 区`, [HUMAN]: (n) => `把 ${n} 项移到 Human 区` },
     moveActive: { [AGENT]: '把当前文件移到 Agent 区', [HUMAN]: '把当前文件移到 Human 区' },
     showAgent: '显示 Agent 区',
+    undoLast: '撤销最近一次分区更改',
+    showHistory: '查看分区更改历史',
+    saveSplit: '保存当前分区',
     empty: (property) => `这里还没有内容。从 Human 列表把文件或文件夹拖到这里，或者右键选择“移到 Agent 区”，也可以给笔记加上属性 ${property}: agent。`,
     writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的 front matter 是否为有效的 YAML。`,
     unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用 Agent 区。',
-    intro: '文件默认显示在 Human 区；笔记属性或 Agent 规则可以把它们放进 Agent 区。文件夹在每个含有其内容的区里都会出现，不会新建任何文件夹。',
-    agentSection: 'Agent 区',
-    agentSectionDesc: '在文件列表旁打开 Agent 区。关闭 Agent 区即取消分区，文件列表重新显示全部文件。',
-    show: '显示',
+    vaultWriteFailed: 'Split Explorer 无法保存仓库根目录的 .split-explorer。',
+    historyWriteFailed: 'Split Explorer 无法把更改历史保存到 .split-explorer-history。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
+    settingsWriteFailed: 'Split Explorer 无法保存本设备的设置。请检查磁盘权限后重试。',
+    historyBlocked: '历史无法读取、包含不完整或不支持的记录，或使用不同的笔记属性。本次未恢复任何内容。',
+    stalePlan: '预览后分区已发生变化。本次预览未应用任何更改；请重新打开“恢复”查看最新变化。',
+    staleDraft: '编辑期间列表已变化。如需保留草稿，请先复制，再放弃草稿以载入最新列表后重新保存。',
+    draftHelp: '编辑内容仅在按下“保存”后生效。“放弃草稿”载入当前值；Git 拉取不会覆盖草稿。',
+    discard: '放弃草稿',
+    conflictNotice: '.split-explorer 存在 Git 合并冲突。解决之前，Split Explorer 同时使用冲突两侧的行；详见“设置 → Split Explorer”。',
+    nothingToUndo: '本设备没有可以撤销的分区更改。',
+    undid: (summary) => `已撤销：${summary}`,
+    alreadyThere: '无需更改：分区已经是这样。',
+    restored: '已恢复分区。这次恢复也记入了历史，同样可以撤销。',
+    skipped: (list) => `以下项目自那以后被重命名、删除或修改过，保持不变：${list}`,
+    savedSplit: '已把当前分区保存到历史中。',
+    historyOff: '更改历史已关闭，请在“设置 → Split Explorer”中开启。',
+    intro: 'Split Explorer 把文件列表分成 Human 和 Agent 两个列表，不移动磁盘上的任何文件：笔记的属性或 Agent 规则决定每一项列在哪个区，其余都在 Human 区。',
+    statusOn: (place) => `分区已开启：Agent 区位于文件列表${place}。`,
+    statusOff: '分区已关闭：文件列表显示全部文件。',
+    statusCounts: (agent, human) => `Agent 区列出 ${agent} 个文件，Human 区列出 ${human} 个。`,
+    place: { below: '下方', above: '上方' },
+    groupSections: '分区',
+    split: '拆分文件列表',
+    splitDesc: '在文件列表旁显示 Agent 区。关闭此项或关闭 Agent 标签页后，文件列表重新显示全部文件。',
     position: 'Agent 区的位置',
     positionDesc: 'Agent 区放在哪里。修改后，已打开的 Agent 区会随之移动。',
     positionChoice: { below: '文件列表下方', above: '文件列表上方' },
-    property: '属性',
-    propertyDesc: '属性值为 agent 或 human 的笔记会显示在对应的区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。',
-    vaultRules: '本仓库的 Agent 规则',
-    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。每行一个模式，写法同 .gitignore。匹配的文件和文件夹进入 Agent 区，匹配文件夹里的内容随之进入；以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。不含斜杠的模式匹配任意层级的名称（AGENTS.md、*.prompt.md）；含斜杠的模式从仓库根目录匹配路径（/00-System、Projects/*/Specs）。* 不跨文件夹，** 可跨文件夹，# 开头为注释。此框为空时不会创建该文件。',
-    vaultWriteFailed: 'Split Explorer 无法保存仓库根目录的 .split-explorer。',
-    rules: '本设备的 Agent 规则',
-    rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。移动文件夹或非笔记文件时，会在这里添加或删除对应的行。',
     labels: '分区标签',
     labelsDesc: '在两个列表上方显示“Agent”和“Human”。把文件或文件夹拖到标签上，或拖到另一个列表的任意位置，即可移到该区。',
+    groupNotes: '笔记',
+    property: '属性',
+    propertyDesc: (property) => `属性为 ${property}: agent 的笔记列在 Agent 区，${property}: human 的列在 Human 区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。更改属性名不会迁移已有笔记；各设备应使用相同名称。`,
+    groupRules: '文件夹和其他文件',
+    rulesIntro: '文件夹、图片等非笔记文件按 Agent 规则分区，规则写法同 .gitignore。匹配的项进入 Agent 区，以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。没有规则匹配的项跟随所在文件夹。',
+    patternHelp: '规则示例',
+    patterns: [
+      ['AGENTS.md', '任意层级中名为 AGENTS.md 的项：不含斜杠的模式按名称匹配'],
+      ['*.prompt.md', '名称以 .prompt.md 结尾的项'],
+      ['/00-System', '仓库根目录下的这个文件夹及其全部内容：含斜杠的模式从根目录匹配路径'],
+      ['Projects/*/Specs', 'Projects 下一层任意文件夹中的 Specs；* 不跨文件夹'],
+      ['Projects/**/Specs', 'Projects 下任意层级的 Specs；** 可跨文件夹'],
+      ['Logs/', '只匹配名为 Logs 的文件夹：末尾的斜杠表示只匹配文件夹'],
+      ['!/00-System/Templates', '把这个文件夹送回 Human 区'],
+      ['# 说明', '注释'],
+    ],
+    moves: '移动后保存到',
+    movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，通过 Git 与所有拥有该仓库的人共享；选“仅本设备”时，它留在本设备的规则中。',
+    movesChoice: { vault: '本仓库（.split-explorer）', device: '仅本设备' },
+    vaultRules: '本仓库的 Agent 规则',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或 Agent 都能打开它。此框为空时不会创建该文件。',
+    vaultNone: '还没有 .split-explorer 文件。',
+    vaultCount: (n) => `.split-explorer 中有 ${n} 条规则。`,
+    conflict: '.split-explorer 存在 Git 合并冲突。解决之前，冲突两侧的行都会生效。',
+    resolve: '保留两侧',
+    rules: '本设备的 Agent 规则',
+    rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。“移动后保存到”选“仅本设备”时，移动会写在这里。',
+    shareName: '共享本设备的规则',
+    share: '移入本仓库的规则',
+    shareDesc: (n) => `有 ${n} 行规则只在本设备生效。把它们移入 .split-explorer 后，所有拥有该仓库的人都会看到相同的分区。`,
+    check: '检查某一项',
+    checkDesc: '输入文件或文件夹的路径，查看它在哪个区、由什么决定。',
+    checkPlaceholder: 'Projects/Specs',
+    explain: {
+      missing: '这个路径下没有文件或文件夹。',
+      hidden: 'Obsidian 没有把这个隐藏项收入仓库；可以在“隐藏文件夹”中选择显示它。',
+      pending: (section) => `${section}：正在移到这里。`,
+      property: (section, property, value) => `${section}：它的属性 ${property}: ${value}。`,
+      rule: (section, rule, where, line) => `${section}：${where}第 ${line} 行的规则 ${rule}。`,
+      folder: (section, folder, rule, where, line) => `${section}，跟随所在文件夹 ${folder}：${where}第 ${line} 行的规则 ${rule}。`,
+      default: 'Human：没有属性或规则指定它或它上层的文件夹。',
+    },
+    where: { vault: '本仓库规则', device: '本设备规则' },
+    groupHidden: '隐藏文件夹',
+    hiddenIntro: 'Obsidian 不显示名称以点开头的文件和文件夹，例如 .claude 或 .github。选择要在本设备上显示的项后，它们会像其他文件夹一样出现在列表中并参与分区。',
+    hiddenNone: '仓库根目录下没有隐藏文件夹。',
+    hiddenChoice: { hidden: '隐藏', [AGENT]: '显示在 Agent 区', [HUMAN]: '显示在 Human 区' },
+    hiddenGit: 'Git 自身的数据，始终隐藏。',
+    hiddenConfig: 'Obsidian 的设置文件夹，始终隐藏。',
+    hiddenHistory: 'Split Explorer 的更改历史，始终隐藏。',
+    hiddenList: '要显示的隐藏项',
+    hiddenListDesc: '每行一个名称或路径，写法同 Agent 规则：.github 显示所有名为 .github 的文件夹，/Projects/App/.vscode 只显示这一个，以 ! 开头的行重新隐藏匹配项。隐藏文件夹里的隐藏文件夹需要单独写一行。上方的选择也会在这里添加对应的行。',
+    hiddenNote: '已显示文件夹中的笔记会像其他笔记一样出现在搜索、关系图谱和链接中。JSON、YAML 等 Obsidian 无法打开的文件，只有开启“文件与链接 → 检测所有类型文件”后才会列出。',
+    hiddenUnsupported: '当前版本的 Obsidian 不允许 Split Explorer 显示隐藏文件夹。',
+    groupHistory: '历史',
+    history: '记录更改历史',
+    historyDesc: '把每次移动、规则编辑、撤销和恢复记录在仓库根目录的 .split-explorer-history 中，每台设备每月一个文件。Git 会像对待其他文件一样同步它，因此每台设备都能撤销更改或恢复以前的分区。',
+    author: '你在历史中的名字',
+    authorDesc: (id) => `显示在本设备所做的更改旁，例如你的 GitHub 账号。不填写时，历史中显示本设备的 ID：${id}。`,
+    historyOpen: '查看历史',
+    historyOpenDesc: '共享此仓库的所有设备记录下的每次更改。',
+    recent: '最近的更改',
+    recentNone: '还没有记录任何更改。',
+    saveSplitDesc: '保存两个规则列表和元数据已可用笔记的属性（包括没有属性的状态）。恢复时不会改动未观察到的笔记或之后新建的笔记。',
+    save: '保存',
+    show: '显示',
+    groupGit: 'Git',
+    gitOn: 'Git 插件已启用。请将 .split-explorer、.split-explorer-history/ 和已分类的笔记纳入 Git；被忽略的文件不会同步。Split Explorer 只通知编辑计时器，不会启用自动同步，也不会自行提交、拉取或推送。请检查 Git 插件的同步设置和更改文件列表。',
+    gitOff: 'Git 插件已安装但未启用。这些文件仍保存在仓库中，可以由 Git 插件或其他 Git 工具提交。',
+    gitMissing: '未安装 Git 插件。这些文件仍保存在仓库中，可以用任何 Git 工具提交。',
+    union: '按行合并 .split-explorer',
+    unionDesc: '两台设备在两次同步之间都修改了 .split-explorer 时，Git 会报告合并冲突。在 .gitattributes 中加入 .split-explorer merge=union 这一行后，Git 会改为保留两侧的行。',
+    unionAdd: '添加到 .gitattributes',
+    unionDone: '这一行已在 .gitattributes 中。',
+    unionFailed: 'Split Explorer 无法更新 .gitattributes。',
+    modalTitle: '分区更改历史',
+    modalDesc: '“撤销”只撤回一次更改；“恢复”把分区还原到某次更改之前，或还原为一次保存的分区。',
+    historyOffNote: '更改历史已关闭：新的更改不会被记录。请开启后再撤销或恢复，以便这些操作本身也可以撤销。',
+    more: '显示更多',
+    undo: '撤销',
+    redo: '重做',
+    restore: '恢复…',
+    undoTip: '撤回这次更改；之后被修改过的项目保持不变。',
+    redoTip: '重新应用被撤销的更改。',
+    restoreTip: '把分区还原到这次更改之前：撤销它以及之后的所有更改。',
+    restoreSnapshotTip: '还原这次保存的分区。',
+    undone: '已撤销',
+    thisDevice: '本设备',
+    device: (id) => `设备 ${id}`,
+    cancel: '取消',
+    confirmTitle: '恢复分区？',
+    confirmBefore: (time) => `这会把分区还原到 ${time} 那次更改之前，撤销它以及之后的所有更改。`,
+    confirmSnapshot: (time, name) => (name ? `这会还原 ${time} 保存的分区“${name}”。` : `这会还原 ${time} 保存的分区。`),
+    confirmChanges: '将会更改：',
+    confirmVault: '本仓库的规则（.split-explorer）',
+    confirmDevice: '本设备的规则',
+    confirmNotes: (n) => `${n} 篇笔记的属性`,
+    confirmSkipped: (n) => `${n} 个项目自那以后被重命名或删除，保持不变。`,
+    confirmUndo: '这次恢复会记入历史，之后可以撤销。',
+    snapshotTitle: '保存当前分区',
+    snapshotName: '名称（可选）',
+    snapshotPlaceholder: '整理之前',
+    entry: {
+      move: (section, list) => `移到 ${section} 区：${list}`,
+      create: (section, list) => `在 ${section} 区新建：${list}`,
+      vaultRules: (added, removed) => `编辑了本仓库的规则（+${added} −${removed}）`,
+      deviceRules: (own, added, removed) => `编辑了${own ? '本' : '该'}设备的规则（+${added} −${removed}）`,
+      share: '把本设备的规则移入了本仓库的规则',
+      resolve: '解决了 .split-explorer 中的 Git 合并冲突',
+      undo: (summary) => (summary ? `撤销：${summary}` : '撤销了一次更改'),
+      redo: (summary) => (summary ? `重做：${summary}` : '重做了一次更改'),
+      restoreBefore: (time) => (time ? `把分区恢复到 ${time} 之前` : '恢复了以前的分区'),
+      restoreSnapshot: (name) => (name ? `恢复了保存的分区“${name}”` : '恢复了一次保存的分区'),
+      snapshot: (name) => (name ? `保存了分区“${name}”` : '保存了分区'),
+      first: '第一次记录更改之前的分区',
+      rename: (from, to) => `把 ${from} 重命名为 ${to}`,
+      unknown: '来自更新版本 Split Explorer 的更改',
+    },
+    list: (shown, more) => (more ? `${shown.join('、')} 等 ${shown.length + more} 项` : shown.join('、')),
   },
 };
 
@@ -162,11 +469,15 @@ function globToRegExp(glob) {
 // Parses rule lines. A pattern without a slash matches an item's name at any depth; one
 // with a slash (leading, or in the middle) matches the whole path from the vault root; a
 // trailing slash limits it to folders. `!` sends matches to Human; `#` starts a comment.
+// Git's conflict markers are skipped, so the lines from both sides of a conflict apply.
+// A line may be a { text, source, line } record, which the parsed rule keeps, so that the
+// settings can say which line placed an item.
 function parseRules(lines) {
   const rules = [];
-  for (const line of lines) {
-    let text = String(line).trim();
-    if (!text || text.startsWith('#')) continue;
+  for (const entry of conflictSides(lines)) {
+    const original = typeof entry === 'string' ? entry : String(entry?.text ?? '');
+    let text = original.trim();
+    if (!text || text.startsWith('#') || CONFLICT_MARKER.test(text)) continue;
     const negated = text.startsWith('!');
     if (negated) text = text.slice(1).trim();
     const foldersOnly = text.endsWith('/');
@@ -180,27 +491,39 @@ function parseRules(lines) {
       foldersOnly,
       literal: anchored && !/[*?]/.test(text) ? text.toLowerCase() : null,
       regex: globToRegExp(text),
+      text: original.trim(),
+      source: typeof entry === 'string' ? null : entry?.source ?? null,
+      line: typeof entry === 'string' ? null : entry?.line ?? null,
     });
   }
   return rules;
 }
 
-// The section the rules give an item at its own level, or null. The last matching rule
-// wins, as in .gitignore. `skipPath` ignores literal rules that name exactly that path.
-function ruleSection(rules, item, skipPath = null) {
+// The last rule that matches an item at its own level, or null, as in .gitignore.
+// `skipPath` ignores literal rules that name exactly that path.
+function ruleMatch(rules, item, skipPath = null) {
   const skip = skipPath?.toLowerCase();
-  let section = null;
+  let match = null;
   for (const rule of rules) {
     if (rule.foldersOnly && !item.folder) continue;
     if (skip !== undefined && rule.literal === skip) continue;
-    if (rule.regex.test(rule.anchored ? item.path : item.name)) section = rule.section;
+    if (rule.regex.test(rule.anchored ? item.path : item.name)) match = rule;
   }
-  return section;
+  return match;
+}
+
+// The section the rules give an item at its own level, or null.
+function ruleSection(rules, item, skipPath = null) {
+  return ruleMatch(rules, item, skipPath)?.section ?? null;
 }
 
 function isLiteralLineFor(line, path) {
   const [rule] = parseRules([line]);
   return rule?.literal === path.toLowerCase();
+}
+
+function lineFor(path, section) {
+  return `${section === HUMAN ? '!' : ''}/${path}`;
 }
 
 // The device's rule lines after moving an item to `target`: earlier lines naming exactly
@@ -209,7 +532,25 @@ function isLiteralLineFor(line, path) {
 function linesForMove(lines, item, target, parentSection, baseLines = []) {
   const kept = lines.filter((line) => !isLiteralLineFor(line, item.path));
   const natural = ruleSection(parseRules([...baseLines, ...kept]), item) ?? parentSection;
-  return natural === target ? kept : [...kept, `${target === HUMAN ? '!' : ''}/${item.path}`];
+  return natural === target ? kept : [...kept, lineFor(item.path, target)];
+}
+
+// The vault's rule text and this device's lines after moving an item to `target`, when moves
+// are saved in the vault. Lines naming exactly this path go from both, and the vault gets a
+// line when the other rules and the item's folder would not already put it there; only a
+// pattern of this device that still overrides it also gets a device line. A new file starts
+// with a comment that says what it is.
+function vaultRulesForMove(text, deviceLines, item, target, parentSection) {
+  const lines = splitText(text);
+  const kept = lines.filter((line) => !isLiteralLineFor(line, item.path));
+  const device = deviceLines.filter((line) => !isLiteralLineFor(line, item.path));
+  const section = () => ruleSection(parseRules([...kept, ...device]), item) ?? parentSection;
+  if (section() !== target) {
+    if (cleanLines(kept).length === 0 && kept.length === lines.length) kept.unshift(VAULT_RULES_HEADER);
+    kept.push(lineFor(item.path, target));
+  }
+  if (section() !== target) device.push(lineFor(item.path, target));
+  return { text: sameLines(kept, lines) ? text : joinText(kept, text), device };
 }
 
 // The rule lines with literal paths at or under `oldPath` moved to `newPath`, or null
@@ -240,9 +581,449 @@ function renameInRuleText(text, oldPath, newPath) {
   return next ? next.join(text.includes('\r\n') ? '\r\n' : '\n') : null;
 }
 
-// The rule lines a rules file holds, without blank lines.
+// The lines of a text, without the empty string after a final line break.
+function splitText(text) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+// Lines joined with the line endings of `like`, ending with a line break.
+function joinText(lines, like) {
+  const eol = String(like ?? '').includes('\r\n') ? '\r\n' : '\n';
+  return lines.length ? `${lines.join(eol)}${eol}` : '';
+}
+
+// The rule lines a rules file holds, without blank lines or conflict markers.
 function ruleLinesOf(text) {
-  return cleanLines(String(text ?? '').split(/\r?\n/));
+  return cleanLines(conflictSides(splitText(text)));
+}
+
+// Every rule line with where it comes from, the vault's first: line numbers count in the
+// vault's file as written, and in this device's list.
+function sourcedLines(vaultText, deviceLines) {
+  return [
+    ...splitText(vaultText).map((text, index) => ({ text, source: 'vault', line: index + 1 })),
+    ...deviceLines.map((text, index) => ({ text, source: 'device', line: index + 1 })),
+  ];
+}
+
+function hasConflict(text) {
+  return splitText(text).some((line) => CONFLICT_MARKER.test(line.trim()));
+}
+
+// Keep the two merge sides, but not the ancestor block in diff3/zdiff3 conflicts.
+// Preserve sourced records so line numbers still refer to the original file.
+function conflictSides(lines) {
+  let ancestor = false;
+  return lines.filter((line) => {
+    const text = String(typeof line === 'string' ? line : line?.text ?? '').trim();
+    if (CONFLICT_MARKER.test(text)) {
+      ancestor = text.startsWith('|||||||');
+      return false;
+    }
+    return !ancestor;
+  });
+}
+
+function withoutConflict(text) {
+  return joinText(conflictSides(splitText(text)), text);
+}
+
+// Device lines appended to the vault's rules. They come after the vault's own lines, as
+// they did, so the split stays the same; a line the vault already has is not repeated
+// unless leaving it out would change where some item goes.
+function shareLines(text, deviceLines, items = []) {
+  const lines = splitText(text);
+  const present = new Set(lines.map((line) => line.trim()));
+  const all = joinText([...lines, ...deviceLines], text);
+  const fewer = joinText([...lines, ...deviceLines.filter((line) => !present.has(line.trim()))], text);
+  const before = parseRules([...lines, ...deviceLines]);
+  const after = parseRules(splitText(fewer));
+  return items.every((item) => ruleSection(before, item) === ruleSection(after, item)) ? fewer : all;
+}
+
+/* ---------- Hidden files and folders ---------- */
+
+// Whether a path has a file or folder on the way whose name starts with a dot: Obsidian
+// leaves such paths out of the vault.
+function isHiddenPath(path) {
+  return String(path).split('/').some((name) => name.startsWith('.'));
+}
+
+// The show list's patterns: a match shows a hidden item and a `!` line hides it again. A
+// trailing slash makes no difference, since a path's last name may be a file or a folder.
+function parseShowList(lines) {
+  return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
+}
+
+// Whether a hidden path may enter the vault: never inside .git, the configuration folder or
+// the history; otherwise each name on the way that starts with a dot needs a matching line.
+function hiddenShown(path, rules, configDir) {
+  if (!safeVaultPath(path)) return false;
+  const names = path.split('/');
+  const lower = path.toLowerCase();
+  const config = configDir?.toLowerCase().replace(/\/+$/, '');
+  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return false;
+  if (config && (lower === config || lower.startsWith(`${config}/`))) return false;
+  if (names[0].toLowerCase() === HISTORY_DIR) return false;
+  for (let index = 0; index < names.length; index++) {
+    if (!names[index].startsWith('.')) continue;
+    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
+    if (ruleSection(rules, item) !== AGENT) return false;
+  }
+  return true;
+}
+
+// The show list after showing or hiding the item at `path`: lines naming exactly that path
+// go, and one is added when the remaining lines would not already do it.
+function linesForShow(lines, path, show) {
+  const kept = lines.filter((line) => !isLiteralLineFor(line, path));
+  const item = { path, name: path.split('/').pop(), folder: true };
+  const shown = ruleSection(parseShowList(kept), item) === AGENT;
+  return shown === show ? kept : [...kept, `${show ? '' : '!'}/${path}`];
+}
+
+// Obsidian's adapter treats a hidden path as deleted, so it never enters the vault. For the
+// paths `shows` accepts, this reconciles them like any other file or folder instead; a
+// path that is gone from disk still goes through the original deletion.
+function revealHidden(original, shows) {
+  return async function (realPath, path, ...rest) {
+    if (typeof path === 'string' && isHiddenPath(path) && shows(path)) {
+      try {
+        const result = await this.reconcileFileInternal(realPath, path);
+        // A hide/unload may happen while indexing is waiting on disk. Remove its result
+        // as well, rather than leaving a newly indexed hidden folder behind.
+        if (shows(path)) return result;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') console.error('Split Explorer: could not read', path, error);
+      }
+    }
+    return original.call(this, realPath, path, ...rest);
+  };
+}
+
+/* ---------- History ---------- */
+
+// The history is a set of JSON Lines files, one per device and month. Each line is one
+// entry: { v, id, time, device, author?, type, ... }. Changes carry what they changed:
+// { kind: 'vault', before, after } for the text of .split-explorer, { kind: 'device', before,
+// after } for that device's rule lines, and { kind: 'property', path, before, after } for a
+// note's property, where a value is { key, value } or null when the note had none. Renames
+// are recorded so that older paths can be followed to the present.
+
+function historyFile(entry) {
+  return `${HISTORY_DIR}/${entry.time.slice(0, 7)}-${entry.device}.jsonl`;
+}
+
+function safeVaultPath(path) {
+  return typeof path === 'string' && path.length > 0 && !/[\\\x00-\x1f]/.test(path)
+    && path.split('/').every((part) => part && part !== '.' && part !== '..');
+}
+
+function safePropertyKey(key) {
+  return typeof key === 'string' && Boolean(key.trim())
+    && !['__proto__', 'constructor', 'prototype'].includes(key.trim().toLowerCase());
+}
+
+function isEntry(entry) {
+  return Boolean(entry) && typeof entry === 'object' && Number.isInteger(entry.v) && entry.v >= 1
+    && typeof entry.id === 'string' && Boolean(entry.id) && typeof entry.time === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(entry.time)
+    && Number.isFinite(Date.parse(entry.time)) && typeof entry.type === 'string'
+    && typeof entry.device === 'string' && /^[0-9a-f]{6,16}$/.test(entry.device);
+}
+
+const stringLines = (value) => Array.isArray(value) && value.every((line) => typeof line === 'string');
+const ruleText = (value) => value === null || typeof value === 'string';
+const propertyRecord = (value) => value === null || (value && !Array.isArray(value)
+  && safePropertyKey(value.key) && Object.hasOwn(value, 'value'));
+
+// Synced JSON is untrusted data. An incomplete record is display-only, never an empty
+// snapshot or an instruction to overwrite a note. Unknown versions form a restore barrier.
+function actionableEntry(entry) {
+  if (!isEntry(entry) || entry.v !== HISTORY_VERSION) return false;
+  if (entry.type === 'rename') return safeVaultPath(entry.from) && safeVaultPath(entry.to);
+  if (entry.type === 'snapshot') {
+    const state = entry.state;
+    return Boolean(state && ruleText(state.vault) && stringLines(state.device)
+      && state.properties && typeof state.properties === 'object' && !Array.isArray(state.properties)
+      && (state.property === undefined || safePropertyKey(state.property))
+      && Object.entries(state.properties).every(([path, value]) => safeVaultPath(path) && propertyRecord(value)));
+  }
+  if (!UNDOABLE.has(entry.type) && entry.type !== 'undo') return false;
+  if (entry.type === 'undo' && (typeof entry.undoes !== 'string' || entry.undoes === entry.id)) return false;
+  return Array.isArray(entry.changes) && entry.changes.length > 0 && entry.changes.every((change) => {
+    if (!change || typeof change !== 'object') return false;
+    if (change.kind === 'vault') return ruleText(change.before) && ruleText(change.after);
+    if (change.kind === 'device') return stringLines(change.before) && stringLines(change.after);
+    return change.kind === 'property' && safeVaultPath(change.path)
+      && propertyRecord(change.before) && propertyRecord(change.after);
+  });
+}
+
+// The entries a history file holds; lines that cannot be read are skipped.
+function parseHistory(text) {
+  const entries = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (isEntry(entry)) entries.push(entry);
+    } catch {
+      // A line cut short or edited by hand: leave it out.
+    }
+  }
+  return entries;
+}
+
+// Entries newest first, each once.
+function sortEntries(entries) {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return [...byId.values()].sort((a, b) => compareEntries(b, a));
+}
+
+function compareEntries(a, b) {
+  if (a.time !== b.time) return a.time < b.time ? -1 : 1;
+  if (a.device === b.device) {
+    const sequence = (entry) => entry.sequence ?? Number.parseInt(entry.id.split('-').pop(), 36);
+    const difference = sequence(a) - sequence(b);
+    if (Number.isFinite(difference) && difference) return difference;
+  }
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
+function isNewer(entry, than) {
+  return compareEntries(entry, than) > 0;
+}
+
+// The ids of entries that an undo, not itself undone, has reverted.
+function undoneIds(entries) {
+  const undone = new Set();
+  for (const entry of entries) {                 // newest first
+    if (entry.type === 'undo' && entry.undoes && !undone.has(entry.id)) undone.add(entry.undoes);
+  }
+  return undone;
+}
+
+function renamedPath(path, from, to) {
+  if (path === from) return to;
+  if (path.startsWith(`${from}/`)) return to + path.slice(from.length);
+  return path;
+}
+
+// Carries paths, rule texts and rule lines through renames, given oldest first.
+function laterNames(renames) {
+  return {
+    path: (path) => renames.reduce((current, { from, to }) => renamedPath(current, from, to), path),
+    text: (text) => renames.reduce((current, { from, to }) => renameInRuleText(current, from, to) ?? current, text ?? ''),
+    lines: (lines) => renames.reduce((current, { from, to }) => renameInRules(current, from, to) ?? current, lines ?? []),
+  };
+}
+
+// The lines in `a` that no line in `b` accounts for, counting repeats.
+function extraLines(a, b) {
+  const counts = new Map();
+  for (const line of b) counts.set(line, (counts.get(line) ?? 0) + 1);
+  const extra = [];
+  for (const line of a) {
+    const count = counts.get(line) ?? 0;
+    if (count > 0) counts.set(line, count - 1);
+    else extra.push(line);
+  }
+  return extra;
+}
+
+// Reverse an ordered edit at its unchanged surrounding lines. Order is semantic (last
+// rule wins), so never append removed rules at an arbitrary position. Ambiguous or
+// overlapping later edits return null and are left for an explicit restore.
+function revertLines(current, before, after) {
+  if (sameLines(current, after)) return [...before];
+  if (sameLines(current, before)) return [...current];
+  let start = 0, end = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  while (end < before.length - start && end < after.length - start
+    && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const removed = after.slice(start, after.length - end);
+  const inserted = before.slice(start, before.length - end);
+  if (!removed.length && !inserted.length) return [...current];
+  const left = start ? after[start - 1] : null;
+  const right = end ? after[after.length - end] : null;
+  if (!removed.length && left === null && right === null) return null;
+  const matches = [];
+  for (let index = 0; index <= current.length - removed.length; index++) {
+    if (left !== null && current[index - 1] !== left) continue;
+    if (right !== null && current[index + removed.length] !== right) continue;
+    if (removed.every((line, offset) => current[index + offset] === line)) matches.push(index);
+  }
+  if (matches.length !== 1) return null;
+  const result = [...current];
+  result.splice(matches[0], removed.length, ...inserted);
+  return result;
+}
+
+function revertText(current, before, after) {
+  const now = current ?? '';
+  if (now === (after ?? '')) return before ?? '';
+  const lines = revertLines(splitText(now), splitText(before), splitText(after));
+  return lines === null ? null : joinText(lines, now);
+}
+
+function sameValue(a, b) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function compatibleProperty(change, key) {
+  return !key || [change.before, change.after].every((value) => value === null
+    || value.key.toLowerCase() === key.toLowerCase());
+}
+
+// The changes that turn the current state into `next`.
+function diffState(current, next) {
+  const changes = [];
+  if ((next.vault ?? '') !== (current.vault ?? '')) changes.push({ kind: 'vault', before: current.vault ?? null, after: next.vault ?? '' });
+  if (!sameLines(next.device, current.device)) changes.push({ kind: 'device', before: [...current.device], after: [...next.device] });
+  for (const [path, value] of next.properties) {
+    const now = current.property(path);
+    if (now !== undefined && !sameValue(now, value)) changes.push({ kind: 'property', path, before: now, after: value });
+  }
+  return changes;
+}
+
+// Plans undoing the entries whose ids are in `targets`. `entries` holds every entry from
+// the oldest target to now, newest first: the targets are undone in that order, and the
+// renames among them carry older paths forward. `current` describes the vault now:
+// { vault, device, property(path) }, where property returns undefined for a missing note.
+// Another device's rules are left to that device. A note whose property changed since is
+// skipped, unless `force` is set.
+function planRevert(entries, targets, current, { device = null, force = false } = {}) {
+  if (entries.some((entry) => !actionableEntry(entry))) {
+    return { changes: [], skipped: [], blocked: true };
+  }
+  const renames = [];
+  let vault = current.vault ?? '';
+  let lines = [...current.device];
+  const properties = new Map();
+  const skipped = new Map();
+  for (const entry of entries) {
+    if (entry.type === 'rename') {
+      if (typeof entry.from === 'string' && typeof entry.to === 'string') renames.unshift(entry);
+      continue;
+    }
+    if (!targets.has(entry.id)) continue;
+    const later = laterNames(renames);
+    for (const change of entry.changes ?? []) {
+      if (change.kind === 'vault') {
+        const next = force ? later.text(change.before) : revertText(vault, later.text(change.before), later.text(change.after));
+        if (next === null) skipped.set(VAULT_RULES_FILE, 'changed');
+        else vault = next;
+      } else if (change.kind === 'device') {
+        if (entry.device === device) {
+          const next = force ? later.lines(change.before) : revertLines(lines, later.lines(change.before), later.lines(change.after));
+          if (next === null) skipped.set('device rules', 'changed');
+          else lines = next;
+        }
+      } else if (change.kind === 'property' && typeof change.path === 'string') {
+        const path = later.path(change.path);
+        const now = properties.has(path) ? properties.get(path) : current.property(path);
+        if (now === undefined) skipped.set(path, 'missing');
+        else if (!compatibleProperty(change, current.key) || (!force && !sameValue(now, change.after))) skipped.set(path, 'changed');
+        else {
+          properties.set(path, change.before ?? null);
+          skipped.delete(path);
+        }
+      }
+    }
+  }
+  return {
+    changes: diffState(current, { vault, device: lines, properties }),
+    skipped: [...skipped].map(([path, reason]) => ({ path, reason })),
+  };
+}
+
+// Plans going back to a saved split: this vault's rules as they were, this device's rules
+// when this device saved it, and each note's property as it was; notes that had none lose
+// theirs. `renames` are the renames since, oldest first; `current.notes()` lists the notes
+// that have the property now.
+function planSnapshot(snapshot, renames, current, { device = null } = {}) {
+  if (!actionableEntry(snapshot) || renames.some((entry) => !actionableEntry(entry))) {
+    return { changes: [], skipped: [], blocked: true };
+  }
+  const later = laterNames(renames);
+  const state = snapshot.state;
+  if (current.key && state.property && current.key.toLowerCase() !== state.property.toLowerCase()) {
+    return { changes: [], skipped: [], blocked: true };
+  }
+  const properties = new Map();
+  // Explicit nulls distinguish observed notes without a property from notes this device
+  // never indexed. Older sparse snapshots restore only their explicitly recorded paths.
+  const wanted = new Map(Object.entries(state.properties).map(([path, value]) => [later.path(path), value]));
+  const skipped = [];
+  for (const [path, value] of wanted) {
+    if (current.property(path) === undefined) skipped.push({ path, reason: 'missing' });
+    else if (!compatibleProperty({ before: value, after: null }, current.key)) skipped.push({ path, reason: 'changed' });
+    else properties.set(path, value);
+  }
+  const lines = snapshot.device === device && Array.isArray(state.device) ? later.lines(state.device) : [...current.device];
+  return { changes: diffState(current, { vault: later.text(state.vault), device: lines, properties }), skipped };
+}
+
+// How many lines a rules change added and removed, blank lines aside.
+function lineCounts(change) {
+  const lines = (value) => (Array.isArray(value) ? value : splitText(value)).filter((line) => typeof line === 'string' && line.trim());
+  if (!change) return [0, 0];
+  const before = lines(change.before), after = lines(change.after);
+  return [extraLines(after, before).length, extraLines(before, after).length];
+}
+
+function formatList(paths, limit = 3) {
+  const shown = paths.slice(0, limit);
+  return T.list(shown, paths.length - shown.length);
+}
+
+// A date and time in the local time zone, as 2026-10-18 14:03.
+function formatTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// A one-line description of an entry, in the reader's language.
+function describeEntry(entry, byId = new Map(), device = null, seen = new Set()) {
+  const text = T.entry;
+  if (seen.has(entry.id)) return text.unknown;
+  seen.add(entry.id);
+  const items = () => formatList((Array.isArray(entry.items) ? entry.items : []).filter((item) => typeof item?.path === 'string').map((item) => item.path));
+  if (entry.v > HISTORY_VERSION) return text.unknown;
+  switch (entry.type) {
+    case 'move': return text.move(T.section[entry.section] ?? entry.section, items());
+    case 'create': return text.create(T.section[entry.section] ?? entry.section, items());
+    case 'rules': {
+      const change = (Array.isArray(entry.changes) ? entry.changes : []).find((item) => item && (item.kind === 'vault' || item.kind === 'device'));
+      const [added, removed] = lineCounts(change);
+      return change?.kind === 'device' ? text.deviceRules(entry.device === device, added, removed) : text.vaultRules(added, removed);
+    }
+    case 'share': return text.share;
+    case 'resolve': return text.resolve;
+    case 'undo': {
+      // Undoing an undo applies the change again.
+      const target = byId.get(entry.undoes);
+      if (target?.type === 'undo') {
+        const original = byId.get(target.undoes);
+        return text.redo(original ? describeEntry(original, byId, device, seen) : null);
+      }
+      return text.undo(target ? describeEntry(target, byId, device, seen) : null);
+    }
+    case 'restore': {
+      if (entry.snapshot) return text.restoreSnapshot(byId.get(entry.snapshot)?.name ?? null);
+      const target = byId.get(entry.before);
+      return text.restoreBefore(target ? formatTime(target.time) : null);
+    }
+    case 'snapshot': return entry.auto === 'first' ? text.first : text.snapshot(entry.name ?? null);
+    case 'rename': return text.rename(entry.from, entry.to);
+    default: return text.unknown;
+  }
 }
 
 /* ---------- Classification ---------- */
@@ -255,6 +1036,11 @@ function isNote(item) {
   return item instanceof TFile && item.extension === 'md';
 }
 
+function kindOf(item) {
+  if (isNote(item)) return 'note';
+  return item instanceof TFolder ? 'folder' : 'file';
+}
+
 function describe(item) {
   return { path: item.path, name: item.name, folder: item instanceof TFolder };
 }
@@ -265,6 +1051,14 @@ function propertyValue(frontmatter, key) {
   const wanted = key.toLowerCase();
   const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
   return actual === undefined ? undefined : frontmatter[actual];
+}
+
+// The same, as { key, value } with the key as the note spells it, or null.
+function propertyEntry(frontmatter, key) {
+  if (!frontmatter) return null;
+  const wanted = key.toLowerCase();
+  const actual = Object.keys(frontmatter).find((name) => name.toLowerCase() === wanted);
+  return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
 }
 
 function toSection(value) {
@@ -281,7 +1075,7 @@ class Classifier {
     this.readProperty = readProperty;     // (TFile) => the raw property value, or undefined
     this.isDisplayable = isDisplayable;   // (TFile) => whether Files shows the file at all
     this.rules = [];
-    this.pending = new Map();             // item => { section, expect, timer }, until the note's property is read back
+    this.pending = new Map();             // item => { section, expect, value, timer }, until the note's property is read back
     this.properties = new WeakMap();      // note => the section its property named when last read
     this.sections = new Map();
     this.masks = new Map();
@@ -334,6 +1128,22 @@ class Classifier {
   // Where a note would be without its own property: its own rules, then its folder.
   inheritedSection(item) {
     return this.ownSection(item, { property: false }) ?? this.parentSection(item);
+  }
+
+  // What decides an item's section: a pending move, the note's property, a rule for the
+  // item itself, a rule for the nearest folder above it, or nothing, which leaves it Human.
+  explain(item) {
+    const section = this.sectionOf(item);
+    if (this.pending.has(item)) return { section, by: 'pending' };
+    if (isNote(item)) {
+      const value = this.propertySection(item);
+      if (value) return { section, by: 'property', value };
+    }
+    for (let level = item; level && !isRoot(level); level = level.parent) {
+      const rule = ruleMatch(this.rules, describe(level));
+      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder: level === item ? null : level.path };
+    }
+    return { section, by: 'default' };
   }
 
   // Bit 1: the folder has something for Agent; bit 2: for Human. A folder with nothing
@@ -405,18 +1215,168 @@ class UnavailableView extends ItemView {
   }
 }
 
+// Asks before a restore, listing what it changes.
+class ConfirmModal extends Modal {
+  constructor(app, options) {
+    super(app);
+    this.options = options;   // { title, lines, items, confirm, onConfirm }
+  }
+
+  onOpen() {
+    const { title, lines, items = [], confirm, onConfirm } = this.options;
+    this.titleEl.setText(title);
+    for (const line of lines.slice(0, 1)) this.contentEl.createEl('p', { text: line });
+    if (items.length) {
+      this.contentEl.createEl('p', { text: T.confirmChanges });
+      const list = this.contentEl.createEl('ul');
+      for (const item of items) list.createEl('li', { text: item });
+    }
+    for (const line of lines.slice(1)) this.contentEl.createEl('p', { cls: 'setting-item-description', text: line });
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText(T.cancel).onClick(() => this.close()))
+      .addButton((button) => button.setButtonText(confirm).setCta().onClick(async () => {
+        this.close();
+        await onConfirm();
+      }));
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+// Asks for an optional name before saving the current split.
+class SnapshotModal extends Modal {
+  constructor(app, onSave) {
+    super(app);
+    this.onSave = onSave;
+    this.name = '';
+  }
+
+  onOpen() {
+    this.titleEl.setText(T.snapshotTitle);
+    this.contentEl.createEl('p', { cls: 'setting-item-description', text: T.saveSplitDesc });
+    const save = async () => {
+      this.close();
+      await this.onSave(this.name.trim());
+    };
+    new Setting(this.contentEl)
+      .setName(T.snapshotName)
+      .addText((text) => {
+        text.setPlaceholder(T.snapshotPlaceholder).onChange((value) => { this.name = value; });
+        text.inputEl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            save();
+          }
+        });
+        window.setTimeout(() => text.inputEl.focus(), 0);
+      });
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText(T.cancel).onClick(() => this.close()))
+      .addButton((button) => button.setButtonText(T.save).setCta().onClick(save));
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
+// Every recorded change, newest first, with Undo and Restore.
+class HistoryModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+    this.limit = HISTORY_PAGE;
+    this.refresh = () => this.render();
+  }
+
+  onOpen() {
+    this.modalEl.addClass('split-explorer-history-modal');
+    this.titleEl.setText(T.modalTitle);
+    this.plugin.historyViews.add(this.refresh);
+    this.render();
+  }
+
+  onClose() {
+    this.plugin.historyViews.delete(this.refresh);
+    this.contentEl.empty();
+    this.plugin.settleGit();
+  }
+
+  async render() {
+    const entries = await this.plugin.loadHistory();
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl('p', { cls: 'setting-item-description', text: T.modalDesc });
+    if (!this.plugin.settings.history) contentEl.createEl('p', { cls: 'split-explorer-warning', text: T.historyOffNote });
+    if (this.plugin.historyReadFailed) contentEl.createEl('p', { cls: 'split-explorer-warning', text: T.historyBlocked });
+    new Setting(contentEl)
+      .setName(T.saveSplit)
+      .setDesc(T.saveSplitDesc)
+      .addButton((button) => button.setButtonText(T.save).onClick(() => this.plugin.promptSnapshot()));
+    const listed = entries.filter((entry) => entry.type !== 'rename');
+    const list = contentEl.createDiv({ cls: 'split-explorer-history-list' });
+    if (listed.length === 0) list.createEl('p', { cls: 'setting-item-description', text: T.recentNone });
+    const add = (build) => {
+      const setting = new Setting(list);
+      build(setting);
+      return setting;
+    };
+    this.plugin.renderEntries(add, listed.slice(0, this.limit), entries);
+    if (listed.length > this.limit) {
+      new Setting(contentEl).addButton((button) => button.setButtonText(T.more).onClick(() => {
+        this.limit += HISTORY_PAGE;
+        this.render();
+      }));
+    }
+  }
+}
+
+// Suggests the vault's files and folders while a path is typed.
+class PathSuggest extends AbstractInputSuggest {
+  constructor(app, inputEl, onPick) {
+    super(app, inputEl);
+    this.vault = app.vault;
+    this.onPick = onPick;
+  }
+
+  getSuggestions(query) {
+    const wanted = query.trim().toLowerCase();
+    return this.vault.getAllLoadedFiles()
+      .filter((item) => !isRoot(item) && item.path.toLowerCase().includes(wanted))
+      .sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))
+      .slice(0, 30);
+  }
+
+  renderSuggestion(item, el) {
+    el.setText(item instanceof TFolder ? `${item.path}/` : item.path);
+  }
+
+  selectSuggestion(item) {
+    this.setValue(item.path);
+    this.onPick(item.path);
+    this.close();
+  }
+}
+
 /* ---------- Plugin ---------- */
 
 class SplitExplorerPlugin extends Plugin {
   async onload() {
     setLanguage(moment?.locale());
     this.settings = sanitizeSettings(await this.loadData());
+    this.savedSettings = sanitizeSettings(this.settings);
+    this.settingsWrite = Promise.resolve(true);
+    this.deviceId = this.loadDeviceId();
     this.classifier = new Classifier({
       readProperty: (file) => propertyValue(this.app.metadataCache.getFileCache(file)?.frontmatter, this.settings.property),
       isDisplayable: (file) => this.app.viewRegistry.isExtensionRegistered(file.extension)
         || Boolean(this.app.vault.getConfig('showUnsupportedFiles')),
     });
     this.vaultText = await this.readVaultRules();   // the text of .split-explorer, or null
+    this.persistedVaultText = this.vaultText;
+    this.vaultConflict = hasConflict(this.vaultText);
     this.vaultWrite = Promise.resolve();
     this.reloadVaultRules = debounce(() => this.loadVaultRules(), 100, true);
     this.classifier.setRules(this.allRules());
@@ -429,8 +1389,25 @@ class SplitExplorerPlugin extends Plugin {
     this.dropContainers = new WeakSet(); // section containers that already handle drops
     this.dragSection = null;             // the section a drag started in, until it ends
 
+    this.historyCache = null;            // the entries of every history file, newest first, until one changes
+    this.historyExists = (await this.loadHistory()).length > 0;
+    this.historyWrite = Promise.resolve();
+    this.historyViews = new Set();       // redraws for the open history window and settings
+    this.sequence = 0;
+    this.historyTime = 0;
+    this.historyChanged = debounce(() => {
+      this.historyCache = null;
+      this.historyExists = true;
+      for (const redraw of this.historyViews) redraw();
+    }, 200, true);
+    this.notifyGit = debounce(() => this.nudgeGit(), 1000, true);
+    this.gitTimerAway = false;           // a change was made while another window was active
+
+    this.installHidden();
+
     this.registerView(AGENT_VIEW, (leaf) => this.createAgentView(leaf));
-    this.addSettingTab(new SplitExplorerSettingTab(this.app, this));
+    this.settingTab = new SplitExplorerSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
     this.addCommand({ id: 'show-agent-section', name: T.showAgent, callback: () => this.showAgentSection(true) });
     for (const section of SECTIONS) {
       this.addCommand({
@@ -444,11 +1421,18 @@ class SplitExplorerPlugin extends Plugin {
         },
       });
     }
+    this.addCommand({ id: 'undo-last-change', name: T.undoLast, callback: () => this.undoLast() });
+    this.addCommand({ id: 'show-history', name: T.showHistory, callback: () => new HistoryModal(this.app, this).open() });
+    this.addCommand({ id: 'save-split', name: T.saveSplit, callback: () => this.promptSnapshot() });
     this.app.workspace.onLayoutReady(() => this.start());
   }
 
   onunload() {
+    this.hiddenActive = false;
+    this.settingTab?.cancelSaves();
     this.reloadVaultRules?.cancel?.();
+    this.historyChanged?.cancel?.();
+    this.notifyGit?.cancel?.();
     for (const { observer } of this.iconicWatches.values()) observer.disconnect();
     this.unwrapIconic?.();
     for (const { timer } of this.classifier.pending.values()) window.clearTimeout(timer);
@@ -456,6 +1440,7 @@ class SplitExplorerPlugin extends Plugin {
       this.undecorate(view);
       view.requestSort();
     }
+    this.forgetHidden();
   }
 
   async start() {
@@ -468,6 +1453,8 @@ class SplitExplorerPlugin extends Plugin {
     if (view) this.patchExplorer(Object.getPrototypeOf(view));
     this.patchRevealCommand();
     this.updateSplit(true);
+    if (this.vaultConflict) new Notice(T.conflictNotice, 10e3);
+    this.syncHidden();
     // Iconic sets up its explorer support only once the layout is ready, after this runs,
     // and may be turned on later; a cheap check picks it up whenever it appears.
     this.registerInterval(window.setInterval(() => {
@@ -487,6 +1474,7 @@ class SplitExplorerPlugin extends Plugin {
     // Obsidian leaves dotfiles out of the vault, but reports every change on disk as "raw".
     this.registerEvent(vault.on('raw', (path) => {
       if (path === VAULT_RULES_FILE) this.reloadVaultRules();
+      else if (path === HISTORY_DIR || path.startsWith(`${HISTORY_DIR}/`)) this.historyChanged();
     }));
     this.registerEvent(metadataCache.on('changed', (file) => this.onMetadataChanged(file)));
     this.registerEvent(vault.on('config-changed', (key) => {
@@ -494,6 +1482,7 @@ class SplitExplorerPlugin extends Plugin {
     }));
     this.registerEvent(this.app.viewRegistry.on('extensions-updated', () => this.refresh()));
     this.registerEvent(workspace.on('layout-change', () => this.updateSplit()));
+    this.registerEvent(workspace.on('window-close', () => this.settleGit()));
     // A view that loaded before the patch still calls the original onFileOpen; calling it
     // again through the patch drops its hold on the other section's files.
     this.registerEvent(workspace.on('file-open', (file) => {
@@ -566,6 +1555,12 @@ class SplitExplorerPlugin extends Plugin {
     if (reveal) await workspace.revealLeaf(leaf);
     this.updateSplit();
     return leaf;
+  }
+
+  // Closes every Agent section, which turns the split off.
+  hideAgentSection() {
+    for (const leaf of this.agentLeaves()) leaf.detach();
+    this.updateSplit();
   }
 
   // Gives a new Agent section about a third of the height, when it and Files are the
@@ -801,6 +1796,119 @@ class SplitExplorerPlugin extends Plugin {
     return view.navFileContainerEl?.parentElement ?? null;
   }
 
+  /* ----- Hidden files and folders ----- */
+
+  // Wraps the adapter's reconcileDeletion before the layout is ready, so that hidden items
+  // that the show list names enter the vault whenever Obsidian looks at them.
+  installHidden() {
+    const adapter = this.app.vault.adapter;
+    this.showRules = parseShowList(this.settings.hidden);
+    this.hiddenActive = true;
+    this.hiddenSync = Promise.resolve();
+    this.hiddenSupported = typeof FileSystemAdapter === 'function' && adapter instanceof FileSystemAdapter
+      && ADAPTER_METHODS.every((name) => typeof adapter[name] === 'function')
+      && typeof adapter.fsPromises?.readdir === 'function';
+    if (!this.hiddenSupported) return;
+    const plugin = this;
+    this.register(wrapMethod(adapter, 'reconcileDeletion', (original) => {
+      plugin.reconcileDeletion = original;
+      return revealHidden(original, (path) => plugin.showsHidden(path));
+    }));
+  }
+
+  showsHidden(path) {
+    return this.hiddenActive !== false && hiddenShown(path, this.showRules, this.app.vault.configDir);
+  }
+
+  // Brings the vault in line with the show list: hidden items it no longer names leave the
+  // vault, and named ones on disk enter it with what they contain. Runs one at a time.
+  syncHidden() {
+    this.showRules = parseShowList(this.settings.hidden);
+    if (!this.hiddenSupported) return this.hiddenSync;
+    this.watchWindow();
+    this.hiddenSync = this.hiddenSync
+      .then(() => this.reconcileHidden())
+      .catch((error) => console.error('Split Explorer: could not update hidden folders', error));
+    return this.hiddenSync;
+  }
+
+  async reconcileHidden() {
+    if (this.hiddenActive === false) return;
+    const { vault } = this.app;
+    const adapter = vault.adapter;
+    const stale = vault.getAllLoadedFiles()
+      .filter((item) => isHiddenPath(item.path) && !this.showsHidden(item.path))
+      .sort((a, b) => a.path.length - b.path.length);
+    for (const item of stale) {
+      if (vault.getAbstractFileByPath(item.path) !== item) continue;   // gone with its folder
+      await adapter.queue(() => this.reconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true));
+    }
+    if (this.showRules.length === 0) return;
+    // Lines for items at the vault root need only the root; others need every folder.
+    const deep = this.showRules.some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
+    const folders = deep ? vault.getAllLoadedFiles().filter((item) => item instanceof TFolder) : [vault.getRoot()];
+    for (const folder of folders) {
+      let names;
+      try {
+        names = await adapter.fsPromises.readdir(adapter.getFullPath(folder.path));
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (!name.startsWith('.')) continue;
+        const path = normalizePath(isRoot(folder) ? name : `${folder.path}/${name}`);
+        if (!this.showsHidden(path) || this.vaultItem(path)) continue;
+        await adapter.queue(() => adapter.reconcileInternalFile(path));
+      }
+    }
+  }
+
+  // Takes the hidden items back out of the vault when the plugin stops.
+  forgetHidden() {
+    this.hiddenActive = false;
+    if (!this.hiddenSupported || !this.reconcileDeletion) return;
+    const adapter = this.app.vault.adapter, original = this.reconcileDeletion;
+    const hidden = this.app.vault.getAllLoadedFiles()
+      .filter((item) => isHiddenPath(item.path))
+      .sort((a, b) => a.path.length - b.path.length);
+    for (const item of hidden) {
+      adapter.queue(() => original.call(adapter, adapter.getRealPath(item.path), item.path, true))
+        .catch((error) => console.error('Split Explorer: could not hide', item.path, error));
+    }
+  }
+
+  // The hidden folders at the vault root, by name.
+  async hiddenRootFolders() {
+    try {
+      const { folders } = await this.app.vault.adapter.list('/');
+      return folders.map((path) => path.split('/').pop()).filter((name) => name.startsWith('.')).sort((a, b) => a.localeCompare(b));
+    } catch {
+      return [];
+    }
+  }
+
+  // Hides a root folder, or shows it in a section, which may also move it there.
+  async setHiddenFolder(path, choice) {
+    const show = choice !== 'hidden';
+    await this.updateSettings({ hidden: linesForShow(this.settings.hidden, path, show) });
+    if (!show) return;
+    await this.hiddenSync;
+    const folder = this.vaultItem(path);
+    if (folder && this.classifier.sectionOf(folder) !== choice) await this.moveItems([folder], choice);
+  }
+
+  vaultItem(path) {
+    const item = this.app.vault.getAbstractFileByPath(path);
+    return item instanceof TFile || item instanceof TFolder ? item : null;
+  }
+
+  // The section of an item, or for a root folder not in the vault yet, the one rules give it.
+  sectionOfPath(path) {
+    const item = this.vaultItem(path);
+    if (item) return this.classifier.sectionOf(item);
+    return ruleSection(this.classifier.rules, { path, name: path.split('/').pop(), folder: true }) ?? HUMAN;
+  }
+
   /* ----- Moving between sections ----- */
 
   addMenuItems(menu, files) {
@@ -817,46 +1925,83 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // Notes move by their property; folders and other files by a rule line.
-  async moveItems(items, section) {
+  // Notes move by their property; folders and other files by a rule line, in this vault's
+  // rules or this device's, as the settings say. The move is recorded in the history.
+  async moveItems(items, section, type = 'move') {
+    const change = this.beginChange();
+    const moved = items.map((item) => ({ path: item.path, kind: kindOf(item), from: this.classifier.sectionOf(item) }));
     const writes = [];
-    let rulesChanged = false;
+    const rules = { vault: false, device: false };
     for (const item of items) {
-      if (isNote(item)) writes.push(this.moveNote(item, section));
-      else rulesChanged = this.moveByRule(item, section) || rulesChanged;
+      if (isNote(item)) writes.push(this.moveNote(item, section, change));
+      else this.moveByRule(item, section, rules);
     }
-    if (rulesChanged) this.rulesChanged();
-    else this.refresh();
+    this.saveRuleChanges(change, rules);
     await Promise.all(writes);
+    await this.endChange(change, { type, section, items: moved });
   }
 
-  moveByRule(item, section) {
-    const next = linesForMove(this.settings.rules, describe(item), section, this.classifier.parentSection(item),
-      ruleLinesOf(this.vaultText));
-    if (next.length === this.settings.rules.length && next.every((line, index) => line === this.settings.rules[index])) return false;
-    this.settings.rules = next;
-    return true;
+  // Sets the line for an item, noting in `rules` which rules changed.
+  moveByRule(item, section, rules = { vault: false, device: false }) {
+    const parent = this.classifier.parentSection(item);
+    let device;
+    if (this.settings.moves === 'vault') {
+      const next = vaultRulesForMove(this.vaultText, this.settings.rules, describe(item), section, parent);
+      if (next.text !== this.vaultText) {
+        this.vaultText = next.text;
+        rules.vault = true;
+      }
+      device = next.device;
+    } else {
+      device = linesForMove(this.settings.rules, describe(item), section, parent, ruleLinesOf(this.vaultText));
+    }
+    if (!sameLines(device, this.settings.rules)) {
+      this.settings.rules = device;
+      rules.device = true;
+    }
+    return rules;
   }
 
   // Sets the property, or removes it when the note's folder or rules already put it in
   // `section`. Until the new property is read back, the note is shown in `section` anyway.
-  // Writes to one note run in order, so a quick move back cannot be overtaken.
-  moveNote(file, section) {
+  moveNote(file, section, change = null) {
     const expect = this.classifier.inheritedSection(file) === section ? null : section;
     if (!this.classifier.pending.has(file) && this.classifier.propertySection(file) === expect) return Promise.resolve();
-    this.setPending(file, section, expect);
-    const property = this.settings.property.toLowerCase();
+    const before = this.currentProperty(file);
+    const value = expect ? { key: before?.key ?? this.settings.property, value: expect } : null;
+    return this.writeProperty(file, value, { section, change });
+  }
+
+  // Writes a note's section property: `value` is { key, value }, or null to remove it. Until
+  // the new property is read back, the note is shown in `section`. Writes to one note run in
+  // order, so a quick move back cannot be overtaken. A write that succeeds is added to `change`.
+  writeProperty(file, value, { section = null, change = null, expected } = {}) {
+    this.watchWindow();
+    const expect = toSection(value?.value);
+    const shown = section ?? expect ?? this.classifier.inheritedSection(file);
+    const property = this.settings.property;
+    this.setPending(file, shown, expect, value);
+    const pending = this.classifier.pending.get(file);
+    let before;
     const write = (this.writes.get(file) ?? Promise.resolve())
       .then(() => this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-        const key = Object.keys(frontmatter).find((name) => name.toLowerCase() === property);
-        if (expect) frontmatter[key ?? this.settings.property] = expect;
-        else if (key !== undefined) delete frontmatter[key];
+        before = propertyEntry(frontmatter, property);
+        if (expected !== undefined && !sameValue(before, expected)) throw new Error('The section property changed after the preview.');
+        if (value && !compatibleProperty({ before: null, after: value }, property)) throw new Error('The section property name differs.');
+        if (before) delete frontmatter[before.key];
+        if (value) frontmatter[value.key] = value.value;
       }))
+      .then(() => {
+        if (!sameValue(before, value)) change?.properties.push({ kind: 'property', path: file.path, before, after: value });
+        return true;
+      })
       .catch((error) => {
         console.error('Split Explorer: could not update properties', error);
         new Notice(T.writeFailed(file.path));
-        this.clearPending(file);
+        if (this.classifier.pending.get(file) === pending) this.clearPending(file);
+        if (change) change.failed = true;
         this.refresh();
+        return false;
       })
       .finally(() => {
         if (this.writes.get(file) === write) this.writes.delete(file);
@@ -865,14 +2010,23 @@ class SplitExplorerPlugin extends Plugin {
     return write;
   }
 
-  setPending(file, section, expect) {
+  // The note's section property as { key, value }, or null for known absence.
+  // Unavailable metadata is undefined, never evidence that a property is absent.
+  currentProperty(file) {
+    const pending = this.classifier.pending.get(file);
+    if (pending && 'value' in pending) return pending.value;
+    const cache = this.app.metadataCache.getFileCache(file);
+    return cache ? propertyEntry(cache.frontmatter, this.settings.property) : undefined;
+  }
+
+  setPending(file, section, expect, value) {
     this.clearPending(file);
     const timer = window.setTimeout(() => {
       if (this.classifier.pending.get(file)?.timer !== timer) return;
       this.classifier.pending.delete(file);
       this.refresh();
     }, PENDING_TIMEOUT);
-    this.classifier.pending.set(file, { section, expect, timer });
+    this.classifier.pending.set(file, { section, expect, value, timer });
     this.classifier.invalidate();
   }
 
@@ -888,8 +2042,15 @@ class SplitExplorerPlugin extends Plugin {
   assignCreated(file, section) {
     this.classifier.invalidate();
     if (this.classifier.sectionOf(file) === section) return;
-    if (isNote(file)) this.moveNote(file, section);
-    else if (this.moveByRule(file, section)) this.rulesChanged();
+    const change = this.beginChange();
+    const moved = [{ path: file.path, kind: kindOf(file), from: this.classifier.sectionOf(file) }];
+    let write = Promise.resolve();
+    if (isNote(file)) write = this.moveNote(file, section, change);
+    else {
+      const rules = this.moveByRule(file, section);
+      this.saveRuleChanges(change, rules);
+    }
+    write.then(() => this.endChange(change, { type: 'create', section, items: moved }));
   }
 
   onMetadataChanged(file) {
@@ -905,56 +2066,97 @@ class SplitExplorerPlugin extends Plugin {
 
   // Rule lines, the device's and the vault's, follow renames made in Obsidian. Pending moves
   // need nothing: they are keyed by the file object, which keeps its identity through a rename.
+  // Renames of folders, of notes with a section property and of named paths are recorded,
+  // so that older entries in the history find their items; a folder's contents go with it.
   onRename(file, oldPath) {
     const next = renameInRules(this.settings.rules, oldPath, file.path);
-    if (next) {
-      this.settings.rules = next;
-      this.saveData(this.settings);
+    const hidden = renameInRules(this.settings.hidden, oldPath, file.path);
+    if (next) this.settings.rules = next;
+    if (hidden) {
+      this.settings.hidden = hidden;
+      this.syncHidden();
     }
+    if (next || hidden) this.persistSettings();
     const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
-    if (text !== null) this.writeVaultRules(text);
+    if (text !== null) this.writeVaultRules(text, this.vaultText);
     if (next) this.classifier.setRules(this.allRules());
     this.classifier.invalidate();
+    // Without earlier entries there is nothing to follow a rename for. Record note
+    // renames even after their property was removed, so old paths cannot hit a new note.
+    if (!this.historyExists) return;
+    if (next || text !== null || file instanceof TFolder || isNote(file)) {
+      this.record({ type: 'rename', from: oldPath, to: file.path });
+    }
   }
 
   /* ----- The vault's rules ----- */
 
   // The vault's rules come first, so a device's own lines win where both match.
   allRules() {
-    return [...ruleLinesOf(this.vaultText), ...this.settings.rules];
+    return sourcedLines(this.vaultText, this.settings.rules);
   }
 
-  async readVaultRules() {
+  async readVaultRules(strict = false) {
     const { adapter } = this.app.vault;
     try {
       if (!(await adapter.exists(VAULT_RULES_FILE))) return null;
       if ((await adapter.stat(VAULT_RULES_FILE))?.type !== 'file') return null;
       return await adapter.read(VAULT_RULES_FILE);
     } catch (error) {
+      if (strict) throw error;
       console.error('Split Explorer: could not read .split-explorer', error);
-      return this.vaultText ?? null;
+      return this.persistedVaultText ?? null;
     }
   }
 
   // After the file changes on disk, for example with a Git pull.
   async loadVaultRules() {
+    await this.vaultWrite;
     const text = await this.readVaultRules();
     if (text === this.vaultText) return;
     this.vaultText = text;
+    this.persistedVaultText = text;
+    this.noticeConflict();
     this.classifier.setRules(this.allRules());
     this.refresh();
+    this.redrawSettings();
+  }
+
+  // Says once when the file gets a Git conflict.
+  noticeConflict() {
+    const conflicted = hasConflict(this.vaultText);
+    if (conflicted && !this.vaultConflict) new Notice(T.conflictNotice, 10e3);
+    this.vaultConflict = conflicted;
   }
 
   // Writes run in order; the "raw" event each one causes reads back the same text.
-  writeVaultRules(text) {
+  writeVaultRules(text, expected) {
+    this.watchWindow();
     this.vaultText = text;
+    this.noticeConflict();
     this.classifier.setRules(this.allRules());
-    this.vaultWrite = this.vaultWrite
-      .then(() => this.app.vault.adapter.write(VAULT_RULES_FILE, text))
-      .catch((error) => {
+    this.vaultWrite = this.vaultWrite.then(async () => {
+      try {
+        const disk = await this.readVaultRules(true);
+        if (expected !== undefined && (disk ?? '') !== (expected ?? '')) {
+          throw new Error('The vault rules changed on disk. Reload before saving.');
+        }
+        await this.app.vault.adapter.write(VAULT_RULES_FILE, text);
+        this.persistedVaultText = text;
+        this.notifyGit();
+        return true;
+      } catch (error) {
         console.error('Split Explorer: could not write .split-explorer', error);
         new Notice(T.vaultWriteFailed);
-      });
+        if (this.vaultText === text) {
+          this.vaultText = await this.readVaultRules();
+          this.noticeConflict();
+          this.classifier.setRules(this.allRules());
+          this.refresh();
+        }
+        return false;
+      }
+    });
     return this.vaultWrite;
   }
 
@@ -963,25 +2165,497 @@ class SplitExplorerPlugin extends Plugin {
     if (this.vaultText === null && !value.trim()) return;
     const text = value.trim() ? `${value.replace(/\s+$/, '')}\n` : '';
     if (text === this.vaultText) return;
-    await this.writeVaultRules(text);
+    const saved = await this.writeVaultRules(text, this.vaultText);
     this.refresh();
+    return saved;
+  }
+
+  // Keeps both sides of a Git conflict and removes the markers.
+  async resolveConflict() {
+    const change = this.beginChange();
+    this.vaultText = withoutConflict(this.vaultText);
+    this.saveRuleChanges(change, { vault: true });
+    await this.endChange(change, { type: 'resolve' });
+  }
+
+  // Moves this device's rules into the vault's, where Git shares them.
+  async shareDeviceRules() {
+    if (this.settings.rules.length === 0) return;
+    const change = this.beginChange();
+    const items = this.app.vault.getAllLoadedFiles().filter((item) => !isRoot(item)).map(describe);
+    const text = shareLines(this.vaultText, this.settings.rules, items);
+    const saved = await this.writeVaultRules(text, change.vault);
+    if (!saved) return false; // Never delete the source before the destination is durable.
+    change.rules.push({ change: { kind: 'vault', before: change.vault, after: text }, saved: Promise.resolve(true) });
+    if (sameLines(this.settings.rules, change.device)) {
+      this.settings.rules = [];
+      change.rules.push({ change: { kind: 'device', before: change.device, after: [] }, saved: this.persistSettings() });
+    }
+    this.classifier.setRules(this.allRules());
+    this.refresh();
+    await this.endChange(change, { type: 'share' });
+    return true;
   }
 
   /* ----- Settings ----- */
 
-  rulesChanged() {
+  // Capture this operation's rule deltas before awaiting note writes. A concurrent move
+  // must not be swept into this change's undo record.
+  saveRuleChanges(change, { vault = false, device = false } = {}) {
+    let destination = Promise.resolve(true);
+    if (vault && (change.vault ?? '') !== (this.vaultText ?? '')) {
+      const after = this.vaultText;
+      destination = this.writeVaultRules(after, change.vault);
+      change.rules.push({ change: { kind: 'vault', before: change.vault, after }, saved: destination });
+    }
+    if (device && !sameLines(change.device, this.settings.rules)) {
+      const after = [...this.settings.rules];
+      change.rules.push({ change: { kind: 'device', before: change.device, after }, saved: this.persistSettings(destination) });
+    }
     this.classifier.setRules(this.allRules());
-    this.saveData(this.settings);
     this.refresh();
   }
 
+  persistSettings(prerequisite = Promise.resolve(true)) {
+    const saved = sanitizeSettings(this.settings);
+    const dependent = this.settingsPending === true;
+    this.settingsPending = true;
+    const write = (this.settingsWrite ?? Promise.resolve(true)).then(async (previousSaved) => {
+      try {
+        // Queued snapshots include earlier optimistic edits. A failed predecessor
+        // invalidates them too; retry from durable settings after the queue drains.
+        if (dependent && !previousSaved) throw new Error('An earlier settings save failed. Retry the change.');
+        if (!await prerequisite) throw new Error('The destination rules were not saved.');
+        await this.saveData(saved);
+        this.savedSettings = saved;
+        return true;
+      } catch (error) {
+        console.error('Split Explorer: could not save settings', error);
+        new Notice(T.settingsWriteFailed);
+        if (sameValue(this.settings, saved)) {
+          this.settings = sanitizeSettings(this.savedSettings);
+          this.classifier.properties = new WeakMap();
+          this.classifier.setRules(this.allRules());
+          this.syncHidden();
+          this.refresh();
+        }
+        return false;
+      }
+    }).finally(() => {
+      if (this.settingsWrite === write) this.settingsPending = false;
+    });
+    this.settingsWrite = write;
+    return write;
+  }
+
   async updateSettings(change) {
+    const hidden = this.settings.hidden;
     Object.assign(this.settings, change);
     this.settings = sanitizeSettings(this.settings);
     this.classifier.properties = new WeakMap();
     this.classifier.setRules(this.allRules());
-    await this.saveData(this.settings);
+    const saved = await this.persistSettings();
     this.refresh();
+    if (!sameLines(hidden, this.settings.hidden)) await this.syncHidden();
+    return saved;
+  }
+
+  async saveHiddenEdit(value, expected) {
+    if (!sameLines(this.settings.hidden, expected)) {
+      new Notice(T.staleDraft);
+      return false;
+    }
+    return this.updateSettings({ hidden: cleanLines(value.split('\n')) });
+  }
+
+  // The rules of one scope, as a history change stores them.
+  rulesOf(scope) {
+    return scope === 'vault' ? this.vaultText : [...this.settings.rules];
+  }
+
+  // Explicit Save keeps unfinished drafts out of both Git and the history. A pulled
+  // change is never silently overwritten by an old textarea or a pending timer.
+  async saveRulesEdit(scope, value, expected) {
+    if (!sameValue(this.rulesOf(scope), expected)) {
+      new Notice(T.staleDraft);
+      return false;
+    }
+    const change = this.beginChange();
+    if (scope === 'vault') {
+      const text = value.trim() ? `${value.replace(/\s+$/, '')}\n` : '';
+      if ((this.vaultText ?? '') === text) return true;
+      this.vaultText = text;
+    } else this.settings.rules = cleanLines(value.split('\n'));
+    this.saveRuleChanges(change, { [scope]: true });
+    await this.endChange(change, { type: 'rules' });
+    return !change.failed;
+  }
+
+  redrawSettings() {
+    if (this.settingTab?.containerEl?.isShown?.()) this.settingTab.display();
+  }
+
+  /* ----- History ----- */
+
+  // A random ID for this device, kept in Obsidian's local storage for this vault.
+  loadDeviceId() {
+    const saved = this.app.loadLocalStorage(DEVICE_KEY);
+    if (typeof saved === 'string' && /^[0-9a-f]{6,16}$/.test(saved)) return saved;
+    const bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    this.app.saveLocalStorage(DEVICE_KEY, id);
+    return id;
+  }
+
+  // What a change starts from. Before the first entry in a vault, the whole split is kept
+  // too, so that the history can always go back to how it was.
+  beginChange() {
+    if (this.settings.history && this.historyExists === false && !this.initialBaseline) {
+      this.initialBaseline = this.captureState();
+    }
+    return {
+      vault: this.vaultText,
+      device: [...this.settings.rules],
+      properties: [],
+      rules: [],
+      baseline: this.settings.history && this.historyExists === false ? this.initialBaseline : null,
+    };
+  }
+
+  // Records what a change did, if anything.
+  async endChange(change, entry) {
+    const changes = [];
+    for (const rule of change.rules) {
+      if (await rule.saved) changes.push(rule.change);
+      else change.failed = true;
+    }
+    changes.push(...change.properties);
+    if (changes.length === 0) return null;
+    if (change.baseline) await this.record({ type: 'snapshot', auto: 'first', state: change.baseline });
+    const recorded = await this.record({ ...entry, changes });
+    if (this.settings.history && !recorded) change.failed = true;
+    return recorded;
+  }
+
+  // The split as observed here: explicit absence requires available metadata.
+  captureState() {
+    const properties = {};
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const value = this.currentProperty(file);
+      if (value !== undefined) properties[file.path] = value;
+    }
+    return { vault: this.vaultText, device: [...this.settings.rules], property: this.settings.property, properties };
+  }
+
+  // The state that undoing and restoring work on.
+  currentState() {
+    return {
+      key: this.settings.property,
+      vault: this.vaultText,
+      device: [...this.settings.rules],
+      property: (path) => {
+        const file = this.vaultItem(path);
+        return file && isNote(file) ? this.currentProperty(file) : undefined;
+      },
+      notes: () => this.app.vault.getMarkdownFiles().filter((file) => this.currentProperty(file)).map((file) => file.path),
+    };
+  }
+
+  // Appends an entry to this device's file for the month. Writes run in order.
+  async record(entry) {
+    if (!this.settings.history) return null;
+    this.watchWindow();
+    const time = Math.max(Date.now(), (this.historyTime ?? 0) + 1);
+    this.historyTime = time;
+    const sequence = this.sequence++;
+    const full = {
+      v: HISTORY_VERSION,
+      id: `${time.toString(36)}-${this.deviceId}-${sequence.toString(36)}`,
+      time: new Date(time).toISOString(),
+      sequence,
+      device: this.deviceId,
+      ...(this.settings.author ? { author: this.settings.author } : {}),
+      ...entry,
+    };
+    const { adapter } = this.app.vault;
+    this.historyWrite = this.historyWrite
+      .then(async () => {
+        if (entry.auto === 'first' && this.historyExists) return false;
+        if (!(await adapter.exists(HISTORY_DIR))) await adapter.mkdir(HISTORY_DIR);
+        const path = historyFile(full);
+        const previous = await adapter.exists(path) ? await adapter.read(path) : '';
+        const separator = previous && !previous.endsWith('\n') ? '\n' : '';
+        await adapter.append(path, `${separator}${JSON.stringify(full)}\n`);
+        this.historyExists = true;
+        this.historyCache = null;
+        this.notifyGit();
+        return true;
+      })
+      .catch((error) => {
+        console.error('Split Explorer: could not write the history', error);
+        new Notice(T.historyWriteFailed);
+        return false;
+      });
+    const saved = await this.historyWrite;
+    if (saved) this.historyChanged();
+    return saved ? full : null;
+  }
+
+  // Every entry in the history folder, newest first.
+  async loadHistory() {
+    if (this.historyCache) return this.historyCache;
+    const { adapter } = this.app.vault;
+    const entries = [];
+    this.historyReadFailed = false;
+    try {
+      if (await adapter.exists(HISTORY_DIR)) {
+        const { files } = await adapter.list(HISTORY_DIR);
+        for (const path of files.filter((name) => name.endsWith('.jsonl'))) {
+          const text = await adapter.read(path);
+          const parsed = parseHistory(text);
+          entries.push(...parsed);
+          // Display readable entries, but do not restore across missing/corrupt events.
+          if (parsed.length !== splitText(text).filter((line) => line.trim()).length) this.historyReadFailed = true;
+        }
+      }
+    } catch (error) {
+      console.error('Split Explorer: could not read the history', error);
+      this.historyReadFailed = true;
+    }
+    const sorted = sortEntries(entries);
+    if (!this.historyReadFailed) this.historyCache = sorted;
+    return sorted;
+  }
+
+  canUndo(entry) {
+    if (!actionableEntry(entry) || !(UNDOABLE.has(entry.type) || entry.type === 'undo')) return false;
+    return (entry.changes ?? []).some((change) => change.kind !== 'device' || entry.device === this.deviceId);
+  }
+
+  canRestore(entry) {
+    return actionableEntry(entry) && entry.type !== 'rename';
+  }
+
+  // Reverts one entry; items changed since are left alone.
+  async undo(entry) {
+    if (!this.settings.history) { new Notice(T.historyOff); return; }
+    const all = await this.loadHistory();
+    if (this.historyReadFailed) { new Notice(T.historyBlocked); return; }
+    const newer = all.filter((other) => isNewer(other, entry));
+    const plan = planRevert([...newer, entry], new Set([entry.id]), this.currentState(), { device: this.deviceId });
+    const summary = describeEntry(entry, new Map(all.map((item) => [item.id, item])), this.deviceId);
+    if (plan.blocked) { new Notice(T.historyBlocked); return; }
+    if (plan.changes.length === 0) {
+      new Notice(plan.skipped.length ? T.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : T.alreadyThere);
+      return;
+    }
+    if (!await this.applyPlan(plan, { type: 'undo', undoes: entry.id })) return;
+    const skipped = plan.skipped.length ? `\n${T.skipped(formatList(plan.skipped.map((item) => item.path), 5))}` : '';
+    new Notice(`${T.undid(summary)}${skipped}`, 8e3);
+  }
+
+  // Undoes this device's latest change that is not undone yet; again and again goes back further.
+  async undoLast() {
+    if (!this.settings.history) { new Notice(T.historyOff); return; }
+    const all = await this.loadHistory();
+    if (this.historyReadFailed) { new Notice(T.historyBlocked); return; }
+    const undone = undoneIds(all);
+    const entry = all.find((item) => item.device === this.deviceId && UNDOABLE.has(item.type) && !undone.has(item.id) && this.canUndo(item));
+    if (!entry) {
+      new Notice(T.nothingToUndo);
+      return;
+    }
+    await this.undo(entry);
+  }
+
+  // Brings back the split from before an entry, or a saved one, after asking.
+  async restore(entry) {
+    if (!this.settings.history) { new Notice(T.historyOff); return; }
+    const all = await this.loadHistory();
+    if (this.historyReadFailed) { new Notice(T.historyBlocked); return; }
+    const newer = all.filter((other) => isNewer(other, entry));
+    if (!this.canRestore(entry) || newer.some((item) => !actionableEntry(item))) {
+      new Notice(T.historyBlocked);
+      return;
+    }
+    const current = this.currentState();
+    const snapshot = entry.type === 'snapshot';
+    const plan = snapshot
+      ? planSnapshot(entry, newer.filter((item) => item.type === 'rename').reverse(), current, { device: this.deviceId })
+      : planRevert([...newer, entry], new Set([...newer, entry].map((item) => item.id)), current, { device: this.deviceId, force: true });
+    if (plan.blocked) { new Notice(T.historyBlocked); return; }
+    if (plan.changes.length === 0) {
+      new Notice(plan.skipped.length ? T.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : T.alreadyThere);
+      return;
+    }
+    const items = [];
+    if (plan.changes.some((change) => change.kind === 'vault')) items.push(T.confirmVault);
+    if (plan.changes.some((change) => change.kind === 'device')) items.push(T.confirmDevice);
+    const notes = plan.changes.filter((change) => change.kind === 'property').length;
+    if (notes) items.push(T.confirmNotes(notes));
+    const time = formatTime(entry.time);
+    const lines = [snapshot ? T.confirmSnapshot(time, entry.name ?? null) : T.confirmBefore(time)];
+    if (plan.skipped.length) lines.push(T.confirmSkipped(plan.skipped.length));
+    lines.push(T.confirmUndo);
+    new ConfirmModal(this.app, {
+      title: T.confirmTitle,
+      lines,
+      items,
+      confirm: T.restore.replace(/…$/, ''),
+      onConfirm: async () => {
+        if (await this.applyPlan(plan, snapshot ? { type: 'restore', snapshot: entry.id } : { type: 'restore', before: entry.id })) {
+          new Notice(T.restored);
+        }
+      },
+    }).open();
+  }
+
+  // Applies planned changes and records what actually changed.
+  async applyPlan(plan, entry) {
+    if (plan.blocked) { new Notice(T.historyBlocked); return false; }
+    await this.vaultWrite;
+    await this.loadVaultRules();
+    const current = this.currentState();
+    if (plan.changes.some((item) => !sameValue(item.before, item.kind === 'vault' ? current.vault
+      : item.kind === 'device' ? current.device : current.property(item.path)))) {
+      new Notice(T.stalePlan);
+      return false;
+    }
+    const change = this.beginChange();
+    const writes = [];
+    const rules = { vault: false, device: false };
+    for (const item of plan.changes) {
+      if (item.kind === 'vault') {
+        this.vaultText = item.after ?? '';
+        rules.vault = true;
+      } else if (item.kind === 'device') {
+        this.settings.rules = cleanLines(item.after);
+        rules.device = true;
+      } else if (item.kind === 'property') {
+        const file = this.vaultItem(item.path);
+        if (file && isNote(file)) writes.push(this.writeProperty(file, item.after, { change, expected: item.before }));
+      }
+    }
+    this.saveRuleChanges(change, rules);
+    await Promise.all(writes);
+    const recorded = await this.endChange(change, entry);
+    return !change.failed && (this.settings.history ? Boolean(recorded) : true);
+  }
+
+  promptSnapshot() {
+    if (!this.settings.history) {
+      new Notice(T.historyOff);
+      return;
+    }
+    new SnapshotModal(this.app, (name) => this.saveSnapshot(name)).open();
+  }
+
+  async saveSnapshot(name) {
+    if (!this.settings.history) { new Notice(T.historyOff); return false; }
+    await Promise.all([...this.writes.values(), this.vaultWrite, this.settingsWrite]);
+    const saved = await this.record({ type: 'snapshot', ...(name ? { name } : {}), state: this.captureState() });
+    if (saved) new Notice(T.savedSplit);
+    return Boolean(saved);
+  }
+
+  // Lists entries as setting rows with their buttons; `add` builds one row.
+  renderEntries(add, shown, all) {
+    const byId = new Map(all.map((entry) => [entry.id, entry]));
+    const undone = undoneIds(all);
+    for (const entry of shown) {
+      const who = entry.author || T.device(entry.device);
+      const details = [formatTime(entry.time), entry.device === this.deviceId ? `${who} (${T.thisDevice})` : who];
+      if (undone.has(entry.id)) details.push(T.undone);
+      const setting = add((row) => row
+        .setName(actionableEntry(entry) ? describeEntry(entry, byId, this.deviceId) : T.entry.unknown)
+        .setDesc(details.join(' · ')));
+      setting.settingEl.addClass('split-explorer-entry');
+      if (this.canUndo(entry) && !undone.has(entry.id)) {
+        const redo = entry.type === 'undo';
+        setting.addButton((button) => {
+          button.setButtonText(redo ? T.redo : T.undo).setDisabled(!this.settings.history).onClick(() => this.undo(entry));
+          setTooltip?.(button.buttonEl, redo ? T.redoTip : T.undoTip);
+        });
+      }
+      if (this.canRestore(entry)) {
+        setting.addButton((button) => {
+          button.setButtonText(T.restore).setDisabled(!this.settings.history).onClick(() => this.restore(entry));
+          setTooltip?.(button.buttonEl, entry.type === 'snapshot' ? T.restoreSnapshotTip : T.restoreTip);
+        });
+      }
+    }
+  }
+
+  /* ----- Git ----- */
+
+  // The Git plugin starts its "commit after file edits stop" timer on vault events, which
+  // dotfiles never cause; this starts it the same way after Split Explorer writes its files.
+  // Obsidian's debounce keeps its timer in the window that was active when it started, and
+  // Obsidian 1.14 shows the settings in a window of their own: a timer started there dies
+  // when they close, and the Git plugin never commits again until it restarts. So the timer
+  // is restarted here in the main window, which also heals one that a change made from the
+  // settings left behind.
+  nudgeGit() {
+    const git = this.app.plugins?.getPlugin?.(GIT_PLUGIN);
+    if (!git) return;
+    const debouncer = git.autoCommitDebouncer;
+    if (typeof debouncer === 'function') {
+      const previous = window.activeWindow;
+      try {
+        if (previous) window.activeWindow = window;
+        debouncer.cancel?.();
+        debouncer.call(git);
+      } catch (error) {
+        console.error('Split Explorer: could not notify the Git plugin', error);
+      } finally {
+        if (previous) window.activeWindow = previous;
+      }
+    }
+    this.app.workspace.trigger('obsidian-git:refresh');
+  }
+
+  // Notes that a change happens while another window, such as the settings, is active: the
+  // Git plugin may have started its timer there, so it is restarted once that window closes.
+  watchWindow() {
+    if (window.activeWindow && window.activeWindow !== window) this.gitTimerAway = true;
+  }
+
+  // Called when the settings or the history window close.
+  settleGit() {
+    if (!this.gitTimerAway) return;
+    this.gitTimerAway = false;
+    this.nudgeGit();
+  }
+
+  gitState() {
+    if (this.app.plugins?.getPlugin?.(GIT_PLUGIN)) return 'on';
+    return this.app.plugins?.manifests?.[GIT_PLUGIN] ? 'off' : 'missing';
+  }
+
+  async hasUnionLine() {
+    try {
+      const { adapter } = this.app.vault;
+      if (!(await adapter.exists(GIT_ATTRIBUTES))) return false;
+      return splitText(await adapter.read(GIT_ATTRIBUTES)).some((line) => /^\s*\/?\.split-explorer\s+(?:.*\s)?merge=union(?:\s|$)/.test(line));
+    } catch {
+      return false;
+    }
+  }
+
+  async addUnionLine() {
+    const { adapter } = this.app.vault;
+    try {
+      if (await this.hasUnionLine()) return;
+      const text = (await adapter.exists(GIT_ATTRIBUTES)) ? await adapter.read(GIT_ATTRIBUTES) : '';
+      const lines = splitText(text);
+      lines.push('# Split Explorer: keep the rule lines from both sides when two devices change them.', UNION_LINE);
+      await adapter.write(GIT_ATTRIBUTES, joinText(lines, text));
+      this.notifyGit();
+    } catch (error) {
+      console.error('Split Explorer: could not update .gitattributes', error);
+      new Notice(T.unionFailed);
+    }
   }
 
   /* ----- Iconic ----- */
@@ -1041,23 +2715,86 @@ class SplitExplorerPlugin extends Plugin {
 
 /* ---------- Settings tab ---------- */
 
+// A titled group of settings; Obsidian 1.11 and later draw it as one card.
+function settingGroup(containerEl, heading) {
+  if (typeof SettingGroup === 'function') {
+    const group = new SettingGroup(containerEl).setHeading(heading);
+    return (build) => {
+      let added;
+      group.addSetting((setting) => {
+        added = setting;
+        build(setting);
+      });
+      return added;
+    };
+  }
+  new Setting(containerEl).setName(heading).setHeading();
+  return (build) => {
+    const setting = new Setting(containerEl);
+    build(setting);
+    return setting;
+  };
+}
+
 class SplitExplorerSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.icon = 'rows-2';
+    this.drafts = {};  // unfinished text survives redraws and incoming Git changes
+    this.saves = new Set();
   }
 
   display() {
-    const { containerEl, plugin } = this;
+    const { containerEl } = this;
+    const scroll = containerEl.scrollTop;
+    this.cancelSaves(true);
     containerEl.empty();
-    containerEl.createEl('p', { cls: 'setting-item-description', text: T.intro });
+    containerEl.addClass('split-explorer-settings');
+    this.renderIntro(containerEl);
+    this.renderSections(containerEl);
+    this.renderNotes(containerEl);
+    this.renderRules(containerEl);
+    this.renderHidden(containerEl);
+    this.renderHistory(containerEl);
+    this.renderGit(containerEl);
+    containerEl.scrollTop = scroll;
+  }
 
-    new Setting(containerEl)
-      .setName(T.agentSection)
-      .setDesc(T.agentSectionDesc)
-      .addButton((button) => button.setButtonText(T.show).onClick(() => plugin.showAgentSection(true)));
+  hide() {
+    this.cancelSaves(true);
+    this.plugin.historyViews.delete(this.redrawRecent);
+    this.plugin.settleGit();
+    super.hide?.();
+  }
 
-    new Setting(containerEl)
+  renderIntro(containerEl) {
+    const { plugin } = this;
+    const head = containerEl.createDiv({ cls: 'split-explorer-head' });
+    head.createEl('p', { cls: 'setting-item-description', text: T.intro });
+    const status = head.createDiv({ cls: 'split-explorer-status' });
+    if (plugin.splitActive) {
+      const counts = { [AGENT]: 0, [HUMAN]: 0 };
+      for (const file of plugin.app.vault.getFiles()) {
+        if (plugin.classifier.isDisplayable(file)) counts[plugin.classifier.sectionOf(file)] += 1;
+      }
+      status.createDiv({ text: T.statusOn(T.place[plugin.settings.position]) });
+      status.createDiv({ cls: 'setting-item-description', text: T.statusCounts(counts[AGENT], counts[HUMAN]) });
+    } else status.createDiv({ text: T.statusOff });
+  }
+
+  renderSections(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupSections);
+    add((setting) => setting
+      .setName(T.split)
+      .setDesc(T.splitDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.splitActive).onChange(async (value) => {
+        if (value) await plugin.showAgentSection(true);
+        else plugin.hideAgentSection();
+        this.display();
+      })));
+    add((setting) => setting
       .setName(T.position)
       .setDesc(T.positionDesc)
       .addDropdown((dropdown) => dropdown
@@ -1066,42 +2803,272 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         .onChange(async (value) => {
           await plugin.updateSettings({ position: value });
           await plugin.placeAgentSection();
-        }));
-
-    new Setting(containerEl)
-      .setName(T.property)
-      .setDesc(T.propertyDesc)
-      .addText((text) => text
-        .setPlaceholder(DEFAULTS.property)
-        .setValue(plugin.settings.property)
-        .onChange(debounce((value) => plugin.updateSettings({ property: value.trim() || DEFAULTS.property }), 500, true)));
-
-    new Setting(containerEl)
-      .setName(T.vaultRules)
-      .setDesc(T.vaultRulesDesc)
-      .setClass('split-explorer-rules')
-      .addTextArea((area) => {
-        area.setValue(plugin.vaultText ?? '')
-          .onChange(debounce((value) => plugin.updateVaultRules(value), 500, true));
-        area.inputEl.rows = 8;
-        area.inputEl.spellcheck = false;
-      });
-
-    new Setting(containerEl)
-      .setName(T.rules)
-      .setDesc(T.rulesDesc)
-      .setClass('split-explorer-rules')
-      .addTextArea((area) => {
-        area.setValue(plugin.settings.rules.join('\n'))
-          .onChange(debounce((value) => plugin.updateSettings({ rules: cleanLines(value.split('\n')) }), 500, true));
-        area.inputEl.rows = 8;
-        area.inputEl.spellcheck = false;
-      });
-
-    new Setting(containerEl)
+          this.display();
+        })));
+    add((setting) => setting
       .setName(T.labels)
       .setDesc(T.labelsDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value })));
+      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))));
+  }
+
+  renderNotes(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupNotes);
+    add((setting) => {
+      setting.setName(T.property).setDesc(T.propertyDesc(plugin.settings.property));
+      const save = this.deferSave(async (value) => {
+        await plugin.updateSettings({ property: value.trim() || DEFAULTS.property });
+        setting.setDesc(T.propertyDesc(plugin.settings.property));
+      }, 500);
+      setting.addText((text) => text.setPlaceholder(DEFAULTS.property).setValue(plugin.settings.property).onChange(save));
+    });
+  }
+
+  renderRules(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupRules);
+    add((setting) => {
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(T.rulesIntro);
+      const details = setting.descEl.createEl('details', { cls: 'split-explorer-help' });
+      details.createEl('summary', { text: T.patternHelp });
+      const table = details.createEl('table');
+      for (const [pattern, meaning] of T.patterns) {
+        const row = table.createEl('tr');
+        row.createEl('td').createEl('code', { text: pattern });
+        row.createEl('td', { text: meaning });
+      }
+    });
+    add((setting) => setting
+      .setName(T.moves)
+      .setDesc(T.movesDesc)
+      .addDropdown((dropdown) => dropdown
+        .addOptions(T.movesChoice)
+        .setValue(plugin.settings.moves)
+        .onChange((value) => plugin.updateSettings({ moves: value }))));
+
+    add((setting) => {
+      setting.setName(T.vaultRules).setDesc(T.vaultRulesDesc).setClass('split-explorer-rules');
+      this.draftArea(setting, 'vault', plugin.vaultText, 8);
+      const status = setting.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
+      if (plugin.vaultConflict) {
+        status.addClass('split-explorer-warning');
+        status.setText(T.conflict);
+        setting.addButton((button) => button.setButtonText(T.resolve).setWarning().onClick(async () => {
+          await plugin.resolveConflict();
+          this.display();
+        }));
+      } else {
+        status.setText(plugin.vaultText === null ? T.vaultNone : T.vaultCount(ruleLinesOf(plugin.vaultText).filter((line) => !line.startsWith('#')).length));
+      }
+    });
+
+    add((setting) => {
+      setting.setName(T.rules).setDesc(T.rulesDesc).setClass('split-explorer-rules');
+      this.draftArea(setting, 'device', plugin.settings.rules, 6);
+    });
+    const count = plugin.settings.rules.filter((line) => !line.startsWith('#')).length;
+    if (count > 0) {
+      add((setting) => setting
+        .setName(T.shareName)
+        .setDesc(T.shareDesc(count))
+        .addButton((button) => button.setButtonText(T.share).onClick(async () => {
+          await plugin.shareDeviceRules();
+          this.display();
+        })));
+    }
+
+    add((setting) => {
+      setting.setName(T.check).setDesc(T.checkDesc);
+      const result = setting.descEl.createDiv({ cls: 'split-explorer-check-result' });
+      const check = (path) => result.setText(path.trim() ? this.explainPath(path.trim()) : '');
+      setting.addText((text) => {
+        text.setPlaceholder(T.checkPlaceholder).onChange(check);
+        if (typeof AbstractInputSuggest === 'function') new PathSuggest(this.app, text.inputEl, check);
+      });
+    });
+  }
+
+  explainPath(path) {
+    const { plugin } = this;
+    const item = plugin.vaultItem(normalizePath(path.replace(/\/+$/, '')));
+    if (!item) return isHiddenPath(path) ? T.explain.hidden : T.explain.missing;
+    const reason = plugin.classifier.explain(item);
+    const section = T.section[reason.section];
+    const where = (rule) => T.where[rule.source] ?? T.where.device;
+    switch (reason.by) {
+      case 'pending': return T.explain.pending(section);
+      case 'property': return T.explain.property(section, plugin.settings.property, reason.value);
+      case 'rule': return T.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line);
+      case 'folder': return T.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line);
+      default: return T.explain.default;
+    }
+  }
+
+  renderHidden(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupHidden);
+    add((setting) => {
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(plugin.hiddenSupported ? T.hiddenIntro : T.hiddenUnsupported);
+    });
+    if (!plugin.hiddenSupported) return;
+    // The folders are read from disk, so their rows arrive later, in this row's place.
+    const anchor = add((setting) => setting.settingEl.addClass('split-explorer-text'));
+    plugin.hiddenRootFolders().then((names) => {
+      if (!anchor.settingEl.isConnected) return;
+      const insert = (build) => anchor.settingEl.before(add(build).settingEl);
+      const configDir = plugin.app.vault.configDir?.toLowerCase();
+      const never = (name) => {
+        if (name.toLowerCase() === configDir) return T.hiddenConfig;
+        if (name.toLowerCase() === HISTORY_DIR) return T.hiddenHistory;
+        return NEVER_SHOWN.has(name.toLowerCase()) ? T.hiddenGit : null;
+      };
+      for (const name of names) {
+        if (never(name)) {
+          insert((setting) => setting.setName(name).setDesc(never(name)).setDisabled(true));
+          continue;
+        }
+        const value = plugin.showsHidden(name) ? plugin.sectionOfPath(name) : 'hidden';
+        insert((setting) => setting
+          .setName(name)
+          .addDropdown((dropdown) => dropdown
+            .addOptions(T.hiddenChoice)
+            .setValue(value)
+            .onChange(async (choice) => {
+              await plugin.setHiddenFolder(name, choice);
+              this.display();
+            })));
+      }
+      if (names.some((name) => !never(name))) anchor.settingEl.remove();
+      else anchor.setDesc(T.hiddenNone);
+    });
+    add((setting) => {
+      setting.setName(T.hiddenList).setDesc(T.hiddenListDesc).setClass('split-explorer-rules');
+      this.draftArea(setting, 'hidden', plugin.settings.hidden, 4);
+    });
+    add((setting) => {
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(T.hiddenNote);
+    });
+  }
+
+  renderHistory(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupHistory);
+    add((setting) => setting
+      .setName(T.history)
+      .setDesc(T.historyDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.history).onChange(async (value) => {
+        await plugin.updateSettings({ history: value });
+        this.display();
+      })));
+    add((setting) => setting
+      .setName(T.author)
+      .setDesc(T.authorDesc(plugin.deviceId))
+      .addText((text) => text
+        .setPlaceholder(plugin.deviceId)
+        .setValue(plugin.settings.author)
+        .onChange(this.deferSave((value) => plugin.updateSettings({ author: value }), 500))));
+    add((setting) => setting
+      .setName(T.historyOpen)
+      .setDesc(T.historyOpenDesc)
+      .addButton((button) => button.setButtonText(T.show).onClick(() => new HistoryModal(this.app, plugin).open())));
+    add((setting) => setting
+      .setName(T.saveSplit)
+      .setDesc(T.saveSplitDesc)
+      .addButton((button) => button.setButtonText(T.save).setDisabled(!plugin.settings.history).onClick(() => plugin.promptSnapshot())));
+
+    // The latest changes, in a group of their own that redraws when the history changes.
+    const recentEl = containerEl.createDiv({ cls: 'split-explorer-recent' });
+    plugin.historyViews.delete(this.redrawRecent);
+    this.redrawRecent = () => this.renderRecent(recentEl);
+    plugin.historyViews.add(this.redrawRecent);
+    this.renderRecent(recentEl);
+  }
+
+  async renderRecent(recentEl) {
+    const { plugin } = this;
+    const entries = await plugin.loadHistory();
+    if (!recentEl.isConnected) return;
+    recentEl.empty();
+    const listed = entries.filter((entry) => entry.type !== 'rename');
+    const add = settingGroup(recentEl, T.recent);
+    if (plugin.historyReadFailed) add((setting) => setting.setDesc(T.historyBlocked));
+    else if (listed.length === 0) add((setting) => setting.setDesc(T.recentNone));
+    else plugin.renderEntries(add, listed.slice(0, RECENT_CHANGES), entries);
+  }
+
+  renderGit(containerEl) {
+    const { plugin } = this;
+    const add = settingGroup(containerEl, T.groupGit);
+    const state = plugin.gitState();
+    add((setting) => {
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(state === 'on' ? T.gitOn : state === 'off' ? T.gitOff : T.gitMissing);
+    });
+    const union = add((setting) => setting.setName(T.union).setDesc(T.unionDesc));
+    plugin.hasUnionLine().then((present) => {
+      if (present) {
+        union.controlEl.createDiv({ cls: 'split-explorer-rule-status', text: T.unionDone });
+        return;
+      }
+      union.addButton((button) => button.setButtonText(T.unionAdd).onClick(async () => {
+        await plugin.addUnionLine();
+        this.display();
+      }));
+    });
+  }
+
+  deferSave(callback, delay) {
+    const save = debounce(callback, delay, true);
+    this.saves.add(save);
+    return save;
+  }
+
+  cancelSaves(flush = false) {
+    for (const save of this.saves) {
+      if (flush) save.run?.();
+      save.cancel?.();
+    }
+    this.saves.clear();
+  }
+
+  draftArea(setting, scope, current, rows) {
+    const text = (value) => Array.isArray(value) ? value.join('\n') : value ?? '';
+    let saveButton, discardButton;
+    setting.descEl.createDiv({ cls: 'split-explorer-rule-status', text: T.draftHelp });
+    setting.addTextArea((area) => {
+      area.setValue(this.drafts[scope]?.value ?? text(current)).onChange((value) => {
+        const before = this.drafts[scope] ? this.drafts[scope].before : current;
+        this.drafts[scope] = { value, before };
+        saveButton?.setDisabled(false);
+        discardButton?.setDisabled(false);
+      });
+      area.inputEl.rows = rows;
+      area.inputEl.spellcheck = false;
+    });
+    setting.addButton((button) => {
+      saveButton = button;
+      button.setButtonText(T.save).setCta().setDisabled(!this.drafts[scope]).onClick(async () => {
+        const draft = this.drafts[scope];
+        if (!draft) return;
+        button.setDisabled(true);
+        let saved;
+        if (scope === 'hidden') {
+          saved = await this.plugin.saveHiddenEdit(draft.value, draft.before);
+        } else saved = await this.plugin.saveRulesEdit(scope, draft.value, draft.before);
+        if (saved && this.drafts[scope] === draft) delete this.drafts[scope];
+        this.display();
+      });
+    });
+    setting.addButton((button) => {
+      discardButton = button;
+      button.setButtonText(T.discard).setDisabled(!this.drafts[scope]).onClick(() => {
+        delete this.drafts[scope];
+        this.display();
+      });
+    });
   }
 }
 
