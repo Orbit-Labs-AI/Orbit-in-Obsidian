@@ -43,8 +43,7 @@ function isInside(root: string, target: string) {
   return !isAbsolute(child) && child !== '..' && !child.startsWith('../');
 }
 
-/** Validate the opened descriptor, not another raceable pathname lookup. */
-export async function assertLocalDescriptor(file: FileHandle, root: string, signal?: AbortSignal): Promise<void> {
+async function localDescriptorPath(file: FileHandle, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   let actual: string | undefined;
   if (process.platform === 'linux') actual = await readlink(`/proc/self/fd/${file.fd}`);
@@ -55,8 +54,23 @@ export async function assertLocalDescriptor(file: FileHandle, root: string, sign
     if (names.length === 1) actual = names[0].slice(1);
   }
   signal?.throwIfAborted();
-  if (!actual || !isAbsolute(actual) || actual.endsWith(' (deleted)') || !isInside(root, actual)) {
+  if (!actual || !isAbsolute(actual) || actual.endsWith(' (deleted)')) {
     throw new Error('The opened image is outside the working directory or cannot be verified.');
+  }
+  return actual;
+}
+
+/** Validate the opened descriptor, not another raceable pathname lookup. */
+export async function assertLocalDescriptor(file: FileHandle, root: string, signal?: AbortSignal): Promise<void> {
+  if (!isInside(root, await localDescriptorPath(file, signal))) {
+    throw new Error('The opened image is outside the working directory or cannot be verified.');
+  }
+}
+
+/** Exact canonical target only: a parent directory is never an authorization. */
+export async function assertExactLocalDescriptor(file: FileHandle, target: string, signal?: AbortSignal): Promise<void> {
+  if (await localDescriptorPath(file, signal) !== target) {
+    throw new Error('The opened image does not match the exact authorized file.');
   }
 }
 

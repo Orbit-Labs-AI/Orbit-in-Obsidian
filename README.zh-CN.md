@@ -22,7 +22,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、排除 TTFT 的解码速度估计、实时已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 从命令行可靠地发出 macOS 通知——始终可见、自动关闭的提醒窗口，另有通知中心横幅、提示音与终端铃声，让已完成的智能体运行或脚本不再被忽略 | macOS 12+、Python 3.10+；附带 Pi 扩展 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
-| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富的终端 Markdown、结构化公式、Mermaid、本地缩略图及显式调用的私密浏览器预览；不改写源码和模型上下文 | Pi 版本恰好为 1.3.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi 版本恰好为 1.3.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
 ### Translator
 
@@ -102,9 +102,13 @@ pi -e ./Pi/pi-metrics/index.ts
 
 ### Rich Markdown（richmd）
 
-仅影响显示的渲染器，要求 **Pi 版本恰好为 1.3.0**：增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
+Markdown 渲染器，要求 **Pi 版本恰好为 1.3.0**：增强标题／列表／表格／代码、整行彩色区域、结构化文本公式、兼容终端上的 MathJax 图像、终端 Mermaid，以及有资源上限的本地栅格缩略图。显式命令可创建使用随包资源的私密浏览器预览；每次预览加载远程图像都需要用户同意。不会调用模型、改写源消息或修改 Pi 发布文件。
 
-[Rich Markdown **0.0.6**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.6) 新增只读状态覆盖层及需要显式批准的引导式安装。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
+[Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) 新增以块为单位、进入时展开源码的富输入、本地列表／配对／数学补全，可选的独立草稿预览区，以及带缩放／平移查看器的完整引擎 Mermaid／图像预览。Mermaid 使用已安装的本地 Chrome／Chromium，不下载浏览器；像素预览需要直接运行 Ghostty／Kitty。支持全屏滚轮／按钮与键盘控制，不支持原生捏合。渲染仍只影响显示；输入辅助会显式编辑草稿文字。真实终端图形、IME 和 Linux 执行仍未验证。
+
+从已发布的 **0.0.6** 或更早的**本地 0.0.7 候选快照**升级，都需要使用 `--dir` 在全新目录中安装发布快照并显式启用；不要覆盖正在使用的副本或同时加载两份。相同的本地版本号不能证明已安装发布版的功能或修复。详见[升级指南](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。已有安装不会自动更新。
+
+0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。该包保持 private，未发布到 npm。在检出目录中试用一次（不要与已安装的另一份副本同时加载）：
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
@@ -133,7 +137,7 @@ Orbit-Tools/
 ├── Pi/
 │   ├── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
 │   ├── pi-notify/               # macOS 通知与 Pi 适配器
-│   └── rich-markdown/           # 仅影响显示的丰富 Markdown、公式与私密预览
+│   └── rich-markdown/           # 丰富 Markdown／公式、本地输入辅助与私密预览
 ├── scripts/                     # 发布规则检查与离线测试
 └── docs/releases.md             # 独立分支、补丁发布及里程碑授权（英文）
 ```

@@ -144,6 +144,9 @@ export class KittyTransport {
     };
   }
 
+  /** Restore the owned writer wrapper before another transport reattaches. */
+  detachTerminal(): void { this.detach?.(); }
+
   private observe(text: string): void {
     if (this.disposed) return;
     // Pi may clear at unchanged dimensions (external editor, Ctrl+Z, forced
