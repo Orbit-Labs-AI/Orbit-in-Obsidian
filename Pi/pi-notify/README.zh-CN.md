@@ -78,10 +78,12 @@ pi-notify "测试通过" --mode silent --sound Ping --bell
 
 `examples/pi-notify-extension.ts` 是一个 [Pi](https://github.com/earendil-works/pi)
 扩展，在智能体一轮运行完全结束（`agent_settled`）时调用 `pi-notify`，
-恰好在你需要回来操作时提醒。通知标题带会话所在文件夹名
-（`Pi · <文件夹>`），多个 Pi 窗口并行时可直接区分；按 Escape 手动中断的
-运行不会触发通知。把它复制到
-`~/.pi/agent/extensions/notify.ts` 并重启 Pi 即可。
+在面向用户的会话等待你操作时提醒。通知标题带会话所在文件夹名
+（`Pi · <文件夹>`），多个 Pi 窗口并行时可直接区分。无界面的 print/JSON
+运行、标记了 `PI_SUBAGENT_CHILD=1` 的子智能体，以及按 Escape 手动中断的
+运行均不会触发通知。主 TUI 和 RPC 会话保留通知。把它复制到
+`~/.pi/agent/extensions/notify.ts` 并重启 Pi 即可。如果已经安装过副本，
+请用更新后的示例替换该副本，再重启 Pi。
 
 ## 数据、网络与隐私
 
@@ -96,14 +98,23 @@ Script Editor 的条目吞掉横幅 —— 这正是默认使用 `dialog` 的原
 
 ## 测试
 
+在 `Pi/pi-notify` 目录中运行：
+
 ```sh
-python3 -m unittest discover -s test -v   # 或：npm test
+npm test                                      # CLI 和 Pi 扩展测试
+python3 -m unittest discover -s test -v        # 仅 CLI 测试
+npm run test:extension                        # 仅 Pi 扩展测试
 ```
 
-测试完全离线：覆盖 AppleScript 引号转义、各模式与选项的 dry-run 计划，
-以及依赖缺失警告，不会弹出真实窗口。已在 macOS 14（Sonoma）+ Python
-3.15 上验证：单元测试全部通过，提醒窗口、提示音与铃声路径均经交互
-确认有效。
+扩展测试还需要 Node.js 22.19 或更高版本。测试直接导入 TypeScript 示例，
+并模拟进程执行；不需要 Pi SDK，不调用模型，也不发送真实通知。
+
+测试完全离线：覆盖 AppleScript 引号转义、各模式与选项的 dry-run 计划、
+依赖缺失警告，以及扩展的运行结束通知过滤。扩展测试覆盖主会话通知、
+无界面运行与带标记子智能体的通知抑制，以及中断运行。测试不会弹出真实
+窗口。CLI 此前已在 macOS 14（Sonoma）+ Python 3.15 上验证，包括提醒
+窗口、提示音与铃声的交互检查。扩展过滤通过合成事件验证，未运行真实
+子智能体进行验证。
 
 ## 限制
 

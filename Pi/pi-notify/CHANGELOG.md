@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.3 — 2026-10-18
+
+- The example Pi extension no longer notifies for headless print/JSON runs
+  or subagents marked with `PI_SUBAGENT_CHILD=1`. Main TUI/RPC sessions
+  still notify when settled; aborted runs stay silent. Replace your installed
+  extension copy with the updated example and restart Pi to apply the fix.
+- Add offline extension regression tests to `npm test` (Node.js 22.19 or
+  later required). The Python-only CLI tests remain available separately.
+
 ## 0.0.2 — 2026-10-17
 
 - The example Pi extension now names the session's working directory in the

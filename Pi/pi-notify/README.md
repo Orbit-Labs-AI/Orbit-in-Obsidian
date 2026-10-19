@@ -79,11 +79,13 @@ pi-notify "Tests passed" --mode silent --sound Ping --bell
 
 `examples/pi-notify-extension.ts` is a [Pi](https://github.com/earendil-works/pi)
 extension that calls `pi-notify` when an agent run settles (`agent_settled`),
-so you get notified exactly when the agent is waiting for you. The
+so you get notified when a user-facing session is waiting for you. The
 notification title names the session's working directory (`Pi · <folder>`),
-so you can tell several Pi windows apart; runs aborted with Escape stay
-silent. Copy it to
-`~/.pi/agent/extensions/notify.ts` and restart Pi.
+so you can tell several Pi windows apart. Headless print/JSON runs,
+subagents marked with `PI_SUBAGENT_CHILD=1`, and runs aborted with Escape
+stay silent. Main TUI and RPC sessions retain notifications. Copy it to
+`~/.pi/agent/extensions/notify.ts` and restart Pi. If you already installed
+a copy, replace it with the updated example and restart Pi.
 
 ## Data, network and privacy
 
@@ -100,14 +102,25 @@ Notifications — that is exactly why `dialog` is the default.
 
 ## Tests
 
+From `Pi/pi-notify`:
+
 ```sh
-python3 -m unittest discover -s test -v   # or: npm test
+npm test                                      # CLI and Pi extension tests
+python3 -m unittest discover -s test -v        # CLI tests only
+npm run test:extension                        # Pi extension tests only
 ```
 
-The suite is fully offline: it covers AppleScript quoting, the dry-run plan
-for every mode and option, and dependency warnings. It does not pop real
-windows. Verified on macOS 14 (Sonoma) with Python 3.15: all unit tests
-pass, and the dialog, sound and bell paths were confirmed interactively.
+Extension tests additionally require Node.js 22.19 or later. They import
+the TypeScript example directly and stub process execution; no Pi SDK,
+model calls, or real notifications are needed.
+
+The suites are fully offline: they cover AppleScript quoting, the dry-run
+plan for every mode and option, dependency warnings, and the extension's
+settled-run filtering. Extension checks cover main-session notifications,
+headless and marked subagent suppression, and aborted runs. They do not pop
+real windows. The CLI was previously verified on macOS 14 (Sonoma) with
+Python 3.15, including interactive dialog, sound and bell checks. The
+extension filtering is verified with synthetic events, not live subagent runs.
 
 ## Limitations
 
