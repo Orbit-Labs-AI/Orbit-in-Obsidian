@@ -16,16 +16,22 @@ class TFolder extends TAbstractFile {
 function stubs(locale) {
   return {
     obsidian: {
+      AbstractInputSuggest: class {},
+      FileSystemAdapter: class {},
       ItemView: class {},
+      Modal: class {},
       Notice: class {},
       Plugin: class {},
       PluginSettingTab: class {},
       Setting: class {},
+      SettingGroup: class {},
       TFile,
       TFolder,
       debounce: (fn) => fn,
       moment: { locale: () => locale },
+      normalizePath: (path) => path,
       setIcon: () => {},
+      setTooltip: () => {},
     },
   };
 }

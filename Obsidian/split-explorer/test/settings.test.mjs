@@ -4,21 +4,61 @@ import { loadPlugin } from "./load-plugin.mjs";
 
 const { sanitizeSettings, DEFAULTS, STRINGS } = loadPlugin(["sanitizeSettings", "DEFAULTS", "STRINGS"]);
 
+const defaults = {
+  property: "workspace",
+  rules: [...DEFAULTS.rules],
+  labels: true,
+  position: "below",
+  moves: "vault",
+  hidden: [],
+  history: true,
+  author: "",
+};
+
 test("missing or invalid settings fall back to the defaults", () => {
   const settings = sanitizeSettings(undefined);
-  assert.deepEqual(settings, { property: "workspace", rules: [...DEFAULTS.rules], labels: true, position: "below" });
-  assert.deepEqual(sanitizeSettings({ property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1 }), settings);
+  assert.deepEqual(settings, defaults);
+  assert.deepEqual(sanitizeSettings({
+    property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1,
+    moves: "cloud", hidden: ".claude", history: "yes", author: 7,
+  }), settings);
 });
 
 test("valid settings are kept, with rule lines trimmed and blank lines dropped", () => {
-  const settings = sanitizeSettings({ property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above" });
-  assert.deepEqual(settings, { property: "audience", rules: ["/Specs", "# note"], labels: false, position: "above" });
+  const settings = sanitizeSettings({
+    property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above",
+    moves: "device", hidden: [" .claude ", "", "/.github", null], history: false, author: "  yhyfhgs ",
+  });
+  assert.deepEqual(settings, {
+    property: "audience",
+    rules: ["/Specs", "# note"],
+    labels: false,
+    position: "above",
+    moves: "device",
+    hidden: [".claude", "/.github"],
+    history: false,
+    author: "yhyfhgs",
+  });
+});
+
+test("prototype-related property names fall back to the default", () => {
+  for (const name of ["__proto__", "constructor", "prototype"]) {
+    for (const property of [name, name.toUpperCase(), ` ${name} `, `\t${name.toUpperCase()}\n`]) {
+      assert.deepEqual(sanitizeSettings({ property }), defaults, JSON.stringify(property));
+    }
+  }
+});
+
+test("the name in the history is kept short", () => {
+  assert.equal(sanitizeSettings({ author: "x".repeat(300) }).author.length, 100);
 });
 
 test("the defaults are not shared with the settings they produce", () => {
   const settings = sanitizeSettings(undefined);
   settings.rules.push("/Mine");
+  settings.hidden.push(".claude");
   assert.equal(DEFAULTS.rules.includes("/Mine"), false);
+  assert.equal(DEFAULTS.hidden.includes(".claude"), false);
 });
 
 test("English and Chinese strings have the same keys", () => {
@@ -26,6 +66,35 @@ test("English and Chinese strings have the same keys", () => {
     .flatMap(([key, value]) => (typeof value === "object" ? Object.keys(value).map((inner) => `${key}.${inner}`) : [key]))
     .sort();
   assert.deepEqual(keys(STRINGS.zh), keys(STRINGS.en));
+});
+
+test("strings that take values are functions in both languages", () => {
+  const shape = (strings) => Object.entries(strings).flatMap(([key, value]) => (value && typeof value === "object"
+    ? Object.entries(value).map(([inner, item]) => `${key}.${inner}:${typeof item}`)
+    : [`${key}:${typeof value}`])).sort();
+  assert.deepEqual(shape(STRINGS.zh), shape(STRINGS.en));
+});
+
+test("rule drafts retain an absent-file baseline through redraws and further typing", () => {
+  const { SplitExplorerSettingTab } = loadPlugin(["SplitExplorerSettingTab"]);
+  const tab = new SplitExplorerSettingTab({}, {});
+  let onChange;
+  const control = () => ({
+    setButtonText() { return this; }, setCta() { return this; },
+    setDisabled() { return this; }, onClick() { return this; },
+  });
+  const setting = {
+    descEl: { createDiv() {} },
+    addTextArea(build) {
+      build({ setValue() { return this; }, onChange(callback) { onChange = callback; return this; }, inputEl: {} });
+    },
+    addButton(build) { build(control()); },
+  };
+  tab.draftArea(setting, "vault", null, 8);
+  onChange("/Draft");
+  tab.draftArea(setting, "vault", "/Pulled\n", 8);
+  onChange("/Draft\n/More");
+  assert.deepEqual(tab.drafts.vault, { before: null, value: "/Draft\n/More" });
 });
 
 test("the interface follows Obsidian's language", () => {

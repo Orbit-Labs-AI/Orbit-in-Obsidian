@@ -1,7 +1,8 @@
 /*
  * Split Explorer (Orbit Labs). The label above each section's list, which is also a drop
- * target, and the hint the Agent section shows while it is empty. The lists themselves
- * are Obsidian's own file explorer and keep the theme's styles.
+ * target, the hint the Agent section shows while it is empty, the settings page and the
+ * history window. The lists themselves are Obsidian's own file explorer and keep the
+ * theme's styles.
  */
 
 .split-explorer-label {
@@ -64,15 +65,112 @@
 
 .split-explorer-rules .setting-item-control {
   width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
 }
 
 .split-explorer-rules textarea {
+  flex: 1 1 100%;
   width: 100%;
   min-height: 10em;
   font-family: var(--font-monospace);
   font-size: var(--font-ui-small);
   white-space: pre;
   overflow-x: auto;
+}
+
+/* The introduction and status at the top of the settings, as wide as the groups below. */
+.split-explorer-head {
+  width: 100%;
+  max-width: var(--setting-group-max-width);
+  margin-inline: auto;
+}
+
+/* Groups drawn inside a wrapper keep Obsidian's spacing between groups. */
+.split-explorer-recent > .setting-group,
+.split-explorer-recent + .setting-group {
+  margin-top: var(--size-4-6);
+}
+
+.split-explorer-status {
+  margin: var(--size-4-2) 0 var(--size-4-4);
+  padding: var(--size-4-3) var(--size-4-4);
+  border-radius: var(--radius-m);
+  background-color: var(--background-secondary);
+}
+
+/* Rows that only explain: their text takes the whole width. */
+.split-explorer-text .setting-item-info {
+  width: 100%;
+}
+
+.split-explorer-text .setting-item-control:empty,
+.split-explorer-text .setting-item-name:empty {
+  display: none;
+}
+
+/* The pattern examples, folded away until opened. */
+.split-explorer-help {
+  margin-top: var(--size-4-2);
+}
+
+.split-explorer-help summary {
+  cursor: pointer;
+  color: var(--text-accent);
+}
+
+.split-explorer-help table {
+  width: 100%;
+  margin-top: var(--size-4-2);
+  border-collapse: collapse;
+}
+
+.split-explorer-help td {
+  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;
+  border-top: 1px solid var(--background-modifier-border);
+  vertical-align: top;
+}
+
+.split-explorer-help td:first-child {
+  white-space: nowrap;
+}
+
+.split-explorer-help code {
+  font-family: var(--font-monospace);
+}
+
+.split-explorer-rule-status {
+  flex: 1 1 auto;
+  text-align: start;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.split-explorer-warning {
+  color: var(--text-error);
+}
+
+.split-explorer-check-result {
+  margin-top: var(--size-4-1);
+  color: var(--text-normal);
+}
+
+.split-explorer-check-result:empty {
+  display: none;
+}
+
+/* History rows keep their buttons on one line. */
+.split-explorer-entry .setting-item-control {
+  flex-shrink: 0;
+}
+
+.split-explorer-history-modal {
+  width: min(760px, 90vw);
+}
+
+.split-explorer-history-list {
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 /* While items dragged from the other list hover over a section, the whole section is the target. */
