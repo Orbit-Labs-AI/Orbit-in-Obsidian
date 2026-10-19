@@ -6,7 +6,7 @@ Verification for 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Autom
 
 - `npm --prefix Obsidian/split-explorer test`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS. This includes `node --check main.js`.
 - `bash -n Obsidian/split-explorer/install.sh`: passed.
-- `node --test scripts/release-policy.test.mjs`: **31 passed, 0 failed, 0 skipped** after incorporating the newer released repository baseline (25 passed on the earlier baseline). The release PR records committed-candidate validation against `origin/main`.
+- `node --test scripts/release-policy.test.mjs`: **31 passed, 0 failed, 0 skipped** after incorporating the newer released repository baseline (25 passed on the earlier baseline). [Release PR #59](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/59) records committed-candidate validation against `origin/main`.
 - `git diff --check`: passed. Bilingual language links, local documentation targets/anchors and shell examples were checked.
 - Editor diagnostics: no syntax errors; the available diagnostic provider was tree-sitter, **not a type checker**.
 
