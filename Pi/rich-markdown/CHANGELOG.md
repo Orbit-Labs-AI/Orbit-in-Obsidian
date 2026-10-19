@@ -2,31 +2,51 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.7 — 2026-10-19
+
+The first GitHub 0.0.7 release follows published 0.0.6 and incorporates the earlier local 0.0.7 candidates. The dated local-candidate history below is not a second GitHub release.
 
 ### Added
 
+- Render complete Mermaid fences with the full pinned Mermaid 12.2.0 engine (37 registered variants covered by local fixtures), including closed rich-input/dock fences. Fit both axes without truncating the drawing or reverting wide/tall diagrams to code. Show explicit unavailable notices for invalid, denied or resource-limited renders.
+- Add fitted local raster images and `/rich-markdown view [demo]`; Ctrl+Alt+V selects visuals from the unsent draft. The isolated viewer rerasterizes original SVG/image data, with zoom, fit, original size and pan controls. Fullscreen supports buttons, Ctrl+wheel, Shift+wheel and drag; regular mode supports keyboard controls. Pi 1.3.0 does not expose native pinch gestures.
+- Add a pinned puppeteer-core driver using installed Chrome/Chromium, a sandboxed private headless profile and DevTools pipe, strict protected configuration and blocked resource requests. No browser download, personal profile, model call or remote TUI image fetching. PNG/JPEG/GIF rendering needs no browser; static WebP uses Chrome.
+- Add bounded queues/caches, latest-camera coalescing, browser launch/render deadlines, idle cleanup and independently verified child-process teardown. Close an open viewer before underlying graphics owners on reload/shutdown; keep its placements separate from input/dock/transcript. Resource bounds and terminal limitations are documented in both guides.
 - Add live Markdown/LaTeX **inside the default input field**. Completed whole blocks render when the caret is outside their source or at the block end; entering a block reveals its full original source. A rendered-block click anchors to its source start, and vertical entry reveals the first/last source position. Plain text stays native. This is block-oriented live preview, not arbitrary formula-glyph-to-TeX caret mapping.
 - Add `/rich-markdown input rich|source` and `/rich-markdown assist on|off`. Deterministic local assistance continues lists/tasks/quotes with the configured newline keys (Shift+Enter/Ctrl+J by default), exits empty markers, pairs delimiters with owned-closer type-through/empty-pair Backspace, and completes unambiguous math-only `frac`, `sqrt` and Greek-letter prefixes with Tab. Enter still submits; there is no snippet placeholder navigation, model call or semantic prose inference.
+- Add an optional, separate read-only live draft dock, local image cards and compact path labels, including **Ctrl+Alt+I** exact-file consent for outside-cwd images. These features first appeared in the local candidates; this release makes the dock opt-in and shares image access with rich input.
 
 ### Changed
 
 - Default to `input: "rich"`, `assist: true` and **`draft: false`**. Respect any explicitly saved `draft` boolean; missing `draft` now defaults to false. `/rich-markdown draft on|off` controls only the separate dock, not in-field rendering or assistance. `input source` retains native input without assistance; `assist off` retains rendering without typing changes.
 - Keep the same native `CustomEditor` instance through guarded Pi 1.3.0 layout, hit-test and private-method wrappers, with no editor factory replacement. Preserve the paste registry/expansion, undo, history and application/extension shortcuts. Rendering never changes source submission; only explicit typing assistance edits source. Custom editors and native autocomplete retain native input; code/literal regions, command drafts, paste and IME batches are not assisted.
-- Reuse bounded local images and exact-file consent for both input and dock. In-field cards use scroll-safe ANSI thumbnails/text labels (WebP may remain text); the opt-in dock can still use native pixel image protocols. Attachment metadata, uploads and model-attachment behavior are unchanged; a card is not proof of an attachment.
+- Reuse bounded local images and exact-file consent for both input and dock. Input/dock cards use scroll-safe Kitty pixel placeholders on direct Ghostty/Kitty, with ANSI previews or explanatory labels elsewhere; static WebP requires the local browser decoder. Attachment metadata, uploads and model-attachment behavior are unchanged; a card is not proof of an attachment.
+
+### Fixed
+
+- Keep draft Markdown image tokens out of the transcript image loader, including references retained as source. Input/dock cards receive bytes only from the shared exact-file loader, preserving draft consent, selection and read limits instead of falling through to automatic transcript access.
+- Isolate draft-derived Mermaid/raster requests and results in a cache shared by input and dock, separate from transcript visuals. Changing the selected image references, emptying/submitting the draft, disabling all draft views or image display, or disposing the draft service now clears that cache and its placements and retires its worker/browser; stale results cannot restore revoked data. Ordinary cursor/layout changes clear only affected placements, not cached data or consent. The explicit viewer remains independent.
 
 ### Safety and limits
 
 - Bound input projection to 16,384 source characters, 128 blocks and 256 rendered rows per block, with source fallback. Keep the native input viewport limit of 30% terminal height with a minimum limit of five rows; the dock alone retains the 18-row/35% tail viewport and oversized-source paused notice.
 - Render completed input LaTeX with separately owned Kitty placements or structural text/source fallback. Input, dock and transcript placements stay independent; input admits eight math image requests across all blocks per projection pass, while input/dock share a bounded transient math worker/cache separate from the transcript.
 - Preserve exact-file identity/metadata checks, image read/size limits and stale-result rejection. Reference removal revokes its bytes/consent; clearing/submitting, disabling all draft views or image display, or unloading clears applicable access. `draft off` alone does not revoke images still used by rich input. No remote input-image fetching or preview uploads are added.
+- Full visuals have a transcript cache, a separate shared input/dock cache and an independent cache per viewer. Queue, worker, result-cache and browser-layout budgets apply per cache, not once per session or per draft block; each surface retains independent terminal placements. See the guides for the numerical limits.
+
+### Upgrading from 0.0.6 or a local 0.0.7 snapshot
+
+- Use the release snapshot and a fresh `--dir` outside Git for both published 0.0.6 and earlier local 0.0.7 installations. A matching version string does not mean the new features or fixes are installed. Never overwrite an active source copy or repair its dependencies in place; replace only the existing Rich Markdown registration, retain the old copy for rollback and reload Pi. Follow the [upgrade guide](README.md#upgrading-from-006-or-a-local-007-snapshot); do not load two copies.
+- Missing `input`/`assist` preferences select rich input and assistance; missing `draft` now means false, while an explicitly saved `draft: true` remains enabled. Use `input source`, `assist off` or `draft on` to choose the desired behavior without rewriting existing draft text.
 
 ### Notes
 
-- Add regression coverage in `test/editor.test.mjs` and `test/editor-assist.test.mjs` for block/source navigation, native input preservation, graphics ownership, assistance and conservative fallbacks. Update both guides and the rendering design; no new test counts or pass results are claimed here. Physical-terminal graphics and IME remain unverified.
-- This is **Unreleased development**, not a new 0.0.7 release. Package/runtime versions remain **0.0.7**, dependencies and Pi requirements are unchanged, and existing 0.0.7 installations are not updated automatically. The dated history and verification below describe the earlier snapshots, not this feature.
+- Local post-fix verification on macOS with Pi SDK/TUI 1.3.0: **678 tests passed, zero failures/skips**, including installed-Chrome fixtures for all 37 registered Mermaid variants, real-SDK input/viewer lifecycle and draft-access/cache-revocation regressions. Locked dependency installation, TypeScript checking, 31 release-policy tests, installer shell/JavaScript syntax and whitespace checks passed; the runtime dependency audit reported zero vulnerabilities. Earlier measurements below apply only to their recorded local snapshots. Physical-terminal graphics, IME and Linux execution remain unverified; no paid model calls were used.
+- Node.js 22.19+ and Pi SDK/TUI exactly 1.3.0 remain required. The full-visual path adds puppeteer-core and the documented installed-browser requirement for Mermaid/static WebP; it does not download Chrome/Chromium. No npm publication or active local installation change accompanies this release.
 
-## 0.0.7 — 2026-10-18
+## 0.0.7 — local candidate history (2026-10-18)
+
+These notes preserve the earlier local snapshot, including its then-current defaults, limitations and measured checks. They do not describe a separate GitHub release or tag and do not verify the final 2026-10-19 release above.
 
 ### Added
 
