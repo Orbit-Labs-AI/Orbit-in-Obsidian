@@ -119,8 +119,8 @@ test("real Pi: process-local gateway bypass survives translator failures, invali
     for (const bypass of ["0", ""]) {
       const before = requests.length;
       const normal = await run(prompts[0], { bypass, sessionId: `normal-session-${bypass || "unset"}` });
-      assert.equal(requests.length, before + 1);
-      assert.match(JSON.stringify(requests.at(-1).messages[0]), /prompt translator/);
+      assert.equal(requests.length, before + 2, "One API retry, still no main-agent request");
+      assert.ok(requests.slice(before).every((request) => /prompt translator/.test(JSON.stringify(request.messages[0]))));
       assert.ok(!normal.events.some(event => event.type === "message_end" && event.message?.role === "assistant"));
       assert.match(normal.stderr, /Prompt NOT sent/);
     }

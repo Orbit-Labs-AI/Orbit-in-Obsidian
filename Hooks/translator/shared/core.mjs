@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULTS, THINKING_LEVELS } from "./features.mjs";
-import { needsTranslation, splitLiterals } from "./literals.mjs";
+import { assertFileSnapshot, atomicWrite, readFileSnapshot, withFileLock } from "./file-update.mjs";
+import { needsTranslation, outputSegments, splitLiterals } from "./literals.mjs";
 
 export { DEFAULTS, THINKING_LEVELS };
 
@@ -53,50 +54,162 @@ export function submittedPrompt(translation, config) {
   return config.appendLanguageInstruction ? `${translation}\n\n${LANGUAGE_INSTRUCTION}` : translation;
 }
 
-export function loadConfig(path = configPath()) {
+const CONFIG_HOSTS = ["pi", "claude"];
+const CONFIG_FIELDS = Object.keys(DEFAULTS);
+const knownConfigFields = (layer) => Object.fromEntries(CONFIG_FIELDS.filter((key) => Object.hasOwn(layer, key)).map((key) => [key, layer[key]]));
+
+function validateHost(host) {
+  if (host !== undefined && !CONFIG_HOSTS.includes(host)) throw new Error("Translation host must be pi or claude");
+}
+function configObject(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error(`${label} must be an object`);
+}
+function validateConfigLayer(layer, prefix = "", legacyNullPair = false) {
+  configObject(layer, prefix ? prefix.slice(0, -1) : "Translation config");
+  const has = (key) => Object.hasOwn(layer, key);
+  for (const key of ["enabled", "cacheEnabled", "appendLanguageInstruction", "outputEnabled"]) {
+    if (has(key) && typeof layer[key] !== "boolean") throw new Error(`${prefix}${key} must be boolean`);
+  }
+  if (has("timeoutMs") && layer.timeoutMs !== null && (!Number.isInteger(layer.timeoutMs) || layer.timeoutMs < 1 || layer.timeoutMs > 120000)) {
+    throw new Error(`${prefix}timeoutMs must be null (no limit) or between 1 and 120000`);
+  }
+  for (const key of ["provider", "model", "claudeModel"]) {
+    if (has(key) && layer[key] !== null && (typeof layer[key] !== "string" || !layer[key].trim())) {
+      throw new Error(`${prefix}${key} must be a nonempty string or null`);
+    }
+  }
+  // Host layers and new patches cannot pair one key with an inherited value.
+  // Legacy common { provider: null } / { model: null } still mean null/null,
+  // because their other key inherits only the built-in null, never a host pin.
+  const implicitNull = legacyNullPair && (has("provider") ? layer.provider : layer.model) === null;
+  if ((has("provider") !== has("model") && !implicitNull) || Boolean(layer.provider) !== Boolean(layer.model)) {
+    throw new Error(`${prefix ? prefix.slice(0, -1) + ": " : ""}Set both provider and model, or leave both null`);
+  }
+  if (has("claudeBackend") && !["native", "pi"].includes(layer.claudeBackend)) throw new Error(`${prefix}claudeBackend must be native or pi`);
+  if (has("thinkingLevel") && !THINKING_LEVELS.includes(layer.thinkingLevel)) throw new Error(`${prefix}thinkingLevel must be one of: ${THINKING_LEVELS.join(", ")}`);
+}
+
+// Omitting host retains the legacy common defaults. Adapters apply their existing
+// branch/session patches afterward, then reapply inputLocked() as the final lock.
+export function loadConfig(path = configPath(), host) {
   let overrides = {};
   try {
     overrides = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw new Error("Cannot read translation config: " + error.message);
   }
-  const config = validateConfig(overrides);
+  const config = validateConfig(overrides, host);
   if (inputLocked()) config.enabled = false;
   return config;
 }
 
-export function validateConfig(overrides) {
-  if (!overrides || Array.isArray(overrides) || typeof overrides !== "object") {
-    throw new Error("Translation config must be an object");
-  }
-  const config = { ...DEFAULTS, ...overrides };
-  for (const key of ["enabled", "cacheEnabled", "appendLanguageInstruction", "outputEnabled"]) {
-    if (typeof config[key] !== "boolean") throw new Error(`${key} must be boolean`);
-  }
-  if (config.timeoutMs !== null && (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 120000)) {
-    throw new Error("timeoutMs must be null (no limit) or between 1 and 120000");
-  }
-  for (const key of ["provider", "model", "claudeModel"]) {
-    if (config[key] !== null && (typeof config[key] !== "string" || !config[key].trim())) {
-      throw new Error(`${key} must be a nonempty string or null`);
+// Pure resolution, without environment or session overrides. Validate each layer
+// before merging, including the other known host, so a bad value cannot hide
+// behind a valid override. Unknown fields remain in the document for other tools
+// or future versions; only known defaults from a host layer affect runtime values.
+export function validateConfig(overrides, host) {
+  validateHost(host);
+  validateConfigLayer(overrides, "", true);
+  if (Object.hasOwn(overrides, "hosts")) {
+    configObject(overrides.hosts, "hosts");
+    for (const name of CONFIG_HOSTS) {
+      if (Object.hasOwn(overrides.hosts, name)) validateConfigLayer(overrides.hosts[name], `hosts.${name}.`);
     }
   }
-  if (Boolean(config.provider) !== Boolean(config.model)) {
-    throw new Error("Set both provider and model, or leave both null");
-  }
-  if (!["native", "pi"].includes(config.claudeBackend)) throw new Error("claudeBackend must be native or pi");
-  if (!THINKING_LEVELS.includes(config.thinkingLevel)) throw new Error(`thinkingLevel must be one of: ${THINKING_LEVELS.join(", ")}`);
-  return config;
+  return { ...DEFAULTS, ...overrides, ...knownConfigFields(host ? overrides.hosts?.[host] ?? {} : {}) };
+}
+
+/**
+ * Persist a partial defaults patch, never a snapshot of inherited values.
+ * `change` is a patch or a synchronous (effectiveDefaults) => patch callback run
+ * under the canonical file lock. `host` omitted updates common defaults; `reset`
+ * removes named fields from that scope to restore inheritance. Model pairs must
+ * be changed/reset together. Returns resolved persisted defaults, without the
+ * environment lock. No agent configuration, session record or model is touched.
+ */
+export function updateConfig(change, { path = configPath(), host, reset = [] } = {}) {
+  validateHost(host);
+  const checkKeys = (keys) => {
+    for (const key of keys) if (!CONFIG_FIELDS.includes(key)) throw new Error(`Unknown translation default: ${key}`);
+  };
+  const checkPatch = (patch) => {
+    validateConfigLayer(patch);
+    checkKeys(Object.keys(patch));
+    if (reset.some((key) => Object.hasOwn(patch, key))) throw new Error("Cannot set and reset the same translation default");
+  };
+  if (!Array.isArray(reset)) throw new Error("reset must be an array of default field names");
+  checkKeys(reset);
+  if (reset.includes("provider") !== reset.includes("model")) throw new Error("Reset both provider and model together");
+  if (typeof change !== "function") checkPatch(change);
+  return withFileLock(path, (target, assertLocked) => {
+    const before = readFileSnapshot(target);
+    const overrides = before ? JSON.parse(before.bytes) : {};
+    const effective = validateConfig(overrides, host);
+    // A callback cannot mutate unrelated document fields through shared objects.
+    const patch = typeof change === "function" ? change(structuredClone(effective)) : change;
+    checkPatch(patch);
+    const layer = { ...(host ? overrides.hosts?.[host] : overrides), ...patch };
+    for (const key of reset) delete layer[key];
+    let next = layer;
+    if (host) {
+      const hosts = { ...overrides.hosts };
+      if (Object.keys(layer).length) hosts[host] = layer;
+      else delete hosts[host];
+      next = { ...overrides };
+      if (Object.keys(hosts).length) next.hosts = hosts;
+      else delete next.hosts;
+    }
+    const config = validateConfig(next, host);
+    if (JSON.stringify(next) !== JSON.stringify(overrides)) {
+      atomicWrite(target, JSON.stringify(next, null, 2) + "\n", {
+        mode: before?.mode ?? 0o600, createOnly: before === null,
+        beforeCommit: () => { assertLocked(); assertFileSnapshot(target, before); },
+      });
+    }
+    return config;
+  });
 }
 
 // Mask whitelisted literals locally, rather than relying on the translator to
 // preserve them. Short placeholders keep the token cost low; the random part is
 // chosen so that it never occurs in the source. No files are written here.
-export function protectLiterals(text) {
+export function protectLiterals(text, options) {
   let prefix;
   do prefix = `__PT_${randomBytes(4).toString("hex")}_`; while (text.includes(prefix));
   const literals = [];
-  const masked = splitLiterals(text).map((part) => {
+  let spans = splitLiterals(text, options);
+  if (options?.output) {
+    // Preserve already-Chinese sections just like literals. This leaves one
+    // compact request rather than one call per English line, and retains global
+    // Markdown reference context while removing the Chinese body from the wire.
+    const ranges = [];
+    let offset = 0;
+    for (const part of spans) {
+      if (part.literal) ranges.push({ start: offset, end: offset + part.text.length, block: part.block });
+      offset += part.text.length;
+    }
+    offset = 0;
+    for (const part of outputSegments(text, options)) {
+      if (!part.translate) ranges.push({ start: offset, end: offset + part.text.length });
+      offset += part.text.length;
+    }
+    const merged = [];
+    for (const range of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      const last = merged.at(-1);
+      if (last && range.start < last.end) { last.end = Math.max(last.end, range.end); last.block ||= range.block; }
+      else merged.push({ ...range });
+    }
+    spans = [];
+    offset = 0;
+    for (const { start, end, block } of merged) {
+      if (start > offset) spans.push({ text: text.slice(offset, start), literal: false });
+      spans.push({ text: text.slice(start, end), literal: true, block });
+      offset = end;
+    }
+    if (offset < text.length) spans.push({ text: text.slice(offset), literal: false });
+  }
+  const masked = spans.map((part) => {
     if (!part.literal) return part.text;
     const token = `${prefix}${literals.length}__`;
     literals.push({ token, value: part.text, block: part.block === true });
@@ -129,14 +242,26 @@ function restoreLiterals({ prefix, literals, expectedOrder }, translated, { orde
 export const failureDetail = (text) => typeof text === "string"
   ? text.trim().split("\n")[0].replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "�").slice(0, 200) : "";
 
+const responseError = (message, retryable = true) => Object.assign(new Error(message), { translationResponseFailure: retryable });
+
 export function responseText(response) {
   if (response?.stopReason !== "stop") {
     const detail = failureDetail(response?.errorMessage);
-    throw new Error(`Translation did not finish (${response?.stopReason || "no response"}${detail && `: ${detail}`})`);
+    throw responseError(`Translation did not finish (${response?.stopReason || "no response"}${detail && `: ${detail}`})`, response?.stopReason !== "aborted");
   }
   const text = response.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
-  if (!text) throw new Error("Translator returned an empty response");
+  if (!text) throw responseError("Translator returned an empty response");
   return text;
+}
+
+// Response/transport failures may use one more completion. Local configuration,
+// persistence, model lookup and literal integrity faults are not API failures.
+function retryableResponse(error) {
+  if (error?.translationResponseFailure !== undefined) return error.translationResponseFailure;
+  if (error?.name === "AbortError") return false;
+  return Number.isInteger(error?.status) || Number.isInteger(error?.statusCode) ||
+    /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENOTFOUND)$/u.test(error?.code ?? "") ||
+    /(?:fetch failed|network|socket|connection|offline|timed? out|rate.?limit|overload|\bHTTP\s+[45]\d\d\b|backend returned no assistant response)/iu.test(error?.message ?? "");
 }
 
 // A long answer goes out in parts. A request takes longer the more it has to
@@ -209,17 +334,15 @@ export const fallbackFamily = (model) => /sonnet/i.test(model) ? "haiku" : "sonn
 // with only its own literals. A prompt is one part; an answer is cut into parts
 // unless the host sends one request per answer (`split` false). Undefined when
 // the direction is switched off.
-function translationRequest(text, config, output, split = output) {
+function translationRequest(text, config, output, split = output, task = false) {
   if (!(output ? config.outputEnabled : config.enabled)) return undefined;
-  const { text: masked, state } = protectLiterals(text);
-  // An answer that fits one part keeps its single request, byte for byte.
+  const { text: masked, state } = protectLiterals(text, { output, task });
   const pieces = split && masked.trim().length > OUTPUT_PART_LENGTH ? outputParts(masked.trim()) : [{ text: masked, separator: "" }];
   const parts = pieces.map(({ text: prompt, separator }) => {
     const literals = { ...state, literals: state.literals.filter(({ token }) => prompt.includes(token)),
       expectedOrder: state.expectedOrder.filter((token) => prompt.includes(token)) };
-    // A part with no English prose to translate is kept without a request.
     const kept = pieces.length > 1 ? restoreLiterals(literals, prompt, { ordered: false }) : undefined;
-    return kept !== undefined && !needsTranslation(kept, { output: true }) ? { kept, separator } : { prompt, literals, separator };
+    return kept !== undefined && !needsTranslation(kept, { output: true, task }) ? { kept, separator } : { prompt, literals, separator };
   });
   return { status: "prepared", original: text, output, systemPrompt: output ? OUTPUT_SYSTEM_PROMPT : SYSTEM_PROMPT, parts };
 }
@@ -229,10 +352,10 @@ export const requestContext = (prepared, part) => ({ systemPrompt: prepared.syst
 
 // Serializable preparation lets sandboxed hosts perform their own isolated model
 // calls, then use the same completion framing and literal restoration.
-export function prepareTranslation(text, { config, output = false, split = output } = {}) {
+export function prepareTranslation(text, { config, output = false, split = output, task = false } = {}) {
   if (typeof text !== "string") throw new TypeError("Translation text must be a string");
-  if (!needsTranslation(text, { output })) return { status: "skipped", text };
-  return translationRequest(text, config ?? loadConfig(), output, split) ?? { status: "skipped", text };
+  if (!needsTranslation(text, { output, task })) return { status: "skipped", text };
+  return translationRequest(text, config ?? loadConfig(), output, split, task) ?? { status: "skipped", text };
 }
 
 const partFailure = (error, index, count) => count < 2 ? error
@@ -292,10 +415,10 @@ async function withDeadline(run, timeoutMs, parentSignal) {
   }
 }
 
-// Each asked part gets one completion (with its own deadline when timeoutMs is
-// set), up to four at a time, and one more on `fallback` when the model's
-// safeguards stopped it. There is no audit or repair call. The first failure
-// stops the other parts; a caller's cancellation stops them all.
+// Each asked part gets at most two completions, with a fresh deadline per
+// attempt. API/transport failures retry the same model; a refusal uses `fallback`
+// if available. Both share ONE retry budget, never an audit or literal repair.
+// A final failure stops sibling parts; explicit caller cancellation stops all.
 async function completeAll(prepared, { complete, fallback, config, signal }) {
   const asked = askedParts(prepared), texts = [], stop = new AbortController();
   const batch = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
@@ -306,12 +429,20 @@ async function completeAll(prepared, { complete, fallback, config, signal }) {
       batch.throwIfAborted();
       const context = requestContext(prepared, asked[index]);
       try {
-        let response = await ask(complete, context);
-        if (fallback && response?.stopReason === "error" && response.rawStopReason === "refusal") {
-          usage = addUsage(usage, response.usage);
-          response = await ask(fallback, context);
+        let response, run = complete;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            response = undefined;
+            response = await ask(run, context);
+            usage = addUsage(usage, response?.usage);
+            responseText(response);
+            break;
+          } catch (error) {
+            if (batch.aborted || attempt || !retryableResponse(error)) throw error;
+            // Do not reset the budget if the second response is itself refused.
+            run = fallback && response?.rawStopReason === "refusal" ? fallback : complete;
+          }
         }
-        usage = addUsage(usage, response?.usage);
         texts[index] = finishPart(prepared, asked[index], response);
       } catch (error) {
         // A cancellation, or a stop after another part failed, names no part.
@@ -334,12 +465,12 @@ const failure = (error, signal, fallbackText) => ({
 });
 
 /** Display-only translation; the caller must NEVER submit the result to its agent. */
-export async function translateOutput(text, { complete, fallback, config, signal, onStart } = {}) {
+export async function translateOutput(text, { complete, fallback, config, signal, onStart, task = false } = {}) {
   if (typeof text !== "string") throw new TypeError("Output must be a string");
-  if (!needsTranslation(text, { output: true })) return { status: "skipped", text };
+  if (!needsTranslation(text, { output: true, task })) return { status: "skipped", text };
   try {
     config ??= loadConfig();
-    const prepared = translationRequest(text, config, true);
+    const prepared = translationRequest(text, config, true, true, task);
     if (!prepared) return { status: "skipped", text };
     onStart?.();
     return await completeAll(prepared, { complete, fallback, config, signal });

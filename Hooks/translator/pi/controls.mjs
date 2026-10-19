@@ -52,7 +52,7 @@ export function createControls(pi, { createWidget, createPanel, cancelTranslatio
     } catch { return false; }
   };
   const getConfig = (ctx) => {
-    let config = loadConfig();
+    let config = loadConfig(undefined, "pi");
     for (const e of ctx.sessionManager.getBranch?.() || []) {
       if (e.type !== "custom" || e.customType !== STATE_TYPE) continue;
       try { config = validateConfig({ ...config, ...statePatch(e.data) }); }

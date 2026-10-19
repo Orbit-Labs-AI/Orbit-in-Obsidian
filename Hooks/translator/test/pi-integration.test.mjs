@@ -188,7 +188,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
     let disposition;
     await session.prompt("这个输入绝不能进入主对话。", { preflightResult: (value) => { disposition = value; } });
     assert.equal(disposition, "handled");
-    assert.equal(requests.length, 5, "A transport failure makes one isolated call and no main-agent request");
+    assert.equal(requests.length, 6, "A persistent API failure makes two isolated attempts and no main-agent request");
     assert.ok(requests.slice(4).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
     assert.equal(session.messages.length, beforeFailure, "Failure leaves the main trajectory unchanged");
     assert.ok(!JSON.stringify(session.messages).includes("这个输入"));
@@ -369,7 +369,7 @@ test("real Pi: dual preview, durable session trace, resume isolation, and fail-c
       const before = requests.length;
       await session.prompt("第一次输入也必须保留。", { preflightResult: (value) => { disposition = value; } });
       assert.equal(disposition, "handled");
-      assert.equal(requests.length, before + 1, "Only one isolated translator call; transport failure is never retried");
+      assert.equal(requests.length, before + 2, "Only two isolated translator attempts; persistent API failure never reaches the main agent");
       assert.ok(requests.slice(before).every((request) => JSON.stringify(request.messages[0]).includes("prompt translator")));
       assert.equal(existsSync(fresh.getSessionFile()), false, "Pi has not persisted a conversation yet");
       session.dispose();

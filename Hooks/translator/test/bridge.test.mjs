@@ -26,6 +26,73 @@ const translated = (p) => p.request.prompt.replace("请检查", "Please check").
 const marker = (p) => p.continuation.endMarkers[p.continuation.pending[0]];
 const finish = (p, text = translated(p), response = {}) => runBridge({ operation: "finish", sessionId: "session-a", continuation: JSON.parse(JSON.stringify(p.continuation)), response: { isAnswered: true, text: text + "\n" + marker(p), ...response } });
 
+test('Claude worker applies only Claude host defaults below session overrides', async (t) => {
+  setup(t, { enabled: false, outputEnabled: false, thinkingLevel: 'low', hosts: {
+    pi: { enabled: false, thinkingLevel: 'max' }, claude: { enabled: true, outputEnabled: true, thinkingLevel: 'high' },
+  } });
+  const result = await runBridge({ operation: 'config', modes: { thinkingLevel: 'medium' } });
+  assert.equal(result.config.enabled, true);
+  assert.equal(result.config.outputEnabled, true);
+  assert.equal(result.config.thinkingLevel, 'medium');
+  assert.equal((await runBridge(input)).status, 'prepared');
+});
+
+for (const display of [{ kind: 'tool', id: 'toolu_question' }, { kind: 'agent', id: 'child-a' }]) test(`Claude display identities restore without forged transcript rows: ${display.kind}`, async (t) => {
+  const f = setup(t, { outputEnabled: true });
+  const p = await runBridge({ operation: 'output', sessionId: 'session-a', model: 'sonnet', text: 'The report is ready.',
+    agentId: 'child-a', turnId: 'child-turn', display });
+  const result = await finish(p, '报告已就绪。');
+  assert.equal(result.status, 'translated');
+  assert.deepEqual(result.data.display, display);
+  const restored = await runBridge({ operation: 'rows', sessionId: 'session-a', parts: true });
+  assert.deepEqual(restored.rows, [{ display, direction: 'output', original: 'The report is ready.', translated: '报告已就绪。', turnId: 'child-turn' }]);
+  assert.ok(readRecords(f.journal).every((row) => !row.linkedRow));
+  process.env.TRANSLATOR_NO_PERSIST = '1';
+  assert.deepEqual((await runBridge({ operation: 'rows', sessionId: 'session-a' })).rows, []);
+});
+
+test('all task and selection identities survive one session restore, including input/output and later turns', async (t) => {
+  setup(t, { outputEnabled: true });
+  const expected = [];
+  for (const [kind, id, direction, turnId] of [
+    ['tool', 'toolu_question-a', 'output', 'question-a'], ['tool', 'toolu_question-b', 'output', 'question-b'],
+    ['agent', 'child-a', 'output', 'turn-a'], ['agent', 'child-b', 'output', 'turn-b'],
+    ['agent', 'child-a', 'output', 'turn-c'], ['tool', 'toolu_launch', 'input', 'spawn-a'],
+  ]) {
+    const display = { kind, id }, original = direction === 'input' ? '请检查。' : 'The report is ready.';
+    const translated = direction === 'input' ? 'Please check.' : '报告已就绪。';
+    const p = await runBridge({ operation: direction, sessionId: 'session-a', model: 'sonnet', text: original,
+      turnId, display, source: direction === 'input' ? 'agent.spawn' : undefined });
+    assert.equal((await finish(p, translated)).status, 'translated');
+    expected.push({ display, direction, original, translated, turnId });
+  }
+  const restored = await runBridge({ operation: 'rows', sessionId: 'session-a', parts: true });
+  assert.deepEqual(restored.rows, expected);
+  assert.deepEqual(restored.recall, [], 'A task original is not composer history');
+});
+
+test('delegated input translations cannot rewrite human history or supply composer recall', async (t) => {
+  const f = setup(t), old = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(f.dir, 'claude');
+  t.after(() => { if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = old; });
+  for (const source of ['agent.spawn', 'session.send', 'subagent']) {
+    const p = await runBridge({ ...input, text: `请继续${source === 'subagent' ? '任务' : '检查'}。`, modes: {}, source });
+    if (p.status === 'prepared') await finish(p, 'Please continue.');
+  }
+  const human = await finish(await runBridge({ ...input, source: 'composer' }));
+  const at = Date.parse(human.data.completedAt);
+  mkdirSync(join(f.dir, 'claude'));
+  const path = join(f.dir, 'claude', 'history.jsonl');
+  const taskLine = JSON.stringify({ display: 'Please continue.', sessionId: 'session-a', timestamp: at + 1 });
+  writeFileSync(path, taskLine + '\n' + JSON.stringify({ display: human.text, sessionId: 'session-a', timestamp: at + 2 }) + '\n');
+  assert.deepEqual(await runBridge({ operation: 'history' }), { status: 'history', restored: 1 });
+  const lines = readFileSync(path, 'utf8').split('\n');
+  assert.equal(lines[0], taskLine, 'Genuine typed English must remain byte-identical');
+  assert.equal(JSON.parse(lines[1]).display, input.text, 'Actual human translation history still restores');
+  const rows = await runBridge({ operation: 'rows', sessionId: 'session-a', parts: true });
+  assert.deepEqual(rows.recall.map((r) => r.original), [input.text]);
+});
+
 test("native worker protects literals, records before completion, restores exactly, and shares versioned cache", async (t) => {
   const f = setup(t);
   const prepared = await runBridge(input);
@@ -168,17 +235,18 @@ test("a pinned claudeModel translates even when the session model is unavailable
   assert.equal((await finish(p)).data.thinkingLevel, "low");
 });
 
-// A model that cannot answer (rate-limited, overloaded, unavailable, no text) is
-// asked once more of another family; a refusal of the request itself and a deadline are not.
+// Every API response/transport failure and request deadline gets one fallback;
+// local faults and explicit cancellation never do.
 for (const [name, response, retried, error] of [
-  ["API failure", { isAnswered: false, reason: "api-error", status: 401, error: "authentication_failed" }, false, "Claude translation api-error (401 authentication_failed)"],
+  ["API failure", { isAnswered: false, reason: "api-error", status: 401, error: "authentication_failed" }, true, "Claude translation api-error (401 authentication_failed) on sonnet after claude-opus-5-5"],
+  ["local configuration failure", { isAnswered: false, reason: "local-error", detail: "model not allowed" }, false, "Claude translation local-error (model not allowed)"],
   ["unavailable model", { isAnswered: false, reason: "api-error", status: 529, error: "server_error" }, true, "Claude translation api-error (529 server_error) on sonnet after claude-opus-5-5"],
   ["rate limit", { isAnswered: false, reason: "api-error", status: 429, error: "rate_limit_error" }, true, "Claude translation api-error (429 rate_limit_error) on sonnet after claude-opus-5-5"],
   ["rejected request", { isAnswered: false, reason: "api-error", status: null, detail: "model not allowed\nsecond line" }, true, "Claude translation api-error (model not allowed) on sonnet after claude-opus-5-5"],
-  ["deadline", { isAnswered: false, reason: "timeout" }, false, "Translation timed out"],
+  ["deadline", { isAnswered: false, reason: "timeout" }, true, "Translation timed out"],
   ["cancellation", { isAnswered: false, reason: "aborted" }, false],
   ["empty reply", { isAnswered: false, reason: "empty-reply" }, true],
-  ["missing response", {}, false],
+  ["missing response", { isAnswered: false }, false],
 ]) {
   test(`native ${name} blocks submission and caching`, async (t) => {
     const f = setup(t);
@@ -249,7 +317,6 @@ for (const operation of ["input", "output"]) for (const [name, change] of [
   ["duplicated literal", (p) => p.request.prompt + p.continuation.prepared.parts[0].literals.literals[0].token],
   ["corrupt literal", (p) => p.request.prompt.replace("__PT_", "__BROKEN_")],
   ["duplicate completion marker", (p) => p.request.prompt + marker(p)],
-  ["empty translation", () => ""],
 ]) {
   test(`native ${operation} ${name} fails immediately after one completion`, async (t) => {
     const f = setup(t, { outputEnabled: true });
@@ -264,6 +331,41 @@ for (const operation of ["input", "output"]) for (const [name, change] of [
     assert.deepEqual(readRecords(f.journal).map((r) => r.status), ["started", "failed"]);
   });
 }
+
+for (const operation of ['input', 'output']) for (const failure of ['empty', 'missing-marker', 'transport', 'timeout', 'http-400']) {
+  test(`native ${operation}: ${failure} has exactly two attempts, success or failure`, async (t) => {
+    setup(t, { outputEnabled: true, cacheEnabled: false });
+    for (const recover of [true, false]) {
+      let calls = 0;
+      let prepared = await runBridge({ ...input, operation, text: operation === 'input' ? input.text : 'Read 报告.md.' });
+      const fail = (p) => {
+        const response = failure === 'empty' ? { isAnswered: true, text: '\n' + marker(p) }
+          : failure === 'missing-marker' ? { isAnswered: true, text: 'Partial reply' }
+          : { isAnswered: false, reason: failure === 'timeout' ? 'timeout' : 'api-error', status: failure === 'http-400' ? 400 : null };
+        calls++;
+        return runBridge({ operation: 'finish', sessionId: input.sessionId, continuation: prepared.continuation, response });
+      };
+      prepared = await fail(prepared);
+      assert.equal(prepared.status, 'prepared');
+      assert.deepEqual(prepared.attemptsRemaining, [1]);
+      let result;
+      if (recover) { calls++; result = await finish(prepared, prepared.request.prompt); }
+      else result = await fail(prepared);
+      assert.equal(calls, 2);
+      assert.equal(result.status, recover ? 'translated' : 'failed');
+      assert.equal(result.requests, undefined, 'No third request or repair');
+      if (!recover) assert.equal(result.text, undefined);
+    }
+  });
+}
+
+test('native cap correction consumes the retry budget even when its next API response fails', async (t) => {
+  setup(t);
+  const prepared = await runBridge(input);
+  const result = await finish(prepared, '', { isAnswered: false, reason: 'api-error', status: 500, attempts: 2 });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.requests, undefined);
+});
 
 for (const operation of ["input", "output"]) test(`native ${operation} masks Chinese filenames, paths and identifiers and accepts one finished reply without a language recheck`, async (t) => {
   const f = setup(t, { outputEnabled: true, cacheEnabled: false });
@@ -465,7 +567,11 @@ test("native long answers are asked in parts at once, restored and joined; one c
   // A part that fails names itself.
   const broken = await runBridge({ operation: "output", sessionId: "session-a", model: "claude-opus-5-5", text: LONG, parts: true });
   const last = broken.requests.length - 1;
-  const failed = await allParts(broken, (text, i) => i === last ? "" : text);
+  const empty = await allParts(broken, (text, i) => i === last ? "" : text);
+  assert.equal(empty.status, "prepared");
+  assert.deepEqual(empty.continuation.pending, [last]);
+  assert.equal(empty.requests.length, 1, 'Only the empty part is retried');
+  const failed = await allParts(empty, () => "");
   assert.equal(failed.status, "failed");
   assert.equal(failed.error, `Translator returned an empty response (part ${last + 1} of ${last + 1})`);
   assert.equal(existsSync(f.cache), false);

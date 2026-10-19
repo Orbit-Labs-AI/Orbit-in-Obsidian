@@ -22,7 +22,7 @@ const previews = (manager) => manager.getEntries().filter((entry) => entry.custo
 const deferred = () => Promise.withResolvers();
 
 // All model traffic stays on loopback. Do not read the user's settings or auth.
-async function fixture(t, { outputEnabled = false } = {}) {
+async function fixture(t, { outputEnabled = false, mode = "print" } = {}) {
   const sdk = await import(pathToFileURL(sdkPath).href);
   const dir = mkdtempSync(join(tmpdir(), "pi-translation-lifecycle-"));
   const saved = Object.fromEntries(["TRANSLATOR_CONFIG", "TRANSLATOR_DISABLE"].map((key) => [key, process.env[key]]));
@@ -89,7 +89,7 @@ async function fixture(t, { outputEnabled = false } = {}) {
       model: modelRuntime.getModel("lifecycle-fixture", "local"), noTools: "all", thinkingLevel: "off",
     });
     sessions.push(result.session);
-    await result.session.bindExtensions({ mode: "print", onError: (error) => errors.push(error) });
+    await result.session.bindExtensions({ mode, onError: (error) => errors.push(error) });
     const cancel = async () => {
       const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.shortcuts.has("ctrl+alt+c"));
       assert.deepEqual([...extension.commands.keys()], ["translator"]);
@@ -244,6 +244,28 @@ test("real SDK registered Ctrl+Alt+C cancels output translation while retaining 
   f.release.resolve();
   await session.prompt("An independent English prompt after output cancellation.");
   assert.equal(f.requests.length, 4, "The next output translation remains usable");
+  assert.deepEqual(f.errors, []);
+});
+
+for (const mode of ["print", "json"]) test(`real SDK ${mode}: abort waits for completed output instead of cancelling it`, options, async (t) => {
+  const f = await fixture(t, { outputEnabled: true, mode });
+  const { session, manager } = await f.create();
+  const pending = session.prompt("A completed answer before an ordinary abort.");
+  await f.started.promise;
+  assert.equal(session.getLastAssistantText(), "OK");
+  let idle = false;
+  const aborted = session.abort().then(() => { idle = true; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(idle, false, "A one-shot host must wait for the display before it can dispose");
+  assert.ok(!manager.getEntries().some((entry) => entry.customType === "output-translation"));
+  f.release.resolve();
+  await Promise.all([pending, aborted]);
+  const output = manager.getEntries().filter((entry) => entry.customType === "output-translation");
+  assert.deepEqual(output.map((entry) => entry.data.status), ["translated"]);
+  assert.equal(output[0].data.translated, "完成的回答。");
+  assert.equal(session.getLastAssistantText(), "OK");
+  await session.prompt("Continue after the interrupted run.");
+  assert.ok(f.requests.filter((request) => !isOutputTranslation(request)).every((request) => !JSON.stringify(request).includes("完成的回答")));
   assert.deepEqual(f.errors, []);
 });
 

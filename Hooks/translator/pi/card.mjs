@@ -15,10 +15,16 @@ const PROMPT_MARKDOWN = Object.freeze({ preserveOrderedListMarkers: true, preser
 
 // Where no TUI card shows a record (RPC, or no UI), its text preview does; the TUI
 // shows a failure as a warning too.
+const subagentLabel = (data) => data?.subagent
+  ? `Subagent ${data.subagent.mode} #${data.subagent.index + 1} · ${data.subagent.agent} · ${data.subagent.toolCallId}` : "";
+
 export function showPreview(data, ctx) {
-  if (ctx.mode === "rpc" && ctx.hasUI) ctx.ui.notify(formatPreview(data), data.error ? "warning" : "info");
-  else if (!ctx.hasUI) process.stderr.write(formatPreview(data) + "\n\n");
-  else if (data.error) ctx.ui.notify(data.error, "warning");
+  const preview = () => (data.subagent ? displayText(subagentLabel(data)) + "\n" : "") +
+    (data.subagent && data.direction === "input" && (data.displayText || data.displayError)
+      ? displayText(data.displayError || data.displayText) : formatPreview(data));
+  if (ctx.mode === "rpc" && ctx.hasUI) ctx.ui.notify(preview(), data.error ? "warning" : "info");
+  else if (!ctx.hasUI) process.stderr.write(preview() + "\n\n");
+  else if (data.error || data.displayError) ctx.ui.notify(data.error || data.displayError, "warning");
 }
 
 export function createTranslationCard(data, { output = false, expanded = false } = {}, theme,
@@ -30,9 +36,13 @@ export function createTranslationCard(data, { output = false, expanded = false }
     line("warning", `${TOOL} record unavailable`);
     return box;
   }
+  if (data.subagent) line("dim", subagentLabel(data));
   // A card that landed after later rows names the answer it belongs to.
   const answer = output && data.answerStart ? ` · for “${data.answerStart}”` : "";
-  if (data.error) {
+  if (data.displayError && !data.error) {
+    line("warning", `${TOOL} · Input · Chinese task · display only`);
+    line("warning", data.displayError);
+  } else if (data.error) {
     line("warning", output ? displayLabel("output") + answer : noticeTitle("input", { error: true }));
     line("warning", data.error);
     // A blocked prompt has no row in the transcript: its original is shown here only.
@@ -41,9 +51,10 @@ export function createTranslationCard(data, { output = false, expanded = false }
       markdown(data.original, PROMPT_MARKDOWN);
     }
   } else {
-    line("dim", displayLabel(output ? "output" : "input") + answer);
+    line("dim", !output && data.subagent && data.displayText !== undefined
+      ? `${TOOL} · Input · Chinese task · display only` : displayLabel(output ? "output" : "input") + answer);
     if (output) markdown(data.translated ?? "");
-    else markdown(data.original ?? "", PROMPT_MARKDOWN);
+    else markdown(data.displayText ?? data.original ?? "", PROMPT_MARKDOWN);
   }
   if (expanded) {
     const details = [

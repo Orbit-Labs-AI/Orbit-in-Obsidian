@@ -89,15 +89,17 @@ test("a failing part fails the answer, names the part and stops the others", asy
   const text = paragraphs(40);
   assert.equal(outputParts(protectLiterals(text).text.trim()).length, 8);
   const signals = [];
+  let failedPart;
   const result = await translateOutput(text, { config, complete: async (context, { signal }) => {
     signals.push(signal);
-    if (signals.length !== 2) return hang(signal);
+    if (signals.length === 2) failedPart = source(context);
+    if (source(context) !== failedPart) return hang(signal);
     await sleep(1);
     throw new Error("offline");
   } });
   assert.equal(result.status, "failed");
   assert.equal(result.error, "offline (part 2 of 8)");
-  assert.equal(signals.length, 4, "No part starts after a failure");
+  assert.equal(signals.length, 5, "Only the failing part retries; no new part starts after final failure");
   assert.ok(signals.every((signal) => signal.aborted), "Parts still running are stopped");
 });
 
