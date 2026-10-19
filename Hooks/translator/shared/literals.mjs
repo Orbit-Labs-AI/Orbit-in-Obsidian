@@ -6,10 +6,10 @@
 // Uncertain glued text, JSON, HTML attributes and quoted prose stay visible to
 // the translator. This is a preflight whitelist, not a review of model output.
 //
-// Both language gates ignore masked spans, so literal-only text needs no call.
-// The output gate also recognizes the existing contextual technical-name
-// exemptions. Uncertain text counts as prose rather than risking a missed call.
-export const LITERAL_RULES_VERSION = "literal-whitelist-v6";
+// Input errs toward translating ambiguous prose. Display-only output has a
+// separate, more tolerant literal pass and keeps already-Chinese sections.
+// Both gates inspect exactly the spans that their translation request masks.
+export const LITERAL_RULES_VERSION = "literal-whitelist-v9";
 const HAN = /\p{Script=Han}/u;
 const LATIN = /\p{Script=Latin}/u;
 // Chinese and Latin letters touching with nothing between them, in either order.
@@ -76,35 +76,61 @@ const LINK_RUN = new RegExp([
 // (PR, APIs), camelCase or PascalCase (TeamHub, macOS), a flag or setting
 // (--mode=production), a dotfile (.gitignore), or a word joined with digits, an
 // inner underscore or an inner dot (v2, snake_case, Node.js), or an exact technical
-// name or label (Markdown, Mermaid, Downloads, Token/Tokens). This small,
-// case-sensitive exception is not a rule for arbitrary Titlecase words:
-// Thanks, Done and unknown names remain prose. It only classifies output,
-// never masks text or changes input/cache validation. Other plain words,
+// name or label (Markdown, Mermaid, Downloads, Token/Tokens), or a Chinese
+// answer's exact OK acknowledgment (standalone OK still translates). This small,
+// case-sensitive exception is not a rule for arbitrary capitalized words:
+// Thanks, Done and uppercase instructions (DO NOT DELETE) remain prose. In Chinese output these spans are also masked;
+// input/cache validation keeps the conservative base. Other plain words,
 // including hyphenated ones and _emphasis_, remain prose. Every test here is
 // anchored or scans once, including punctuation-wrapped names.
 function identifierWord(word) {
-  return /^[.'’_-]*(?:Markdown|Mermaid|Downloads|Tokens?)[.'’_-]*$/u.test(word) ||
+  return /^[.'’_-]*(?:Markdown|Mermaid|Downloads|Tokens?|OK)[.'’_-]*$/u.test(word) ||
     /^-{1,2}\p{Script=Latin}/u.test(word) || /^\.\p{Script=Latin}/u.test(word) || /[\d=]/u.test(word) ||
     /[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(word) || /\p{Script=Latin}\.\p{Script=Latin}/u.test(word) ||
-    /\p{Ll}\p{Lu}/u.test(word) || /^[.'’_-]*\p{Lu}{2,}s?[.'’_-]*$/u.test(word);
+    /\p{Ll}\p{Lu}/u.test(word) || /^[.'’_-]*(?:API|CLI|CPU|CSS|CSV|DNS|DOM|GPU|GUI|HTML|HTTP|HTTPS|ID|IO|IP|JSON|JWT|LLM|MCP|OS|PDF|PNG|PR|RAM|RPC|SDK|SQL|SSH|SSL|SVG|TCP|TLS|TUI|UI|URI|URL|USB|UTF|UX|XML|YAML)s?[.'’_-]*$/u.test(word);
 }
 
-// Whether a gate residual still reads as English: it has an English prose word
-// (two or more Latin letters, once links and paths are set aside, that is not an
-// identifier), or it has no Chinese at all but some Latin word, as in "OK".
-// Identifiers alone keep only a Chinese answer Chinese. Links are stripped token by
-// token; a run longer than 512 characters keeps its links, since stripping them
-// could take quadratic time, and their letters then err toward translating.
-function readsAsEnglish(rest) {
-  const words = [];
-  for (const token of rest.split(/\s+/u)) {
-    if (!LATIN.test(token)) continue;
-    const text = token.length > 512 ? token : token.replace(LINK_RUN, " ");
-    for (const word of text.match(/[\p{Script=Latin}\p{N}_.'’=-]+/gu) || []) {
-      if (/\p{Script=Latin}{2}/u.test(word)) words.push(word);
+const englishWords = (text) => text.match(/\p{Script=Latin}{2,}(?:['’]\p{Script=Latin}+)*/gu) || [];
+const readsAsEnglish = (rest) => englishWords(rest).length > 0;
+
+// Output can safely protect the ASCII part of a path glued to Chinese prose:
+// unlike input, it never controls what a model receives. A single Titlecase name
+// between Han prose in the same clause is also a label, not an English sentence.
+// All these spans are actually masked, not merely deleted by a language gate.
+function outputLiterals(text, contextual) {
+  const spans = [];
+  for (const match of text.matchAll(/\S+/gu)) {
+    // Bound the legacy resource matcher; long opaque tokens stay visible.
+    if (match[0].length > 512) continue;
+    // Output-only hard-ended resources may touch Han prose. Preserve complete
+    // multilingual paths rather than just their ASCII tail (src/中文Panel.vue).
+    for (const resource of match[0].matchAll(/(?:[A-Za-z]:[\\/]|(?:~|\.{1,2})[\\/]|[\\/]{1,2}|[A-Za-z0-9_.~-]+[\\/])[\p{L}\p{N}\p{M}_.~+@%\\/-]+\.(?:[a-z][a-z0-9]{0,9}|[A-Z][A-Z0-9]{0,9})(?::\d+(?::\d+)?)?(?![A-Za-z0-9])/gu)) {
+      spans.push({ start: match.index + resource.index, end: match.index + resource.index + resource[0].length });
+    }
+    for (const resource of match[0].matchAll(LINK_RUN)) {
+      if (/^\\[^\\/.]+$/u.test(resource[0])) continue; // A lone regex escape is not a Windows path.
+      spans.push({ start: match.index + resource.index, end: match.index + resource.index + resource[0].length });
     }
   }
-  return words.some((word) => !identifierWord(word)) || (words.length > 0 && !HAN.test(rest));
+  if (contextual) {
+    for (const match of text.matchAll(/[\p{Script=Latin}\p{N}_.'’=-]+/gu)) {
+      const word = match[0], start = match.index, end = start + word.length;
+      const named = /^[A-Z][a-z]{1,30}$/u.test(word) &&
+        /\p{Script=Han}[ \t]*$/u.test(text.slice(Math.max(0, start - 128), start)) &&
+        /^[ \t]*\p{Script=Han}/u.test(text.slice(end, end + 128));
+      if (LATIN.test(word) && (identifierWord(word) || named)) spans.push({ start, end });
+    }
+  }
+  const parts = [];
+  let at = 0;
+  for (const { start, end } of spans.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (start < at) continue;
+    if (start > at) parts.push({ text: text.slice(at, start), literal: false });
+    parts.push({ text: text.slice(start, end), literal: true, block: false });
+    at = end;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), literal: false });
+  return parts;
 }
 // The end of an ASCII run that starts at `start` and may contain `allowed`;
 // trailing sentence punctuation and unbalanced closing brackets are left out.
@@ -166,8 +192,16 @@ const INSTRUCTION_LEAD = /^(?:请|麻烦|打开|查看|检查|阅读|修改|删�
 
 function boundedLiteral(token) {
   // A Markdown label and destination are separate spans, not one bare path.
-  if (GLUED.test(token) || /[：、]|\]\(/u.test(token)) return false;
+  if (/[：、]|\]\(/u.test(token)) return false;
   if (!/^[\p{L}\p{N}\p{M}._~+@%#=:\\/()（）【】\[\]-]+$/u.test(token)) return false;
+  // An apparent extension followed by Han can be an instruction between two
+  // filenames (./old.ts改为new.ts). Leave that ambiguity visible, even though the
+  // entire token also ends in an extension. Backticks disambiguate actual names.
+  if (/\.[A-Za-z][A-Za-z0-9]{0,9}\p{Script=Han}/u.test(token)) return false;
+  // Otherwise an explicit prefix and terminal extension protect mixed-script
+  // segments (./src/组件Panel.vue), not bare glued requests like 请查看data.csv.
+  if (STRICT_FILE_END.test(token) && (PATH_PREFIX.test(token) || SCHEME_START.test(token))) return true;
+  if (GLUED.test(token)) return false;
   if (!PATH_PREFIX.test(token) && !SCHEME_START.test(token) && INSTRUCTION_LEAD.test(token)) return false;
   // Quoted values and formulas stay visible; do not mask just KEY= before a
   // quoted Chinese sentence, nor the first portion of an unwrapped expression.
@@ -315,8 +349,8 @@ function inlineLiteralEnd(text, start, references) {
 }
 
 /** Non-overlapping spans; no placeholder is ever nested inside another one. */
-export function splitLiterals(text) {
-  const parts = [];
+export function splitLiterals(text, { output = false, contextual, task = false } = {}) {
+  let parts = [];
   const references = new Set([...text.matchAll(/^ {0,3}\[([^\]\r\n]+)\]:/gmu)].map((m) => m[1].trim().toLowerCase()));
   let plain = 0;
   for (let i = 0; i < text.length;) {
@@ -331,21 +365,70 @@ export function splitLiterals(text) {
     } else i++;
   }
   if (plain < text.length) parts.push({ text: text.slice(plain), literal: false });
-  return parts;
+  if (task) parts = parts.flatMap((part) => {
+    if (part.literal) return [part];
+    return part.text.split(/(\{previous\})/u).filter(Boolean).map((text) => text === "{previous}"
+      ? { text, literal: true, block: false } : { text, literal: false });
+  });
+  if (!output) return parts;
+  contextual ??= parts.some((part) => !part.literal && HAN.test(part.text));
+  return parts.flatMap((part) => part.literal ? [part] : outputLiterals(part.text, contextual));
 }
 
-export function proseText(text) {
-  return splitLiterals(text).filter((part) => !part.literal).map((part) => part.text).join(" ");
+export function proseText(text, options) {
+  return splitLiterals(text, options).filter((part) => !part.literal).map((part) => part.text).join(" ");
 }
 
-export function needsTranslation(text, { output = false } = {}) {
-  // These raw negative checks are safe and avoid scanning irrelevant text.
+// Source-only output plan. Cuts fall in prose, never inside a literal. Adjacent
+// eligible units are coalesced into requests by the core, so an English paragraph
+// costs one call, not one per line. Kept Chinese sections retain their exact bytes.
+export function outputSegments(text, { task = false } = {}) {
+  const literals = splitLiterals(text, { output: true, task }), cuts = new Set([0, text.length]);
+  let offset = 0, residual = "";
+  for (const part of literals) {
+    residual += part.literal ? " ".repeat(part.text.length) : part.text;
+    if (!part.literal) {
+      for (const match of part.text.matchAll(/\r?\n|(?<=[.!?。！？])[ \t]*(?=[\p{Script=Han}A-Za-z])/gu)) {
+        cuts.add(offset + match.index + match[0].length);
+      }
+    }
+    offset += part.text.length;
+  }
+  const bounds = [...cuts].sort((a, b) => a - b), units = [];
+  for (let i = 1; i < bounds.length; i++) {
+    const start = bounds[i - 1], end = bounds[i], prose = residual.slice(start, end);
+    units.push({ text: text.slice(start, end), prose, translate: readsAsEnglish(prose) });
+  }
+  // A brief English lead-in before an otherwise Chinese answer is not a reason
+  // to translate the answer again. The bounded allowance does not exempt English
+  // conclusions, substantial English sections or Chinese hidden inside literals.
+  const firstHan = units.findIndex((unit) => HAN.test(unit.prose));
+  if (!task && firstHan > 0) {
+    const intro = units.slice(0, firstHan), body = units.slice(firstHan);
+    const count = intro.reduce((sum, unit) => sum + englishWords(unit.prose).length, 0);
+    if (count > 0 && count <= 12 && body.reduce((sum, unit) => sum + (unit.prose.match(/\p{Script=Han}/gu)?.length || 0), 0) >= 80 &&
+        body.every((unit) => !unit.translate)) {
+      for (const unit of intro) unit.translate = false;
+    }
+  }
+  // Blank lines and literal-only units follow their neighboring prose instead
+  // of becoming extra protected separators between every English paragraph.
+  let previous = units.find((unit) => unit.translate || HAN.test(unit.prose))?.translate ?? false;
+  for (const unit of units) {
+    if (!HAN.test(unit.prose) && !readsAsEnglish(unit.prose)) unit.translate = previous;
+    else previous = unit.translate;
+  }
+  const segments = [];
+  for (const { text: source, translate } of units) {
+    if (segments.at(-1)?.translate === translate) segments.at(-1).text += source;
+    else segments.push({ text: source, translate });
+  }
+  return segments;
+}
+
+export function needsTranslation(text, { output = false, task = false } = {}) {
   if (!(output ? LATIN : HAN).test(text)) return false;
-  const rest = proseText(text);
-  // Chinese outside protected spans is prose, quoted or not. There is no
-  // language requirement on the residual: literal-only input/output both skip.
-  if (!output) return HAN.test(rest);
-  // Contextual technical names do not turn a Chinese answer into English, but
-  // plain English such as OK still translates. Never classify a returned draft.
-  return readsAsEnglish(rest);
+  // Input keeps the conservative scanner: quotes and uncertain glued prose are
+  // never hidden merely because most of the prompt is already English.
+  return output ? outputSegments(text, { task }).some((part) => part.translate) : HAN.test(proseText(text));
 }

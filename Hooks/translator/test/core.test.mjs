@@ -191,7 +191,7 @@ test("display-only output may move markers for Chinese word order, never lose or
   }
 });
 
-test("errors, truncation and empty output fail closed without retrying", async () => {
+test("persistent API errors, truncation and empty output fail closed after exactly one retry", async () => {
   for (const complete of [
     () => { throw new Error("offline"); },
     () => answer("partial", "length"),
@@ -203,7 +203,7 @@ test("errors, truncation and empty output fail closed without retrying", async (
     const result = await translate("请检查", (...args) => { calls++; return complete(...args); });
     assert.equal(result.status, "failed");
     assert.equal(result.text, undefined);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
   }
 });
 

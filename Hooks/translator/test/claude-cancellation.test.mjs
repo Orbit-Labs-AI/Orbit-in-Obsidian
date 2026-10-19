@@ -17,6 +17,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 // The native kit exercises the actual band Button and both directions. This
 // real-host fixture additionally checks native turn.abort propagation and that
 // stream.return() cuts a waiting bridge/Pi child, not only its eventual result.
+// Headless output still waits in its step to preserve native notice persistence;
+// attached-surface interruption resistance is covered in claude-tasks.test.mjs.
 for (const backend of ['native', 'pi']) test(`real Claude ${backend}: native turn.abort cancels output and leaves the original answer intact`, {
   skip: !available && 'Claude Code not installed', timeout: 25000,
 }, async () => {
@@ -74,6 +76,16 @@ for (const backend of ['native', 'pi']) test(`real Claude ${backend}: native tur
   writeFileSync(join(observer, 'hooks', 'register.js'), `
 let turnId;
 async function cancel($) {
+  // Do not turn a slow subprocess startup into a false cancellation pass/fail.
+  // The test must interrupt a Pi child that demonstrably started, not its worker.
+  if (${JSON.stringify(backend)} === 'pi') {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const ready = await $.process.run(['node', '-e', 'process.exit(require("node:fs").existsSync(process.argv[1]) ? 0 : 1)', ${JSON.stringify(pidPath)}]);
+      if (ready.exitCode === 0) break;
+      if (attempt === 39) throw new Error('Fixture Pi child never started');
+      await $.clock.sleep(25);
+    }
+  }
   await $.process.run(['node', '-e', 'require("node:fs").writeFileSync(process.argv[1], "cancelled")', ${JSON.stringify(cancelledPath)}]);
   await $.turn.abort({ turnId });
 }

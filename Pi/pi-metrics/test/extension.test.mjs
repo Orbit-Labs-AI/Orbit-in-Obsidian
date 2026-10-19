@@ -15,7 +15,8 @@ async function harness(t, options = {}) {
   const { visibleWidth } = await import("@earendil-works/pi-tui");
   let now = 0, nextId = 0, branch, footer;
   let failSaving = false;
-  const entries = [], notifications = [], intervals = new Set(), listeners = new Set(), commands = new Map(), handlers = new Map();
+  const entries = [], notifications = [], editors = [], intervals = new Set(), listeners = new Set(), commands = new Map(), shortcuts = new Map(), handlers = new Map();
+  const statuses = options.statuses ?? new Map([["translator", "Translator on\nready"]]);
   let renders = 0;
   t.mock.method(performance, "now", () => now);
   t.mock.method(globalThis, "setInterval", (callback) => {
@@ -26,12 +27,16 @@ async function harness(t, options = {}) {
     on(name, fn) { assert.ok(!handlers.has(name)); handlers.set(name, fn); },
     registerFlag() {}, getFlag() { return options.noFooter ?? false; },
     registerCommand(name, command) { commands.set(name, command); },
+    registerShortcut(key, shortcut) { shortcuts.set(key, shortcut); },
     appendEntry(customType, data) {
       if (failSaving) throw new Error("synthetic storage failure");
       entries.push({ type: "custom", customType, data, id: `custom-${++nextId}` });
     },
   };
-  const theme = { fg(color, text) { return `\x1b[${color === "error" ? 31 : color === "warning" ? 33 : 36}m${text}\x1b[0m`; } };
+  const theme = {
+    fg(color, text) { return `\x1b[${color === "error" ? 31 : color === "warning" ? 33 : 36}m${text}\x1b[0m`; },
+    bold(text) { return `\x1b[1m${text}\x1b[22m`; },
+  };
   const ctx = {
     mode: options.mode ?? "tui", hasUI: !["json", "print"].includes(options.mode), cwd: "/tmp/工作 space", signal: options.signal,
     model: { provider: "fixture", id: "model", contextWindow: 1000 }, thinkingLevel: "high",
@@ -44,11 +49,12 @@ async function harness(t, options = {}) {
     ui: {
       theme,
       notify(text, level) { notifications.push({ text, level }); },
+      async editor(title, text) { editors.push({ title, text }); return "discard this synthetic edit"; },
       setFooter(factory) {
         footer?.dispose?.();
-        footer = factory?.({ requestRender() { renders++; } }, theme, {
+        footer = factory?.({ mode: options.tuiMode ?? "fullscreen", requestRender() { renders++; } }, theme, {
           onBranchChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-          getGitBranch: () => "feature/test", getExtensionStatuses: () => new Map([["translator", "Translator on\nready"]]),
+          getGitBranch: () => "feature/test", getExtensionStatuses: () => statuses,
         });
       },
     },
@@ -63,7 +69,8 @@ async function harness(t, options = {}) {
   const tick = time => { now = time; for (const timer of intervals) timer.callback(); };
   t.after(async () => { failSaving = false; await emit("session_shutdown"); footer?.dispose?.(); });
   const records = () => entries.filter(e => e.customType === ENTRY_TYPE);
-  return { ctx, entries, notifications, intervals, listeners, visibleWidth, handlers, emit, tick,
+  return { ctx, entries, notifications, editors, statuses, intervals, listeners, visibleWidth, handlers, emit, tick,
+    shortcut(key = "alt+m") { return shortcuts.get(key).handler(ctx); },
     get records() { return records(); }, get lastRecord() { return records().at(-1)?.data; },
     get footer() { return footer; }, get renders() { return renders; },
     get view() { return stripVTControlCharacters(footer.render(180).join("\n")); },
@@ -187,7 +194,7 @@ test("theme-aware footer preserves status text, sanitizes controls and fits narr
   h.ctx.getContextUsage = () => ({ tokens: 950, percent: 95, contextWindow: 1000 });
   await h.emit("session_compact");
   assert.ok(h.footer.render(180).some(line => line.includes("\x1b[31m◫")));
-  h.ctx.ui.theme = { fg(_color, text) { return `<${text}>`; } };
+  h.ctx.ui.theme = { fg(_color, text) { return `<${text}>`; }, bold(text) { return text; } };
   assert.ok(h.footer.render(180).some(line => line.includes("<TTFT>")), "uses current theme, not cached ANSI");
 });
 
@@ -278,6 +285,64 @@ test("footer opt-out, command toggles, replacement disposal, and shutdown clean 
   await h.emit("session_shutdown");
   await h.emit("session_shutdown");
   assert.equal(h.intervals.size, 0);
+  assert.equal(h.listeners.size, 0);
+});
+
+test("collapse button, commands and shortcut share state without changing recording or taking editor focus", { skip: hostSkip }, async t => {
+  const h = await harness(t, { statuses: new Map([["lsp", "LSP: idle"]]) });
+  await h.emit("session_start");
+  const click = (type, x = 178, other = {}) => h.footer.handleMouse({ type, button: "left", x, y: 0, width: 180, height: 3,
+    screenX: x, screenY: 30, ctrl: false, alt: false, shift: false, ...other });
+  assert.equal(h.footer.render(180).length, 3);
+  const before = JSON.stringify(h.entries);
+  const press = click("press");
+  assert.deepEqual(press, { handled: true, render: false });
+  assert.equal(h.footer.render(180).length, 3, "press must not toggle before click");
+  const result = click("click");
+  assert.equal(result.handled, true);
+  assert.ok(!result.focus, "footer must not steal input/IME focus from the editor");
+  assert.equal(h.footer.render(180).length, 1);
+  for (const [type, x, other] of [["click", 0, {}], ["click", 178, { button: "right" }], ["click", 178, { ctrl: true }],
+    ["click", 178, { y: 1 }], ["click", 178, { width: 100 }], ["wheel", 178, {}]]) {
+    assert.equal(click(type, x, other), undefined);
+    assert.equal(h.footer.render(180).length, 1);
+  }
+  await h.command("footer collapse"); assert.equal(h.footer.render(180).length, 1, "collapse is idempotent");
+  await h.shortcut(); assert.equal(h.footer.render(180).length, 3);
+  await h.command("footer toggle"); assert.equal(h.footer.render(180).length, 1);
+  await h.command("footer expand"); assert.equal(h.footer.render(180).length, 3);
+  await h.command("footer expand"); assert.equal(h.footer.render(180).length, 3);
+  assert.equal(JSON.stringify(h.entries), before, "layout changes must not write session/model data");
+  await h.command("footer collapse");
+  await h.response();
+  assert.equal(h.records.length, 1, "recording continues with a collapsed footer");
+  await h.command("details");
+  assert.match(h.editors.at(-1).text, /LSP: idle \(hidden when idle\)/);
+  assert.match(h.editors.at(-1).text, /CACHE/);
+  assert.match(h.editors.at(-1).text, /EFF TPS 57.1 tok\/s/);
+  assert.ok(!JSON.stringify(h.entries).includes("discard this synthetic edit"));
+  h.statuses.set("lsp", "LSP: restart failed");
+  assert.match(h.view, /LSP: restart failed/);
+  await h.emit("session_start"); assert.equal(h.footer.render(180).length, 3, "new runtime resets to expanded");
+});
+
+test("collapse shortcut respects footer ownership, disposal, opt-out and regular-mode keyboard fallback", { skip: hostSkip }, async t => {
+  const h = await harness(t, { noFooter: true, tuiMode: "regular" });
+  await h.emit("session_start");
+  await h.shortcut(); assert.equal(h.footer, undefined);
+  await h.command("footer collapse"); assert.equal(h.footer, undefined);
+  await h.command("footer on");
+  const old = h.footer;
+  old.render(180);
+  assert.equal(old.handleMouse({ type: "click", button: "left", x: 178, y: 0, width: 180 }), undefined);
+  await h.shortcut(); assert.equal(h.footer.render(180).length, 1, "regular terminals use the shortcut or command");
+  await h.command("footer off");
+  await h.command("footer on"); assert.equal(h.footer.render(180).length, 1, "off/on preserves layout within the runtime");
+  h.ctx.ui.setFooter(() => ({ render: () => ["Other footer"] }));
+  await h.shortcut(); await h.command("footer expand");
+  assert.deepEqual(h.footer.render(180), ["Other footer"]);
+  assert.equal(old.handleMouse({ type: "click", button: "left", x: 178, y: 0, width: 180 }), undefined);
+  await h.command("details"); assert.match(h.editors.at(-1).text, /statuses are unavailable/);
   assert.equal(h.listeners.size, 0);
 });
 

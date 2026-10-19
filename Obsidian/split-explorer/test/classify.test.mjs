@@ -147,3 +147,26 @@ test("property values are read without regard to key case and normalised", () =>
   assert.equal(toSection("Personal"), null);
   assert.equal(toSection(42), null);
 });
+
+test("explanations name what decides an item's section", () => {
+  const { v, classifier } = setup(PATHS, {
+    rules: [
+      { text: "AGENTS.md", source: "device", line: 1 },
+      { text: "/System", source: "vault", line: 2 },
+      { text: "!/System/Templates", source: "vault", line: 3 },
+    ],
+    properties: { "Inbox/idea.md": "agent" },
+  });
+  const explain = (path) => {
+    const reason = classifier.explain(v.get(path));
+    return [reason.section, reason.by, reason.folder ?? null, reason.rule ? `${reason.rule.source}:${reason.rule.line}` : null, reason.value ?? null];
+  };
+  assert.deepEqual(explain("Inbox/idea.md"), ["agent", "property", null, null, "agent"]);
+  assert.deepEqual(explain("AGENTS.md"), ["agent", "rule", null, "device:1", null]);
+  assert.deepEqual(explain("System/run.log"), ["agent", "folder", "System", "vault:2", null]);
+  assert.deepEqual(explain("System/Templates/daily.md"), ["human", "folder", "System/Templates", "vault:3", null]);
+  assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["human", "default", null, null, null]);
+  classifier.pending.set(v.get("Projects/Orbit/Plan.md"), { section: "agent", expect: "agent" });
+  classifier.invalidate();
+  assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["agent", "pending", null, null, null]);
+});

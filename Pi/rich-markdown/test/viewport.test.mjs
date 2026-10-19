@@ -35,6 +35,8 @@ function fixture(t, protocol, fullscreen) {
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
   const adapter = installAdapter(tui, '1.3.0', {
     enabled: () => true, images: () => true, foreground: () => '#eeeeee',
+    // Test native image anchors/cropping, independent of the launching terminal.
+    placeholders: () => false,
     math: () => result, warn: () => assert.fail('Unexpected fallback'),
   });
   const terminal = new Terminal();

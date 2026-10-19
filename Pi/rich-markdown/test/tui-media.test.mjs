@@ -18,6 +18,8 @@ function fixture(t, options = {}) {
   const state = { diagrams: true, streaming: false };
   const adapter = installAdapter(tui, '1.3.0', {
     enabled: () => true, images: () => true, foreground: () => '#fff',
+    // Model the non-placeholder backend, where colored/nested math stays text.
+    placeholders: () => false,
     diagrams: () => state.diagrams,
     math: () => assert.fail('Colored or nested math must stay in text'),
     warn: () => assert.fail('Unexpected native fallback'), ...options,

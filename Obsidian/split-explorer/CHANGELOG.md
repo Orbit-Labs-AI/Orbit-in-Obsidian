@@ -4,6 +4,33 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.0.3 — 2026-10-19
+
+Hidden folders, a split that travels with the vault, and a history that can be undone.
+
+### Added
+
+- **Hidden folders.** Obsidian leaves out files and folders whose names start with a dot. **Settings → Split Explorer → Hidden folders** lists those at the vault root, such as `.claude` or `.github`, and shows the ones you choose in the Agent or Human section; names and paths in a list reach folders at any depth. Shown folders are listed, opened and sorted like any other, on this device only. `.git`, Obsidian's settings folder and the history are protected case-insensitively and never shown; literal allowlist paths follow Obsidian renames. Turning the plugin off hides everything again.
+- **A change history with undo and restore.** While enabled, moves, saved rules edits, undos and restores are recorded in `.split-explorer-history/` at the vault root. Separate random per-device monthly journals reduce Git conflicts, but copied device identities can still conflict. **Undo** reverts one change with safety checks; **Restore** previews a return to before a recorded change; **Save the current split** keeps a restore point, and an initial snapshot precedes the first recorded change. The history window, the settings and the new commands **Undo the last section change**, **Show the history of section changes** and **Save the current split** offer them.
+- **Settings that explain themselves.** The settings page is grouped into sections, notes, folders and other files, hidden folders, history and Git, with a status line, a **Split the file explorer** switch, pattern examples, the latest changes, and **Check an item**, which says which property or rule line places a file or folder.
+- **Sharing a device's rules.** **Share this device's rules** moves the rule lines that only this device has into `.split-explorer`.
+- **Working with the Git plugin.** Split Explorer's writes nudge the Git plugin's "commit after file edits stop" timer when available; dotfiles do not trigger it on their own. This does not enable automatic sync or guarantee that ignored/untracked files are included. A button adds `.split-explorer merge=union` to `.gitattributes`, so that Git merges two devices' rule changes line by line. A Git merge conflict in `.split-explorer` is reported, the lines from both sides apply until it is resolved, and **Keep both sides** removes the markers; review the resulting rule order.
+
+### Changed
+
+- **Moves are saved in the vault.** Moving a folder or a file that is not a note now writes its rule line to `.split-explorer`, so the split can travel with the vault through Git. **Save moves in → This device only** keeps the behaviour of 0.0.2. A `.split-explorer` that a move creates starts with a comment line that says what the file is.
+- **Explicit textarea drafts.** Vault rules, device rules and hidden items now use **Save** / **Discard draft**, without delayed autosave. Drafts survive redraws and Git updates; saving stale rules or hidden-item selections is refused if the underlying list changed. Failed rule/settings writes retain the draft and report an error instead of claiming it was saved. Queued settings snapshots depending on a failed earlier edit are rejected too, preventing accidental persistence of a failed move's rule removal.
+- **Safer history actions.** Undo checks the exact post-change property key/value (or absence) and uses ordered rule reverse patches to preserve later non-overlapping edits; ambiguous overlap is skipped. Malformed, incomplete or newer-format records are not actionable, and restore cannot cross them. Unreadable journals block history actions instead of being treated as complete. Undo and restore require recording to be enabled.
+- **Snapshots cover observed notes only.** Indexed notes with available metadata have entries, with explicit `null` for known absence; notes with unavailable metadata are omitted rather than treated as having no property. Snapshot restores touch only recorded paths: new notes and notes not indexed at capture time, including different hidden-folder visibility, keep their properties. Legacy sparse snapshots restore only explicitly listed paths; restored rules may still change inherited sections.
+
+### Notes
+
+- Rule lines that 0.0.1 and 0.0.2 saved on a device stay on that device until **Share this device's rules** moves them to the vault.
+- Changing the **Property** setting does not migrate existing notes. Use the same property name on every device; a snapshot with a different property name cannot be restored under the current setting.
+- Failed writes are not advertised as saved. If a note/rule write succeeds but its history append fails, the change may remain without an undo record; fix the error and save a new restore point.
+- Verify that `.split-explorer`, `.split-explorer-history/` and the notes you want to share are tracked and not unintentionally ignored; the [Git guide](README.md#sharing-through-git) provides `git check-ignore -v -- .split-explorer .split-explorer-history/` and status checks.
+- Obsidian Sync skips files and folders whose names start with a dot, so it carries neither `.split-explorer` nor the history.
+
 ## 0.0.2 — 2026-10-17
 
 Agent rules that the whole vault shares.

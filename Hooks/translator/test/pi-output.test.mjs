@@ -86,11 +86,17 @@ test("Pi literal-only output bypasses config, model, storage and UI in zero call
 test("Pi output with one English row is mixed, so it is translated without mutating the answer", async () => {
   const h = harness();
   h.event.message.content = [{ type: "text", text: "已经是中文。" }, { type: "text", text: "Final English row." }];
+  h.ctx.modelRegistry.streamSimple = (_model, context) => {
+    h.calls.push(context);
+    const masked = context.messages[0].content[0].text;
+    assert.ok(!masked.includes("已经是中文"), "Existing Chinese never reaches the translator again");
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: masked.replace("Final English row.", "公开回答译文。") }] }) };
+  };
   const before = structuredClone(h.event);
   await h.handle(h.event, h.ctx);
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.event, before, "The answer itself is never changed");
-  assert.equal(h.entries.at(-1).data.translated, "公开回答译文。");
+  assert.equal(h.entries.at(-1).data.translated, "已经是中文。\n公开回答译文。");
 });
 
 test("Pi English output with Chinese resources translates only prose without mutating the answer", async () => {
@@ -278,12 +284,13 @@ for (const boundary of ["getters", "identity", "id", "tree", "dispose"]) {
   });
 }
 
-test("with a UI, Pi's turn waits for an answer's translation only until the person interrupts or sends more; the card follows", async () => {
-  for (const release of ["interrupt", "queued"]) {
+for (const mode of ["tui", "rpc"]) test(`${mode}: Pi waits for output only until interruption or queued input; the completed answer's card follows`, async () => {
+  for (const release of ["interrupt", "queued", "already aborted"]) {
     const h = harness();
     const controller = new AbortController(), response = Promise.withResolvers();
     let queued = false, signal;
-    Object.assign(h.ctx, { mode: "tui", signal: controller.signal, hasPendingMessages: () => queued });
+    Object.assign(h.ctx, { mode, signal: controller.signal, hasPendingMessages: () => queued });
+    if (release === "already aborted") controller.abort();
     h.entries.push({ type: "message", id: "message-1" });
     h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
       signal = options.signal;
@@ -292,7 +299,7 @@ test("with a UI, Pi's turn waits for an answer's translation only until the pers
     let returned = false;
     const pending = h.handle(h.event, h.ctx).then(() => { returned = true; });
     await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.equal(returned, false, "The turn waits while nothing else is waiting");
+    assert.equal(returned, release === "already aborted", "Only a prior interrupt releases the initial wait");
     if (release === "interrupt") controller.abort(); else queued = true;
     await pending;
     assert.equal(signal.aborted, false, `${release}: the translation goes on`);
@@ -305,23 +312,29 @@ test("with a UI, Pi's turn waits for an answer's translation only until the pers
   }
 });
 
-test("without a UI the run waits for an answer's translation, and its abort cancels it", async () => {
+for (const mode of ["print", "json"]) test(`${mode}: ordinary abort cannot cancel completed output or release the one-shot process early`, async () => {
   const h = harness();
-  const controller = new AbortController(), started = Promise.withResolvers();
-  Object.assign(h.ctx, { mode: "print", hasUI: false, signal: controller.signal });
+  const controller = new AbortController(), started = Promise.withResolvers(), response = Promise.withResolvers();
+  let signal, returned = false;
+  Object.assign(h.ctx, { mode, hasUI: false, signal: controller.signal });
   h.ctx.modelRegistry.streamSimple = (_model, _context, options) => {
+    signal = options.signal;
     started.resolve();
-    return { result: () => new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason))) };
+    return { result: () => response.promise };
   };
   const write = process.stderr.write;
   process.stderr.write = () => true;
   try {
-    const pending = h.handle(h.event, h.ctx);
+    const pending = h.handle(h.event, h.ctx).then(() => { returned = true; });
     await started.promise;
     controller.abort();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(signal.aborted, false);
+    assert.equal(returned, false, "Print/JSON must not exit with completed output still pending");
+    response.resolve({ stopReason: "stop", content: [{ type: "text", text: "完成的译文。" }] });
     await pending;
-  } finally { process.stderr.write = write; }
-  assert.equal(h.entries.at(-1).data.status, "cancelled");
+  } finally { response.resolve({ stopReason: "stop", content: [] }); process.stderr.write = write; }
+  assert.equal(h.entries.at(-1).data.status, "translated");
   assert.deepEqual(h.event.message, answer);
 });
 
@@ -362,12 +375,14 @@ test("a reply Pi's provider reports as a refusal is asked once of the newest mod
   assert.match(lone.entries[0].data.error, /no sonnet model of host is available/);
 });
 
-test("a run another Pi started for itself is left untranslated", async () => {
+test("completed main and subagent output are not suppressed by an inferred nested-run flag", async () => {
   const h = harness();
-  h.handle.nested = () => true;
+  h.handle.nested = () => true; // A legacy parent marker is not proof of display ownership.
   await h.handle(h.event, h.ctx);
-  assert.deepEqual(h.calls, []);
-  assert.deepEqual(h.entries, []);
+  await h.handle.subagent(answer, { toolCallId: "nested-tool", mode: "single", index: 0, agent: "worker" }, h.ctx);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.entries.length, 2);
+  assert.ok(h.entries.every((entry) => entry.data.status === "translated"));
 });
 
 test("a long answer whose parts fell back in part names the fallback model, whichever part finished last", async () => {

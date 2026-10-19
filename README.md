@@ -18,11 +18,11 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 |---|---|---|---|
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
-| [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules, and items are dragged between the sections | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
+| [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules, items are dragged between the sections, hidden folders such as `.claude` can be shown, and Git-syncable history supports undo and saved restore points | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Reliable macOS notifications from the command line — an always-visible auto-dismissing dialog, Notification Center banner, sound and terminal bell, so a finished agent run or script cannot go unnoticed | macOS 12+, Python 3.10+; Pi extension included | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
-| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich terminal Markdown, structural equations, Mermaid, local thumbnails and explicit private browser previews; source and model context stay unchanged | Pi exactly 1.3.0 | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi exactly 1.3.0 | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
 
 ### Translator
 
@@ -73,6 +73,8 @@ An Obsidian plugin for vaults shared with AI agents. The file explorer becomes t
 - **No new folders.** Both sections show the vault's real folders; each lists only its own files and the folders that lead to them.
 - **Sorted by property or rule.** A note with `workspace: agent` goes to Agent, and rules written like `.gitignore` send folders and other files there. Everything else is Human.
 - **Moving is one drag.** Drag files or folders from one list into the other, or right-click → **Move to Agent section**; nothing moves on disk. Agents can file their own notes by setting the property.
+- **Hidden folders on request.** Folders such as `.claude`, `.agents` or `.github` can be shown in either section.
+- **Shared and undoable.** Vault rules live in `.split-explorer`, with recorded changes and restore points in `.split-explorer-history/`. Track these files with Git to share them; undo protects later edits, and restores show a preview.
 - **Still Obsidian's explorer.** Sorting, the filter box, drag and drop, renaming and Iconic icons work in both sections.
 
 Quick start:
@@ -92,7 +94,7 @@ An independent local Tencent iLink gateway using Pi's complete configured tools,
 
 A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.4`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.4) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
+Requires Pi 1.1.0+ and Node.js 22.19+; dependencies come from Pi, with no npm install or build. Version [`0.0.5`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.5) is distributed as a GitHub release; the package remains private and is not published to npm. Try it for one invocation from the repository root:
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
@@ -102,9 +104,13 @@ For persistent use, manually copy it to a fresh stable directory outside the bra
 
 ### Rich Markdown (richmd)
 
-A display-only renderer for **Pi exactly 1.3.0**: richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
+A Markdown renderer for **Pi exactly 1.3.0**: richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
 
-The available **0.0.4** source is imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
+[Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
+
+Upgrades from published **0.0.6** or an earlier **local 0.0.7 candidate** require explicit activation of the release snapshot in a fresh directory using `--dir`; never overwrite the active copy or load two copies. A matching local version number is not proof that the release features or fixes are installed. See the [upgrade guide](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Existing installations do not update automatically.
+
+The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. The package is private and not published to npm. For a one-invocation test from this checkout (do not load a second copy alongside an existing installation):
 
 ```sh
 npm --prefix Pi/rich-markdown ci --ignore-scripts --legacy-peer-deps
@@ -133,7 +139,7 @@ Orbit-Tools/
 ├── Pi/
 │   ├── pi-metrics/              # Pi request metrics, terminal footer, guides and tests
 │   ├── pi-notify/               # macOS notifications with a Pi adapter
-│   └── rich-markdown/           # Display-only rich Markdown, formulas and private previews
+│   └── rich-markdown/           # Rich Markdown/math, local typing help and private previews
 ├── scripts/                     # Release-policy validation and offline tests
 └── docs/releases.md             # Isolated branches, patch releases and milestone approval
 ```
@@ -192,7 +198,7 @@ npm test
 npm audit --omit=dev
 ```
 
-See its [verification guide](Pi/rich-markdown/README.md#verify-and-remove) for host overrides and remaining visual/platform checks.
+See its [verification guide](Pi/rich-markdown/README.md#verification) for host overrides and remaining visual/platform checks.
 
 Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 

@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.5 — 2026-10-18
+
+### Changed
+
+- Update bilingual release references and verification-guide links.
+- Keep the existing footer symbols while improving spacing and type hierarchy: the working directory is bold and accent-colored, values are bold, and secondary labels stay quieter. Expanded mode is capped at three rows, with active statuses sharing the last row; long paths retain their directory tail and overflow groups show a count rather than adding rows.
+- Add a one-row collapsed view, a fullscreen mouse button, `Alt+M`, and `/metrics footer collapse|expand|toggle`. High-context warnings remain visible independently of long model names. Layout changes never stop recording or reclaim another extension's footer.
+- Hide only exact known idle states (`LSP: idle` and zero background tasks) by default. Prioritize warning/error status text, preserving unfamiliar statuses and the original extensions' state.
+- Add `/metrics details` to inspect/copy all metrics and statuses, including overflow and hidden idle states. Native editor edits are discarded, even on submit; no model request or session entry is created. No font installation, terminal-settings change, measurement/schema change or persistent layout preference is introduced.
+
 ## 0.0.4 — 2026-10-14
 
 ### Changed

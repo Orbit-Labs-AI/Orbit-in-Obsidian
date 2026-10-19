@@ -65,7 +65,7 @@ npm test
 npm audit --omit=dev
 ```
 
-Its [guide](Pi/rich-markdown/README.md#verify-and-remove) covers exact Pi SDK/TUI compatibility, `PI_SDK_PATH`, the repository Translator card fixture, standalone overrides and visual-test limitations. Required host tests fail clearly when their dependencies are unavailable; they do not silently skip. Keep a live installation outside this branch-switching checkout.
+Its [guide](Pi/rich-markdown/README.md#verification) covers exact Pi SDK/TUI compatibility, `PI_SDK_PATH`, the repository Translator card fixture, standalone overrides and visual-test limitations. Required host tests fail clearly when their dependencies are unavailable; they do not silently skip. Keep a live installation outside this branch-switching checkout.
 
 ## Language and documentation policy
 

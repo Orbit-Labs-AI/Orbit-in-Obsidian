@@ -93,7 +93,7 @@ async function fixture(t) {
     return result;
   };
   const statusPath = join(root, "status-fixture.ts");
-  writeFileSync(statusPath, 'export default function(pi) { pi.on("session_start", (_event, ctx) => { ctx.ui.setStatus("fixture", "Other extension active"); }); }');
+  writeFileSync(statusPath, 'export default function(pi) { pi.on("session_start", (_event, ctx) => { ctx.ui.setStatus("fixture", "Other extension active"); ctx.ui.setStatus("lsp", "LSP: idle"); }); }');
   return { root, agent, workspace, snapshot, env, cliPath, cli, common, requests, terminals, settingsPath, statusPath,
     slow: value => { slow = value; }, pause: value => { pause = value; } };
 }
@@ -132,6 +132,12 @@ function terminal(f, mode, sessionFile, noFooter = false) {
   const send = text => { tmux("send-keys", "-t", "fixture:0.0", "-l", text); tmux("send-keys", "-t", "fixture:0.0", "Enter"); };
   const hasFooter = (view, label = "TTFT") => view.split("\n").some(line => line.trimStart().startsWith(`◷ ${label}`));
   return { tmux, screen, wait, send, hasFooter, close,
+    clickToggle(label) {
+      const lines = screen().split("\n"), row = lines.findIndex(line => line.includes(label));
+      assert.ok(row >= 0, `toggle ${label} is visible`);
+      const column = lines[row].indexOf(label) + 2;
+      tmux("send-keys", "-t", "fixture:0.0", "-l", `\x1b[<0;${column};${row + 1}M\x1b[<0;${column};${row + 1}m`);
+    },
     async exit() {
       tmux("send-keys", "-t", "fixture:0.0", "C-d");
       const until = Date.now() + 5000;
@@ -205,10 +211,25 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   await f.cli("install", f.snapshot);
   const sessionFile = join(f.root, `${mode}-session.jsonl`);
   const ui = terminal(f, mode, sessionFile);
-  await ui.wait(view => ui.hasFooter(view) && view.includes("CACHE") && view.includes("Other extension active"), "initial footer with another extension's status");
+  const initial = await ui.wait(view => ui.hasFooter(view) && view.includes("COST") && view.includes("Other extension active"), "initial three-row footer with another extension's status");
+  assert.doesNotMatch(initial, /LSP: idle/, "known idle state is hidden by default");
+  if (mode === "fullscreen") ui.clickToggle("[▾ Collapse]");
+  else ui.send("/metrics footer collapse");
+  await ui.wait(view => view.includes("[▸ Expand]") && !ui.hasFooter(view) && view.includes("Other extension active"), "one-row collapsed footer retains active status");
+  if (mode === "fullscreen") ui.clickToggle("[▸ Expand]");
+  else ui.tmux("send-keys", "-t", "fixture:0.0", "-l", "\x1bm");
+  await ui.wait(view => view.includes("[▾ Collapse]") && ui.hasFooter(view), "mouse/keyboard expansion restores the footer");
   ui.send("/metrics");
   await ui.wait(view => view.includes("0 recorded requests"), "summary command without a model request");
+  for (const exitKey of ["Escape", "Enter"]) {
+    ui.send("/metrics details");
+    await ui.wait(view => view.includes("Pi Metrics · details") && view.includes("LSP: idle (hidden when idle)"), "native details editor exposes even hidden statuses");
+    ui.tmux("send-keys", "-t", "fixture:0.0", "-l", "SYNTHETIC_DISCARDED_DETAIL_EDIT");
+    ui.tmux("send-keys", "-t", "fixture:0.0", exitKey);
+    await ui.wait(view => !view.includes("Pi Metrics · details") && ui.hasFooter(view), "details dismissal returns editor focus");
+  }
   assert.equal(f.requests.length, 0);
+  assert.doesNotMatch(existsSync(sessionFile) ? readFileSync(sessionFile, "utf8") : "", /SYNTHETIC_DISCARDED_DETAIL_EDIT/, "submitting details never enters the session");
   ui.send("/metrics footer off");
   await ui.wait(view => !ui.hasFooter(view), "restore native footer");
   ui.send("/metrics footer on");
@@ -219,7 +240,7 @@ for (const mode of ["fullscreen", "regular"]) test(`real ${mode} terminal: strea
   assert.doesNotMatch(waiting, /⋯ OBS TPS/, "no live-rate placeholder during the initial wait");
   await ui.wait(view => /TPS ≈[\d.]+ tok\/s/.test(view), "live approximate TPS");
   ui.tmux("resize-window", "-t", "fixture:0", "-x", "60", "-y", "32");
-  await ui.wait(view => ui.hasFooter(view) && view.includes("CACHE") && view.includes("COST"), "wrapped footer at 60 columns");
+  await ui.wait(view => ui.hasFooter(view) && view.includes("… +") && view.includes("Other extension"), "bounded footer at 60 columns uses explicit overflow instead of extra rows");
   await ui.wait(view => records(sessionFile).length === 1 && !view.includes("⋯ OBS TPS"), "finished usage-based rate");
   assert.equal(records(sessionFile)[0].data.usage.output, 24);
   assert.ok(records(sessionFile)[0].data.outputTps > 0);

@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import {
-  getAgentDir, getMarkdownTheme, SettingsManager, VERSION,
+  CustomEditor, getAgentDir, getMarkdownTheme, SettingsManager, VERSION,
   type ExtensionAPI, type ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import * as tui from '@earendil-works/pi-tui';
@@ -11,18 +11,27 @@ import { installAdapter } from './src/adapter.ts';
 import { MathCache } from './src/math-cache.ts';
 import { placeholderSupport } from './src/kitty.ts';
 import { terminalReport, usableProtocol } from './src/terminal.ts';
+import { inspectTerminalSetup } from './src/setup.ts';
+import { installationCommand, offerTerminalInstallation } from './src/setup-install.ts';
+import { runInstallCommand } from './src/install-process.ts';
 import { DEMO, BLOCK_DEMO, MATH_DEMO, INLINE_DEMO } from './src/demo.ts';
 import { restoreBackground } from './src/background.ts';
 import { ThumbnailCache } from './src/thumbnail-cache.ts';
 import type { PreviewStore } from './src/preview.ts';
+import { showStatus } from './src/status.ts';
+import { createDraftPreview } from './src/draft.ts';
+import { installRichInput } from './src/editor.ts';
+import { collectVisuals, createVisuals, viewerSource } from './src/visuals.ts';
+import { showVisualViewer } from './src/visual-viewer.ts';
+import { VisualCache } from './src/visual-cache.ts';
 
-interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean }
-const defaults: Config = { enabled: true, math: 'auto', prompt: true };
+interface Config { enabled: boolean; math: 'auto' | 'unicode'; prompt: boolean; draft: boolean; input: 'rich' | 'source'; assist: boolean }
+const defaults: Config = { enabled: true, math: 'auto', prompt: true, draft: false, input: 'rich', assist: true };
 const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
 const MATH_DEMO_ENTRY = 'fhgs-rich-markdown-math-demo';
-const RELEASE_VERSION = '0.0.5';
+const RELEASE_VERSION = '0.0.7';
 const MATH_GUIDELINE =
   'Write mathematics as LaTeX: $...$ for inline math and $$...$$ for display math. Do not replace formulas with Unicode symbols or plain-text notation.';
 
@@ -31,16 +40,26 @@ export default function richMarkdown(pi: ExtensionAPI) {
   let context: ExtensionContext | undefined;
   let adapter: ReturnType<typeof installAdapter> | undefined;
   let math: MathCache | undefined;
+  let draftMath: MathCache | undefined;
+  let draft: ReturnType<typeof createDraftPreview> | undefined;
+  let richInput: ReturnType<typeof installRichInput> | undefined;
   let thumbnails: ThumbnailCache | undefined;
+  let visuals: ReturnType<typeof createVisuals> | undefined;
+  let viewerController: AbortController | undefined;
+  let viewerCache: VisualCache | undefined;
+  let viewerTask: Promise<void> | undefined;
   let panelShade: { key: string; prefix: string } | undefined;
   let terminal: tui.TUI | undefined;
   let settings: SettingsManager | undefined;
   let repaint: ReturnType<typeof setTimeout> | undefined;
+  let draftRepaint: ReturnType<typeof setTimeout> | undefined;
   let startupError: string | undefined;
   let previews: PreviewStore | undefined;
   let generation = 0;
   let stopped = true;
   let hinted = false;
+  let setupController: AbortController | undefined;
+  let installProcess: ReturnType<typeof runInstallCommand> | undefined;
   const configPath = join(getAgentDir(), 'rich-markdown.json');
 
   function refresh() {
@@ -49,10 +68,24 @@ export default function richMarkdown(pi: ExtensionAPI) {
       repaint = undefined;
       if (stopped) return;
       adapter?.invalidate();
+      draft?.invalidate();
+      richInput?.invalidate();
       terminal?.invalidate();
       terminal?.requestRender();
     }, 32);
     repaint.unref();
+  }
+
+  function refreshDraft() {
+    if (stopped || draftRepaint) return;
+    draftRepaint = setTimeout(() => {
+      draftRepaint = undefined;
+      if (stopped) return;
+      draft?.invalidate();
+      richInput?.invalidate();
+      terminal?.requestRender();
+    }, 32);
+    draftRepaint.unref();
   }
 
   function loadConfig() {
@@ -62,7 +95,10 @@ export default function richMarkdown(pi: ExtensionAPI) {
         throw new Error('Invalid rich-markdown.json; expected enabled:boolean and math:auto|unicode.');
       }
       config = { enabled: value.enabled, math: value.math as Config['math'],
-        prompt: typeof value.prompt === 'boolean' ? value.prompt : true };
+        prompt: typeof value.prompt === 'boolean' ? value.prompt : true,
+        draft: typeof value.draft === 'boolean' ? value.draft : false,
+        input: value.input === 'source' ? 'source' : 'rich',
+        assist: typeof value.assist === 'boolean' ? value.assist : true };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') config = { ...defaults };
       else throw error;
@@ -74,6 +110,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
     writeFileSync(temporary, JSON.stringify(next, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
     renameSync(temporary, configPath);
     config = next;
+    if (!config.enabled) visuals?.clear();
     refresh();
   }
 
@@ -81,6 +118,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
     if (!settings || !context || stopped) return;
     settings.setProjectTrusted(context.isProjectTrusted());
     await settings.reload();
+    if (!settings.getShowImages()) visuals?.clear();
     refresh();
   }
 
@@ -124,6 +162,9 @@ export default function richMarkdown(pi: ExtensionAPI) {
           usableProtocol(tui.getCapabilities().images, settings.getTuiMode() === 'fullscreen')) math.prewarm();
       thumbnails ??= new ThumbnailCache({ cwd: ctx.cwd, onChange: refresh,
         dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined });
+      visuals ??= createVisuals(tui, { cwd: ctx.cwd, enabled: () => config.enabled && !stopped,
+        images: () => settings?.getShowImages() ?? false, fullscreen: () => terminal?.mode === 'fullscreen',
+        rows: () => terminal?.terminal?.rows ?? 40, theme: () => ctx.ui.theme.appearance, onChange: refresh });
       adapter ??= installAdapter(tui, VERSION, {
         enabled: () => config.enabled,
         images: () => config.math === 'auto' && (settings?.getShowImages() ?? false) &&
@@ -141,7 +182,10 @@ export default function richMarkdown(pi: ExtensionAPI) {
         foreground: renderContext => tui.colorToHex(
           ctx.ui.theme.colors[renderContext.messageType === 'user' ? 'userMessageText' : 'text']),
         math: request => math?.get(request),
-        diagrams: () => settings?.getMermaidRenderingMode() !== 'off',
+        draftMath: request => (draftMath ??= new MathCache(refreshDraft)).get(request),
+        diagrams: streaming => settings?.getMermaidRenderingMode() !== 'off' && (!streaming || settings?.getMermaidRenderingMode() === 'streaming'),
+        visual: (source, width, scope) => visuals?.render(source, width, scope) ?? ['Visual renderer unavailable'],
+        clearVisual: scope => visuals?.clearScope(scope),
         thumbnail: (href, columns, aspect) => settings?.getShowImages() ? thumbnails?.get(href, columns, aspect) : undefined,
         resolveLink: href => {
           try { return pathToFileURL(resolve(ctx.cwd, decodeURIComponent(href))).href; } catch { return undefined; }
@@ -160,20 +204,58 @@ export default function richMarkdown(pi: ExtensionAPI) {
           if (!stopped) ctx.ui.notify('Rich Markdown fell back to native rendering for incompatible content.', 'warning');
         }),
       });
+      const nativeEditor = () => ctx.ui.getEditorComponent?.() === undefined;
+      richInput ??= installRichInput(CustomEditor, tui, VERSION, {
+        enabled: () => config.enabled && config.input === 'rich' && !stopped,
+        assist: () => config.assist,
+        nativeEditor,
+        begin: signature => adapter?.beginInput(signature),
+        render: (text, width) => draft?.renderInput(text, width) ?? [],
+        clear: () => adapter?.clearInput(),
+        invalidate: () => draft?.invalidate(),
+      });
+      if (!richInput.ready) ctx.ui.notify('Rich input is unavailable because the native editor API is incompatible or already customized. Source editing is retained; draft preview remains opt-in.', 'warning');
       ctx.ui.setWidget(WIDGET, host => {
+        const previousTerminal = terminal?.terminal;
         terminal = host;
-        if (host.terminal) adapter?.attachTerminal(host.terminal);
-        return { render: () => [], invalidate() {} };
+        if (host.terminal && host.terminal !== previousTerminal) {
+          visuals?.detach();
+          adapter?.attachTerminal(host.terminal);
+          visuals?.attach(host.terminal);
+        }
+        draft?.dispose();
+        draft = createDraftPreview(tui, {
+          ui: ctx.ui, host, cwd: ctx.cwd,
+          enabled: () => config.enabled && !stopped && (config.draft ||
+            config.input === 'rich' && Boolean(richInput?.ready) && nativeEditor()),
+          dock: () => config.draft,
+          showImages: () => settings?.getShowImages() ?? false,
+          markdownTheme: getMarkdownTheme,
+          useDraft: component => adapter?.useDraft(component),
+          useInput: component => adapter?.useInput(component),
+          renderImage: (source, width, rows, scope) => visuals?.render({ kind: 'image', source }, width, scope, true, rows) ?? [],
+          clearMath: () => adapter?.clearDraft(),
+          clearVisuals: () => visuals?.clearDraftData(),
+          requestRender: refreshDraft,
+        });
+        return draft;
       });
       refresh();
     } catch (error) {
       startupError = error instanceof Error ? error.message : 'Rich Markdown could not start.';
+      void visuals?.dispose().catch(() => ctx.ui.notify('Visual renderer cleanup could not be verified.', 'warning'));
+      visuals = undefined;
+      draft?.dispose();
+      draft = undefined;
+      richInput?.dispose();
+      richInput = undefined;
       adapter?.dispose();
       adapter = undefined;
       math?.dispose();
       math = undefined;
       thumbnails?.dispose();
       thumbnails = undefined;
+      terminal = undefined;
       ctx.ui.notify(startupError, 'warning');
     }
   });
@@ -184,8 +266,26 @@ export default function richMarkdown(pi: ExtensionAPI) {
   pi.on('session_shutdown', async () => {
     stopped = true;
     generation++;
+    setupController?.abort();
+    setupController = undefined;
+    viewerController?.abort();
+    viewerController = undefined;
+    await viewerTask?.catch(() => undefined);
+    viewerTask = undefined;
+    const visualCleanup = await Promise.allSettled([viewerCache?.dispose(), visuals?.dispose()]);
+    viewerCache = undefined;
+    visuals = undefined;
+    await installProcess?.catch(() => undefined);
     clearTimeout(repaint);
     repaint = undefined;
+    clearTimeout(draftRepaint);
+    draftRepaint = undefined;
+    draft?.dispose();
+    draft = undefined;
+    richInput?.dispose();
+    richInput = undefined;
+    await draftMath?.dispose();
+    draftMath = undefined;
     adapter?.dispose();
     adapter = undefined;
     await math?.dispose();
@@ -199,58 +299,163 @@ export default function richMarkdown(pi: ExtensionAPI) {
     const oldPreviews = previews;
     previews = undefined;
     await oldPreviews?.dispose();
+    if (visualCleanup.some(result => result.status === 'rejected')) throw new Error('Visual browser cleanup could not be verified.');
+  });
+
+  pi.registerShortcut('ctrl+alt+i', {
+    description: 'Approve exact local files for the current Rich Markdown draft preview',
+    handler: async ctx => { if (ctx.mode === 'tui') await draft?.approveImages(); },
+  });
+
+  function lastAnswer(ctx: ExtensionContext): string {
+    for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
+      if (entry.type !== 'message' || entry.message.role !== 'assistant' || !['stop', 'length'].includes(entry.message.stopReason)) continue;
+      const text = entry.message.content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
+      if (text) return text;
+    }
+    return '';
+  }
+
+  async function view(source: string, ctx: ExtensionContext) {
+    if (ctx.mode !== 'tui' || stopped || viewerController) return;
+    if (!config.enabled || !settings?.getShowImages()) {
+      ctx.ui.notify('Enable Rich Markdown and Pi images before opening the visual viewer.', 'info'); return;
+    }
+    if (Buffer.byteLength(source, 'utf8') > 256_000) {
+      ctx.ui.notify('Visual selection is limited to 256 KB of Markdown. Source is unchanged.', 'info'); return;
+    }
+    const items = collectVisuals(tui, source);
+    if (!items.length) { ctx.ui.notify('No complete Mermaid diagram or image found. Try /rich-markdown view demo, or Ctrl+Alt+V for the current draft.', 'info'); return; }
+    const controller = new AbortController();
+    viewerController = controller;
+    let cache: VisualCache | undefined;
+    try {
+      let item = items[0];
+      if (items.length > 1) {
+        const labels = items.map((entry, index) => `${index + 1}. ${tui.stripTerminalSequences(entry.title).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 100)}`);
+        const selected = await ctx.ui.select(items.length === 64 ? 'Open diagram or image (first 64)' : 'Open diagram or image', labels, { signal: controller.signal });
+        if (!selected || controller.signal.aborted) return;
+        item = items[labels.indexOf(selected)];
+        if (!item) return;
+      }
+      const visual = await viewerSource(item, ctx, tui, controller.signal);
+      if (stopped || controller.signal.aborted) return;
+      if (!visual) { ctx.ui.notify('Image unavailable or permission declined. Remote images require the separate browser-preview confirmation.', 'info'); return; }
+      const listeners = new Set<() => void>();
+      cache = new VisualCache({ onChange: () => { for (const listener of listeners) listener(); } });
+      viewerCache = cache;
+      const task = showVisualViewer(tui, ctx.ui, { source: visual, title: item.title, signal: controller.signal,
+        request: request => cache!.getLatest(request),
+        images: () => !controller.signal.aborted && (settings?.getShowImages() ?? false),
+        enabled: () => !stopped && config.enabled,
+        subscribe: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; } });
+      viewerTask = task;
+      try { await task; } finally { if (viewerTask === task) viewerTask = undefined; }
+    } catch {
+      if (!stopped && !controller.signal.aborted) ctx.ui.notify('The visual viewer could not open. Source and editor state are unchanged.', 'warning');
+    } finally {
+      await cache?.dispose();
+      if (viewerCache === cache) viewerCache = undefined;
+      if (viewerController === controller) viewerController = undefined;
+    }
+  }
+
+  pi.registerShortcut('ctrl+alt+v', {
+    description: 'Zoom diagrams and images from the current draft without submitting it',
+    handler: async ctx => { if (ctx.mode === 'tui') await view(ctx.ui.getEditorText(), ctx); },
   });
 
   pi.registerCommand('rich-markdown', {
-    description: 'Rich rendering: status/setup, demo [math|blocks], source, preview/export, on/off, math auto|text, images on/off, prompt on/off',
+    description: 'Rich rendering: status, setup [install], demo [math|blocks], view [demo], source, preview/export, on/off, input rich|source, assist on/off, draft on/off, math auto|text, images on/off, prompt on/off',
     handler: async (args, ctx) => {
       const command = args.trim() || 'status';
       if (ctx.mode !== 'tui') {
         ctx.ui.notify('Rich Markdown is a TUI-only renderer; RPC/JSON/print output is unchanged.', 'info');
         return;
       }
-      if (command === 'status' || command === 'setup') {
-        const stats = math?.status();
-        const pictures = thumbnails?.status();
-        const images = adapter?.mathStatus();
+      if (command === 'view' || command === 'view demo') {
+        await view(command === 'view demo' ? DEMO : lastAnswer(ctx), ctx);
+        return;
+      }
+      if (command === 'setup install') {
+        if (setupController || !ctx.isIdle()) {
+          ctx.ui.notify('Wait until Pi is idle and any previous setup has finished, then retry.', 'warning');
+          return;
+        }
+        const owner = generation;
+        const controller = new AbortController();
+        setupController = controller;
+        try {
+          const result = await offerTerminalInstallation({
+            signal: controller.signal,
+            confirm: async recipe => {
+              const approved = await ctx.ui.confirm('Install optional Ghostty with Homebrew?',
+                `${installationCommand(recipe)}\n\nThis downloads an external application and may install Homebrew dependencies. It does not install Homebrew, other Pi plugins, or change terminal/Pi settings. The current terminal will not gain graphics support. Decline to keep text math and browser preview.`);
+              return approved && !stopped && generation === owner && ctx.isIdle();
+            },
+            progress: () => ctx.ui.notify('Installing Ghostty (up to 15 minutes). Reload/exit cancels the process; Homebrew may leave partial changes. Package-manager output is not added to this conversation.', 'info'),
+            run: async (command, args, options) => {
+              const job = runInstallCommand(command, args, options);
+              installProcess = job;
+              try { return await job; } finally { if (installProcess === job) installProcess = undefined; }
+            },
+          });
+          if (!stopped && generation === owner) ctx.ui.notify(
+            [result.message, ...result.report.guidance].join('\n'), result.status === 'failed' ? 'warning' : 'info');
+        } catch {
+          if (!stopped && generation === owner) ctx.ui.notify('Terminal setup could not complete. No automatic retry is made.', 'warning');
+        } finally {
+          if (setupController === controller) setupController = undefined;
+        }
+        return;
+      }
+      if (command === 'status') {
+        await showStatus(tui, ctx.ui, host => {
+          const protocol = tui.getCapabilities().images;
+          return {
+            version: RELEASE_VERSION, piVersion: VERSION, enabled: config.enabled,
+            adapterReady: Boolean(adapter) && !stopped, mathPreference: config.math,
+            showImages: settings?.getShowImages(), prompt: config.prompt, draft: config.draft, mode: host.mode,
+            input: config.input, assist: config.assist, inputReady: Boolean(richInput?.ready) &&
+              ctx.ui.getEditorComponent?.() === undefined,
+            terminal: terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
+              placeholderSupport(process.env, protocol)), cell: tui.getCellDimensions(),
+              showImages: true, fullscreen: host.mode === 'fullscreen' }),
+            math: math?.status(), thumbnails: thumbnails?.status(), images: adapter?.mathStatus(), startupError,
+          };
+        });
+      } else if (command === 'setup') {
         const protocol = tui.getCapabilities().images;
         const mode = terminal instanceof tui.TuiMainScreen ? 'regular' : terminal instanceof tui.TuiAltScreen ? 'fullscreen' : settings?.getTuiMode();
         const cells = tui.getCellDimensions();
         const report = terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
           placeholderSupport(process.env, protocol)), cell: cells, showImages: config.math === 'auto' && (settings?.getShowImages() ?? false),
           fullscreen: mode === 'fullscreen' });
-        if (command === 'setup') {
-          ctx.ui.notify([
-            `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
-            `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
-            `Math path: ${report.path}.`,
-            report.reason,
-            ...report.setup.map((line, index) => `${index + 1}. ${line}`),
-            'No terminal configuration or Pi source files are changed by setup.',
-          ].join('\n'), 'info');
-          return;
-        }
-        const reason = !adapter || !config.enabled ? 'Extension is inactive.' : config.math === 'unicode' ? 'Text math was explicitly selected.' :
-          report.reason;
+        const owner = generation;
+        const dependencies = await inspectTerminalSetup();
+        if (stopped || owner !== generation) return;
         ctx.ui.notify([
-          `Rich Markdown ${RELEASE_VERSION}: ${adapter && config.enabled ? 'on' : 'off'}; Pi ${VERSION}.`,
-          `Terminal: ${report.program}; TUI: ${mode ?? 'unknown'}; cell ${cells.widthPx}×${cells.heightPx}px.`,
-          `Math: ${config.math}; path: ${report.path}; show images: ${settings?.getShowImages() ?? false}; LaTeX guideline: ${config.prompt ? 'on' : 'off'}.`,
-          reason,
-          ...(command === 'status' && report.setup.length ? [`Setup: /rich-markdown setup`] : []),
-          'TUI: full-row colored cards, supported Mermaid diagrams, and local raster thumbnails. /rich-markdown demo blocks checks them together.',
-          'Inline labels: CJK punctuation recovery; code and escaped markers stay literal.',
-          'Text math fallback: aligned fractions, radical overbars, scripts, limits and matrices. /rich-markdown demo math shows them.',
-          images?.images ? `Kitty formulas: ${images.images} retained; ${Math.round(images.bytes / 1024)} KiB.` : '',
-          stats ? `MathJax jobs: ${stats.completed}; pending: ${stats.pending}; fallbacks: ${stats.failures}; last job: ${stats.lastJobMs ?? 'not measured'} ms.` : '',
-          stats?.disabled ? 'Math worker stopped after failures; text remains available. /reload retries.' : '',
-          pictures ? `Thumbnails: ${pictures.completed}; pending: ${pictures.pending}; failed jobs: ${pictures.failures}.` : '',
-          startupError ?? '',
-        ].filter(Boolean).join('\n'), 'info');
+          `Rich Markdown ${RELEASE_VERSION} · ${report.program}`,
+          `Pi image protocol: ${protocol ?? 'none'}; Unicode placeholders: ${report.placeholders ? 'yes' : 'no'}.`,
+          `Math path: ${report.path}.`,
+          report.reason,
+          ...report.setup.map((line, index) => `${index + 1}. ${line}`),
+          `Installed compatible terminals: ${dependencies.terminals.map(item => item.name).join(', ') || 'none found in checked locations'}.`,
+          dependencies.reason,
+          ...dependencies.guidance,
+          ...(dependencies.install ? ['Run /rich-markdown setup install to review and optionally install Ghostty.'] : []),
+          'Mermaid 12.2.0 uses an installed local Chrome/Chromium in a private, network-blocked headless profile. No browser is downloaded.',
+          'Set RICH_MARKDOWN_BROWSER to an absolute browser executable path if automatic discovery fails. Try /rich-markdown view demo.',
+          'Viewer: +/- zoom, arrows pan, f fit, 1 original size; fullscreen supports buttons, Ctrl+wheel and drag, not native pinch.',
+          'No other Pi plugins are required. Renderer libraries are package dependencies, not competing math extensions.',
+          'Setup is read-only. Only setup install can offer an installation, after confirmation.',
+        ].join('\n'), 'info');
+        return;
       } else if (command === 'clear-images') {
         adapter?.clearImages();
+        visuals?.clear();
         refresh();
-        ctx.ui.notify('Kitty formula images will be retransmitted on the next render.', 'info');
+        ctx.ui.notify('Owned images and visual caches cleared; current content will render again.', 'info');
       } else if (command === 'images on' || command === 'images off') {
         if (!settings || !ctx.isIdle()) {
           ctx.ui.notify('Image preference unchanged. Wait until Pi is idle (including compaction), then retry.', 'warning');
@@ -311,6 +516,15 @@ export default function richMarkdown(pi: ExtensionAPI) {
       } else if (command === 'on' || command === 'off') {
         saveConfig({ ...config, enabled: command === 'on' });
         ctx.ui.notify(`Rich Markdown ${command}.`, 'info');
+      } else if (command === 'input rich' || command === 'input source') {
+        saveConfig({ ...config, input: command === 'input rich' ? 'rich' : 'source' });
+        ctx.ui.notify(`Input view: ${config.input}. Existing draft text and submission keys are preserved.`, 'info');
+      } else if (command === 'assist on' || command === 'assist off') {
+        saveConfig({ ...config, assist: command === 'assist on' });
+        ctx.ui.notify(`Markdown typing assistance ${config.assist ? 'on' : 'off'}. Newline keys continue lists; Enter still submits.`, 'info');
+      } else if (command === 'draft on' || command === 'draft off') {
+        saveConfig({ ...config, draft: command === 'draft on' });
+        ctx.ui.notify(`Separate draft preview ${config.draft ? 'on' : 'off'}. The input view is unchanged.`, 'info');
       } else if (command === 'math auto' || command === 'math unicode' || command === 'math text') {
         saveConfig({ ...config, math: command === 'math auto' ? 'auto' : 'unicode' });
         await refreshSettings();
@@ -319,7 +533,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
         saveConfig({ ...config, prompt: command === 'prompt on' });
         ctx.ui.notify(`LaTeX prompt guideline ${config.prompt ? 'enabled' : 'disabled'}.`, 'info');
       } else {
-        ctx.ui.notify('Usage: /rich-markdown [status|setup|demo [math|blocks]|source|preview [demo]|export [demo]|on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
+        ctx.ui.notify('Usage: /rich-markdown [status|setup [install]|demo [math|blocks]|view [demo]|source|preview [demo]|export [demo]|on|off|input rich|source|assist on|off|draft on|off|math auto|text|images on|off|prompt on|off|clear-images]', 'warning');
       }
     },
   });

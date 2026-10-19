@@ -9,27 +9,28 @@ import { TOOL } from "../shared/features.mjs";
 // Stored in Pi session files; keep it, so earlier records still render.
 export const OUTPUT_ENTRY_TYPE = "output-translation";
 
-// Pi awaits turn_end handlers before it reads its queues or ends the run, so in the
-// TUI an answer's translation holds the turn only until the person interrupts or
-// queues more; the translation then goes on and its card lands later. Elsewhere an
-// abort also cancels it (RPC has no key to cancel with), and without a UI (print,
-// json) the run waits for it.
-function released(done, ctx, onAbort) {
+// Pi awaits lifecycle handlers before reading its queues or ending the run. A
+// long-lived TUI/RPC session releases that wait on interruption/queued input, but
+// completed output has its own lifetime. Print/JSON callers await the job itself
+// so a one-shot CLI cannot shut down before its display is ready.
+export function waitForOutputDisplay(done, ctx) {
   let timer, signal, stop;
   return Promise.race([done, new Promise((resolve) => {
-    stop = () => { onAbort?.(); resolve(); };
-    try { signal = ctx.signal; } catch { /* An invalidated context. */ }
+    stop = resolve;
+    try { signal = ctx.signal; } catch { resolve(); return; }
+    if (signal?.aborted) { resolve(); return; }
     signal?.addEventListener("abort", stop, { once: true });
-    timer = setInterval(() => { try { if (signal?.aborted) stop(); else if (ctx.hasPendingMessages?.()) resolve(); } catch { resolve(); } }, 100);
+    timer = setInterval(() => { try { if (signal?.aborted || ctx.hasPendingMessages?.()) resolve(); } catch { resolve(); } }, 100);
   })]).finally(() => { clearInterval(timer); signal?.removeEventListener("abort", stop); });
 }
 
 // turn_end has the authoritative saved message ID. Display-only metadata must
 // never replace a completed answer or enter the main model's context.
-export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {}) {
+export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined, "pi") } = {}) {
   let disposed = false, generation = 0, pending = 0, warned = false;
   // Each running translation, and how to record that something else stopped it.
   const active = new Map();
+  const claims = new Set();
   const handler = async (event, ctx) => {
     const message = event.message;
     // An answer cut at the token limit ('length') is the answer the person sees.
@@ -37,9 +38,13 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       message.content.some((p) => p.type === "toolCall")) return;
     const original = message.content.filter((p) => p.type === "text").map((p) => p.text).join("\n");
     // Classify only prose, before config, branch scans or traces.
-    if (!needsTranslation(original, { output: true }) || handler.nested?.(ctx)) return;
+    if (!needsTranslation(original, { output: true }) || (!event.subagent && handler.ownedByParent?.(ctx))) return;
     const owner = generation;
-    let manager, sessionId, controller, started = false, config, hasUI, tui;
+    const subagent = event.subagent;
+    const matches = (data) => subagent
+      ? data?.subagent?.toolCallId === subagent.toolCallId && data.subagent.index === subagent.index
+      : !data?.subagent && data?.messageEntryId === event.messageEntryId;
+    let manager, sessionId, controller, claim, started = false, config, hasUI, tui;
     let writer, trace, modelName, fallbackFrom, thinkingLevel;
     const assertCurrent = () => {
       if (disposed || owner !== generation || !manager || ctx.sessionManager !== manager || manager.getSessionId() !== sessionId) {
@@ -51,12 +56,15 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       if (!trace) {
         writer = createTraceWriter(manager, "output");
         trace = { schemaVersion: 1, direction: "output", requestId: randomUUID(),
-          receivedAt: new Date().toISOString(), original, messageEntryId: event.messageEntryId, traceFile: writer.path };
+          receivedAt: new Date().toISOString(), original,
+          ...(subagent ? { subagent } : { messageEntryId: event.messageEntryId }), traceFile: writer.path };
         writer.append({ ...trace, status: "started" });
       }
       if (!outcome) return;
       // A card that lands after later rows names the answer it belongs to.
-      const branch = manager.getBranch?.() || [], at = branch.findIndex((e) => e.id === event.messageEntryId);
+      const branch = manager.getBranch?.() || [], at = branch.findIndex((e) => subagent
+        ? e.type === "message" && e.message?.role === "toolResult" && e.message.toolCallId === (subagent.parentToolCallId ?? subagent.toolCallId)
+        : e.id === event.messageEntryId);
       const late = at >= 0 && branch.slice(at + 1).some((e) => e.type === "message");
       const data = { ...trace, ...outcome, model: modelName, ...(fallbackFrom && { fallbackFrom }), thinkingLevel,
         ...(late && { answerStart: original.trim().split("\n")[0].slice(0, 80) }), completedAt: new Date().toISOString() };
@@ -72,7 +80,8 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       assertCurrent();
       // Avoid duplicate delivery on a boundary retry; follow the active branch.
       if ((manager.getBranch?.() || []).some((e) => e.type === "custom" &&
-        e.customType === OUTPUT_ENTRY_TYPE && e.data?.messageEntryId === event.messageEntryId)) return;
+        e.customType === OUTPUT_ENTRY_TYPE && matches(e.data))) return;
+      if ([...claims].some((item) => item.owner === owner && item.manager === manager && item.sessionId === sessionId && matches(item))) return;
     } catch { return; } // An invalidated context: never touch a replacement session.
     try { config = getConfig(ctx); } catch (error) {
       // Output may be off: a configuration that cannot be read adds no card to
@@ -84,10 +93,14 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
       return;
     }
     controller = new AbortController();
+    claim = { owner, manager, sessionId, subagent, messageEntryId: event.messageEntryId };
+    claims.add(claim);
     // A session change, navigation or reload ends the job: its card says so.
     active.set(controller, (why) => { try { if (trace) save({ status: "cancelled", error: `Output translation stopped by ${why}. Original answer retained.` }); } catch { /* Never block the change. */ } });
-    const hostSignal = hasUI ? undefined : ctx.signal;
-    const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
+    // An ordinary agent abort must not discard an already-completed answer in
+    // any mode. Only explicit cancellation, invalidation or the display batch's
+    // owned signal stops this work; never inherit the producing turn's signal.
+    const signal = AbortSignal.any([controller.signal, event.signal].filter(Boolean));
     const ask = (fallback) => async (context, { config, signal }) => {
       assertCurrent();
       signal.throwIfAborted();
@@ -121,6 +134,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
         } catch { /* Invalidated context getters must not escape. */ }
       } finally {
         active.delete(controller);
+        claims.delete(claim);
         if (started && --pending === 0) {
           try {
             assertCurrent();
@@ -129,8 +143,13 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig() } = {})
         }
       }
     })();
-    await (hasUI ? released(done, ctx, tui ? undefined : () => controller.abort(new Error("Output translation cancelled"))) : done);
+    // A subagent batch owns the UI wait around its whole queue, so its answers
+    // stay sequential even after the parent turn is released back to Pi.
+    await (hasUI && !subagent ? waitForOutputDisplay(done, ctx) : done);
   };
+  // Only the subagent adapter constructs these subjects. No synthetic message ID
+  // or message injection: toolCallId + result index identify a display-only card.
+  handler.subagent = (message, subject, ctx, signal) => handler({ outcome: "completed", message, subagent: subject, signal }, ctx);
   handler.cancel = () => {
     const count = active.size;
     for (const controller of active.keys()) controller.abort(new Error("Output translation cancelled"));

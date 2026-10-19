@@ -7,12 +7,15 @@ English | [简体中文](README.zh-CN.md)
 
 **One vault, two file lists: your own notes above, what you keep for your agents below, and no extra folders.**
 
-Split Explorer is an Obsidian plugin for vaults that people share with AI agents. It splits the file explorer in two: the usual **Files** list becomes the **Human** section, and an **Agent** section sits below it. Both show the vault's real folders; each lists only the files that belong to it, together with the folders that lead to them. Nothing is moved and no "Agent" or "Human" folders are created, so the folder structure stays as deep as it was. The plugin has no dependencies and no build step: `main.js` is the source.
+Split Explorer is an Obsidian plugin for vaults that people share with AI agents. It splits the file explorer in two: the usual **Files** list becomes the **Human** section, and an **Agent** section sits below it. Both show the vault's real folders; each lists only the files that belong to it, together with the folders that lead to them. Nothing is moved and no "Agent" or "Human" folders are created, so the folder structure stays as deep as it was. Hidden folders such as `.claude` can be shown too; rules and a history for undo and restore live in files you can share through Git. The plugin has no dependencies and no build step: `main.js` is the source.
 
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Hidden folders](#hidden-folders)
+- [History, undo and restore](#history-undo-and-restore)
+- [Sharing through Git](#sharing-through-git)
 - [Settings and commands](#settings-and-commands)
 - [Data and privacy](#data-and-privacy)
 - [Development and tests](#development-and-tests)
@@ -23,8 +26,12 @@ Split Explorer is an Obsidian plugin for vaults that people share with AI agents
 
 - **Two sections, the same folders.** A note about a project can sit in the Human section while its agent instructions sit in the Agent section, both under the same project folder. A folder appears in each section that has something inside it; an empty folder stays in the section it belongs to.
 - **Notes say where they belong.** A note with the property `workspace: agent` goes to the Agent section, `workspace: human` to the Human section. Agents can set the property themselves when they write notes, and any tool that reads front matter sees it.
-- **Rules for folders and other files.** Agent rules, written like `.gitignore`, send whole folders, file types or names to the Agent section; a line starting with `!` sends them back. A vault can carry its own rules in a `.split-explorer` file, so everyone who shares it sees the same split; each device can add rules of its own. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` start in Agent.
+- **Rules for folders and other files.** Agent rules, written like `.gitignore`, send whole folders, file types or names to the Agent section; a line starting with `!` sends them back. The vault keeps its shared rules in a `.split-explorer` file, and each device can add rules of its own. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` start in Agent.
 - **Moving is one drag.** Drag files, folders or a selection from one list into the other, or right-click and choose **Move to Agent section** or **Move to Human section**. Notes and folders created from a section's buttons or menus stay in that section.
+- **Hidden folders when you want them.** Folders whose names start with a dot, such as `.claude`, `.agents` or `.github`, can be shown in either section, on the device you choose.
+- **Undo with safety checks.** While enabled, a history records moves and saved rules edits. Undo one change, preview going back to before it, or restore a split you saved, subject to the safeguards below.
+- **Made for Git.** The rules and the history are plain files you can track and sync through Git, with optional Git-plugin integration.
+- **Settings that explain themselves.** The settings are grouped, show the pattern syntax with examples, and tell for any file or folder which property or rule line places it.
 - **The rest of the explorer keeps working.** Each section is Obsidian's own file explorer, with its sorting, filter box, drag and drop, renaming and context menus. Each remembers its own expanded folders. **Reveal file in navigation**, breadcrumbs and folder bookmarks open the section that has the item, and the open file is highlighted only where it is listed.
 - **Fits your vault.** Theme styles apply to both sections, icons from the [Iconic](https://github.com/gfxholo/iconic) plugin appear in both, and the plugin's words follow Obsidian's language (English or Simplified Chinese).
 
@@ -34,7 +41,9 @@ Split Explorer is an Obsidian plugin for vaults that people share with AI agents
 2. Otherwise the Agent rules that match the item itself: first the vault's rules, then this device's. When several lines match, the last one wins, so a device's own line beats the vault's.
 3. Otherwise the section of the folder it is in, and so on up to the vault root, where everything is Human.
 
-The nearest level decides: a note's property beats a rule for its folder, and a rule for a subfolder beats one for its parent.
+The nearest level decides: a note's property beats a rule for its folder, and a rule for a subfolder beats one for its parent. **Settings → Split Explorer → Check an item** tells for any path which of these decides it.
+
+The **Property** name is a per-device setting. Changing it does not migrate existing notes or rename their properties; use the same property name on every device sharing the split.
 
 ### Agent rules
 
@@ -56,18 +65,19 @@ One pattern per line, matched without regard to case:
 A `.split-explorer` file at the vault root holds rules for everyone who has the vault, for example everyone who clones it from Git. It uses the same patterns, one per line:
 
 ```text
-# Agent rules for this vault
+# Split Explorer: Agent rules for this vault, written as in .gitignore
 /00-System
 !/00-System/Templates
 ```
 
-- Edit it in **Settings → Split Explorer → Agent rules for this vault**, or with any editor or agent; Obsidian hides files whose names start with a dot. The plugin notices changes on disk, such as a Git pull, at once.
-- The plugin writes the file only when you edit that box, or when you rename or move a folder or file named in it inside Obsidian, so the line follows. Comments, blank lines and line endings are kept.
-- Moving items between sections never edits the file: it adds or removes a line in this device's rules, which come after the vault's and so can override them.
+- Edit it in **Settings → Split Explorer → Agent rules for this vault** and press **Save**, or use any editor or agent; Obsidian hides files whose names start with a dot. The plugin notices changes on disk, such as a Git pull, at once. Settings textareas keep drafts until you choose **Save** or **Discard draft**; see [Settings and commands](#settings-and-commands).
+- Moving a folder or a file that is not a note writes the file, unless **Save moves in** is set to **This device only**: the move removes the lines that name exactly that item, in this vault's rules and in this device's, and adds one to this vault's rules only when the other rules and the item's folder would not already put it where you moved it. If a pattern on this device still overrides it, this device gets a line as well. A file that a move creates starts with the comment line shown above.
+- The plugin also writes the file when you save that box, when you rename or move a folder or file named in it inside Obsidian, so that the line follows, and when you undo or restore a change. Comments, blank lines and line endings are kept.
 
 ## Requirements
 
-- Obsidian 1.14 or newer on desktop, with the core **Files** plugin turned on. Tested with Obsidian 1.14.4 on macOS.
+- Obsidian 1.14 or newer on desktop, with the core **Files** plugin turned on. Current hidden-folder, history and settings smoke checks used Obsidian 1.14.4 on macOS in an isolated synthetic vault; see the [test record](docs/testing.md).
+- Optional: the [Git plugin](https://github.com/Vinzent03/obsidian-git) (Obsidian Git), to commit and sync the rules and the history from inside Obsidian. Prior-session checks used version 2.41.1.
 
 ## Installation
 
@@ -84,7 +94,7 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
 ## Usage
 
 - **Move items between sections.** Drag files, folders or a selection from one list and drop them anywhere in the other list, or on its **Agent** or **Human** label. Or right-click → **Move to Agent section** / **Move to Human section**; with several items selected, the menu offers to move those that are not already there. A command does the same for the open file.
-- **What moving changes.** Moving a note sets its property, or removes it when the note's folder already puts it in the target section. Moving a folder, an image or any other file that is not a note adds a line such as `/Projects/Specs` (or `!/Projects/Specs` for Human) to this device's Agent rules, or removes it when it is no longer needed. Rule lines, the device's and the vault's, follow renames and moves made inside Obsidian.
+- **What moving changes.** Moving a note sets its property, or removes it when the note's folder already puts it in the target section. Moving a folder, an image or any other file that is not a note adds a line such as `/Projects/Specs` (or `!/Projects/Specs` for Human) to this vault's `.split-explorer`, or to this device's rules when **Save moves in** says so, and removes it when it is no longer needed. Rule lines, the device's and the vault's, follow renames and moves made inside Obsidian.
 - **Create in a section.** The **New note** and **New folder** buttons and folder menus of a section keep what they create in that section. A note created this way gets its property right away; with Templater's folder templates, the template is still applied and the property is kept.
 - **Have agents file their notes.** Ask your agents, for example in `AGENTS.md`, to start the notes they write for themselves with:
 
@@ -94,36 +104,104 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
   ---
   ```
 
-- **Turn the split off.** Close the Agent section's tab: Files lists everything again. **Show Agent section** (command or settings) brings it back.
+- **Undo a change.** Run **Undo the last section change**, or open the history; see [History, undo and restore](#history-undo-and-restore).
+- **Turn the split off.** Turn off **Split the file explorer** in the settings, or close the Agent section's tab: Files lists everything again. The same switch, or the command **Show Agent section**, brings it back.
 
 Dragging between the two lists only changes the items' section: nothing moves on disk, wherever in the other list you drop them. Dragging within one list still moves files between folders, as in Obsidian.
 
+## Hidden folders
+
+Obsidian leaves out files and folders whose names start with a dot, and agents keep a lot there: `.claude` holds Claude Code's commands, agents and skills, `.agents` and `.codex` hold other agents' files, and `.github` holds workflows and Copilot instructions. To see them:
+
+1. Open **Settings → Split Explorer → Hidden folders**, which lists the hidden folders at the vault root.
+2. Choose **Show in Agent** or **Show in Human** for a folder. It appears at once in that section, with what it contains; **Hidden** takes it out again.
+
+- **Hidden items to show**, below the folders, holds the same choices as lines and takes more: a name such as `.github` shows every folder with that name at any depth, a path such as `/Projects/App/.vscode` only that one, and a line starting with `!` hides a match again. A hidden folder inside a shown one, such as `.claude/.cache`, needs a line of its own. Text edits require **Save**; **Discard draft** reloads the current list. Literal allowlist paths follow renames and moves made inside Obsidian.
+- Shown folders are part of the vault on this device. Notes in them open in the editor, appear in search, the graph and links, and can be moved, renamed and dragged like any other. Files that Obsidian cannot open, such as JSON or YAML, are listed only when **Files and links → Detect all file extensions** is on.
+- `.git` (at any depth), Obsidian's configured settings folder (normally `.obsidian`) and `.split-explorer-history` are never shown. This protection is case-insensitive: `.GIT`, for example, cannot bypass it.
+- The choice is kept on this device. Hiding a folder again, or turning the plugin off, takes it out of the vault in Obsidian: nothing changes on disk, and notes from it that are open close as they would if they were deleted.
+
+## History, undo and restore
+
+With recording enabled, Split Explorer records changes it writes to the split: moves, whether by dragging, a menu or a command; items created in a section; rules saved in the settings; rules shared from a device; undos and restores. The records are in `.split-explorer-history/` at the vault root, in separate monthly JSON Lines journals named `YYYY-MM-<device-id>.jsonl`. Random per-device IDs reduce conflicts; copied device identities can still make two installations write the same journal. Each record holds its time, the device and, if you gave one, your name.
+
+- **Undo** reverts one change. A note is reverted only if its current property exactly matches the recorded post-change key and value (or absence), not merely the same section. Rules use an ordered reverse patch that preserves later non-overlapping edits; ambiguous or overlapping edits are skipped and reported. **Redo**, on an undo, applies the change again. **Undo the last section change** undoes this device's latest change; run it again to go further back.
+- **Restore…** previews reversing a change and the later recorded changes. On a saved split, it restores the recorded vault rules and note properties, plus device rules only on the device that saved it. Unlike Undo, an explicit restore can replace later edits within that scope; it does not reset every note currently in the vault.
+- **Save the current split** keeps a restore point with an optional name, both rule lists, the configured property name and an entry for each indexed note whose metadata is available on this device. An explicit `null` records a known absence of the section property; unavailable metadata is omitted, not treated as absence. Restoring it touches only recorded/observed note paths: notes added later or not indexed at capture time, including hidden notes visible only on another device, keep their properties. Legacy sparse snapshots restore only their explicitly listed paths. Restored rules can still change which section those notes inherit. An initial snapshot is also saved before the first recorded change.
+- Undo and restore follow renames made in Obsidian, so a folder renamed since is still found. They are recorded too, so a restore can itself be undone.
+- Malformed, incomplete or newer-format records are not actionable, and restore refuses to cross them. A snapshot saved with a different property name cannot be restored under the current property setting.
+- Failed writes are reported, not advertised as saved. If note or rule writes succeed but the history append fails, changes may remain without an undo record; fix the error, then save a new restore point.
+- Open the history with **Settings → Split Explorer → Show the history** or the command **Show the history of section changes**; the settings also list the five latest changes. **Keep a change history** turns recording off, after which nothing is written to the folder. Re-enable it to undo or restore, so those actions can also be recorded and undone.
+
+## Sharing through Git
+
+To share the split, track and commit the notes (which hold their properties), `.split-explorer` (vault rules) and `.split-explorer-history/` (history). Git-plugin integration does not enable automatic commits or sync, override ignore rules, or guarantee that untracked files are included. Your Git and Git-plugin configuration still decide what is committed and synced.
+
+From the vault's Git repository, check ignores, status and tracked paths before relying on sync:
+
+```sh
+git check-ignore -v -- .split-explorer .split-explorer-history/
+git status --short --untracked-files=all
+git ls-files -- .split-explorer .split-explorer-history/
+```
+
+Repeat `git check-ignore -v --` and `git ls-files --` with the actual note and journal-file paths too: a child file can be ignored even when its directory is not. `check-ignore` prints matching ignore rules (exit 1 means none matched). Resolve unintended ignores and add the intended files to Git.
+
+- **Automatic commits.** The Git plugin's **Auto commit-and-sync after stopping file edits** waits for edits that Obsidian reports, and Obsidian reports none for files whose names start with a dot. After writing `.split-explorer` or history, Split Explorer nudges that timer when available. You must enable automatic commits/sync yourself; timer-based and interval-based commits still obey the Git plugin's settings and Git's ignore/tracking rules.
+- **Pulled changes apply at once.** When a pull brings a changed `.split-explorer`, the split follows; pulled history appears in the history window. An unfinished settings draft is kept, but saving stale rules is refused.
+- **Two devices, one file.** If two devices change `.split-explorer` between syncs, Git may report a merge conflict. Split Explorer then applies the lines from both sides and says so, and **Settings → Split Explorer → Agent rules for this vault → Keep both sides** removes the conflict markers. To have Git keep both sides itself, **Settings → Split Explorer → Git → Add to .gitattributes** adds the line `.split-explorer merge=union`. Review the resulting rule order: the last matching line wins. Separate random per-device monthly history journals reduce conflicts, but copied device identities can still conflict.
+- Vaults often keep plugin settings (`data.json`) out of Git, as the Orbit Labs team vault does, so this device's rules stay on this device. **Share this device's rules** moves them into `.split-explorer`. Set the same **Property** name on each device; sharing rules does not migrate note properties.
+
 ## Settings and commands
 
-**Settings → Split Explorer**:
+**Settings → Split Explorer** starts with what the split shows now. The vault-rules, device-rules and hidden-items textareas use explicit **Save** / **Discard draft**, not delayed autosave. Drafts survive settings redraws and incoming Git changes. If the underlying rules or hidden-item selections changed while you edited, Save refuses the stale draft instead of overwriting them: copy any text you need, discard to reload the current list, then edit again. Failed rule/settings writes keep the draft and report an error. Already-queued settings saves that include a failed earlier edit are rejected too; retry after the queue finishes.
+
+Settings:
 
 | Setting | What it does | Default |
 |---|---|---|
-| Agent section → **Show** | Open the Agent section next to Files | — |
+| **Sections** | | |
+| Split the file explorer | Show the Agent section next to Files; turned off, Files lists everything | On once installed |
 | Agent section position | Below Files or above Files; changing it moves an open Agent section | Below Files |
-| Property | The note property that names a section; its value is `agent` or `human` | `workspace` |
+| Section labels | Show **Human** and **Agent** above the two lists; the labels are also drop targets | On |
+| **Notes** | | |
+| Property | The note property that names a section; its value is `agent` or `human`. Changing the name does not migrate notes; use the same name on every device | `workspace` |
+| **Folders and other files** | Pattern examples for the rules | |
+| Save moves in | Where moving a folder or a file that is not a note saves its rule line: **This vault (.split-explorer)** or **This device only** | This vault |
 | Agent rules for this vault | Patterns kept in `.split-explorer` at the vault root, shared with everyone who has the vault; see [Rules for the whole vault](#rules-for-the-whole-vault). While the box is empty, no file is created | Empty |
 | Agent rules on this device | Patterns kept in this device's plugin settings, applied after the vault's; see [Agent rules](#agent-rules) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` |
-| Section labels | Show **Human** and **Agent** above the two lists; the labels are also drop targets | On |
+| Share this device's rules | Moves this device's rule lines into `.split-explorer` | — |
+| Check an item | Type a path to see its section and the property or rule line that decides it | — |
+| **Hidden folders** | | |
+| A hidden folder at the vault root | **Hidden**, **Show in Agent** or **Show in Human**; see [Hidden folders](#hidden-folders) | Hidden |
+| Hidden items to show | Names and paths of hidden folders and files to show, one per line | Empty |
+| **History** | | |
+| Keep a change history | Record changes in `.split-explorer-history/`; see [History, undo and restore](#history-undo-and-restore) | On |
+| Your name in the history | Shown next to this device's changes, for example a GitHub account; without it, the device's ID | Empty |
+| Show the history | Opens the history window | — |
+| Save the current split | Saves a restore point | — |
+| Recent changes | The five latest changes, with **Undo** and **Restore…** | — |
+| **Git** | | |
+| Merge .split-explorer line by line | Adds `.split-explorer merge=union` to `.gitattributes`; see [Sharing through Git](#sharing-through-git) | — |
 
 Commands:
 
 - **Show Agent section**
 - **Move current file to Agent section**
 - **Move current file to Human section**
+- **Undo the last section change**
+- **Show the history of section changes**
+- **Save the current split**
 
 ## Data and privacy
 
-- The plugin makes no network requests.
-- Settings and this device's rules are stored in `.obsidian/plugins/orbit-split-explorer/data.json`. Vaults that keep plugin `data.json` files out of Git, as the Orbit Labs team vault does, keep these rules per device.
-- The vault's rules are stored in `.split-explorer` at the vault root and travel with the vault; note properties travel with the notes.
-- Notes change only when you move one: a single property is added or removed through Obsidian's own front matter editing. A note whose front matter is not valid YAML is left untouched, and a notice says so.
-- A per-device flag in Obsidian's local storage records that the Agent section has been opened once, so that closing it is respected.
+- The plugin makes no network requests. The Git plugin does its own syncing; Split Explorer only nudges its commit timer and never commits, pulls or pushes itself or enables automatic sync.
+- This device's settings and rules, including the property name, hidden items to show and your name in the history, are stored in `.obsidian/plugins/orbit-split-explorer/data.json`. Vaults that keep plugin `data.json` files out of Git, as the Orbit Labs team vault does, keep these per device.
+- The vault's rules are stored in `.split-explorer` at the vault root; note properties live in the notes. Git shares them only when the corresponding files are tracked, committed and synced.
+- The history in `.split-explorer-history/` holds, for each change, its time, a random ID for the device, the name you gave, the paths of the items moved or renamed, the rule texts before and after, and the property values before and after. A saved split holds both rule lists, the configured property name and each observed note's section property, including explicit `null` for known absence; unindexed notes and notes with unavailable metadata are not captured. Everyone with these files can read them. **Keep a change history** stops new records; delete the folder to remove old ones.
+- Notes change only when you move one, or undo or restore a change: a single property is added, changed or removed through Obsidian's own front matter editing. A note whose front matter is not valid YAML is left untouched, and a notice says so.
+- Shown hidden folders enter the vault on this device only, so Obsidian's search and other plugins there see their notes too. `.gitattributes` changes only when you press its button.
+- Obsidian's local storage holds two per-device values for the vault: a flag recording that the Agent section has been opened once, so that closing it is respected, and the random device ID used in the history.
 
 ## Development and tests
 
@@ -134,20 +212,23 @@ cd Obsidian/split-explorer
 npm test
 ```
 
-The tests cover rule parsing and matching, renames and moves of rule lines, how notes, folders and empty folders are sorted into sections, settings validation, the English and Chinese strings, the method wrapping that the plugin relies on, and the release metadata. The behaviour inside Obsidian was checked in Obsidian 1.14.4 on macOS, in a separate test vault with the Things theme, Iconic 1.1.10 and Templater 2.25.1: the split layout and its position setting, the vault's rules file, moving notes, folders and other files, renames, creating from each section, reveals, highlighting, dragging between the lists and onto a label, turning the plugin and the split off and on, reloading, the settings page in English and Chinese, and the time to sort 5,000 notes. The [test record](docs/testing.md) lists each check, and the [development record](docs/development.md) explains the decisions behind them.
+The tests cover rule parsing and matching, renames and moves of rule lines in this vault's rules and this device's, Git conflict markers, sharing a device's rules, how notes, folders and empty folders are sorted into sections and what explains each, which hidden paths are shown, the adapter wrapper that indexes them, reading the history and planning undos, restores and saved splits across renames, the descriptions of history entries, settings validation, the English and Chinese strings, the method wrapping that the plugin relies on, and the release metadata. The existing host-check claims are **prior-session evidence**: Obsidian 1.14.4 on macOS in separate test vaults, with the Things theme, Iconic 1.1.10 and Templater 2.25.1 for 0.0.1/0.0.2, and with the Git plugin 2.41.1 and two clones for earlier unreleased work. They do not verify the current changes. **Current checks:** 105 offline tests passed, plus isolated Obsidian 1.14.4 smoke checks for hidden-note opening, moves, undo, snapshot restore, settings drafts and unload cleanup. Actual Git-plugin commit/pull/push and multi-machine sync remain unverified for this change. The [test record](docs/testing.md) is the place for actual checks and remaining gaps; the [development record](docs/development.md) explains the decisions.
 
 ## Limitations
 
 - Obsidian has no public API for filtering its file explorer, so the plugin wraps five methods of the explorer that it checked against Obsidian 1.14.4. If an update removes them, the plugin stays off and says so; an update that changes what they do could still need a new version of the plugin.
+- Showing hidden folders wraps one method of Obsidian's file system adapter, also checked against Obsidian 1.14.4. Without it, the hidden folder settings say so and nothing hidden is shown. Other plugins see shown items arrive as new files and leave as deleted ones; a plugin that acts on new files may act on them.
 - Desktop only; Obsidian on phones and tablets ignores the plugin and shows the usual Files list.
-- Rule lines follow renames made in Obsidian. A folder renamed or moved outside Obsidian, for example by a script, an agent or Git, loses its rule; the old line stays until you remove it. Notes keep their property wherever they move.
-- Obsidian Sync skips files whose names start with a dot, so it does not carry `.split-explorer`; vaults kept in sync by Obsidian Sync rely on each device's rules.
+- Rule lines and literal hidden-allowlist paths follow renames made in Obsidian, not renames or moves made outside it (for example by a script, an agent or Git). Old lines remain until you update them. Notes keep their property wherever they move.
+- Undo and restore find items by path, following recorded Obsidian renames; missing paths are skipped and reported. Changes outside Split Explorer are not recorded. Undo requires exact property values and a safe ordered rule reversal; an explicit restore can replace later edits only within its recorded scope. New or previously unindexed note paths are not cleared by a saved split. Times come from each device's clock.
+- Nudging the Git plugin's commit timer uses a non-public API inspected against version 2.41.1 in a prior session. If unavailable, use the Git plugin's own configured/manual commit and sync actions; neither a timer nor a later note edit guarantees inclusion of ignored or untracked files.
+- Obsidian Sync skips files and folders whose names start with a dot, so it carries neither `.split-explorer` nor the history; vaults kept in sync by Obsidian Sync rely on each device's rules.
 - Plugins other than Iconic that decorate the file explorer may only reach the Human section.
 - Changing Obsidian's language renames the commands after Obsidian restarts.
 
 ## Uninstalling
 
-Turn the plugin off in **Settings → Community plugins**, close the Agent tab (it then reads "Plugin no longer active"), and delete `<vault>/.obsidian/plugins/orbit-split-explorer/`, which also holds the settings and this device's rules. Delete `.split-explorer` at the vault root too if the vault has one and nobody else uses it. Notes keep any `workspace` property you set; search for `[workspace:agent]` or `[workspace:human]` to find them.
+Turn the plugin off in **Settings → Community plugins**, which also hides shown hidden folders again, close the Agent tab (it then reads "Plugin no longer active"), and delete `<vault>/.obsidian/plugins/orbit-split-explorer/`, which also holds the settings and this device's rules. Delete `.split-explorer` and `.split-explorer-history/` at the vault root too if nobody else uses them, and the `.split-explorer merge=union` line in `.gitattributes` if you added it. Notes keep any `workspace` property you set; search for `[workspace:agent]` or `[workspace:human]` to find them.
 
 ## License
 
