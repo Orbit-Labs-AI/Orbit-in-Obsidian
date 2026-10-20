@@ -1,0 +1,327 @@
+.orbit-identity-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.orbit-identity-status:hover,
+.orbit-identity-status:focus-visible {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.orbit-identity-status:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.orbit-identity-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: 0 0 auto;
+}
+
+.orbit-identity-status[data-state="ready"] .orbit-identity-status-dot {
+  background: var(--color-green);
+}
+
+.orbit-identity-status[data-state="error"] .orbit-identity-status-dot {
+  background: var(--text-error);
+}
+
+.orbit-identity-status[data-state="unavailable"] .orbit-identity-status-dot {
+  background: var(--color-orange);
+}
+
+.orbit-identity-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px;
+}
+
+.orbit-identity-modal h2,
+.orbit-identity-modal h3,
+.orbit-identity-modal p {
+  margin: 0;
+}
+
+.orbit-identity-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.orbit-identity-heading h2 {
+  margin-bottom: 6px;
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+}
+
+.orbit-identity-heading-icon,
+.orbit-identity-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  color: var(--text-accent);
+}
+
+.orbit-identity-heading-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.orbit-identity-heading-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.orbit-identity-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+
+.orbit-identity-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.orbit-identity-card strong {
+  display: block;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.orbit-identity-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+  background: var(--background-primary);
+}
+
+.orbit-identity-details {
+  display: grid;
+  gap: 6px;
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+
+.orbit-identity-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orbit-identity-actions button {
+  min-height: 32px;
+}
+
+.orbit-identity-callout,
+.orbit-identity-conflicts:not(:empty),
+.orbit-identity-diagnostics:not(:empty) {
+  padding: 12px 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.orbit-identity-diagnostics:not(:empty),
+.orbit-identity-conflicts:not(:empty) {
+  border-inline-start: 3px solid var(--text-error);
+}
+
+.orbit-identity-diagnostics h3 {
+  font-size: var(--font-ui-medium);
+}
+
+.orbit-identity-diagnostics ul {
+  margin: 8px 0;
+  padding-inline-start: 20px;
+}
+
+.orbit-identity-diagnostics:empty,
+.orbit-identity-conflicts:empty,
+.orbit-identity-inline-error:empty {
+  display: none;
+}
+
+.orbit-identity-inline-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.orbit-identity-setup {
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+}
+
+.orbit-identity-setup summary {
+  cursor: pointer;
+  color: var(--text-normal);
+}
+
+.orbit-identity-setup p {
+  margin-top: 10px;
+}
+
+.orbit-identity-setup pre,
+.orbit-identity-note-preview {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-small);
+}
+
+.orbit-identity-setup pre {
+  margin-top: 10px;
+}
+
+.orbit-identity-modal .setting-item {
+  padding: 10px 0;
+}
+
+.orbit-identity-modal .setting-item-control input[type="text"] {
+  width: min(260px, 100%);
+}
+
+.orbit-identity-settings > .orbit-identity-callout {
+  margin: 16px 0;
+}
+
+.orbit-identity-settings textarea {
+  resize: vertical;
+  min-width: 220px;
+}
+
+.orbit-identity-settings > p:last-child {
+  margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+  .orbit-identity-modal .setting-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .orbit-identity-modal .setting-item-control {
+    justify-content: stretch;
+  }
+
+  .orbit-identity-modal .setting-item-control input[type="text"] {
+    width: 100%;
+  }
+}
+
+.orbit-person {
+  --orbit-person-hue: 215;
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;
+  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);
+  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);
+  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;
+  vertical-align: middle; user-select: none; text-decoration: none;
+}
+.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }
+button.orbit-person { cursor: pointer; }
+button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
+.orbit-person:focus-visible, .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
+.orbit-author-control { display: inline-flex; align-items: center; margin-inline: 4px; }
+.orbit-author-control[hidden] { display: none !important; }
+.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }
+.orbit-property-person .metadata-property-value { min-height: 30px; }
+.orbit-identity-status-person { display: inline-flex; }
+.orbit-identity-status-person .orbit-person { height: 20px; width: 20px; min-width: 20px; font-size: 8px; }
+/* Member mentions: one pill per member color in Reading view, Live Preview and Source mode. */
+.orbit-mention .orbit-person-mention,
+.cm-content .orbit-mention-live {
+  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;
+  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);
+  border-radius: 999px; vertical-align: baseline; line-height: inherit;
+  background: hsl(var(--orbit-person-hue) 60% 92%);
+  color: hsl(var(--orbit-person-hue) 65% 26%);
+  font: inherit; font-weight: 500; letter-spacing: normal;
+  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.theme-dark .orbit-mention .orbit-person-mention,
+.theme-dark .cm-content .orbit-mention-live {
+  background: hsl(var(--orbit-person-hue) 30% 26%);
+  color: hsl(var(--orbit-person-hue) 70% 84%);
+}
+.orbit-mention .orbit-person-mention { user-select: text; }
+.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }
+.orbit-mention .orbit-person-mention:hover,
+.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
+.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }
+.orbit-person.orbit-person-large { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
+.orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
+.orbit-member-option small { color: var(--text-muted); }
+.orbit-member-list { margin: 12px 0; max-height: 55vh; overflow-y: auto; }
+.orbit-identity-avatar { border-radius: 50%; }
+.orbit-identity-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
+
+/* Document priority and permission. */
+.orbit-document-priority { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.orbit-document-priority[hidden] { display: none !important; }
+.orbit-document-priority:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-document-priority-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex: 0 0 auto; }
+.orbit-document-priority[data-priority="low"] .orbit-document-priority-dot { background: var(--color-blue); }
+.orbit-document-priority[data-priority="medium"] .orbit-document-priority-dot { background: var(--color-yellow); }
+.orbit-document-priority[data-priority="high"] .orbit-document-priority-dot { background: var(--color-orange); }
+.orbit-document-priority[data-priority="urgent"] .orbit-document-priority-dot { background: var(--color-red); }
+.orbit-document-priority[data-priority="urgent"] { color: var(--color-red); font-weight: var(--font-semibold); }
+.orbit-document-priority-lock { display: inline-flex; color: var(--text-muted); }
+.orbit-document-priority-lock svg { width: 12px; height: 12px; }
+.orbit-identity-path { overflow-wrap: anywhere; }
+.orbit-identity-policy .setting-item:first-of-type { border-top: none; }
+.orbit-identity-owner, .orbit-identity-people { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-identity-status {
+    transition: none;
+  }
+}
+
+/* Broadcast mentions (@all) */
+/* One accent pill in Reading view, Live Preview and Source mode, and the picker's avatar. The body prefix outranks
+   the per-theme member colors in either rule order; theme variables keep it legible in light and dark themes. */
+body .orbit-mention .orbit-person-mention.orbit-mention-all,
+body .cm-content .orbit-mention-live.orbit-mention-all,
+body .orbit-person.orbit-mention-all-avatar {
+  border-color: hsla(var(--interactive-accent-hsl), .45);
+  background: hsla(var(--interactive-accent-hsl), .15);
+  color: var(--text-accent);
+}
+body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
+body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
+.orbit-mention-all-avatar svg { width: 14px; height: 14px; }

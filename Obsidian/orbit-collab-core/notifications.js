@@ -1,0 +1,323 @@
+"use strict";
+
+// Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
+// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
+const { validLogin } = require("./core");
+const { digest } = require("./markdown");
+const { t } = require("./i18n");
+const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
+const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review"];
+// While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
+const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
+// Reason codes of activity rows. Comment relations accept both the activity module's spelling and the shorter one.
+const REASONS = [
+  ["bulk-change", "{name} changed {count} pages, including yours"], ["edited-your-page", "{name} edited your page"], ["edited-your-text", "{name} edited your text"],
+  ["replied-in-thread", "{name} replied in a thread you joined", "thread-reply"], ["commented-your-decision", "{name} commented on your decision", "comment-your-decision"],
+  ["commented-your-task", "{name} commented on your task", "comment-your-task"], ["commented-your-document", "{name} commented on your page", "comment-your-page"],
+  ["commented-your-text", "{name} commented on your text", "comment-your-text"], ["replied-to-you", "{name} replied to you", "reply"],
+  ["assigned-page", "{name} assigned a page to you"], ["mention-all", "{name} mentioned everyone"], ["comment-mention-all", "{name} mentioned everyone in a comment"],
+  ["mention", "{name} mentioned you"], ["comment-mention", "{name} mentioned you in a comment"], ["decision-request", "{name} asked for your decision"],
+  ["decision-result", "A decision has an outcome"], ["agent-finished", "Your agent finished a task: please review"],
+];
+const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, template, alias]) => [[code, template], ...(alias ? [[alias, template]] : [])]));
+// Rows that fold into one inbox row show the most specific reason among them (a later entry above ranks higher).
+const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
+const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
+const HEADLINE = ["kind", "reason", "line", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
+const NOTICES = {
+  "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
+  "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
+  "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
+  "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
+  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+};
+const clone = value => JSON.parse(JSON.stringify(value));
+const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const stamp = value => Number.isSafeInteger(value) && value >= 0;
+const text = max => value => typeof value === "string" && value.length <= max;
+const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
+const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
+const receipt = (status, at, until = 0) => ({ status, at, until });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true });
+// The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
+const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
+const FIELDS = {
+  id: value => typeof value === "string" && HASH.test(value), group: value => typeof value === "string" && value.length > 0 && value.length <= 1600,
+  kind: value => ROW_KINDS.includes(value), reason: value => typeof value === "string" && REASON.test(value),
+  sender: value => value === "" || validLogin(value), senders: value => Array.isArray(value) && value.length <= 50 && value.every(validLogin),
+  path: text(1024), line: value => Number.isSafeInteger(value) && value >= 0, eventId: text(256), commentId: text(256), topicKind: text(32), topicId: text(256), decisionId: text(256),
+  agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
+  head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
+  paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
+};
+const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
+const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
+  kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
+function initialState() {
+  return { schema: 2, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+}
+function validRow(row) {
+  return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
+}
+function validCursor(value) {
+  return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
+}
+function validateState(value) {
+  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 2
+    || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
+    || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+  let count = 0;
+  for (const [actor, bucket] of Object.entries(value.actors)) {
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+      || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
+      || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
+    const folds = Object.entries(bucket.folds);
+    if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
+    for (const [id, entry] of Object.entries(bucket.receipts)) {
+      if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
+      if (++count > LIMIT) throw new Error("Notification receipt capacity reached. Review a local migration; no receipts were removed.");
+    }
+  }
+  return clone(value);
+}
+// Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
+// because reminder IDs became stable per subject in schema 2.
+function migrateState(value) {
+  if (!object(value) || value.schema !== 1) return validateState(value);
+  if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+  const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
+  for (const [actor, receipts] of Object.entries(value.actors)) {
+    if (!validLogin(actor) || !object(receipts)) throw new Error("Invalid notification recipient receipts.");
+    next.actors[actor] = { ...emptyActor(), receipts: clone(receipts) };
+  }
+  return validateState(next);
+}
+function validRows(rows) {
+  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !["task", "decision", "document", "page"].includes(row.kind) || typeof row.targetId !== "string"
+    || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
+    || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
+  return [...new Map(rows.map(row => [row.id, row])).values()];
+}
+function pendingRows(state, actor, rows, now) {
+  const receipts = state.actors[actor]?.receipts || {};
+  return validRows(rows).filter(row => !row.acknowledged && (!receipts[row.id] || (receipts[row.id].status === "snoozed" && receipts[row.id].until <= now)));
+}
+// Copy only known, well-typed fields: a feed row never carries comment text or quotations into data.json.
+function inboxRow(input, now) {
+  if (!object(input) || !FIELDS.id(input.id)) return null;
+  const row = { id: input.id, group: FIELDS.group(input.group) ? input.group : `row:${input.id}`, kind: FIELDS.kind(input.kind) ? input.kind : "notice",
+    reason: FIELDS.reason(input.reason) ? input.reason : "activity", at: stamp(input.at) ? input.at : now, count: FIELDS.count(input.count) ? input.count : 1, read: false };
+  for (const key of Object.keys(FIELDS)) {
+    if (Object.hasOwn(row, key) || (key === "summary" && row.kind !== "agent")) continue;
+    let value = input[key];
+    if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
+    if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
+    row[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return row;
+}
+function merge(target, row) {
+  if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
+  target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
+  if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
+}
+// Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
+// expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
+function prune(bucket, rows, now) {
+  let changed = false;
+  const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!keep.has(id) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
+  return changed;
+}
+function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
+// Aliases are user content: they are values of t(), never keys.
+function displayName(login, roster = [], agent = false) {
+  const label = login ? roster.find(member => member?.id === login)?.label : "";
+  const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
+  return agent ? t("{name} (Agent)", { name }) : name;
+}
+function activityText(row, name) {
+  const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
+  if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
+  return t(own(TEMPLATES, row.reason, "{name} has an update for you"), { name, count: row.count });
+}
+function reminderText(row, name) {
+  if (row.kind === "page") return t("An agent page waits for your review");
+  // Only comment mentions carry a known sender; older Identity builds sent them without a category.
+  if (row.sender && (row.category === "comment-mention" || row.category === undefined)) return t("{name} mentioned you in a comment", { name });
+  return t(row.reason);
+}
+
+class NotificationDelivery {
+  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""), clock = Date.now }) {
+    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.clock = clock;
+    this.queue = Promise.resolve(); this.disposed = false;
+  }
+  serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
+  async persist(next) { validateState(next); await this.save(clone(next)); this.state = next; }
+  cursor(actor) { return this.state.actors[actor]?.cursor || null; }
+  receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
+  inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
+  recent(state, bucket, group, now) {
+    const time = bucket.folds[group];
+    return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
+  }
+  async settings(patch) {
+    return this.serial(async () => {
+      if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
+      const next = { ...clone(this.state), ...clone(patch) };
+      if (patch.kinds) next.kinds = { ...this.state.kinds, ...patch.kinds };
+      await this.persist(next);
+    });
+  }
+  // Merges activity rows into the inbox and moves the cursor in one save. A crash before that save replays the
+  // batch; stable row IDs and their receipts make the replay silent.
+  ingest(actor, batch, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
+      const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
+      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
+      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      let added = 0, folded = 0, duplicates = 0;
+      for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
+        const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
+        if (!row) throw new Error("Activity rows need a SHA-256 id.");
+        if (bucket.receipts[row.id]) { duplicates++; continue; }
+        if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
+        // A group that had a banner within its fold window updates its inbox row instead of raising another banner.
+        const recent = this.recent(next, bucket, row.group, now), target = created.get(row.group) || (recent ? bucket.inbox.find(item => item.group === row.group) : null);
+        if (target) { merge(target, row); bucket.receipts[row.id] = receipt("folded", now); folded++; continue; }
+        bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
+        if (recent) folded++; else added++;
+      }
+      bucket.inbox.sort((a, b) => b.at - a.at);
+      // Over the limit, the oldest rows that already had their turn leave first, and their receipts stay. A pending
+      // row leaves (folded, without a banner) only when nothing else can.
+      if (bucket.inbox.length > INBOX) {
+        const waiting = row => bucket.receipts[row.id]?.status === "pending";
+        const drop = new Set([...bucket.inbox].sort((a, b) => waiting(a) - waiting(b) || a.at - b.at).slice(0, bucket.inbox.length - INBOX).map(row => row.id));
+        for (const id of drop) if (bucket.receipts[id]?.status === "pending") bucket.receipts[id] = receipt("folded", now);
+        bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
+      }
+      if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
+      await this.persist(next);
+      return { status: "ingested", added, folded, duplicates };
+    });
+  }
+  refresh(actor, input, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
+      // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
+      const { reminders = [], feedHealthy = false, analyzed = () => true } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
+      let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
+      const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
+      // First activation per identity and the schema migration record current reminders quietly. A returning
+      // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
+      if (bucket.rebaseline) {
+        for (const row of rows) if (!bucket.receipts[row.id]) bucket.receipts[row.id] = receipt("baseline", now);
+        bucket.rebaseline = false; dirty = baseline = true;
+      }
+      if (prune(bucket, rows, now)) dirty = true;
+      if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
+      const banner = [], quiet = [], previous = new Map();
+      const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false ? banner : quiet).push({ activity: true, row });
+      banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
+      // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
+      for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
+      const docWindow = next.foldMinutes * MINUTE;
+      for (const row of rows) {
+        const entry = bucket.receipts[row.id];
+        // A new agent page waits briefly: the agent's notify.review, sent when it finishes, then carries the one
+        // banner for it. Without such a notice the page reminder banners once the grace period ends.
+        if (row.kind === "page" && !row.acknowledged && !entry && !this.recent(next, bucket, `review:${row.targetId}`, now)) {
+          bucket.receipts[row.id] = receipt("pending", now, now + PAGE_GRACE); dirty = true; continue;
+        }
+        const waiting = row.kind === "page" && entry?.status === "pending";
+        if (waiting && entry.until > now) continue;
+        if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
+        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "";
+        // An expired snooze is the member's own request, so it always fires.
+        const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
+        const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
+          || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
+          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now)));
+        (silent ? quiet : banner).push({ activity: false, row });
+        if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
+      }
+      for (const { row } of quiet) bucket.receipts[row.id] = receipt("folded", now);
+      if (!banner.length) { if (dirty || quiet.length) await this.persist(next); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
+      // Reserve BEFORE native delivery: reloads/crashes cannot produce a burst of duplicates. A crash in this
+      // small window can lose a banner, not the inbox.
+      for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
+      await this.persist(next);
+      const fail = async () => {
+        const failed = clone(next), target = failed.actors[actor];
+        for (const { row } of banner) target.receipts[row.id].status = "failed";
+        for (const [group, time] of previous) if (time === undefined) delete target.folds[group]; else target.folds[group] = time;
+        await this.persist(failed);
+      };
+      if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
+      // One native banner per refresh, regardless of batch size. Every row stays in the inbox or the To do list.
+      const first = this.line(banner[0], next, context), id = banner.length === 1 ? banner[0].row.id : null;
+      const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
+      let result;
+      try { result = this.notify({ title: "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
+      catch { result = { ok: false, status: "error" }; }
+      if (!result?.ok) {
+        await fail();
+        this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
+      }
+      return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+    });
+  }
+  // Banner text: the sender and the action only; previews add the page or topic title.
+  line({ activity, row }, state, context) {
+    const name = displayName(row.sender, members(context), row.agent === true && row.kind !== "agent");
+    const body = activity ? activityText(row, name) : reminderText(row, name);
+    let title = "";
+    if (state.previews) { try { title = String(this.title(row, context) || "").trim(); } catch { title = ""; } }
+    return title ? t("{text}: {title}", { text: body, title }) : body;
+  }
+  snooze(actor, id, milliseconds, rows, context) {
+    return this.serial(async () => {
+      if (!this.current(actor, context) || !validLogin(actor) || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder or identity changed; refresh before snoozing.");
+      if (!Number.isSafeInteger(milliseconds) || milliseconds < 60000 || milliseconds > 30 * DAY) throw new Error("Snooze must be between one minute and 30 days.");
+      const next = clone(this.state), now = this.clock();
+      if (!Object.hasOwn(next.actors, actor)) throw new Error("Wait for the notification baseline before snoozing.");
+      next.actors[actor].receipts[id] = receipt("snoozed", now, now + milliseconds); await this.persist(next);
+    });
+  }
+  retry(actor, rows, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Refresh the current identity before retrying.");
+      const next = clone(this.state), bucket = next.actors[actor];
+      if (!bucket) return;
+      for (const row of validRows(rows)) if (!row.acknowledged && bucket.receipts[row.id]?.status === "failed") delete bucket.receipts[row.id];
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "failed") bucket.receipts[row.id] = receipt("pending", this.clock());
+      await this.persist(next);
+    });
+  }
+  markRead(actor, ids, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
+      if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
+      const next = clone(this.state), wanted = ids && new Set(ids);
+      let changed = 0;
+      for (const row of next.actors[actor]?.inbox || []) if (!row.read && (!wanted || wanted.has(row.id))) { row.read = true; changed++; }
+      if (changed) await this.persist(next);
+      return { changed };
+    });
+  }
+  markAllRead(actor, context) { return this.markRead(actor, null, context); }
+  dispose() { this.disposed = true; }
+}
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, rowId, LIMIT, INBOX, KINDS };

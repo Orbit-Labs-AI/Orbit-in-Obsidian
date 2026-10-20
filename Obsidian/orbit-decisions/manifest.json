@@ -1,0 +1,10 @@
+{
+  "id": "orbit-decisions",
+  "name": "Orbit Decisions",
+  "version": "0.0.2",
+  "minAppVersion": "1.5.0",
+  "description": "Transparent, attributed decisions in Markdown with explicit ballots, immutable definitions and owner-recorded outcomes.",
+  "author": "Orbit Labs",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": true
+}

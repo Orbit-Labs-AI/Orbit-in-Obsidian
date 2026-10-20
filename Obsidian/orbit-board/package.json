@@ -1,0 +1,24 @@
+{
+  "name": "@orbit-labs-ai/orbit-board",
+  "version": "0.0.2",
+  "private": true,
+  "description": "A member-aware Markdown task workspace with compact lists, board columns, Tasks and Bases integration.",
+  "main": "main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "Orbit Labs contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/orbit-board"
+  },
+  "keywords": ["obsidian", "kanban", "tasks", "collaboration", "orbit"],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "node ../orbit-collab-core/build.mjs",
+    "test": "node ../orbit-collab-core/build.mjs --check && node --test ../orbit-collab-core/test/*.test.cjs",
+    "check": "for f in src/*.js; do node --check \"$f\" || exit 1; done && bash -n install.sh"
+  }
+}

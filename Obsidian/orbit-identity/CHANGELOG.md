@@ -1,0 +1,80 @@
+# Changelog
+
+English | [简体中文](CHANGELOG.zh-CN.md)
+
+## Unreleased
+
+- Mention everyone with `@all`, `@所有人` or `@everyone` (any case, also `@{all}`): it mentions and assigns every member, like mentioning each of them.
+- The `@` picker has an **@All** row (`@所有人` in Chinese) with a people icon and the hint "Notify every member"; choosing it inserts `@all`. It comes first for `@` alone or a complete word such as `@all`; for a partial word such as `@al`, members whose names start with it come first, so Enter never broadcasts by accident.
+- `@` completion now also works in Orbit comment composers.
+- A broadcast mention shows as an accent-colored `@所有人` / `@All` pill in Reading view and Live Preview; clicking it opens your own Board view.
+- The aliases `All`, `所有人` and `Everyone` are reserved for mentioning everyone.
+- Comments moved to Orbit Comments. Identity no longer contains the comment service or the discussion styles; without Orbit Comments, comment requests answer "Enable Orbit Comments to use comments." and comment reminders open their task or decision.
+- Reminders keep one stable ID per task assignment, vote, comment mention and review page, so status or due-date changes no longer raise them again. Items acknowledged before the upgrade may show once more.
+- Agent pages waiting for your review (`origin: agent`, `status: review`, `orbit_reviewers` naming you) appear as reminders and open the page.
+- With Orbit Notify enabled, **Show my reminders** and the reminder count open Notify's inbox.
+
+- Create your `个人看板.md` and `任务与待办.md` automatically at startup and identity refresh, as Orbit-managed files without Agent provenance; attribution never adds you as their author. When an exclusion covers them, the status bar names the rule to remove (no popup), and the files appear within seconds after it is lifted.
+- No mention completion inside hidden, private or archived notes; mention highlighting already skipped them.
+- One-word Latin aliases show their first two letters in avatars (FHGS → FH, alphainfix → AL).
+
+- Highlight member mentions in Live Preview, Source mode and Reading view, each member in a stable color. Live Preview shows the alias as a pill; clicking a mention opens that member's Board, or their read-only member card.
+- Show the alias's first Chinese character or up to two initials in avatars. Member colors follow the roster and match across avatars, mention pills and comment underlines in every Orbit plugin. `@` completion ranks prefix matches first and inserts `@Alias` (or `@{alias with spaces}`).
+- Open your member card with the alias field focused when you click your name in the status bar; Enter saves, and unfinished Chinese IME input is not submitted. The command is now **Edit my alias**.
+- Rename your member and weekly-report folders automatically when you save an alias, with links updated. Open notes no longer block the rename: unsaved editors are saved first. If the rename must wait, the alias is still saved, the status bar shows **Folders pending** and Orbit retries on its own; alias changes that arrive through sync are applied too. New personal-board pages also link the member's task document.
+- Add **Set document priority and permission** to the command palette, file menu and editor menu: anyone allowed to edit sets the priority, the owner sets the permission and editors. The active note's priority appears as a colored badge in the status bar.
+- Show comments on a task in the member task document under `评论：` as `@login · time：content`, in time order with replies indented; deleted comments are left out and times use team time (UTC+08:00). Each task also gets a readable line with its parent, assignees, priority, due date and source link. Projections refresh on every journal refresh; a failure shows in the status bar and retries, never as a popup.
+- Open discussions inline under each card, with Obsidian's own Live Preview editor as the composer (a text area with live preview as fallback). All discussion styling now lives in Identity's stylesheet.
+- Remove popups for routine and background events, including the refreshed, published, up-to-date, preferences-saved and note-created toasts. Problems stay in the status bar and errors of an open dialog appear inside it. The reminder inbox opens even when diagnostics block it and shows the problem inside.
+- Translate every Identity string and the shared journal, comment and workspace error messages into Simplified Chinese; the Chinese UI now calls a document or decision owner 创建者 throughout.
+
+- Expose current reminder navigation through `reminders.open` and known comment sender/ID fields for the optional Orbit Notify native macOS/Windows adapter. Preserve the single reminder service and device-local acknowledgements.
+
+- Extend `api.comments` with actor-owned Like/Dislike/neutral reactions and `comment.react` / `comment.reactions`, guarded by own reaction/comment/topic/source revisions. Preserve immutable history, explicit conflict resolution and duplicate-free counts without editing another author's comment. Share identity colors and discussion styles, with offline-only validation and no version bump.
+
+- Supply `api.comments` v1 and `comment.*` requests for the initial standalone Comments plugin and centralized Board Posts. Index ordinary Markdown metadata within the existing scope, store document/range replies in the same comment journal, and enforce own edits/root resolution, source/actor/provider revisions and conservative rename/reattachment rules. No arbitrary source rewrite or scope expansion; quoted context stays shared history and native host acceptance remains unverified.
+
+- Make `Author` the canonical multi-contributor GitHub list. Explicit `Author: []` blocks automatic actor attribution and legacy fallback; `document.author` appends/deduplicates, never replaces. Keep explicit `orbit_owner` separate: contributors never gain owner rights. Read legacy scalar `orbit_author` only when `Author` is absent, preserving evidenced legacy ownership during explicit canonicalizing edits.
+- New native human notes and the explicit human creation command use `added`, `updated`, `Author` and owner without people tags. Agent `document.create` instead defaults to `Author: []`; the operator is the audit actor only, not an inferred author/owner. Preserve explicit input and unknown authorship, without bulk migration.
+- Document opt-in `orbit_kind: document-task` execution fields and guarded `document.update`: frontmatter assignments/status/due/decision remain separate from authorship, body and editorial `status: review`. Workflow updates preserve `Author`, including `[]`, and record the audit actor without appending a contributor; use `document.author` for explicit appends. No inferred status, deadline or outcome; inline recurrence remains delegated to the optional Tasks API.
+- Add Identity-owned ReminderService: local inbox, persistent status hints, status-bar count/entry, **Show my reminders**, and `reminders.list` / `reminders.ack`. Cover assignments, missing-deadline confirmation, due soon within 3 days/overdue daily, document review, decision participation and comment mentions for the current actor after shared data reaches this device. Assigned, nonarchived document review remains pending even when execution is done/canceled.
+- Clarify document/range comment mentions: require the optional CommentsService's validated, allowed source binding and an unresolved, conflict-free root, without inferred source reattachment or edits. Reminder list `kind` adds `document`, opened through the optional `orbit-comments` API; `task`/`decision` still open through Board/Decisions, and whole-document task/review reminders remain `task`.
+- Document immediate visible-inbox clearing/re-rendering on actor/scope invalidation and diagnostic errors, rather than retaining stale actor content. Explicit-action error/validation Notices remain separate from reminders.
+- Keep shown/acknowledged receipts device-local in `reminders.json`. `remindersEnabled` defaults to `true` and toggles new-item status hints and their `shown` receipt recording, not the inbox, pending count or shared state. There are no automatic reminder popups. No push/email/offline remote delivery or verified multi-device acceptance is claimed; keep 0.0.2 unreleased.
+
+- Keep periodic refresh failures in Identity's persistent status/diagnostics instead of raising repeated corner notifications. Explicit user actions retain their own feedback; failed comment writes are reported beside the draft.
+- Document the local `language` preference: Simplified Chinese by default, English available across the suite, without translating stored content or protocol identifiers.
+- Add guarded automatic member/weekly folders named `<alias> (@<login>)`, personal-board links and canonical per-member task documents. Own-alias renames use `app.fileManager.renameFile` with link-update, ownership, actor, exclusion, open-editor and collision checks; preserve handwritten folders, maps and partial-operation history.
+- Resolve only unambiguous aliases in structural heading/list mentions. New scopes cover all safe vault Markdown; retain explicit configured scopes and every protected-path/physical-path exclusion. Mention promotion creates a separate task and never rewrites source.
+- Clarify local permission/editor guards versus ACLs, legacy task/history compatibility, unknown authorship and externally configured Obsidian Git. No new test pass, host acceptance or release is claimed.
+
+### 0.0.2 iteration (unreleased)
+
+- Update Identity, Board and Decisions together. Identity now automatically self-joins with the Git noreply actor; enabling it can write shared records. Own-label editing remains explicit, without roles or authentication claims.
+- Add optional shared `rosterSource`: only backtick-quoted valid logins in a table's first column become suggestions. No roles are read and no other member's self-join is impersonated.
+- Add local circular initials, author/member pickers, Markdown `@` completion and rendered mention navigation, without remote avatars.
+- Enable conservative native new-note attribution by default: require captured `Vault.create` intent, an untracked allowed Git path and no `Author`, `author`, `orbit_author` or `authors` property, including an explicit empty list. No blanket external-create hook or startup backfill; use Agent `document.create` for reliable explicit creation, never guess authors of Git/imported/existing documents.
+- Add a deterministic watched-folder workspace service, respecting protected paths and Identity/Obsidian exclusions. Scanner candidates require explicit acceptance before task conversion; no model/AI reasoning is involved.
+- Store new collaboration data under `Agent/collaboration/`, with derived indexes/roster and append-only history. Read and mirror legacy `.orbit-collab/events/` byte-exact while preserving originals and deduplicating identical UUID events.
+- Guard native source edits with full document hashes and pin persistent IDs before durable comments/decision links. External observations record `observedBy` with `actor: null`, not invented authorship.
+- Refresh both guides for storage, defaults, Agent requests and privacy. Offline regressions are still being extended; host interaction, native rendering and cross-device sync remain unverified. No release or host acceptance is claimed.
+
+- Bind creation intent to the actual created `TFile` and captured actor, transfer it only for a same-file rename, and clear it on deletion/replacement. External imports cannot inherit attribution by reusing a path. Local importers using `Vault.create` still count as local creators and should preserve originals and their authors.
+- Keep invalid shared scope blocking until repaired and revalidated. Physical path aliases cannot bypass protected source folders or escape the vault root.
+- Recheck the actual `TFile`, path/current lookup, current scope and captured actor inside source process callbacks; prevent duplicate unpinned IDs from colliding with a pinned sibling. Decision application also rechecks provider/owner/decision heads at the final task write, without a distributed transaction guarantee.
+- Forward options from public `refresh({ identity: true })` so an explicit refresh can reread Git identity.
+- Add Identity request `{ operation: 'workspace.canvas', ids, title }` with 1–200 unique queried task/candidate IDs and optional string `title`, also available as Board `api.exportCanvas(ids, { title })`. Create a fresh `Agent/collaboration/canvases/<uuid>.canvas` in [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) format without overwriting existing canvases, pinning sources or writing tasks. Native file cards link Markdown/existing anchors (the whole note without an anchor), legacy tasks use captions, and included dependencies become edges. Board exports filtered Tasks or Mentions & requests, not Decisions. Layout, captions and groups are snapshots: moving/editing caption cards does not assign members or change status; linked-file edits use native Markdown and normal indexing. Viewing requires Canvas core, with no undocumented Canvas APIs.
+- Require checks against integrated current sources, without fixed counts or an implied pass for this upgrade. Host UI/Canvas/Tasks/Bases interaction and cross-device sync remain unverified; 0.0.2 stays Unreleased, not a publication.
+
+The earlier unreleased 0.0.1 entries below are retained as implementation history; the 0.0.2 notes above supersede changed defaults and behavior.
+
+### Added
+
+- Initial desktop Obsidian plugin source for version 0.0.1, with a theme-native identity status chip, keyboard-accessible dialogs, and local preferences.
+- GitHub login discovery exclusively through Git's noreply email, manual/focus identity refresh, and explicit member-card self-registration without roles or access claims.
+- Version 1 identity service backed by the shared collaboration journal, live diagnostics, single-flight 5-second/focus refresh, and unload notifications for dependent plugins.
+- Explicit attributed Markdown creation with `added`, `orbit_author` and `people/<login>`, strict path and collision checks, and an opt-in folder-menu shortcut. Native, imported, pulled, private, archive, and existing notes are not automatically attributed or edited.
+- Expected-head write guards and resolution consent tied to the reviewed member-card revision.
+- Bilingual guides, offline adapter tests, and a preflighted copy installer that preserves `data.json` and refuses destination symlinks.
+
+Version 0.0.1 is unreleased. Shared-core/build integration and live Obsidian acceptance are separate checks, not implied by adapter tests.

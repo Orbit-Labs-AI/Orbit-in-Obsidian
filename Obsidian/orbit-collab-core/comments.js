@@ -1,0 +1,362 @@
+"use strict";
+
+const { newId, validateFields } = require("./core");
+const { digest, mentions, archivedPath } = require("./markdown");
+const { canEdit, assertCanEdit } = require("./permissions");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic } = require("./comment-anchor");
+const clone = value => JSON.parse(JSON.stringify(value));
+const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
+const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+
+// One journal; this service owns only disposable source bindings/resolution caches.
+// A document topic UUID is its first comment ID, never a path-derived ID.
+class CommentsService {
+  constructor(plugin) {
+    this.version = 1; this.plugin = plugin; this.app = plugin.app;
+    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
+  }
+  get workspace() { return this.plugin.workspaceService; }
+  get journal() { return this.plugin.journal; }
+  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
+  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    for (const ref of this.refs) this.plugin.registerEvent(ref);
+    this.schedule();
+  }
+  schedule() {
+    if (this.disposed) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
+  }
+  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
+  locate(id, anchor) {
+    if (!this.healthy() || !anchor) return { status: "detached" };
+    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
+    const docs = [...this.workspace.documents.values()];
+    if (anchor.documentKey) {
+      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      if (matches.length > 1) return { status: "ambiguous" };
+      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
+        const doc = matches[0];
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+      }
+    } else if (binding?.signature === signature) {
+      const doc = docs.find(doc => doc.file === binding.file);
+      if (doc && this.validDocument(doc)) return { status: "located", doc };
+      // Do not transfer identity to a replacement, even when the path is reused.
+      return { status: "detached" };
+    } else {
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
+      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
+      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
+      const doc = this.workspace.documents.get(anchor.path);
+      if (doc && this.validDocument(doc)) {
+        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+      }
+    }
+    return { status: "detached" };
+  }
+  validDocument(doc) {
+    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
+  }
+  sourceFor(values, id) {
+    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
+    if (!root || conflict(root)) return null;
+    return this.locate(root.id, root.values.anchor).doc || null;
+  }
+  location(id) {
+    const root = this.journal.get("comment", id);
+    const found = this.locate(id, root?.values.anchor);
+    if (!found.doc) return { status: found.status };
+    const cached = this.locations.get(id);
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    const { anchor, ...result } = cached; return clone(result);
+  }
+  async refresh({ scan = false } = {}) {
+    if (scan) await this.workspace.scan();
+    if (this.running) { this.pending = true; return this.running; }
+    this.running = (async () => {
+      do {
+        this.pending = false;
+        const next = new Map();
+        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
+          if (this.disposed) return;
+          const found = this.locate(root.id, root.values.anchor);
+          if (!found.doc) continue;
+          const doc = found.doc;
+          const raw = await this.app.vault.read(doc.file);
+          if (!this.healthy() || !this.validDocument(doc) || digest(raw) !== doc.source.documentHash) continue;
+          next.set(root.id, { ...resolveAnchor(root.values.anchor, raw), path: doc.source.path, documentHash: digest(raw), anchor: JSON.stringify(root.values.anchor) });
+        }
+        const changed = !equal([...next], [...this.locations]); this.locations = next;
+        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+      } while (this.pending && !this.disposed);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+  documents() {
+    if (!this.healthy()) return [];
+    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
+  }
+  query(filters = {}) {
+    const api = this.plugin.api;
+    if (!api || this.disposed) return [];
+    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
+  }
+  // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
+  // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
+  archived(kind, id) {
+    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind !== "document") return false;
+    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
+    const bound = this.bindings.get(id)?.file;
+    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+  }
+  revision(kind, id) {
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
+    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
+    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
+  }
+  canWrite(kind, id) {
+    if (!this.healthy()) return false;
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
+  }
+  async capture({ path, expectedHash, from = 0, to = 0 }) {
+    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
+    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
+    await this.verify(doc, actor, expectedHash);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
+    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
+  }
+  async verify(doc, actor, expectedHash) {
+    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+    return raw;
+  }
+  async mutate(id, patch, options = {}) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
+    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
+    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
+    const values = { ...previous?.values, ...clone(patch) };
+    const doc = this.sourceFor(values, id);
+    if (!doc) throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    const raw = await this.verify(doc, actor, options.expectedSourceHash);
+    if (patch.anchor) {
+      validateAnchor(patch.anchor);
+      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
+      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
+    }
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
+      if (values.parentId) {
+        const root = this.journal.get("comment", values.documentId);
+        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
+        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
+        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
+      }
+      await this.verify(doc, actor, options.expectedSourceHash);
+      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+    this.schedule(); return result;
+  }
+  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
+    validateFields("comment", { text, parentId });
+    options = reviewedOptions(options);
+    const id = newId();
+    if (topicKind === "document") {
+      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
+      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
+      const root = topicId ? this.journal.get("comment", topicId) : null;
+      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
+      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
+    }
+    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
+    const api = this.plugin.api, actor = api.getActor();
+    let topic = api.get(topicKind, topicId);
+    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+    if (topic.source) {
+      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+      await this.workspace.verifyCandidate(topic, actor);
+      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
+    }
+    const beforeWrite = async () => {
+      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topicKind, topicId);
+      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
+  }
+  async edit(id, patch, options) {
+    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    return this.update(id, patch, options);
+  }
+  async update(id, patch, options) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
+    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
+    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
+    const beforeWrite = async () => {
+      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topic.kind, topic.id);
+      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (target?.source) {
+        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+        await this.workspace.verifyCandidate(target, actor);
+      }
+      await options.beforeWrite?.();
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
+  }
+  async resolve(id, resolved, options) {
+    const record = this.journal.get("comment", id);
+    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    return this.update(id, { resolved }, options);
+  }
+  async reattach(id, anchor, options) {
+    const root = this.journal.get("comment", id);
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    return this.mutate(id, { anchor }, options);
+  }
+  reactions(id) {
+    const { reactionSummary } = require("./comment-reactions");
+    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
+  }
+  async react(id, value, options = {}) {
+    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
+    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
+    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
+    const check = async () => {
+      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = this.journal.get("comment", id);
+      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
+      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
+      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
+      if (topic.kind === "document") {
+        const doc = this.sourceFor(current.values, id);
+        if (!doc) throw new Error("Document identity is unavailable.");
+        await this.verify(doc, actor, options.expectedSourceHash);
+      } else {
+        assertCanEdit(target, actor);
+        if (target.source) {
+          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
+          await this.workspace.verifyCandidate(target, actor);
+        }
+      }
+    };
+    await check();
+    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
+      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
+    }));
+  }
+  async open(id, { source = false, anchor = null } = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("Comment is unavailable.");
+    const topic = commentTopic(record.values);
+    if (topic.kind !== "document") {
+      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
+      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
+      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      return consumer.openDiscussion(topic.id, { anchor });
+    }
+    if (!source) {
+      const api = this.app.plugins.plugins["orbit-comments"]?.api;
+      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open the comment sidebar.");
+      return api.open({ topicId: topic.id, anchor });
+    }
+    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
+    const doc = this.sourceFor(root?.values || {}, topic.id);
+    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
+    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
+    // Detached/ambiguous ranges open only the proven document, never a guessed range.
+    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
+    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : 0 } });
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; clearTimeout(this.timer);
+    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
+    this.bindings.clear(); this.locations.clear();
+  }
+}
+
+// Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
+const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
+  .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
+const createdAt = record => record?.history?.[0]?.at || "";
+const touchedAt = record => record?.history?.at(-1)?.at || "";
+
+// Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
+// comment topic (task | decision | document) that renderDiscussion and drafts use.
+// `archived(topicKind, id)` hides threads whose source moved into an archive.
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), who = member === "@me" ? actor : member;
+  for (const comment of comments) {
+    const topic = commentTopic(comment.values); if (!topic.id) continue;
+    const key = `${topic.kind}:${topic.id}`;
+    if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
+    groups.get(key).comments.push(comment);
+  }
+  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
+  const query = text.trim().toLocaleLowerCase();
+  return [...groups.values()].map(group => {
+    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
+    const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
+    const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
+    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
+      : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
+    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
+    const authors = [...new Set(valid.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
+    if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
+    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const lastActivity = valid.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
+    const target = who && who !== "@unassigned" ? who : actor;
+    const relevance = !target ? [] : [
+      authors.includes(target) && "author", record?.values.owner === target && "owner",
+      group.kind !== "decision" && participants.includes(target) && "assignee", group.kind === "decision" && participants.includes(target) && "eligible",
+      mentioned.has(target) && "mentioned",
+    ].filter(Boolean);
+    const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
+    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
+      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", resolved: Boolean(record?.values.resolved) };
+  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
+    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
+    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
+}
+module.exports = { CommentsService, discussionTopics };

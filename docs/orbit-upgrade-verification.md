@@ -1,0 +1,230 @@
+# Orbit upgrades: development verification
+
+This is an acceptance record, **not a release or deployment approval**. No live
+shared vault was changed, and no commit, push, release or publication was made.
+
+## 2026-10-20: Comments and Notify upgrade
+
+This round moved the comment service and every discussion UI into Orbit
+Comments (Identity keeps a provider slot), added margin notes, broadcast
+mentions (`@all`, `@所有人`, `@everyone`), the read-only Git activity feed and
+two-section inbox of Orbit Notify, agent review requests (`notify.review`,
+`orbit_reviewers`) and stable reminder IDs. The reasoning is in the
+[notifications design](orbit-notifications-design.md); the fields are in
+[CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md). Where the older
+sections below disagree with this one, this section wins; see
+[What this round supersedes](#what-this-round-supersedes).
+
+### Offline checks
+
+Run on 2026-10-20 with Node 26.12.0, from the repository root:
+
+- `node --test Obsidian/orbit-collab-core/test/*.test.cjs
+  Obsidian/orbit-identity/test/*.test.cjs Obsidian/orbit-notify/test/*.test.cjs`:
+  **254 passed, 0 failed**. No test was added. Existing tests were adapted only
+  where behavior changed on purpose: the subscription expectation in
+  `orbit-identity/test/plugin.test.cjs` (Identity no longer starts the comment
+  service), the Comments stand-in registered by the fixtures of
+  `board-upgrade.test.cjs` and `ui.test.cjs`, the language setup and seven cases
+  of `orbit-notify/test/notifications.test.cjs` (English templates, banner title
+  and text, schema 2 state), and the two CSS-location assertions that now read
+  the Comments stylesheet (`board-upgrade.test.cjs`,
+  `comments-packaging.test.cjs`).
+- `node Obsidian/orbit-collab-core/build.mjs --check`: all five bundles fresh.
+  The package `check` scripts of core, Comments and Notify pass. The whitespace
+  check is clean.
+- An ad-hoc sanity script for `git-history.js` and `activity.js` in a throwaway
+  Git repository: **22 PASS, 0 FAIL**. It is not a repository test and is not
+  stored in the repository.
+
+The commands under [Completed automated checks](#completed-automated-checks)
+reproduce the repository checks. The Pi Metrics, pi-notify and release-policy
+suites were not rerun in this round.
+
+### Isolated Obsidian acceptance
+
+The host was Obsidian **1.14.4** on macOS, with a temporary profile and HOME, a
+synthetic Git vault and the synthetic identities `alice` and `bob` (GitHub
+noreply emails). Native banners were replaced by a recording stub, so no OS
+banner was shown. Results:
+
+- All five plugins loaded, and Comments registered as Identity's comment
+  provider. With Comments disabled, `api.comments` was `null` and Board cards
+  showed no comment control; after re-enabling, both came back.
+- Live Preview: sticky-note cards in the right margin aligned with their lines
+  and stacked without overlap, under the `评论（n）` header. Wide mode appeared
+  with readable line length on, and reserve mode when the sidebar narrowed the
+  pane. Cards rendered Markdown and KaTeX.
+- Three underline lanes on one phrase, in member colors: alice's thread, bob's
+  reply in it and bob's own thread.
+- A selection opened a draft note in the margin. Typing `@` in it showed
+  `@所有人 · 通知所有成员` first, then the members. Picking it inserted `@all`;
+  posting created an attached thread whose card showed the `@所有人` pill and
+  inline math.
+- Reading view: cards and underlines for plain paragraphs, and `@alice` /
+  `@所有人` pills.
+- One commit by bob (a reply with `@alice`, a comment on alice's text, an edit
+  of alice's line, and `@alice` and `@all` in a new line) produced the rows
+  `commented-your-text`, `comment-mention` and one folded page row (two mentions
+  and an edit, count 3), in one grouped banner. A second commit after the
+  startup window produced exactly one banner ("2 条新动态 · Bob 回复了你"), and
+  the matching reminder folded.
+- An agent page (`origin: agent`, `status: review`, `orbit_reviewers: [alice]`)
+  plus `notify.review` produced exactly one banner. A retry with the same `key`
+  returned `duplicate`. After the 2-minute grace, the page reminder folded.
+- The Notify inbox showed the Activity and To do sections in Chinese, with the
+  permission and Git status lines.
+
+### Limitations seen
+
+- Reading view does not underline or align exactly inside list items,
+  headings, quotes or formatted text (the existing exact-section rule); their
+  cards align with the section.
+- An expanded card shows the author line twice (card header and thread row).
+- A task that the actor assigns to themselves gets an assignment banner on
+  their own device.
+
+### Not verified
+
+Visible macOS/Windows banners, Focus modes, Windows at all, real two-device
+Obsidian Git sync (the test commits were made directly in the test
+repository), IME input in notes, themes other than the default light theme, and
+performance with large journals.
+
+### What this round supersedes
+
+- **Earlier gate** (formerly "Current gate"): the inline design still holds, but
+  document threads now also show as margin notes, and Board and Decisions render
+  their threads through Orbit Comments. The acceptance above covers the current
+  build, not only the earlier composer check.
+- **Completed automated checks**: the "Current collaboration source" count and
+  the bundle freshness line describe an earlier build; the offline checks above
+  replace them for the current sources. The Pi Metrics, pi-notify and
+  release-policy results there are unchanged.
+- **Earlier isolated Obsidian acceptance** (formerly "Isolated Obsidian
+  acceptance"): its results and SHA-256 prefixes belong to an older snapshot
+  with adjacent panels. The session above checked the current build.
+- **Remaining acceptance and delivery work**: item 1 is partly done. Live
+  Preview and Reading view, selection, a draft note and its post, and the
+  provider handover were checked on the current build; modal handoffs, Source
+  mode, replies, editing, reactions, focus, IME and Archive exclusion in a host
+  remain open. Items 3 and 4 (visible banners, Focus, Windows, two-device sync)
+  remain open, and items 2, 5 and 6 are unchanged.
+
+## Earlier gate
+
+Offline tests pass, but desktop acceptance is incomplete. The discussion design
+is settled: the user chose **inline under the card** over adjacent or floating
+panels. A thread and its composer open in normal flow directly under the task
+card, mention row, decision card or Posts topic they belong to (also inside task
+details and the decision dialog), and document threads expand inline in the
+Comments sidebar. The composer is Obsidian's own Markdown editor in Live
+Preview, with a text area plus live preview as fallback. There are no adjacent
+or floating discussion panels, and the guides describe this inline contract.
+
+An isolated Obsidian check on 2026-10-20 covered the Board status columns,
+Mentions rows, Decisions row alignment and the native Live Preview composer with
+LaTeX. It is not full acceptance: the remaining work below still applies.
+
+## Completed automated checks
+
+- 2026-10-20 Archive-exclusion and member-file pass: `npm test` in
+  `Obsidian/orbit-collab-core` (core and Identity tests) **233 passed, 0
+  failed**; all five bundles were rebuilt and `node build.mjs --check` passed.
+  This run did not include the Notify, Pi or release-policy suites below.
+- Pi Metrics: **84 passed, zero skipped**, including the installed Pi 1.3.0 SDK,
+  local synthetic SSE, CLI loading, persistence/resume, and tmux terminal tests.
+  Typechecking also passed using the existing TypeScript compiler through
+  `PI_TSC_PATH`.
+- pi-notify: **72 passed, zero skipped**: 24 Python CLI tests, 21 extension tests
+  and 27 host-neutral notification adapter tests.
+- Current collaboration source: **254 passed, zero skipped**, combining core,
+  Identity and Orbit Notify tests. This includes the new identity-switch inbox
+  clearing regression. An earlier integrated run had five failures during the
+  concurrent refactor; the later combined run supersedes it, not desktop testing.
+- Core, Comments and Notify package checks passed. All five plugin bundles were
+  rebuilt and their generated-source freshness check passed at the end of the
+  combined run. The pi-notify adapter mirror is byte-exact.
+- Release-policy unit tests: **31 passed**. These do not register new tools for
+  releases or validate an authorized release PR. No release version was raised.
+- `git diff --check` passed; 312 local links/anchors in 36 affected documents
+  and reciprocal README language links were checked. LSP results were
+  **syntax-only**, not semantic JavaScript typechecking; Pi Metrics had its
+  separate actual compiler check.
+
+Reproduce the collaboration checks from the repository root:
+
+```sh
+node Obsidian/orbit-collab-core/build.mjs
+npm --prefix Obsidian/orbit-collab-core run check
+npm --prefix Obsidian/orbit-comments run check
+npm --prefix Obsidian/orbit-notify run check
+node --test Obsidian/orbit-collab-core/test/*.test.cjs \
+  Obsidian/orbit-identity/test/*.test.cjs \
+  Obsidian/orbit-notify/test/*.test.cjs
+node Obsidian/orbit-collab-core/build.mjs --check
+git diff --check
+```
+
+## Earlier isolated Obsidian acceptance
+
+The host was Obsidian **1.14.4** on macOS, with a temporary profile, synthetic
+vault and mock Git identity. All five plugins loaded. No real member's notes or
+Git identity were used. The browser was detached and the isolated application
+was stopped afterwards.
+
+The distribution snapshot tested in that host demonstrated:
+
+- a selected saved passage exposing the comment action without a context menu;
+- nonmodal document composition (then in an adjacent panel, since replaced by
+  the inline composer) and native Markdown/inline/display math rendering;
+- successful comment creation under the synthetic `alice` identity;
+- Like followed by Dislike updating the same actor-owned reaction, with two
+  history entries;
+- a second synthetic author `bob`, with two separate colored underline lanes
+  on the same passage;
+- native math in document, task and decision discussions;
+- a native notification test with permission `granted` and no adapter error.
+  This establishes submission only, **not visible OS delivery**.
+
+Two host issues were corrected with regression coverage: CodeMirror geometry
+reads during its measurement write phase, and deferred Obsidian sidebar views
+without a `refresh` method. The host snapshot also exposed a remaining decision
+navigation path that left its centered detail modal open behind a discussion.
+That path needs acceptance again after layout reconciliation.
+
+These checks **do not validate the subsequently rewritten inline UI**. Identifying
+SHA-256 prefixes for the tested `main.js` files:
+
+| Plugin | Tested snapshot prefix |
+| --- | --- |
+| Identity | `dc6b339ca6df929b` |
+| Board | `5d0fcb8eab994906` |
+| Decisions | `40e847f877aad72b` |
+| Comments | `56ae660f90bccefc` |
+| Notify | `9e338c34134b1074` |
+
+## Remaining acceptance and delivery work
+
+1. Repeat host tests on the exact rebuilt inline artifacts, including modal
+   handoffs, source/Reading modes, selection (with a collapsed right sidebar),
+   replies, editing, reactions, focus and IME, plus Archive exclusion: an
+   archived decision block stays inert, archived threads leave Posts and the
+   Comments sidebar, and member task files are recreated outside Archive.
+2. Wire the actual subagent dispatcher to the documented Pi Metrics bridge if
+   child TTFT/TPS is required. Shipped Pi 1.3.0 result details provide usage but
+   not request-start/first-delta clocks. Usage-only import must not be presented
+   as measured child latency or streaming throughput.
+3. Verify visible macOS banners under the intended notification permissions and
+   Focus settings, and separately test Windows. Constructor success is not
+   visual acceptance.
+4. Exercise actual two-device Git synchronization and recipient delivery.
+   Immutable-event transfer fixtures verify data semantics, not the real Git
+   transport or a second operating system.
+5. Deploy only after acceptance, preserving device-local preferences, reminder
+   acknowledgements, notification receipts and existing scope exclusions. The
+   notification adapter is not a background push service: Obsidian must be open
+   and synchronized changes must reach Identity's index.
+6. Follow independent tool release policy. New collaboration tools still need
+   an agreed release grouping/registration; passing policy unit tests grants no
+   commit, PR, merge, publication or deployment authorization.

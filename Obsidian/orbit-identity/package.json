@@ -1,0 +1,22 @@
+{
+  "name": "@orbit-labs-ai/orbit-identity",
+  "version": "0.0.2",
+  "private": true,
+  "description": "Git identity, shared member controls, guarded note attribution and scoped Markdown collaboration indexes.",
+  "main": "main.js",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/orbit-tools.git",
+    "directory": "Obsidian/orbit-identity"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "node ../orbit-collab-core/build.mjs",
+    "check": "node --check src/plugin.js",
+    "test": "node --test test/*.test.cjs"
+  },
+  "keywords": ["obsidian", "github", "identity", "collaboration", "attribution"]
+}

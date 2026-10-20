@@ -1,0 +1,171 @@
+/* Theme-native source bubbles, exact-range underlines, margin notes and the comments sidebar.
+   Inline discussion threads and the live composer are styled in orbit-identity/styles.css. */
+.orbit-comment-selection { max-width: min(260px, calc(100vw - 16px)); white-space: normal; height: auto; min-height: 30px; box-shadow: var(--shadow-s); }
+.orbit-comment-selection[hidden] { display: none !important; }
+.orbit-comment-selection:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.cm-content .orbit-comment-underline { box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; }
+.cm-content .orbit-comment-underline.is-hovered { border-radius: 2px; background-color: color-mix(in srgb, var(--color-yellow) 28%, transparent); }
+.orbit-comment-reading-marks { pointer-events: none; position: fixed; inset: 0; z-index: 2; overflow: hidden; }
+.orbit-comment-reading-line { position: fixed; height: 2px; pointer-events: none; }
+.orbit-comment-reading-line.is-hovered { height: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-yellow) 60%, transparent); }
+.orbit-comments-view { padding: 12px; overflow: auto; color: var(--text-normal); }
+.orbit-comments-view [hidden] { display: none !important; }
+.orbit-comments-header { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--background-secondary); }
+.orbit-comments-header h3 { margin: 0 0 8px; }
+.orbit-comments-view :is(.orbit-comments-header, .orbit-comments-sticky, .orbit-comments-compose-actions) > button { max-width: 100%; white-space: normal; height: auto; min-height: 28px; margin: 2px; overflow-wrap: anywhere; }
+.orbit-comments-kind { max-width: 100%; margin: 2px; }
+.orbit-comments-path, .orbit-comments-status { overflow-wrap: anywhere; font-size: var(--font-ui-small); color: var(--text-muted); }
+.orbit-comments-sticky, .orbit-comments-compose { margin: 12px 0; padding: 10px; border: 1px solid var(--background-modifier-border); border-inline-start: 3px solid var(--color-yellow); border-radius: 6px; background: var(--background-primary); }
+.orbit-comments-sticky.is-selected { border-color: var(--interactive-accent); }
+.orbit-comments-sticky.is-topic { border-inline-start-color: var(--interactive-accent); }
+.orbit-comments-kind-label { margin: 0 0 2px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-comments-topic-title { margin: 0 0 4px; font-weight: var(--font-semibold); overflow-wrap: anywhere; }
+.orbit-comments-compose { display: flex; flex-direction: column; gap: 6px; }
+.orbit-comments-compose > .orbit-comments-path, .orbit-comments-compose > .orbit-comments-quote { margin: 0; }
+.orbit-comments-compose-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.orbit-comments-quote { margin: 8px 0; padding-inline-start: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-ui-small); color: var(--text-muted); }
+.orbit-comments-source { position: relative; }
+.orbit-comments-bubble { position: absolute; inset-inline-end: 20px; top: 48px; z-index: 3; max-width: 180px; border-radius: 16px; box-shadow: var(--shadow-s); }
+/* A visible margin header replaces the bubble. */
+.orbit-comments-bubble[hidden] { display: none !important; }
+/* Reading view: the passage action shows only while its section is hovered or focused. */
+.orbit-comments-passage { float: inline-end; opacity: 0; margin: 2px; transition: opacity 120ms ease; }
+.orbit-comments-section:is(:hover, :focus-within) > .orbit-comments-passage { opacity: .65; }
+.orbit-comments-passage:hover, .orbit-comments-passage:focus-visible { opacity: 1; }
+@media (hover: none) { .orbit-comments-passage { opacity: .65; } }
+.orbit-comments-view :is(.orbit-comments-header, .orbit-comments-sticky, .orbit-comments-compose-actions) > button:focus-visible, .orbit-comments-bubble:focus-visible, .orbit-comments-passage:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-comments-view .orbit-discussion { margin-top: 8px; }
+
+/* ==== Margin notes: a rail inside the editor or Reading scroller, so notes scroll with the text ==== */
+.orbit-comments-margin { position: absolute; top: 0; left: 0; z-index: 3; box-sizing: border-box; pointer-events: none; color: var(--text-normal); font-family: var(--font-interface); font-size: var(--font-ui-small); line-height: var(--line-height-tight); text-align: start; white-space: normal; }
+.orbit-comments-margin [hidden] { display: none !important; }
+.orbit-comments-margin :is(.orbit-comments-note-status, .orbit-comments-note-quote, .orbit-discussion-error) { margin: 0; }
+.orbit-comments-margin-host { position: relative; }
+/* Reserve mode: the text column makes room for the rail. */
+.markdown-source-view.mod-cm6.orbit-comments-reserve .cm-scroller .cm-sizer,
+.markdown-reading-view .markdown-preview-view.orbit-comments-reserve .markdown-preview-sizer { margin-inline-end: var(--orbit-comments-reserve, 312px); }
+.orbit-comments-margin-header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 4px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); box-shadow: var(--shadow-s); pointer-events: auto; }
+.orbit-comments-margin-title { margin-inline-end: auto; font-weight: var(--font-semibold); }
+.orbit-comments-margin-tools { display: inline-flex; align-items: center; gap: 2px; }
+.orbit-comments-margin-tools .clickable-icon { padding: 2px; }
+.orbit-comments-margin-resolved { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
+.orbit-comments-margin-resolved input { margin: 0; }
+.orbit-comments-margin .orbit-comments-margin-attention { height: auto; padding: 1px 6px; border: 0; border-radius: 999px; box-shadow: none; background: rgba(var(--color-orange-rgb), .15); color: var(--color-orange); font-size: var(--font-ui-smaller); cursor: pointer; }
+/* A sticky note: theme-tinted paper, the author's color on the start edge, a light shadow. */
+.orbit-comments-note { --orbit-comments-ink: hsl(var(--orbit-person-hue, 45) 60% 50%); position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 6px 10px; border: 1px solid color-mix(in srgb, var(--color-yellow) 30%, var(--background-modifier-border)); border-inline-start: 3px solid var(--orbit-comments-ink); border-radius: var(--radius-s); background: color-mix(in srgb, var(--color-yellow) 14%, var(--background-primary)); box-shadow: var(--shadow-s); pointer-events: auto; cursor: pointer; overflow-wrap: anywhere; }
+.theme-dark .orbit-comments-note { background: color-mix(in srgb, var(--color-yellow) 10%, var(--background-primary)); }
+.orbit-comments-note:hover, .orbit-comments-note.is-hovered { box-shadow: 0 0 0 1px color-mix(in srgb, var(--orbit-comments-ink) 55%, transparent), var(--shadow-s); }
+.orbit-comments-note:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.orbit-comments-note.is-active { outline: 1px solid var(--interactive-accent); }
+.orbit-comments-note:is(.is-expanded, .is-draft) { z-index: 1; cursor: default; box-shadow: var(--shadow-l); }
+.orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .7; }
+@media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease; } }
+.orbit-comments-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
+.orbit-comments-note-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.orbit-comments-note-author .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 8px; }
+.orbit-comments-note-name { overflow: hidden; color: hsl(var(--orbit-person-hue, 45) 50% 32%); font-weight: var(--font-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.theme-dark .orbit-comments-note-name { color: hsl(var(--orbit-person-hue, 45) 60% 76%); }
+.orbit-comments-note-time { color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; }
+.orbit-comments-note .orbit-comments-note-fold { display: none; margin-inline-start: auto; padding: 2px; }
+.orbit-comments-note.is-expanded .orbit-comments-note-fold { display: inline-flex; }
+/* About four lines of the first comment, rendered Markdown and LaTeX. */
+.orbit-comments-note-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; max-height: calc(6em + 4px); overflow: hidden; line-height: 1.5; }
+.orbit-comments-note-body :is(p, ul, ol, blockquote, pre, table) { margin-block: 0; }
+.orbit-comments-note-body :is(.math-block, mjx-container[display="true"]) { margin: 0; }
+.orbit-comments-note-status { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-comments-note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-comments-note-foot:empty { display: none; }
+.orbit-comments-note-reaction { display: inline-flex; align-items: center; gap: 2px; }
+.orbit-comments-note-reaction svg { width: 12px; height: 12px; }
+.orbit-comments-note-badge { padding: 0 6px; border-radius: 999px; background: rgba(var(--color-green-rgb), .15); color: var(--color-green); }
+.orbit-comments-note.is-expanded > :is(.orbit-comments-note-body, .orbit-comments-note-status, .orbit-comments-note-foot) { display: none; }
+.orbit-comments-note-thread:empty { display: none; }
+.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 520px); overflow: auto; overscroll-behavior: contain; }
+/* The note itself folds the thread, so the discussion's own toggle is not shown here. */
+.orbit-comments-note .orbit-discussion > .orbit-discussion-toggle { display: none; }
+.orbit-comments-note .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }
+.orbit-comments-note-quote { max-height: 4.5em; overflow: hidden; padding-inline-start: 8px; border-inline-start: 2px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: pre-wrap; }
+.orbit-comments-note-actions { flex-wrap: wrap; }
+.orbit-comments-note-marker { display: none; }
+/* Compact mode: small markers at the right edge, comment count in the author's color. */
+.orbit-comments-margin.is-compact .orbit-comments-margin-header { display: none; }
+.orbit-comments-margin.is-compact .orbit-comments-note { padding: 0; border: 0; background: none; box-shadow: none; }
+.orbit-comments-margin.is-compact .orbit-comments-note > :not(.orbit-comments-note-marker) { display: none; }
+.orbit-comments-margin.is-compact .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
+.orbit-comments-margin :is(button, input):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+
+/* ==== Orbit discussions: BEGIN ====
+   The one stylesheet for inline discussions (Board, Decisions, Comments) and the live Markdown
+   composer. Orbit Comments renders every discussion, so it carries these rules. */
+.orbit-discussion { min-width: 0; color: var(--text-normal); font-size: var(--font-ui-small); }
+.orbit-discussion[hidden], .orbit-discussion [hidden], .orbit-discussion-host:empty { display: none !important; }
+.orbit-discussion-toggle, .orbit-discussion-action { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 24px; min-width: 24px; padding: 0 4px; border: 0; border-radius: var(--radius-s); box-shadow: none; background: transparent; color: var(--text-muted); cursor: pointer; }
+.orbit-discussion-toggle:hover, .orbit-discussion-action:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.orbit-discussion-toggle svg, .orbit-discussion-action svg { width: 15px; height: 15px; }
+.orbit-discussion > .orbit-discussion-toggle { display: flex; margin-inline-start: auto; }
+.orbit-discussion-toggle[aria-expanded="true"] { color: var(--interactive-accent); }
+.orbit-discussion-count { min-width: 14px; padding: 0 4px; border-radius: 999px; background: var(--background-modifier-hover); color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 15px; font-variant-numeric: tabular-nums; }
+.orbit-discussion-toggle.has-draft::after { content: ""; position: absolute; top: 2px; inset-inline-end: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }
+.orbit-discussion-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
+.orbit-discussion-status, .orbit-discussion-note { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-discussion-thread { display: flex; flex-direction: column; min-width: 0; }
+/* Flat rows; --discussion-depth (capped at 4) indents replies along a thin thread line. */
+.orbit-discussion-comment { --discussion-indent: 14px; position: relative; min-width: 0; margin-inline-start: calc(var(--discussion-depth, 0) * var(--discussion-indent)); padding: 4px 6px 4px 8px; border-inline-start: 2px solid transparent; overflow-wrap: anywhere; }
+.orbit-discussion-comment.is-reply { border-inline-start-color: var(--background-modifier-border); }
+.orbit-discussion-comment:hover { background: var(--background-modifier-hover); }
+.orbit-discussion-comment.is-reply:hover { border-inline-start-color: hsl(var(--orbit-person-hue) 55% 55%); }
+.orbit-discussion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; line-height: 20px; }
+.orbit-discussion-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.orbit-discussion-author .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 8px; }
+.orbit-discussion-author-name { overflow: hidden; color: hsl(var(--orbit-person-hue) 50% 36%); font-weight: var(--font-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.theme-dark .orbit-discussion-author-name { color: hsl(var(--orbit-person-hue) 60% 74%); }
+.orbit-discussion :is(.orbit-discussion-time, .orbit-discussion-edited, .orbit-discussion-reply-to) { color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; }
+.orbit-discussion-badge { padding: 0 6px; border-radius: 999px; background: rgba(var(--color-green-rgb), .15); color: var(--color-green); font-size: var(--font-ui-smaller); }
+.orbit-discussion-reactions { display: inline-flex; gap: 6px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-discussion-reaction-total { display: inline-flex; align-items: center; gap: 2px; }
+.orbit-discussion-reaction-total.is-own { color: var(--interactive-accent); }
+.orbit-discussion-reaction-total svg { width: 12px; height: 12px; }
+.orbit-discussion-text { margin-top: 2px; padding-inline-start: 23px; }
+.orbit-discussion .markdown-rendered > :first-child, .orbit-discussion .orbit-comment-render > :first-child { margin-top: 0; }
+.orbit-discussion .markdown-rendered > :last-child, .orbit-discussion .orbit-comment-render > :last-child { margin-bottom: 0; }
+.orbit-discussion :is(pre, table, .math-block) { max-width: 100%; overflow: auto; }
+/* Hover-revealed icon actions; always shown on touch screens and while focused. */
+.orbit-discussion-actions { position: absolute; top: 2px; inset-inline-end: 4px; z-index: 1; display: flex; align-items: center; gap: 1px; padding: 1px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); box-shadow: var(--shadow-s); opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.orbit-discussion-comment:hover > .orbit-discussion-actions, .orbit-discussion-actions:focus-within { opacity: 1; pointer-events: auto; }
+.orbit-comment-reaction[aria-pressed="true"] { color: var(--interactive-accent); }
+@media (hover: none) { .orbit-discussion-actions { position: static; justify-content: flex-end; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
+.orbit-discussion-editor { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.orbit-discussion-comment > .orbit-discussion-editor { margin-block: 6px 2px; margin-inline-start: var(--discussion-indent); }
+.orbit-discussion-context, .orbit-discussion-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-discussion-stale { padding: 2px 8px; border-inline-start: 2px solid var(--text-warning); }
+.orbit-discussion :is(.orbit-discussion-review, .orbit-discussion-more, .orbit-discussion-start) { height: auto; padding: 1px 6px; border: 0; box-shadow: none; background: transparent; color: var(--text-accent); font-size: var(--font-ui-smaller); cursor: pointer; }
+.orbit-discussion :is(.orbit-discussion-review, .orbit-discussion-more, .orbit-discussion-start):hover { text-decoration: underline; }
+.orbit-discussion :is(.orbit-discussion-more, .orbit-discussion-start) { align-self: flex-start; }
+.orbit-discussion-submit { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.orbit-discussion-submit button { height: 26px; padding: 0 10px; font-size: var(--font-ui-small); }
+.orbit-discussion-hint { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.orbit-discussion-error { margin: 0; color: var(--text-error); font-size: var(--font-ui-smaller); }
+.orbit-discussion-edit { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.orbit-discussion-version { padding: 6px 8px; border-inline-start: 2px solid var(--text-warning); }
+.orbit-discussion :is(button, input):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.orbit-discussion button:disabled { opacity: .5; cursor: not-allowed; }
+/* Live Markdown composer: the host's embedded editor (Live Preview) or the textarea fallback. */
+.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); }
+.orbit-live-editor:focus-within { border-color: var(--interactive-accent); }
+.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: 4.5em; max-height: min(45vh, 360px); background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 6px 8px; overflow: auto; font-size: var(--font-ui-medium); line-height: 1.5; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: 3em; padding: 0; }
+.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
+.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: 4.5em; max-height: 45vh; padding: 6px 8px; border: 0; border-radius: var(--radius-s); box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: var(--font-ui-medium); line-height: 1.5; }
+.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.orbit-live-editor-preview { padding: 6px 8px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: var(--font-ui-small); }
+.orbit-live-editor-preview .orbit-comment-render > :first-child { margin-top: 0; }
+.orbit-live-editor-preview .orbit-comment-render > :last-child { margin-bottom: 0; }
+/* Transitional: comment-panel.js still exports anchoredPanel; discussions no longer use it. */
+.orbit-comment-panel { box-sizing: border-box; padding: 12px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-l); color: var(--text-normal); font-family: var(--font-interface); }
+.orbit-comment-panel[hidden], .orbit-comment-panel [hidden] { display: none !important; }
+.orbit-comment-panel-close { display: block; margin-inline-start: auto; margin-bottom: 8px; }
+/* ==== Orbit discussions: END ==== */

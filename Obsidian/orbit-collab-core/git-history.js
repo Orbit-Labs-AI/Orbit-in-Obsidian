@@ -1,0 +1,325 @@
+"use strict";
+
+// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
+// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { loginFromEmail } = require("./core");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MARK = "ORBIT-COMMIT";
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
+// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
+const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED) delete env[name];
+  return env;
+}
+function revision(value, head = true) {
+  if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
+  throw new TypeError("Invalid Git revision.");
+}
+function repoPath(value) {
+  if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
+    || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
+  return value;
+}
+function blobSpec(value) {
+  const at = typeof value === "string" ? value.indexOf(":") : -1;
+  if (at < 0) return revision(value, false);
+  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
+}
+const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
+const zero = sha => /^0+$/.test(sha) ? "" : sha;
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
+    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
+}
+const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const unexpected = command => new Error(`Unexpected git ${command} output.`);
+// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
+function parseLog(text) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] }; commits.push(current); continue;
+    }
+    const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(match[1]);
+    if (status) current.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+  }
+  return commits;
+}
+function parseRaw(text) {
+  const tokens = text.split("\0"), changes = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
+    const status = statusOf(match[5]);
+    if (!status) continue;
+    // A copy is an add: its source is never read as the old version.
+    const copy = match[5] === "C";
+    changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
+      oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
+  }
+  return changes;
+}
+
+class GitHistory {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+    this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
+    this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
+    this.children = new Set(); this.disposed = false;
+  }
+  ready() {
+    if (this.disposed) throw disposedError();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
+  }
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (error) { reject(error); return; }
+      let child = null;
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.disposed) return reject(disposedError());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
+      catch (error) { reject(gitFailure(args[0], error)); return; }
+      if (child && !this.disposed) this.children.add(child);
+    });
+  }
+  async available() {
+    this.ready();
+    try {
+      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+      // Never borrow a parent repository for a nested, unrelated vault.
+      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
+      return Boolean(await this.head());
+    } catch (error) { if (this.disposed) throw error; return false; }
+  }
+  async head() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  async exists(sha) {
+    return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
+  }
+  async isAncestor(a, b) {
+    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+  }
+  async mergeBase(a, b) {
+    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+  async log(base, head) {
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"));
+  }
+  async diff(base, head) {
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
+  // so a large batch can be analyzed in exact parts at commit boundaries.
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(parent => SHA.test(parent)));
+    }
+    const chain = [], seen = new Set(); let current = to;
+    while (current && current !== from && parents.has(current) && !seen.has(current)) {
+      seen.add(current); chain.push(current);
+      current = parents.get(current).find(parent => parent === from || parents.has(parent));
+    }
+    return current === from ? chain.reverse() : [];
+  }
+  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
+  blobs(specs, { check = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("cat-file", error)); return; }
+      this.children.add(child);
+      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
+      const finish = error => {
+        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
+      };
+      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
+      const close = () => {
+        const { spec, type, size, keep, parts } = body; body = null; index++;
+        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+      };
+      const take = chunk => {
+        const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
+        let at = 0;
+        while (at < data.length) {
+          if (body) {
+            const count = Math.min(body.remaining, data.length - at);
+            if (body.keep) body.parts.push(data.subarray(at, at + count));
+            body.remaining -= count; at += count;
+            if (!body.remaining) close();
+            continue;
+          }
+          const newline = data.indexOf(10, at);
+          if (newline < 0) { pending = data.subarray(at); if (pending.length > 65536) throw unexpected("cat-file"); return; }
+          const header = data.toString("utf8", at, newline); at = newline + 1;
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
+          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          if (!match) throw unexpected("cat-file");
+          const type = match[1], size = Number(match[2]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          // Read past an oversized object without keeping its bytes.
+          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
+        }
+      };
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
+      child.on("close", code => {
+        if (this.disposed) finish(disposedError());
+        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => { /* Reported by close. */ });
+      arm(); child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+  async blame(rev, path, lines) {
+    const target = revision(rev), file = repoPath(path);
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
+    const result = new Map();
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const line of wanted) { const last = ranges.at(-1); if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([from, to]) => ["-L", `${from},${to}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map(); let current = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (header) { current = header[1]; owners.set(Number(header[2]), current); }
+      else if (current && line.startsWith("author-mail ")) emails.set(current, line.slice(12).trim().replace(/^<|>$/g, ""));
+    }
+    for (const line of wanted) {
+      const sha = owners.get(line), email = sha ? emails.get(sha) || "" : "";
+      if (sha) result.set(line, { sha, email, login: loginFromEmail(email) });
+    }
+    return result;
+  }
+  dispose() {
+    this.disposed = true;
+    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
+    this.children.clear();
+  }
+}
+
+// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
+// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
+function inside(folder, target) {
+  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
+}
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const candidate = value.trim();
+  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
+  if (!paths.isAbsolute(candidate)) return null;
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
+      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
+    }
+  } catch { return null; }
+  return candidate;
+}
+async function gitBinary(app) {
+  try {
+    let value = null;
+    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
+    if (typeof value !== "string" || !value.trim()) {
+      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
+      }
+    }
+    if (typeof value !== "string" || !value.trim()) return "git";
+    return trustedGit(value, app) || "git";
+  } catch { return "git"; }
+}
+
+function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
+  let stopped = false, busy = false, last = null;
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
+  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
+  const gitDir = async () => {
+    const dot = paths.join(root, ".git");
+    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    return pointer ? paths.resolve(root, pointer) : null;
+  };
+  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
+  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
+  const signature = async () => {
+    const dir = await gitDir();
+    if (!dir) return "none";
+    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
+    const parts = [dir, await stat(headFile), head];
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    return JSON.stringify(parts);
+  };
+  const tick = async () => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const next = await signature();
+      if (stopped) return;
+      const changed = last !== null && next !== last; last = next;
+      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+    } catch { /* The watcher never throws. */ } finally { busy = false; }
+  };
+  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
+  timer?.unref?.();
+  void tick();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+module.exports = { GitHistory, gitBinary, watchHead };

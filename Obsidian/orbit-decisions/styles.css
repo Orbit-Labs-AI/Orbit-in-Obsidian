@@ -1,0 +1,636 @@
+.orbit-decisions-card,
+.orbit-decisions-list {
+  --od-border: var(--background-modifier-border);
+  --od-muted: var(--text-muted);
+  --od-priority: transparent;
+}
+
+.orbit-decisions-card {
+  box-sizing: border-box;
+  background: var(--background-primary);
+  border: 1px solid var(--od-border);
+  border-radius: var(--radius-l, 12px);
+  box-shadow: none;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  margin: 0.5em 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 12px;
+}
+
+.orbit-decisions-card [hidden],
+.orbit-decisions-discussion [hidden],
+.orbit-decisions-modal [hidden] {
+  display: none !important;
+}
+
+/* Header: status chip | question | priority label | icon actions, vertically centered. */
+.orbit-decisions-header {
+  align-items: center;
+  column-gap: 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  margin-bottom: 10px;
+  min-height: 28px;
+}
+
+.orbit-decisions-header > .orbit-decisions-status { grid-column: 1; }
+.orbit-decisions-heading { grid-column: 2; min-width: 0; }
+.orbit-decisions-header > .orbit-decisions-priority { grid-column: 3; }
+.orbit-decisions-header-actions {
+  align-items: center;
+  display: flex;
+  gap: 2px;
+  grid-column: 4;
+}
+
+.orbit-decisions-card .orbit-decisions-question,
+.orbit-decisions-card h3 {
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: 1.2em;
+  font-weight: var(--font-semibold, 600);
+  line-height: 1.35;
+  margin: 0;
+}
+
+.orbit-decisions-card h4,
+.orbit-decisions-card h5 {
+  font-family: var(--font-interface);
+  font-size: 1em;
+  font-weight: var(--font-semibold, 600);
+  margin: 0 0 8px;
+}
+
+/* Fixed-height chip so it centers with one-line titles in cards and rows. */
+.orbit-decisions-status {
+  align-items: center;
+  background: var(--background-secondary);
+  border: 1px solid var(--od-border);
+  border-radius: 999px;
+  box-sizing: border-box;
+  color: var(--od-muted);
+  display: inline-flex;
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold, 600);
+  height: 22px;
+  justify-content: center;
+  line-height: 20px;
+  margin: 0;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.orbit-decisions-status[data-state="open"] {
+  background: var(--background-modifier-success);
+  color: var(--text-success, var(--text-normal));
+}
+
+.orbit-decisions-status[data-state="draft"] {
+  border-style: dashed;
+  color: var(--text-normal);
+}
+
+.orbit-decisions-status[data-state="closed"] {
+  background: transparent;
+}
+
+.orbit-decisions-status[data-state="unavailable"] {
+  color: var(--text-warning, var(--text-muted));
+}
+
+/* An archived note's decision block: a muted notice with no controls. */
+.orbit-decisions-card[data-state="archived"] .orbit-decisions-question { color: var(--text-muted); }
+.orbit-decisions-card[data-state="archived"] .orbit-decisions-banner { border-inline-start-color: var(--background-modifier-border); margin-bottom: 0; }
+
+/* Priority: urgent red, high orange, medium yellow, low gray, none transparent. */
+:is(.orbit-decisions-card, .orbit-decisions-row, .orbit-decisions-priority)[data-priority="urgent"] { --od-priority: var(--color-red, #e5484d); }
+:is(.orbit-decisions-card, .orbit-decisions-row, .orbit-decisions-priority)[data-priority="high"] { --od-priority: var(--color-orange, #e8833a); }
+:is(.orbit-decisions-card, .orbit-decisions-row, .orbit-decisions-priority)[data-priority="medium"] { --od-priority: var(--color-yellow, #e0b500); }
+:is(.orbit-decisions-card, .orbit-decisions-row, .orbit-decisions-priority)[data-priority="low"] { --od-priority: var(--text-faint, #999); }
+
+.orbit-decisions-priority {
+  align-items: center;
+  color: var(--text-muted);
+  display: inline-flex;
+  font-size: var(--font-ui-smaller);
+  gap: 5px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.orbit-decisions-priority::before {
+  background: var(--od-priority);
+  border-radius: 50%;
+  content: "";
+  flex: 0 0 auto;
+  height: 7px;
+  width: 7px;
+}
+
+.orbit-decisions-header-actions .clickable-icon,
+.orbit-decisions-icon {
+  align-items: center;
+  box-shadow: none;
+  display: inline-flex;
+  height: 26px;
+  justify-content: center;
+  min-width: 26px;
+  padding: 0 4px;
+}
+
+.orbit-decisions-header-actions .clickable-icon svg,
+.orbit-decisions-icon svg {
+  height: 16px;
+  width: 16px;
+}
+
+.orbit-decisions-feedback {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  margin: 6px 0;
+}
+
+.orbit-decisions-feedback[data-kind="success"] { color: var(--text-success, var(--text-muted)); }
+.orbit-decisions-feedback[data-kind="error"] { color: var(--text-error); }
+
+.orbit-decisions-toolbar,
+.orbit-decisions-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orbit-decisions-toolbar {
+  margin: 4px 0 12px;
+}
+
+.orbit-decisions-toolbar button {
+  background: transparent;
+  box-shadow: none;
+  color: var(--od-muted);
+  font-size: var(--font-ui-smaller);
+  height: auto;
+  padding: 4px 7px;
+}
+
+.orbit-decisions-toolbar button:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.orbit-decisions-banner {
+  background: var(--background-secondary);
+  border-inline-start: 3px solid var(--interactive-accent);
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  margin: 12px 0;
+  padding: 10px 12px;
+}
+
+.orbit-decisions-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 12px 0;
+  font-size: var(--font-ui-smaller);
+}
+.orbit-decisions-facts dt { color: var(--od-muted); }
+.orbit-decisions-facts dd { margin: 0; }
+
+.orbit-decisions-outcome {
+  border-inline-start: 2px solid var(--interactive-accent);
+  margin: 6px 0 12px;
+  padding: 4px 10px;
+}
+
+.orbit-decisions-outcome strong {
+  font-weight: var(--font-medium, 500);
+}
+
+.orbit-decisions-card .orbit-decisions-prose {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+
+.orbit-decisions-tally {
+  color: var(--od-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0 0;
+}
+
+.orbit-decisions-help {
+  color: var(--text-muted);
+  display: block;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal, 400);
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
+
+.orbit-decisions-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.orbit-decisions-option-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.orbit-decisions-options button.orbit-decisions-option {
+  align-items: center;
+  background: var(--background-primary);
+  border: 1px solid var(--od-border);
+  border-radius: var(--radius-m, 8px);
+  box-shadow: none;
+  color: var(--text-normal);
+  display: flex;
+  font-size: var(--font-ui-small);
+  gap: 12px;
+  height: auto;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  text-align: start;
+  white-space: normal;
+}
+
+.orbit-decisions-options button.orbit-decisions-option:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+  border-color: var(--background-modifier-border-hover);
+}
+
+.orbit-decisions-options button.orbit-decisions-option.is-selected {
+  background: var(--background-modifier-active-hover);
+  border-color: var(--interactive-accent);
+  box-shadow: inset 3px 0 0 var(--interactive-accent);
+}
+
+.orbit-decisions-options button.orbit-decisions-option:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.orbit-decisions-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.orbit-decisions-count {
+  background: var(--background-secondary);
+  border-radius: 999px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-semibold, 600);
+  min-width: 26px;
+  padding: 2px 7px;
+  text-align: center;
+}
+
+.orbit-decisions-voters {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
+  padding: 0;
+  max-width: 45%;
+  justify-content: flex-end;
+}
+
+.orbit-decisions-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 12px 0;
+  min-width: 0;
+}
+
+.orbit-decisions-label {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium, 500);
+}
+
+.orbit-decisions-field .orbit-decisions-help {
+  margin: 0;
+}
+
+.orbit-decisions-field input,
+.orbit-decisions-field select,
+.orbit-decisions-field textarea {
+  box-sizing: border-box;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  max-width: 100%;
+  width: 100%;
+}
+
+.orbit-decisions-field textarea {
+  line-height: 1.5;
+  min-height: 76px;
+  padding: 9px 11px;
+  resize: vertical;
+}
+
+.orbit-decisions-check {
+  align-items: flex-start;
+  display: flex;
+  font-size: var(--font-ui-small);
+  gap: 9px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+
+.orbit-decisions-check input {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.orbit-decisions-draft-status {
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  margin: 6px 0;
+}
+
+.orbit-decisions-actions {
+  margin: 12px 0;
+}
+
+.orbit-decisions-other-results,
+.orbit-decisions-owner {
+  border-top: 1px solid var(--od-border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.orbit-decisions-response {
+  background: var(--background-secondary);
+  border-radius: var(--radius-m, 8px);
+  margin: 8px 0;
+  padding: 8px 10px;
+}
+
+.orbit-decisions-response-author {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold, 600);
+}
+
+.orbit-decisions-conflicts {
+  background: var(--background-secondary);
+  border: 1px solid var(--od-border);
+  border-radius: var(--radius-m, 8px);
+  margin: 12px 0;
+  padding: 10px 12px;
+}
+
+.orbit-decisions-conflicts summary {
+  color: var(--text-warning, var(--text-muted));
+  cursor: pointer;
+  font-weight: var(--font-medium, 500);
+}
+
+.orbit-decisions-conflicts h5 {
+  margin-top: 12px;
+}
+
+.orbit-decisions-conflict-value pre {
+  font-size: var(--font-ui-smaller);
+  margin: 4px 0 12px;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.orbit-decisions-modal {
+  max-width: 92vw;
+  width: 640px;
+}
+
+.orbit-decisions-reader-modal {
+  width: 760px;
+}
+
+.orbit-decisions-reader-modal .orbit-decisions-card {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.orbit-decisions-card :is(button, input, textarea, select, summary):focus-visible,
+.orbit-decisions-discussion :is(button, input, textarea, select, summary):focus-visible,
+.orbit-decisions-modal :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 3px;
+}
+
+.orbit-decisions-participants, .orbit-decisions-voters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.orbit-decisions-participants { margin: 16px 0; }
+.orbit-decisions-advanced { margin-top: 12px; border-top: 1px solid var(--background-modifier-border); padding-top: 8px; }
+.orbit-decisions-advanced > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-decisions-advanced[open] > summary { margin-bottom: 12px; }
+.orbit-decisions-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px !important; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Open decisions (draft or open) get a left border in their priority color; closed ones are muted. */
+.orbit-decisions-card[data-category="open"]:not([data-priority="none"]) {
+  border-inline-start: 3px solid var(--od-priority);
+  padding-inline-start: 10px;
+}
+
+.orbit-decisions-reader-modal .orbit-decisions-card[data-category="open"]:not([data-priority="none"]) {
+  border-radius: 0;
+  padding-inline-start: 12px;
+}
+
+.orbit-decisions-card[data-category="closed"] .orbit-decisions-question { color: var(--text-muted); }
+
+/* Decision list: Open and Closed categories, collapsible status lists, single-line rows. */
+.orbit-decisions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.orbit-decisions-list details > summary {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.orbit-decisions-category > summary {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold, 600);
+}
+
+.orbit-decisions-group { margin-inline-start: 14px; }
+.orbit-decisions-group > summary { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-medium, 500); }
+.orbit-decisions-category > .orbit-decisions-help { margin: 2px 0 6px 14px; }
+
+.orbit-decisions-list-count {
+  background: var(--background-secondary);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-medium, 500);
+  line-height: 18px;
+  min-width: 18px;
+  padding: 0 6px;
+  text-align: center;
+}
+
+.orbit-decisions-rows {
+  column-gap: 10px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
+  margin: 2px 0 8px;
+  row-gap: 2px;
+}
+
+.orbit-decisions-row {
+  align-items: center;
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--radius-s, 4px);
+  box-sizing: border-box;
+  column-gap: 10px;
+  cursor: pointer;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-height: 34px;
+  padding: 3px 6px 3px 8px;
+}
+
+@supports not (grid-template-columns: subgrid) {
+  .orbit-decisions-row { grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content; }
+}
+
+.orbit-decisions-row:hover { background: var(--background-modifier-hover); }
+.orbit-decisions-row:not([data-state="closed"]) { border-inline-start-color: var(--od-priority); }
+.orbit-decisions-row[data-state="closed"] { color: var(--text-muted); }
+.orbit-decisions-row[data-state="closed"] > :not(.orbit-decisions-row-actions) { opacity: 0.7; }
+.orbit-decisions-row > .orbit-decisions-status { grid-column: 1; }
+.orbit-decisions-row > .orbit-decisions-priority { grid-column: 3; }
+
+.orbit-decisions-row-title {
+  font-size: var(--font-ui-small);
+  grid-column: 2;
+  line-height: 22px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orbit-decisions-row-title :is(.orbit-decisions-markdown, p, div, span, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6, mjx-container) {
+  display: inline;
+  font-size: inherit;
+  margin: 0;
+  padding: 0;
+}
+
+.orbit-decisions-people {
+  align-items: center;
+  display: flex;
+  grid-column: 4;
+  padding-inline-start: 4px;
+}
+
+.orbit-decisions-people .orbit-person {
+  font-size: 9px;
+  height: 22px;
+  margin-inline-start: -4px;
+  min-width: 22px;
+  width: 22px;
+}
+
+.orbit-decisions-more {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  padding-inline-start: 4px;
+}
+
+.orbit-decisions-row-actions {
+  align-items: center;
+  display: flex;
+  gap: 2px;
+  grid-column: 5;
+}
+
+.markdown-rendered .block-language-orbit-decision {
+  max-width: 100%;
+  padding: 0;
+}
+
+.orbit-decisions-markdown {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.orbit-decisions-markdown > :first-child { margin-top: 0; }
+.orbit-decisions-markdown > :last-child { margin-bottom: 0; }
+.orbit-decisions-markdown p { margin: 0.35em 0; }
+.orbit-decisions-markdown :is(img, video, svg) { max-width: 100%; }
+.orbit-decisions-markdown pre { overflow-x: auto; }
+.orbit-decisions-markdown :is(ul, ol) { padding-inline-start: 1.5em; }
+.orbit-decisions-option-label .orbit-decisions-markdown { font-weight: inherit; }
+.orbit-decisions-question .orbit-decisions-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; margin: 0; }
+
+/* The inline thread sits directly under its card; the comment button lives in the card header. */
+.orbit-decisions-discussion {
+  box-sizing: border-box;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.orbit-decisions-discussion:has(.orbit-discussion.is-open) { margin: -2px 0 12px; }
+/* Discussion threads and composers are styled once, in orbit-identity/styles.css. */
+
+@media (max-width: 480px) {
+  .orbit-decisions-card {
+    padding: 10px;
+  }
+
+  .orbit-decisions-header {
+    column-gap: 6px;
+  }
+
+  .orbit-decisions-row > .orbit-decisions-people { display: none; }
+
+  .orbit-decisions-option-card { gap: 6px; }
+}
+
+/* Orbit Comments absent: the decision dialog shows one muted line where the thread would be. */
+.orbit-decisions-comments-missing {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  margin: 4px 2px 0;
+}

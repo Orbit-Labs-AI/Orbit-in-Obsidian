@@ -1,0 +1,24 @@
+.orbit-notify-inbox { padding: 12px; overflow: auto; }
+.orbit-notify-item { margin-block: 12px; padding: 10px; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+.orbit-notify-item h4 { margin-block: 4px; overflow-wrap: anywhere; }
+.orbit-notify-item p, .orbit-notify-inbox p { overflow-wrap: anywhere; }
+.orbit-notify-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.orbit-notify-actions button { height: auto; min-height: 28px; white-space: normal; }
+.orbit-notify-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-notify-error { color: var(--text-error); }
+.orbit-notify-inbox button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-notify-status p { margin-block: 2px; }
+.orbit-notify-warning { color: var(--text-warning); font-size: var(--font-ui-small); }
+.orbit-notify-section { margin-block-start: 16px; }
+.orbit-notify-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.orbit-notify-section-head h4 { margin-block: 4px; }
+.orbit-notify-section-head button { height: auto; min-height: 24px; font-size: var(--font-ui-small); }
+.orbit-notify-item.is-unread { border-color: var(--interactive-accent); }
+.orbit-notify-item h5 { margin-block: 2px 4px; overflow-wrap: anywhere; }
+.orbit-notify-item p { margin-block: 4px; }
+.orbit-notify-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.orbit-notify-action { flex: 1; min-width: 0; font-weight: var(--font-semibold); overflow-wrap: anywhere; }
+.orbit-notify-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--interactive-accent); }
+.orbit-notify-someone { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--background-modifier-hover); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-notify-summary { padding-inline-start: 8px; border-inline-start: 2px solid var(--background-modifier-border); white-space: pre-wrap; }
+.orbit-notify-error:empty { display: none; }
