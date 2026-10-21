@@ -177,6 +177,8 @@ module.exports = {
   "Mention of all members": "提及所有成员",
   "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
   "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
+  "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
+  "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
   // Shared dialog parts
   "Remove {name}": "移除 {name}",
   "You": "我",
@@ -272,4 +274,10 @@ module.exports = {
   // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
+  // Journal storage tiers (status issues)
+  "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
+  "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
+  "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
+  "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
+  "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
 };

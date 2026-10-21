@@ -53,16 +53,26 @@ body button.orbit-comments-bubble:hover { color: var(--text-normal); border-colo
 .orbit-comments-path > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-comments-path svg { width: 13px; height: 13px; flex: 0 0 auto; color: var(--text-faint); }
 .orbit-comments-filter { align-self: flex-start; max-width: 100%; }
-.orbit-comments-status.orbit-ui-banner { flex: 0 0 auto; margin: 10px 10px 0; }
-.orbit-comments-threads { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 10px 10px 24px; overflow-y: auto; overscroll-behavior: contain; }
+/* One edge for the page: the header's content, the status line, the composer and the thread cards start 12px in. */
+.orbit-comments-status.orbit-ui-banner { flex: 0 0 auto; margin: 12px 12px 0; }
+.orbit-comments-threads { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px 12px 24px; overflow-y: auto; overscroll-behavior: contain; }
 /* Chinese sentences break at punctuation, so a term like 「评论」 stays whole; very narrow panes still wrap anywhere. */
 .orbit-comments-empty { padding-top: 40px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+/* Older resolved threads (packed away) load from one quiet row that ends the list; in the margin it follows the last
+   note of the open rail. */
+.orbit-comments-older { flex: 0 0 auto; display: flex; align-items: center; min-height: 28px; }
+.orbit-comments-older-icon { display: inline-flex; }
+.orbit-comments-older-icon svg { width: 13px; height: 13px; }
+body :is(.orbit-comments-older, .orbit-comments-margin-older) button.orbit-ui-btn[aria-busy="true"] { cursor: progress; opacity: .7; }
 /* A thread card: the quoted passage (highlighter), then the thread. */
-.orbit-comments-sticky.orbit-ui-card { flex: 0 0 auto; padding: 10px 10px 8px; }
+/* The kit's 12px inset; the reply button closing the card brings its own space below. */
+.orbit-comments-sticky.orbit-ui-card { flex: 0 0 auto; padding-bottom: 7px; }
 .orbit-comments-sticky.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); box-shadow: 0 0 0 1px hsla(var(--interactive-accent-hsl), .35); }
 .orbit-comments-sticky.is-resolved { --orbit-ui-clamp-fade: var(--background-secondary); background: var(--background-secondary); }
 .orbit-comments-sticky.is-resolved :is(.orbit-comments-quote, .orbit-discussion-thread) { opacity: .72; }
-.orbit-comments-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; min-width: 0; margin-bottom: 4px; padding-inline: 4px; }
+.orbit-comments-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; margin-bottom: 4px; }
+/* A thread deleted a moment ago keeps its card while its row offers Undo. */
+.orbit-comments-sticky.is-ghost .orbit-comments-card-head { opacity: .55; }
 body button.orbit-comments-quote {
   display: -webkit-box; flex: 1 1 160px; min-width: 0; height: auto; padding: 0; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-normal); font: 400 13px / 1.6 var(--font-text); text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
@@ -83,7 +93,7 @@ body button.orbit-comments-file:hover { background: hsla(var(--interactive-accen
 /* The card head already says a document thread is resolved. */
 .orbit-comments-sticky[data-kind="document"] .orbit-discussion-badge { display: none; }
 /* A captured passage waiting for its first comment. */
-.orbit-comments-compose.orbit-ui-card { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; max-height: 55%; margin: 10px 10px 0; padding: 10px; overflow-y: auto; border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: 0 0 0 1px hsla(var(--interactive-accent-hsl), .2); }
+.orbit-comments-compose.orbit-ui-card { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; max-height: 55%; margin: 12px 12px 0; overflow-y: auto; border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: 0 0 0 1px hsla(var(--interactive-accent-hsl), .2); }
 .orbit-comments-compose-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
 .orbit-comments-compose .orbit-comments-quote { -webkit-line-clamp: 3; cursor: default; }
 .orbit-comments-compose-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -99,6 +109,21 @@ body button.orbit-comments-file:hover { background: hsla(var(--interactive-accen
 /* Reserve mode: the text column makes room for the rail. */
 .markdown-source-view.mod-cm6.orbit-comments-reserve .cm-scroller .cm-sizer,
 .markdown-reading-view .markdown-preview-view.orbit-comments-reserve .markdown-preview-sizer { margin-inline-end: var(--orbit-comments-reserve, 312px); }
+/* A folding rail in reserve mode: --orbit-comments-glide (0 folded, 1 open; animated) moves the sizer linearly between
+   its centered place and the reserve place above (its start margin taking the rest, its end margin the reserve
+   width), so the column glides and rewraps on the way and the open layout equals the reserve rule. */
+@property --orbit-comments-glide { syntax: "<number>"; inherits: true; initial-value: 0; }
+.markdown-source-view.mod-cm6.orbit-comments-glide .cm-scroller .cm-sizer,
+.markdown-reading-view .markdown-preview-view.orbit-comments-glide .markdown-preview-sizer { margin-inline-end: calc(var(--orbit-comments-reserve, 312px) * var(--orbit-comments-glide)); }
+.markdown-source-view.mod-cm6.is-readable-line-width.orbit-comments-glide .cm-scroller .cm-sizer,
+.markdown-reading-view .markdown-preview-view.is-readable-line-width.orbit-comments-glide .markdown-preview-sizer {
+  --orbit-comments-center: max(0px, (100% - var(--file-line-width)) / 2);
+  margin-inline-start: calc(var(--orbit-comments-center) * (1 - var(--orbit-comments-glide)) + max(0px, 100% - var(--file-line-width) - var(--orbit-comments-reserve, 312px)) * var(--orbit-comments-glide));
+  margin-inline-end: calc(var(--orbit-comments-center) * (1 - var(--orbit-comments-glide)) + var(--orbit-comments-reserve, 312px) * var(--orbit-comments-glide));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orbit-comments-glide:not(.orbit-comments-glide-instant) { transition: --orbit-comments-glide 220ms ease-out; }
+}
 .orbit-comments-margin-header {
   position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 5px 5px 10px;
   border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-primary); box-shadow: var(--shadow-s); pointer-events: auto;
@@ -109,7 +134,7 @@ body button.orbit-comments-file:hover { background: hsla(var(--interactive-accen
 body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; justify-content: flex-start; height: 20px; padding: 0 8px; margin: 0; border: 0; box-shadow: none; cursor: pointer; }
 /* A note: a compact card; the active one gets an accent edge. */
 .orbit-comments-note {
-  position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;
+  position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 7px calc(var(--orbit-ui-inset, 12px) - 1px);
   border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-primary); box-shadow: var(--shadow-s);
   pointer-events: auto; cursor: pointer; overflow-wrap: anywhere;
 }
@@ -119,11 +144,21 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 .orbit-comments-note.is-active, .orbit-comments-note.is-draft { border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: inset 3px 0 0 var(--interactive-accent), var(--shadow-l); }
 .orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .68; }
 @media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease; } }
+/* While the text column glides, notes follow their rewrapping anchors frame by frame. */
+.orbit-comments-margin.is-gliding .orbit-comments-note { transition: none; }
 .orbit-comments-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
 .orbit-comments-note-author { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .orbit-comments-note-author .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-comments-note-name { overflow: hidden; color: var(--text-normal); font-weight: 600; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-comments-note-time { flex: 0 0 auto; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+/* A deleted first comment that keeps replies heads the note as a muted placeholder with a neutral avatar. */
+.orbit-comments-note-ghost { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; background: var(--background-modifier-border); box-shadow: inset 0 0 0 1px var(--background-modifier-border-hover); }
+.orbit-comments-note-name.is-deleted { color: var(--text-muted); font-weight: 500; }
+/* A thread deleted a moment ago (all of it) keeps its note as one line: Deleted · Undo. */
+.orbit-comments-note-undo { display: none; align-items: center; gap: 0 6px; min-height: 22px; color: var(--text-muted); font-size: 12.5px; }
+.orbit-comments-note.is-ghost { cursor: default; }
+.orbit-comments-note.is-ghost:not(.is-expanded) > :not(.orbit-comments-note-undo, .orbit-comments-note-marker) { display: none; }
+.orbit-comments-note.is-ghost:not(.is-expanded) > .orbit-comments-note-undo { display: flex; }
 /* Collapsed: two lines of the first comment. */
 .orbit-comments-note-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: calc(3em + 2px); overflow: hidden; color: var(--text-normal); font-size: 13px; line-height: 1.5; }
 .orbit-comments-note-body :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) { margin-block: 0; font-size: inherit; }
@@ -141,27 +176,66 @@ body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; j
 .orbit-comments-note.is-expanded > :is(.orbit-comments-note-head, .orbit-comments-note-body, .orbit-comments-note-status, .orbit-comments-note-foot) { display: none; }
 .orbit-comments-note.is-expanded > .orbit-comments-note-bar { display: flex; }
 .orbit-comments-note-thread:empty { display: none; }
-.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 560px); margin-inline: -6px; padding-inline: 2px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 560px); margin-inline: -6px; padding-inline: 6px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 /* The note itself folds the thread, so the discussion's own toggle is not shown here. */
 .orbit-comments-note .orbit-discussion > .orbit-discussion-toggle { display: none; }
-.orbit-comments-note .orbit-discussion { --orbit-discussion-avatar: 20px; --discussion-indent: 24px; }
 .orbit-comments-note .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }
 .orbit-comments-note .orbit-discussion-text { font-size: 13px; }
 .orbit-comments-note-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 4.6em; overflow: hidden; color: var(--text-normal); font: 400 12.5px / 1.5 var(--font-text); }
 .orbit-comments-note-quote > span { padding: 1px 2px; border-radius: 3px; background: rgba(var(--color-yellow-rgb), .24); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .orbit-comments-note-quote.is-document > span { padding: 0; background: none; color: var(--text-muted); }
 .orbit-comments-note-marker { display: none; }
-/* Compact mode: small markers at the right edge, comment count in the author's color. */
-.orbit-comments-margin.is-compact .orbit-comments-margin-header { display: none; }
-.orbit-comments-margin.is-compact .orbit-comments-note { --orbit-comments-ink: hsl(var(--orbit-person-hue, 45) 60% 50%); padding: 0; border: 0; background: none; box-shadow: none; }
-.orbit-comments-margin.is-compact .orbit-comments-note > :not(.orbit-comments-note-marker) { display: none; }
-.orbit-comments-margin.is-compact .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
+/* Compact mode and a folded rail: small markers at the right edge, comment count in the author's color. */
+.orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-margin-header { display: none; }
+.orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note { --orbit-comments-ink: hsl(var(--orbit-person-hue, 45) 60% 50%); padding: 0; border: 0; background: none; box-shadow: none; }
+.orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note > :not(.orbit-comments-note-marker) { display: none; }
+.orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
+.orbit-comments-margin.is-folded .orbit-comments-note.is-resolved .orbit-comments-note-marker { opacity: .6; }
 .orbit-comments-margin :is(button, input):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+/* Folded: the count chip heads the marker strip, one marker wide (icon over the unresolved count), so it never
+   reaches into the text. Resting on it or clicking it opens the rail. */
+body .orbit-comments-margin button.orbit-comments-margin-chip {
+  --orbit-comments-tint: hsla(var(--interactive-accent-hsl), .14);
+  position: absolute; inset-inline-end: 0; flex-direction: column; justify-content: center; gap: 2px; width: 24px; height: auto; min-height: 24px; padding: 5px 0; margin: 0;
+  border: 0; border-radius: 12px; background: linear-gradient(var(--orbit-comments-tint), var(--orbit-comments-tint)), var(--background-primary); box-shadow: none;
+  color: var(--text-accent); font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: auto; cursor: pointer;
+}
+body .orbit-comments-margin button.orbit-comments-margin-chip:hover { --orbit-comments-tint: hsla(var(--interactive-accent-hsl), .24); }
+/* Orange while some unresolved threads need attention (their text changed or appears twice). */
+body .orbit-comments-margin button.orbit-comments-margin-chip[data-tone="orange"] { --orbit-comments-tint: rgba(var(--color-orange-rgb), .14); color: rgb(var(--color-orange-rgb)); }
+body .orbit-comments-margin button.orbit-comments-margin-chip[data-tone="orange"]:hover { --orbit-comments-tint: rgba(var(--color-orange-rgb), .24); }
+.orbit-comments-margin-chip-icon { display: inline-flex; }
+.orbit-comments-margin-chip-icon svg { width: 13px; height: 13px; }
+.orbit-comments-margin-chip > span:empty { display: none; }
+/* A folding rail's header shows only while the pointer moves over the open rail with no note under it and the text
+   at rest, or while one of its controls has keyboard focus. It never moves the notes when it hides. */
+.orbit-comments-margin.is-foldable .orbit-comments-margin-header { opacity: 0; transform: translateY(-4px); pointer-events: none; }
+.orbit-comments-margin.is-foldable.is-header-shown .orbit-comments-margin-header, .orbit-comments-margin.is-foldable .orbit-comments-margin-header:has(:focus-visible) { opacity: 1; transform: none; pointer-events: auto; }
+.orbit-comments-margin-older { position: absolute; inset-inline: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; pointer-events: auto; }
+.orbit-comments-margin-older > .orbit-discussion-error { padding-inline-start: 2px; }
+.orbit-comments-margin:is(.is-compact, .is-folded) .orbit-comments-margin-older { display: none; }
+/* Opening where the text glides aside: notes ride the same animated value, from just right of the moving text (so
+   they never cover it) to their place, fading in. Elsewhere they slide in from the right. */
+.orbit-comments-margin.is-sliding:not(.is-folded) .orbit-comments-note { animation: none; opacity: var(--orbit-comments-glide, 1); transform: translateX(calc((1 - var(--orbit-comments-glide, 1)) * var(--orbit-comments-slide, 0px))); }
+@keyframes orbit-comments-note-in { from { opacity: 0; transform: translateX(24px); } }
+@keyframes orbit-comments-fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .orbit-comments-margin.is-foldable:not(.is-folded) .orbit-comments-note { animation: orbit-comments-note-in 220ms ease-out; }
+  .orbit-comments-margin.is-folded :is(.orbit-comments-note, .orbit-comments-margin-chip) { animation: orbit-comments-fade-in 120ms ease-out; }
+  .orbit-comments-margin.is-foldable .orbit-comments-margin-header { transition: opacity 140ms ease, transform 140ms ease; }
+}
 
 /* ==== Orbit discussions: BEGIN ====
    The one stylesheet for inline discussions (Board, Decisions, Comments) and the live Markdown composer.
-   Anatomy: avatar | name, time, edited | rendered text (clamped) | reaction pills; quiet hover actions. */
-.orbit-discussion { --orbit-discussion-avatar: 22px; --discussion-indent: 30px; min-width: 0; color: var(--text-normal); font-size: 13px; }
+   One grid on every surface: a fixed avatar column (24px plus an 8px gap), then the name line, body, reactions and
+   the inline confirmation in the body column; quiet actions float at the row's top right. Each reply level indents by
+   one avatar column (discussion.js caps the depth). The summary, composer, empty state and deleted placeholders align
+   with the comment bodies at their depth. */
+.orbit-discussion {
+  --orbit-discussion-avatar: var(--orbit-ui-avatar, 24px); --orbit-discussion-gap: calc(var(--orbit-ui-indent, 32px) - var(--orbit-ui-avatar, 24px));
+  --orbit-discussion-column: calc(var(--orbit-discussion-avatar) + var(--orbit-discussion-gap));
+  min-width: 0; color: var(--text-normal); font-size: 13px;
+}
 .orbit-discussion[hidden], .orbit-discussion [hidden], .orbit-discussion-host:empty { display: none !important; }
 /* Host toggle (icon + count); hosts may move it into their own action row. */
 body button.orbit-discussion-toggle {
@@ -178,38 +252,56 @@ body button.orbit-discussion-toggle[aria-expanded="true"] { color: var(--text-ac
 .orbit-discussion-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
 .orbit-discussion-status, .orbit-discussion-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
 .orbit-discussion-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-/* Folded thread: one summary line (avatars, count, first words, last time); "link" style is a quiet text link. */
+/* Status lines (read-only, errors) and the empty state start where comment bodies start. */
+.orbit-discussion-status, .orbit-discussion-empty { padding-inline-start: var(--orbit-discussion-column); }
+.orbit-discussion-empty { margin: 0; padding-block: 4px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+/* Folded thread: one summary line with the chevron in the avatar column and avatars, count, first words and last time
+   where bodies start; the "link" style is a quiet text link aligned with the bodies. */
 body button.orbit-discussion-fold {
-  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; height: auto; min-height: 30px; padding: 4px 8px 4px 4px; margin: 0;
+  display: grid; grid-template-columns: var(--orbit-discussion-avatar) minmax(0, 1fr); column-gap: var(--orbit-discussion-gap); align-items: center;
+  width: calc(100% + 6px); min-width: 0; height: auto; min-height: 30px; padding: 3px 8px 3px 6px; margin: 0 0 0 -6px;
   border: 0; border-radius: var(--orbit-ui-radius-s, 6px); background: transparent; box-shadow: none; color: var(--text-muted);
   font: 500 12px / 1.35 var(--font-interface); text-align: start; cursor: pointer;
 }
 body button.orbit-discussion-fold:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 body button.orbit-discussion-fold:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-discussion-fold-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }
-.orbit-discussion-fold-icon svg { width: 14px; height: 14px; }
+/* The kit's disclosure chevron, inked on the column edge open or closed, like the group headers in lists. */
+.orbit-discussion-fold-icon { display: inline-flex; justify-self: start; color: var(--text-faint); }
+.orbit-discussion-fold-icon > svg { display: none; }
+.orbit-discussion-fold-icon::before {
+  content: ""; box-sizing: border-box; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform 120ms ease;
+}
+.orbit-discussion-fold[aria-expanded="true"] .orbit-discussion-fold-icon::before { transform: translateX(1.5px) rotate(45deg); }
+.orbit-discussion-fold-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .orbit-discussion-people { display: inline-flex; flex: 0 0 auto; }
 .orbit-discussion-people > .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--background-primary); }
 .orbit-discussion-people > .orbit-person + .orbit-person { margin-inline-start: -3px; }
 .orbit-discussion-fold-count { flex: 0 0 auto; color: var(--text-normal); font-weight: 600; white-space: nowrap; }
 .orbit-discussion-excerpt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-discussion-fold > .orbit-discussion-time { flex: 0 0 auto; }
-body button.orbit-discussion-fold.is-link { align-self: flex-start; width: auto; min-height: 24px; padding: 0 6px; color: var(--text-accent); }
+.orbit-discussion-fold-main > .orbit-discussion-time { flex: 0 0 auto; }
+body button.orbit-discussion-fold.is-link { display: inline-flex; align-self: flex-start; width: auto; min-height: 24px; padding: 0 6px; margin-inline-start: calc(var(--orbit-discussion-column) - 6px); color: var(--text-accent); }
 body button.orbit-discussion-fold.is-link:hover { background: hsla(var(--interactive-accent-hsl), .1); }
-/* Comments: flat rows; replies indent once (--discussion-depth stays as the capped nesting depth). */
+/* Comments: rows of the grid; --discussion-depth is the capped nesting depth. */
 .orbit-discussion-thread { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .orbit-discussion-comment {
-  position: relative; display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 6px 4px;
-  margin-inline-start: calc(min(var(--discussion-depth, 0), 1) * var(--discussion-indent)); overflow-wrap: anywhere;
+  position: relative; display: grid; grid-template-columns: var(--orbit-discussion-avatar) minmax(0, 1fr); column-gap: var(--orbit-discussion-gap);
+  align-items: start; min-width: 0; padding: 6px 0; overflow-wrap: anywhere;
+  margin-inline-start: calc(var(--discussion-depth, 0) * var(--orbit-discussion-column));
 }
-.orbit-discussion-comment.is-reply::before { content: ""; position: absolute; inset-block: -2px; inset-inline-start: calc(var(--orbit-discussion-avatar) / 2 + 3px - var(--discussion-indent)); width: 2px; border-radius: 1px; background: var(--background-modifier-border); }
+.orbit-discussion-comment > :not(.orbit-discussion-avatar) { grid-column: 2; }
+/* A reply's thread line runs beside it, under its parent's avatar. */
+.orbit-discussion-comment.is-reply::before {
+  content: ""; position: absolute; inset-block: -2px; inset-inline-start: calc(var(--orbit-discussion-avatar) / 2 - 1px - var(--orbit-discussion-column));
+  width: 2px; border-radius: 1px; background: var(--background-modifier-border);
+}
 .orbit-discussion-comment.is-peek { margin-inline-start: 0; }
 .orbit-discussion-comment.is-peek::before { display: none; }
-.orbit-discussion-avatar { display: flex; flex: 0 0 auto; padding-top: 1px; }
+.orbit-discussion-avatar { display: flex; justify-content: center; min-width: 0; }
 .orbit-discussion-avatar > .orbit-person { width: var(--orbit-discussion-avatar); height: var(--orbit-discussion-avatar); min-width: var(--orbit-discussion-avatar); font-size: 9px; }
-.orbit-discussion-comment.is-reply:not(.is-peek) .orbit-discussion-avatar > .orbit-person { width: calc(var(--orbit-discussion-avatar) - 2px); height: calc(var(--orbit-discussion-avatar) - 2px); min-width: calc(var(--orbit-discussion-avatar) - 2px); font-size: 8px; }
-.orbit-discussion-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
-.orbit-discussion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; line-height: 20px; }
+.orbit-discussion-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* The name line is as tall as the avatar, so both share one center line. */
+.orbit-discussion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: var(--orbit-discussion-avatar); line-height: 20px; }
 .orbit-discussion-author-name { overflow: hidden; color: var(--text-normal); font-weight: 600; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-discussion :is(.orbit-discussion-time, .orbit-discussion-edited, .orbit-discussion-reply-to) { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
 .orbit-discussion-reply-to { display: none; }
@@ -220,6 +312,28 @@ body button.orbit-discussion-fold.is-link:hover { background: hsla(var(--interac
 .orbit-discussion-text .orbit-comment-render > :last-child { margin-bottom: 0; }
 .orbit-discussion :is(pre, table, .math-block) { max-width: 100%; overflow: auto; }
 body button.orbit-discussion-more-text { align-self: flex-start; margin-top: 0; }
+/* Deleted: a neutral avatar and one muted line in the body column, either the placeholder kept for its replies or,
+   right after the actor deleted it, "Deleted · Undo". */
+.orbit-discussion-ghost {
+  display: block; box-sizing: border-box; width: var(--orbit-discussion-avatar); height: var(--orbit-discussion-avatar); border-radius: 50%;
+  background: var(--background-modifier-border); box-shadow: inset 0 0 0 1px var(--background-modifier-border-hover);
+}
+.orbit-discussion-meta.orbit-discussion-deleted { gap: 0 6px; color: var(--text-muted); font-size: 12.5px; }
+.orbit-discussion-separator { color: var(--text-faint); }
+body button.orbit-discussion-undo {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 6px; margin: 0 0 0 -6px; border: 0; border-radius: var(--orbit-ui-radius-s, 6px);
+  background: transparent; box-shadow: none; color: var(--text-accent); font: 600 12.5px / 1 var(--font-interface); cursor: pointer;
+}
+body button.orbit-discussion-undo:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+body button.orbit-discussion-undo:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+/* Delete permanently: an inline confirmation in the body column says what disappears; Cancel has the focus. */
+.orbit-discussion-confirm {
+  display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid rgba(var(--color-red-rgb), .3); border-radius: var(--orbit-ui-radius-s, 6px); background: rgba(var(--color-red-rgb), .06);
+}
+.orbit-discussion-confirm-title { margin: 0; color: var(--text-normal); font: 600 13px / 1.45 var(--font-interface); }
+.orbit-discussion-confirm-text { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
+.orbit-discussion-confirm > .orbit-discussion-submit { margin-top: 4px; }
 /* Reaction totals as small pills; the hover bar adds a reaction. */
 .orbit-discussion-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 body button.orbit-discussion-reaction {
@@ -232,34 +346,47 @@ body button.orbit-discussion-reaction.is-own { border-color: hsla(var(--interact
 body button.orbit-discussion-reaction:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 .orbit-discussion-reaction-icon { display: inline-flex; }
 .orbit-discussion-reaction-icon svg { width: 12px; height: 12px; }
-/* Quiet hover actions; always shown on touch screens and while focused. */
+/* Quiet actions at the row's top right: shown on hover or keyboard focus, always on touch screens. */
 .orbit-discussion-actions {
-  position: absolute; top: 3px; inset-inline-end: 2px; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 2px;
+  position: absolute; top: 3px; inset-inline-end: 0; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 2px;
   border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s);
   opacity: 0; pointer-events: none; transition: opacity 120ms ease;
 }
 .orbit-discussion-comment:hover > .orbit-discussion-actions, .orbit-discussion-actions:focus-within { opacity: 1; pointer-events: auto; }
 body button.orbit-discussion-action[aria-pressed="true"] { color: var(--text-accent); }
+/* deleteButton (Orbit Decisions deletes decisions with it): a red trash that arms solid red on the first click. */
 body button.orbit-discussion-action.mod-delete:hover { background: rgba(var(--color-red-rgb), .12); color: var(--text-error); }
-/* Armed delete: solid red with its confirmation text; the other actions step aside. */
 body button.orbit-discussion-action.mod-delete.is-armed { gap: 5px; width: auto; max-width: 100%; padding: 0 8px; background: var(--color-red); color: #fff; font: 600 12px / 1.2 var(--font-interface); white-space: normal; text-align: start; }
 body button.orbit-discussion-action.mod-delete.is-armed:hover { background: var(--color-red); color: #fff; filter: brightness(1.06); }
 body button.orbit-discussion-action.mod-delete.is-armed svg { flex: 0 0 auto; }
-.orbit-discussion-actions:has(.is-armed) > :not(.is-armed) { display: none; }
-@media (hover: none) { .orbit-discussion-actions { position: static; align-self: flex-start; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
-/* "Show N more replies" sits where the folded replies are. */
+@media (hover: none) { .orbit-discussion-actions { position: static; justify-self: start; margin-top: 2px; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
+/* "Show N more replies" sits where the folded replies are, its icon in their avatar column. */
 body button.orbit-discussion-replies {
-  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; margin: 0 0 0 var(--discussion-indent);
+  align-self: flex-start; display: grid; grid-template-columns: var(--orbit-discussion-avatar) auto; column-gap: var(--orbit-discussion-gap); align-items: center;
+  height: 26px; padding: 0 8px 0 6px; margin: 0 0 0 calc(var(--orbit-discussion-column) - 6px);
   border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;
 }
 body button.orbit-discussion-replies:hover { background: hsla(var(--interactive-accent-hsl), .1); }
 body button.orbit-discussion-replies:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
-.orbit-discussion-replies-icon { display: inline-flex; color: var(--text-faint); }
+.orbit-discussion-replies-icon { display: inline-flex; justify-self: start; color: var(--text-faint); }
 .orbit-discussion-replies-icon svg { width: 14px; height: 14px; }
-body button.orbit-discussion-start { align-self: flex-start; margin-top: 2px; }
-.orbit-discussion-start-icon { display: inline-flex; }
-/* Composer: appears inline only while replying or adding. */
-.orbit-discussion-editor { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 4px; }
+/* "Write a comment" is a row of the grid: its icon in the avatar column, its label where bodies start. */
+/* "Write a comment" is a row of the grid: a ghost avatar in the avatar column (the composer shows the writer's own
+   avatar in the same place), its label where bodies start. Its hover background hangs outside the column edge. */
+body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start {
+  display: grid; grid-template-columns: var(--orbit-discussion-avatar) auto; column-gap: var(--orbit-discussion-gap); justify-content: start; align-items: center;
+  align-self: flex-start; height: 28px; padding: 0 10px 0 4px; margin: 2px 0 0 -4px; border: 0;
+}
+.orbit-discussion-start-icon {
+  display: inline-flex; align-items: center; justify-content: center; width: var(--orbit-discussion-avatar); height: var(--orbit-discussion-avatar);
+  border-radius: 50%; background: var(--background-modifier-hover); color: var(--text-muted);
+}
+body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start:hover .orbit-discussion-start-icon { color: var(--text-normal); }
+/* Composer: a row of the grid with the writer's avatar; inline only while replying or adding. A reply's composer sits
+   in the answered comment's body column, where the reply will appear. */
+.orbit-discussion-editor { display: grid; grid-template-columns: var(--orbit-discussion-avatar) minmax(0, 1fr); column-gap: var(--orbit-discussion-gap); align-items: start; min-width: 0; margin-top: 4px; }
+.orbit-discussion-editor > .orbit-discussion-avatar { padding-top: 6px; }
+.orbit-discussion-editor-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .orbit-discussion-main > .orbit-discussion-editor { margin-top: 8px; }
 .orbit-discussion-context, .orbit-discussion-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text-muted); font-size: 12px; }
 .orbit-discussion-stale { padding: 4px 8px; border-radius: 6px; background: rgba(var(--color-orange-rgb), .08); box-shadow: inset 2px 0 0 rgba(var(--color-orange-rgb), .7); }
@@ -286,7 +413,7 @@ body button.orbit-discussion-start { align-self: flex-start; margin-top: 2px; }
 .orbit-live-editor-preview .orbit-comment-render > :first-child { margin-top: 0; }
 .orbit-live-editor-preview .orbit-comment-render > :last-child { margin-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .orbit-discussion-actions, .orbit-live-editor, .orbit-comments-quote-text, .orbit-comments-passage { transition: none; }
+  .orbit-discussion-actions, .orbit-live-editor, .orbit-comments-quote-text, .orbit-comments-passage, .orbit-discussion-fold-icon::before { transition: none; }
   .cm-content .orbit-comment-underline.is-flash { animation: none; background-color: rgba(var(--color-yellow-rgb), .4); }
   .orbit-comment-reading-line.is-flash { animation: none; box-shadow: 0 0 0 3px rgba(var(--color-yellow-rgb), .5); }
 }

@@ -1,13 +1,12 @@
 "use strict";
 
 const { Modal } = require("obsidian");
-const { digest, mentions, archivedPath, loginList } = require("./markdown");
+const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("./i18n");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-// Agent pages wait for review while they carry these front matter values and name the reader in orbit_reviewers.
-const reviewPage = (frontmatter, actor) => frontmatter?.origin === "agent" && frontmatter.status === "review" && loginList(frontmatter.orbit_reviewers).includes(actor);
+const { reviewState, OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
@@ -16,7 +15,17 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
-  const reviews = pages.filter(page => typeof page?.path === "string" && reviewPage(page.frontmatter, actor)), reviewed = new Set(reviews.map(page => page.path));
+  // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
+  const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
+  const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
+  // A mention or request already turned into a task (sourceId) or a decision (taskId) is one to-do: the result's.
+  const converted = new Set([...tasks.map(r => r.values?.sourceId), ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
+  // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
+  const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
+  const reviewOptions = REVIEW_OPTIONS.map(option => option.id).join(",");
+  const reviewDecision = record => reviewDecisions.has(record.id) || (String(record.values.title || "").startsWith("审阅：")
+    && (record.values.options || []).map(option => option.id).join(",") === reviewOptions);
   const add = (kind, record, reason, key, category, title = record.values.title, extra = {}) => rows.push({
     id: digest(JSON.stringify([actor, ...key])), kind, targetId: record.id, reason, category,
     title: title || t("Untitled"), sourcePath: record.source?.path || record.values.note || "", due: record.values.due || "", ...extra,
@@ -30,7 +39,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (["done", "canceled"].includes(record.values.status)) continue;
     const candidate = ["mention", "request"].includes(record.nativeKind);
     // Inherited paragraph candidates do not each repeat a document assignment.
-    if (candidate && record.source?.structure !== "document" && assignedDocuments.has(record.source?.path)) continue;
+    if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
     else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
@@ -38,7 +47,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else add("task", record, "Assigned to you", assignment, "assignment");
   }
   for (const record of decisions) {
-    if (!clean(record)) continue;
+    // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
+    if (!clean(record) || record.archived || reviewDecision(record)) continue;
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
@@ -60,8 +70,13 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
-  for (const page of reviews) rows.push({ id: digest(JSON.stringify([actor, "page", page.path])), kind: "page", targetId: page.path, reason: "Agent page waits for your review",
-    title: page.path.split("/").at(-1).replace(/\.md$/i, ""), sourcePath: page.path, due: "", category: "page-review" });
+  for (const { page, info } of reviews) {
+    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
+    // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+  }
   return rows;
 }
 
@@ -125,7 +140,8 @@ class ReminderService {
       const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? cache?.getFileCache?.(file)?.frontmatter : null;
       if (frontmatter?.origin !== "agent" || frontmatter.status !== "review" || !Object.hasOwn(frontmatter, "orbit_reviewers")) continue;
       if (this.app.vault.getAbstractFileByPath(path) !== file || !workspace.allowedSource(path) || archivedPath(path, this.app)) continue;
-      pages.push({ path, frontmatter: { origin: frontmatter.origin, status: frontmatter.status, orbit_reviewers: frontmatter.orbit_reviewers } });
+      const keep = ["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"];
+      pages.push({ path, frontmatter: Object.fromEntries(keep.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
     }
     return pages;
   }

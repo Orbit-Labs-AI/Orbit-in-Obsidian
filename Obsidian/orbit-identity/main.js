@@ -32,6 +32,7 @@ const { Journal, readIdentity, validLogin, safeNotePath } = __orbitUse("orbit-co
 const { WorkspaceService, localDate } = __orbitUse("orbit-collab-core/workspace.js");
 const { IdentityExtension } = __orbitUse("orbit-collab-core/identity-extension.js");
 const { ReminderService } = __orbitUse("orbit-collab-core/reminders.js");
+const { ReviewService } = __orbitUse("orbit-collab-core/review.js");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = __orbitUse("orbit-collab-core/people.js");
 const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { assertPhysicalPath, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
@@ -42,6 +43,20 @@ const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Mediu
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
 const POLL_MS = 5000;
+// Settled history moves into packs once per session, about two minutes after the first refresh without diagnostics;
+// again under pressure (80 % of the active limit) or after a failed pass, at most hourly.
+const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000;
+const CAPACITY_WARNINGS = Object.freeze({
+  near: "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.",
+  full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
+  files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
+});
+// Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
+function topicSpec(args) {
+  const spec = {};
+  for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
+  return spec;
+}
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -199,6 +214,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.extension = new IdentityExtension(this);
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
+      fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       // Without a registered provider no document source is proven, so document comment writes fail closed.
       externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
@@ -210,6 +227,7 @@ class OrbitIdentityPlugin extends Plugin {
       },
     });
     this.reminderService = new ReminderService(this);
+    this.reviewService = new ReviewService(this);
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -228,12 +246,34 @@ class OrbitIdentityPlugin extends Plugin {
       registerCommentsProvider: factory => this.registerCommentsProvider(factory),
       request: request => this.request(request),
       mutate: (kind, id, patch, options = { resolve: false }) => this.mutate(kind, id, patch, options),
-      // True deletion of your own comment or decision; returns the removed "kind/id" keys.
+      // Deletes your own comment thread or decision (with its ballots and discussion) from every view; returns the
+      // hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
+      // undoes it, receipts() lists them.
       purge: (kind, id, options) => this.purge(kind, id, options),
+      hidden: (kind, id) => { this.assertActive(); return this.journal.hidden(kind, id); },
+      receipts: () => { this.assertActive(); return this.journal.receiptList(); },
+      restore: receiptId => this.restore(receiptId),
+      // Archive your own decision: read-only with its votes and discussion, listed apart (record.archived).
+      archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
+      unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
+      // Storage tiers: settled history waits in packs until something needs it. isCold names a packed record that is
+      // not loaded yet (get() then loads it in the background), coldTopics lists packed topics without content, thaw
+      // loads them for this session, and capacity reports active entries against the limit.
+      isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
+      coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
+      thaw: spec => this.thaw(spec),
+      capacity: () => { this.assertActive(); return this.journal.capacity(); },
+      // The packed copy of an event (or null): the Git activity feed skips event files written back from a pack.
+      packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
+    // Review of agent pages: list, get, transition(path, to, {expected}) and timeline(path); see review.js.
+    const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
+      transition: (path, to, options) => this.reviewService.transition(path, to, options), timeline: path => this.reviewService.timeline(path),
+      ensureDecision: path => this.reviewService.ensureDecision(path) });
+    Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
     this.api = Object.freeze(api);
 
     this.statusEl = this.addStatusBarItem();
@@ -432,6 +472,7 @@ class OrbitIdentityPlugin extends Plugin {
           if (errors.length) throw new Error(t("The collaboration journal has {count} diagnostic(s). Fix the original records before writing.", { count: errors.length }));
           this.journalError = "";
           this.lastChecked = new Date();
+          this.journalHealthy();
         } catch (error) {
           if (this.disposed) throw error;
           this.journalError = messageOf(error);
@@ -479,6 +520,48 @@ class OrbitIdentityPlugin extends Plugin {
       if (!this.disposed && !this.problems().includes(messageOf(error))) this.setIssue("action", error);
     }
   }
+
+  // After each refresh without diagnostics: storage problems as status issues (never popups), and the journal's
+  // background packing pass.
+  journalHealthy() {
+    if (this.disposed) return;
+    // Task history files that cannot be read stay in the vault and are skipped; a failed history pack keeps its files.
+    const workspace = this.workspaceService, skipped = workspace?.historyStore?.problems?.size || 0, packing = workspace?.packResult?.error;
+    this.setIssue("history", skipped ? new Error(t("{count} task history file(s) could not be read and were skipped; they stay in the vault for review.", { count: skipped })) : null);
+    this.setIssue("history-packs", packing ? new Error(t("Orbit could not pack older task history records: {error}", { error: messageOf(packing) })) : null);
+    // Journal notices (a skipped pack file, an oversized item, packs that Git ignores) never block anything.
+    const notices = typeof this.journal.notices === "function" ? this.journal.notices() : [];
+    this.setIssue("journal-notices", notices.length ? new Error([...new Set(notices.map(notice => t(notice.message)))].slice(0, 3).join(" ")) : null);
+    if (typeof this.journal.capacity !== "function") return;
+    const capacity = this.journal.capacity(), now = Date.now(), count = value => value.toLocaleString(this.settings.language);
+    this.setIssue("capacity", capacity.warning ? new Error(t(CAPACITY_WARNINGS[capacity.warning], { active: count(capacity.active), limit: count(capacity.limit) })) : null);
+    if (this.compactAt === undefined) this.compactAt = now + COMPACT_DELAY_MS;
+    const due = this.lastCompaction === undefined ? now >= this.compactAt
+      : (this.compactionFailed || capacity.active >= capacity.limit * 0.8) && now - this.lastCompaction >= COMPACT_RETRY_MS;
+    if (due && !this.compacting) void this.compact().catch(() => {});
+  }
+
+  // Moves settled history into packs now and resolves with the pass's summary; a failure stays a status issue.
+  async compact() {
+    this.assertActive();
+    this.compacting = true;
+    try {
+      const summary = await this.withJournal(() => this.journal.compact());
+      this.compactionFailed = false;
+      this.setIssue("compaction", null);
+      return summary;
+    } catch (error) {
+      this.compactionFailed = true;
+      this.setIssue("compaction", new Error(t("Orbit could not move settled history into packs: {error}", { error: messageOf(error) })));
+      throw error;
+    } finally {
+      this.compacting = false;
+      this.lastCompaction = Date.now();
+    }
+  }
+
+  // Loads packed topics for this session; resolves with how many became warm.
+  thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
   setIssue(key, error) {
@@ -545,15 +628,15 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // True deletion of the actor's own comment (with its replies and reactions) or decision (with its ballots and
-  // discussion). Task comment projections in member task documents are rewritten without the deleted text.
+  // Deletes the actor's own comment (with its replies and reactions) or decision (with its ballots and discussion) from
+  // every view; the events stay for restore. Task comment projections in member task documents drop the hidden text.
   async purge(kind, id, options = {}) {
     this.assertActive();
     await this.refresh();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const record = this.journal.get(kind, id);
-    // Deleting is irreversible, so the caller must name the revision it displayed; there is no fresh-heads fallback.
+    // Deleting hides a whole thread, so the caller must name the revision it displayed; there is no fresh-heads fallback.
     if (!Array.isArray(options.expectedHeads)) throw new Error(t("This item changed during your action. Review it before deleting."));
     const expectedHeads = options.expectedHeads;
     // Only task threads are projected into Markdown; a thread never spans topics, so one task at most.
@@ -571,6 +654,42 @@ class OrbitIdentityPlugin extends Plugin {
     } finally {
       if (!this.disposed) this.changed();
     }
+  }
+
+  // Undoes the actor's own deletion: the records return from their kept events, task comment projections are
+  // rewritten, and a restored decision gets its generated reference note back when the deletion trashed it.
+  async restore(receiptId) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try {
+      const keys = await this.withJournal(() => this.journal.restore(receiptId));
+      const records = keys.map(key => this.journal.get(key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1))).filter(Boolean);
+      for (const taskId of new Set(records.filter(record => record.kind === "comment" && record.values.taskId).map(record => record.values.taskId))) {
+        try { await this.workspaceService.syncTaskComments?.(taskId); }
+        catch (error) { this.setIssue("projection", new Error(t("The comment was restored, but its Markdown projection could not be updated: {error}", { error: messageOf(error) }))); }
+      }
+      for (const record of records.filter(record => record.kind === "decision")) {
+        // The same generated reference note that Orbit Decisions writes for a new decision.
+        const path = `Agent/collaboration/decisions/${record.id}.md`;
+        if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists("Agent/collaboration/decisions")) continue;
+        try { await this.workspaceService.createDocument(path, `---\nworkspace: agent\n---\n\n# Decision proposal\n\n\`\`\`orbit-decision\n${JSON.stringify({ id: record.id })}\n\`\`\`\n`); }
+        catch (error) { new Notice(t("The decision was restored, but its note could not be recreated: {error}", { error: messageOf(error) })); }
+      }
+      return keys;
+    } finally {
+      if (!this.disposed) this.changed();
+    }
+  }
+
+  async flagRecord(action, kind, id, options = {}) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try { return await this.withJournal(() => action === "archive" ? this.journal.archive(kind, id, options) : this.journal.unarchive(kind, id, options)); }
+    finally { if (!this.disposed) this.changed(); }
   }
 
   memberPatch(id, patch) {
@@ -615,6 +734,22 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
       case "reminders.list": return this.reminderService.list();
+      // Agents read review signals and report a finished revision; only a person approves or requests changes.
+      case "review.list": return this.reviewService.list();
+      case "review.timeline": return this.reviewService.timeline(args.path);
+      case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
+      case "review.request": return this.reviewService.ensureDecision(args.path);
+      // Deletions only hide records; an agent lists them and restores its operator's own deletion on request. Packed
+      // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.
+      case "journal.receipts":
+        try { await this.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
+        return this.journal.receiptList();
+      case "journal.restore": return this.restore(args.receipt);
+      // Storage tiers: capacity, packed topics (index facts, no content), thawing for this session and the packing pass.
+      case "journal.capacity": return this.journal.capacity();
+      case "journal.cold": return this.journal.coldTopics(topicSpec(args));
+      case "journal.thaw": return this.thaw(topicSpec(args));
+      case "journal.compact": return this.compact();
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
         const row = this.reminderService.list().find(item => item.id === args.id);
@@ -638,7 +773,8 @@ class OrbitIdentityPlugin extends Plugin {
         if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
         return this.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
       case "task.toggle": return this.workspaceService.toggleTask(args.id, args.expectedHeads);
-      case "task.accept": return this.workspaceService.promote(args.id);
+      // Converts without a dialog; optional values (title, assignees, priority, due, …) override the defaults.
+      case "task.accept": return this.workspaceService.promote(args.id, args.values);
       case "history.query": return this.workspaceService.history(args.id, args.limit || 50);
       default: throw new Error(t("Unknown Identity request operation."));
     }
@@ -1896,7 +2032,7 @@ module.exports = { MemberFolders, folderPaths, documentPermission, ROOTS, MAP_RO
 
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
-  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"),
+  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
@@ -1916,32 +2052,88 @@ module.exports = { t, language, configureI18n };
 
 // Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
 module.exports = {
-  // Banner and inbox reasons.
+  // Every notification names who did what to which item. Each sentence has an inbox form, with the quoted item as {item},
+  // and a banner form, whose banner title names the item. Activity from Git and the journal:
+  "“{title}”": "「{title}」",
+  "{name} mentioned you in {item}": "{name} 在{item}提到了你",
   "{name} mentioned you": "{name} 提到了你",
-  "{name} mentioned everyone": "{name} 通知了所有人",
+  "{name} mentioned everyone in {item}": "{name} 在{item}提到了所有人",
+  "{name} mentioned everyone": "{name} 提到了所有人",
+  "{name} asked for your decision in {item}": "{name} 在{item}请你做决定",
   "{name} asked for your decision": "{name} 请你做决定",
-  "{name} assigned a page to you": "{name} 把页面分配给你",
-  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
-  "{name} mentioned everyone in a comment": "{name} 在评论中通知了所有人",
-  "{name} replied to you": "{name} 回复了你",
-  "{name} commented on your text": "{name} 评论了你写的内容",
-  "{name} commented on your page": "{name} 评论了你的页面",
-  "{name} commented on your task": "{name} 评论了你的任务",
-  "{name} commented on your decision": "{name} 评论了你的决策",
-  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "{name} assigned the page {item} to you": "{name} 把页面{item}分配给了你",
+  "{name} assigned this page to you": "{name} 把这个页面分配给了你",
+  "{name} assigned you the task {item}": "{name} 给你分配了任务{item}",
+  "{name} assigned you this task": "{name} 给你分配了任务",
+  "{name} edited your text in {item}": "{name} 修改了你在{item}写的内容",
   "{name} edited your text": "{name} 修改了你写的内容",
-  "{name} edited your page": "{name} 编辑了你的页面",
+  "{name} edited your page {item}": "{name} 修改了你的页面{item}",
+  "{name} edited your page": "{name} 修改了你的页面",
+  "{name} changed {count} pages, including {item}": "{name} 修改了 {count} 个页面，包括{item}",
   "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
-  "{name} has an update for you": "{name} 有一条与你相关的动态",
-  "A decision has an outcome": "有决策已得出结论",
+  "{name} mentioned you in a comment on {item}": "{name} 在{item}的评论中提到了你",
+  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
+  "{name} mentioned everyone in a comment on {item}": "{name} 在{item}的评论中提到了所有人",
+  "{name} mentioned everyone in a comment": "{name} 在评论中提到了所有人",
+  "{name} replied to your comment on {item}": "{name} 回复了你在{item}的评论",
+  "{name} replied to your comment": "{name} 回复了你的评论",
+  "{name} commented on your text in {item}": "{name} 评论了你在{item}写的内容",
+  "{name} commented on your text": "{name} 评论了你写的内容",
+  "{name} commented on your page {item}": "{name} 评论了你的页面{item}",
+  "{name} commented on your page": "{name} 评论了你的页面",
+  "{name} commented on your task {item}": "{name} 评论了你的任务{item}",
+  "{name} commented on your task": "{name} 评论了你的任务",
+  "{name} commented on your decision {item}": "{name} 评论了你的决策{item}",
+  "{name} commented on your decision": "{name} 评论了你的决策",
+  "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
+  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
+  "Decision closed: {outcome}": "决策已结束：{outcome}",
+  "Decision {item} closed": "决策{item}已结束",
+  "Decision closed": "决策已结束",
+  "Your agent asks you to review {item}": "你的 Agent 请你审阅{item}",
   "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
-  "An agent page waits for your review": "Agent 页面等待你审阅",
-  "Agent page waits for your review": "Agent 页面等待你审阅",
+  "{name} updated {item}": "{name} 更新了{item}",
+  "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
+  // Reminders (to-dos): with the person behind them, then without one.
+  "{name} asked you to review {item}": "{name} 请你审阅{item}",
+  "{name} asked you to review this page": "{name} 请你审阅这个页面",
+  "{item} waits for your review": "{item}等你审阅",
+  "An agent page waits for your review": "Agent 页面等你审阅",
+  "Agent page waits for your review": "Agent 页面等你审阅",
+  "{name} revised {item}: please review it again": "{name} 已修改{item}，请你复审",
+  "{name} revised this page: please review it again": "{name} 已修改这个页面，请你复审",
+  "{item} was revised: please review it again": "{item}已修改，请你复审",
+  "Revised page waits for your re-review": "页面已修改，等你复审",
+  "{name} requested changes to {item}": "{name} 要求修改{item}",
+  "{name} requested changes to your page": "{name} 要求修改你的页面",
+  "Changes were requested to {item}": "审阅人要求修改{item}",
+  "Changes were requested on your page": "审阅人要求修改你的页面",
+  "Your task {item}": "你的任务{item}",
+  "Your task": "你的任务",
+  "Task {item} is due soon": "任务{item}即将到期",
+  "This task is due soon": "任务即将到期",
+  "Task {item} is overdue": "任务{item}已逾期",
+  "This task is overdue": "任务已逾期",
+  "You were mentioned in {item}": "{item}中提到了你",
+  "You were mentioned on a page": "页面中提到了你",
+  "Your decision is requested in {item}": "{item}中请你做决定",
+  "Your decision is requested on a page": "页面中请你做决定",
+  "Decision {item} awaits your vote": "决策{item}等你投票",
+  "This decision awaits your vote": "决策等你投票",
+  "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
+  "Your draft decision has not started voting": "你的决策草稿还未开始投票",
+  "Decision {item} reached its deadline: close the vote": "决策{item}已到截止时间，请结束投票",
+  "Your decision reached its deadline: close the vote": "决策已到截止时间，请结束投票",
+  "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
+  "You were mentioned in a comment": "评论中提到了你",
+  // Context after the action, and the banner's assembly.
+  "Section {title}": "段落{title}",
+  "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
   "Someone": "有人",
   "{name} (Agent)": "{name}（Agent）",
   "{count} new updates · {text}": "{count} 条新动态 · {text}",
-  "{text}: {title}": "{text}：{title}",
-  "{text} — {excerpt}": "{text}——{excerpt}",
+  "{text}: {excerpt}": "{text}：{excerpt}",
   "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
   "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
   "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
@@ -2004,6 +2196,9 @@ module.exports = {
   "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
   "Show {count} older": "显示更早的 {count} 条",
   "Unread": "未读",
+  "Read": "已读",
+  "No unread activity.": "没有未读动态。",
+  "No unread to-dos. Read ones stay below until their work is done.": "没有未读待办。已读的待办会留在下方，直到相关工作完成。",
   "Mark as read": "标为已读",
   "Mark as unread": "标为未读",
   "+{count} more": "另有 {count} 条",
@@ -2012,23 +2207,14 @@ module.exports = {
   "Page no longer available": "页面已不可用",
   "Task no longer available": "任务已不可用",
   "Decision no longer available": "决策已不可用",
-  "Unavailable page": "不可用的页面",
   "Outcome: {option}": "结果：{option}",
-  "{name} mentioned you in {title}": "{name} 在《{title}》中提到了你",
-  "{name} mentioned everyone in {title}": "{name} 在《{title}》中提到了所有人",
-  "{name} asked for your decision in {title}": "{name} 在《{title}》中请你做决定",
-  "{name} assigned {title} to you": "{name} 把《{title}》分配给了你",
-  "{name} edited your text in {title}": "{name} 修改了你在《{title}》中写的内容",
-  "{name} edited your page {title}": "{name} 编辑了你的页面《{title}》",
-  "{name} commented on your text in {title}": "{name} 评论了你在《{title}》中写的内容",
-  "{name} commented on your page {title}": "{name} 评论了你的页面《{title}》",
-  "{name} announced a decision outcome": "{name} 公布了决策结果",
-  "Review": "待审阅",
+  // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
+  "Complete": "完成",
+  "Cast your vote": "去投票",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
   "Snoozed until {time}": "已推迟到 {time}",
-  "Remove from To-do": "移出待办",
   // Settings.
   "System banners": "系统横幅",
   "Show system banners": "弹出系统横幅",
@@ -2041,17 +2227,17 @@ module.exports = {
   "System notifications: not enabled yet": "尚未开启",
   "System notifications are unavailable on this device.": "本机不支持系统通知。",
   "Show previews in banners": "横幅显示内容预览",
-  "Off by default. Adds the page or topic title and the start of the text, as plain text. Previews can appear on the lock screen.": "默认关闭。开启后，横幅会以纯文本显示页面或主题的标题和正文开头。预览可能出现在锁屏上。",
+  "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.": "默认关闭。横幅总会写明对象和操作人；开启后还会以纯文本附上正文开头（评论，或提到你的那一行）。预览可能出现在锁屏上。",
   "Notify me about": "通知我以下内容",
   "Mentions and assignments": "提及与分配",
-  "Someone mentions you or @all, asks for your decision, or assigns a page to you.": "有人提到你或 @所有人、请你做决定，或把页面分配给你。",
+  "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
   "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
   "Edits": "编辑",
   "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
   "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
-  "Agent pages waiting for review": "等待你审阅的 Agent 页面",
-  "A page written by an agent names you in orbit_reviewers.": "Agent 撰写的页面在 orbit_reviewers 中列出了你。",
+  "Agent page reviews": "Agent 页面审阅",
+  "An agent page waits for your review or re-review, or a reviewer asks for changes to your page.": "Agent 页面等你审阅或复审，或审阅人要求修改你的页面。",
   "Agent notices": "Agent 通知",
   "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
   "Grouping": "合并",
@@ -2074,6 +2260,9 @@ module.exports = {
   "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
   "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
   "This page is no longer available.": "此页面已不可用。",
+  "This mention is no longer available.": "这条提及已不可用。",
+  "Enable Orbit Board to change this task.": "请启用 Orbit Board 以修改这项任务。",
+  "Enable Orbit Board to convert this mention.": "请启用 Orbit Board 以把这条提及转为任务。",
   "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
   "The right sidebar is unavailable.": "右侧边栏不可用。",
   "Orbit notifications are unavailable.": "Orbit 通知不可用。",
@@ -2113,6 +2302,76 @@ module.exports = {
 };
 
 },
+"orbit-collab-core/locales/reviews.js": (module, exports) => {
+"use strict";
+
+// Review workflow: the Board's Reviews tab, review cards, the trajectory view and review steps.
+module.exports = {
+  // Tab, lanes and sorting
+  "Reviews": "审阅",
+  "Search reviews…": "搜索审阅…",
+  "Latest change": "最近变化",
+  "Open reviews": "打开审阅",
+  // States (chips and lanes) and steps (buttons). A step names what the reader does; the state names where the page is.
+  "Pending review": "待审阅",
+  "Changes requested": "需修改",
+  "Revised": "已修改",
+  "Revised · awaiting re-review": "已修改·待复审",
+  "Approved": "已通过",
+  "Approve": "通过",
+  "Request changes": "需修改",
+  "Mark revised": "已修改",
+  "Reopen review": "重新审阅",
+  "Round {n}": "第 {n} 轮",
+  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
+  "Drop here: {step}": "拖到这里：{step}",
+  // Cards
+  "Reviewers": "审阅人",
+  "Page review": "审阅",
+  "Review trajectory": "审阅轨迹",
+  "Open document": "打开文档",
+  "Open review decision": "打开审阅决策",
+  "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
+  // Empty lanes
+  "No pages are waiting for review.": "没有待审阅的页面。",
+  "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
+  "No pages need changes.": "没有需要修改的页面。",
+  "No revised pages wait for re-review.": "没有待复审的页面。",
+  "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
+  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
+  // Why a card cannot move to a lane, and review service errors
+  "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
+  "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
+  "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
+  "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
+  "You cannot edit this page.": "你没有这个页面的编辑权限。",
+  "This page is not available for review.": "这个页面不在审阅范围内。",
+  "This page is not under review.": "这个页面不在审阅中。",
+  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
+  "This review step is not available now.": "现在不能执行这个审阅步骤。",
+  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+  // Trajectory
+  "Loading review history…": "正在读取审阅记录…",
+  "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
+  "Commit": "提交",
+  "Agent commit": "Agent 提交",
+  "Status change": "状态变化",
+  "Current state": "当前状态",
+  "Not synced yet": "未同步",
+  "Withdrew the vote": "撤回了投票",
+  "Created the review decision": "创建了审阅决策",
+  "Closed the review decision": "结束了审阅决策",
+  "Reopened the review decision": "重新开放了审阅决策",
+  "Copy the commit SHA": "复制提交哈希",
+  "Open the comment": "打开评论",
+  // Review decisions in Decisions and on the Board
+  "Reviewed page": "审阅页面",
+  "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
+  "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+};
+
+},
 "orbit-collab-core/locales/board-posts.js": (module, exports) => {
 "use strict";
 
@@ -2142,11 +2401,24 @@ module.exports = {
   "Untitled document": "未命名文档",
   "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
-  "Convert to task without changing the source": "转为任务（不修改原文）",
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
   "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文"
+  "Show full document": "展开全文",
+  // Decisions tab: archived group and archiving
+  "Archived · {count}": "已归档 · {count}",
+  "{name} archived {time}": "{name} · {time}",
+  "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
+  "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",
+  "Unarchived. The decision is back in its lane.": "已取消归档，决策已回到原来的列。",
+  // Settled (packed) history: "Show older" rows at the end of Decisions' Closed lane and of Posts, and linked decisions
+  "Show {count} older decisions": "显示更早的 {count} 项决策",
+  "Show older decisions": "显示更早的决策",
+  "Show {count} older discussions": "显示更早的 {count} 条讨论",
+  "Show older discussions": "显示更早的讨论",
+  "Loading…": "正在加载…",
+  "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
+  "Could not load this decision": "无法加载这项决策"
 };
 
 },
@@ -2171,6 +2443,26 @@ module.exports = {
   "Folder/Note.md": "文件夹/笔记.md",
   "Saved in {path}": "保存在 {path}",
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
+  // Due date in the editor and details.
+  "Set due date": "设置截止日期",
+  "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
+  // Converting a mention or request ("转为任务").
+  "Convert to task": "转为任务",
+  "Source:": "来源：",
+  "Source text": "原文",
+  "Created task “{title}”": "已创建任务「{title}」",
+  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
+  "Unsupported conversion field.": "转为任务时包含不支持的字段。",
+  // Linked documents in task details and on cards.
+  "Linked documents": "关联文档",
+  "Link document": "关联文档",
+  "No linked documents yet.": "还没有关联文档。",
+  "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
+  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
+  "Find a note to link…": "查找要关联的笔记…",
+  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
+  "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
+  "Invalid personal task links.": "个人任务的关联文档无效。",
   // Lanes, list groups, card actions and drag and drop.
   "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
   "Drop here": "拖到这里",
@@ -2382,7 +2674,6 @@ module.exports = {
   "Unsupported schema or invalid event ID.": "不支持的结构版本或无效的事件 ID。",
   "Invalid actor or event timestamp.": "操作者或事件时间无效。",
   "Empty events are not allowed.": "不允许空事件。",
-  "Record history limit reached (1000 events); export and plan a migration before further edits.": "记录历史已达上限（1000 个事件）；继续编辑前请导出并规划迁移。",
   "Missing or ambiguous record creation.": "记录的创建事件缺失或不明确。",
   "Creation owner must equal its actor and agree across devices.": "所有者必须与创建时的操作者一致，且在各设备上相同。",
   "Document topic identity must reference its root comment.": "文档主题的标识必须指向其首条评论。",
@@ -2406,12 +2697,28 @@ module.exports = {
   "Decision reference is too large.": "决策引用过大。",
   "Expected JSON containing only a UUID id.": "应为只包含 UUID id 的 JSON。",
   "Unexpected nested journal folder. Preserve it and inspect before writing.": "协作日志中出现了意外的嵌套文件夹。请保留并检查后再写入。",
-  "Journal limit reached (10000 events); plan a migration before further edits.": "协作日志已达上限（10000 个事件）；继续编辑前请规划迁移。",
   "Unexpected journal filename; keep conflicting files for review.": "协作日志的文件名异常；请保留冲突文件以便检查。",
   "Event is too large.": "事件过大。",
   "Event ID does not match filename.": "事件 ID 与文件名不一致。",
   "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
-  "Journal capacity exceeded across legacy and Agent events.": "旧版与 Agent 事件合计超出协作日志容量。",
+  "Event copies disagree; preserve both and review.": "同一事件的副本内容不一致；请保留两份并检查。",
+  // History packs and capacity (core.js storage tiers)
+  "A history pack is missing or unreadable; finish Git sync before writing.": "有历史记录包缺失或无法读取；请先完成 Git 同步再写入。",
+  "Invalid history pack.": "历史记录包无效。",
+  "History pack ID does not match filename.": "历史记录包的 ID 与文件名不一致。",
+  "History pack index does not match its body.": "历史记录包的索引与正文不一致。",
+  "History pack is too large.": "历史记录包过大。",
+  "History pack index is too large.": "历史记录包的索引过大。",
+  "Unexpected history pack filename; keep it for review.": "历史记录包的文件名不符合规范，请保留该文件以便检查。",
+  "Unexpected nested history pack folder. Preserve it and inspect before writing.": "历史记录包文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "The written history pack differs from its events; nothing was removed.": "写入的历史记录包与原事件不一致；未移除任何文件。",
+  "Invalid request for older history.": "加载更早历史记录的请求无效。",
+  "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
+  "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
+  "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
+  "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/history/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
   "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
@@ -2419,7 +2726,6 @@ module.exports = {
   "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "You can edit only your own record.": "你只能编辑自己的记录。",
   "This alias already belongs to another member.": "此别名已属于其他成员。",
-  "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.": "协作日志容量已满（10000 个事件），未写入任何事件；继续前请导出并规划迁移。",
   "You can write only your own ballot.": "你只能填写自己的选票。",
   "Decision missing or closed.": "决策不存在或已结束。",
   "A task cannot block itself.": "任务不能把自己设为前置任务。",
@@ -2475,7 +2781,27 @@ module.exports = {
   "Invalid deleted records.": "删除记录中的条目无效。",
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
-  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。"
+  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
+  // Restore and archive
+  "Invalid record flag.": "归档标记无效。",
+  "A flag must name exactly one record of a supported kind.": "归档标记必须只指向一条可归档的记录。",
+  "Unexpected nested flag folder. Preserve it and inspect before writing.": "归档标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected flag filename; keep it for review.": "归档标记的文件名不符合规范，请保留该文件以便检查。",
+  "Flag is too large.": "归档标记过大。",
+  "Flag ID does not match filename.": "归档标记的 ID 与文件名不一致。",
+  "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
+  "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
+  "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
+  "These items' events are no longer in the vault. Restore them from Git history.": "这些内容的记录文件已不在仓库中，请从 Git 历史恢复。",
+  "Identity changed before the restore.": "恢复前你的身份发生了变化，未执行恢复。",
+  "Only decisions can be archived.": "只有决策可以归档。",
+  "You can archive only your own decisions.": "你只能归档自己发起的决策。",
+  "This decision is already archived.": "该决策已经归档。",
+  "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
+  "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
+  "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
+  "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
+  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。"
 };
 
 },
@@ -2496,8 +2822,19 @@ module.exports = {
   "Send": "发送",
   "Send ({shortcut})": "发送（{shortcut}）",
   "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  "Click again to delete. 1 reply will be deleted too.": "再次点击确认删除，将同时删除 1 条回复",
-  "Click again to delete. {count} replies will be deleted too.": "再次点击确认删除，将同时删除 {count} 条回复",
+  // Deleting: a soft delete leaves "Deleted · Undo", then a placeholder while replies remain; a full deletion asks first.
+  "Deleted": "已删除",
+  "Restore": "恢复",
+  "This comment was deleted": "此评论已删除",
+  "Deleted comment": "已删除的评论",
+  "Delete permanently": "永久删除",
+  "Delete this comment?": "删除这条评论？",
+  "Delete this comment and its reply?": "删除这条评论及其 1 条回复？",
+  "Delete this comment and its {count} replies?": "删除这条评论及其 {count} 条回复？",
+  "No member will see it any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No member will see them any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它们。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No comments yet.": "还没有评论。",
+  "Decision archived. The discussion is read-only.": "决策已归档，讨论只读",
   "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
   "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
   "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
@@ -2591,9 +2928,17 @@ module.exports = {
   "{count} replies": "{count} 条回复",
   "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
+  // Folding margin: the command (a toggle) and the folded count chip.
+  "Show comments in the margin": "展开或收起页边评论",
+  "Show comments ({count})": "展开评论（{count}）",
+  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
+  "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
+  "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
   "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Fold comments when not in use": "不用时自动收起评论",
+  "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
@@ -2710,7 +3055,18 @@ module.exports = {
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
   "Outcome saved.": "结果已保存。",
   "Saved.": "已保存。",
-  "Click again to delete. {items} will be deleted too.": "再次点击确认删除，将同时删除 {items}",
+  // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
+  "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
+  "Click again to remove this decision from every view. You can restore it.": "再次点击确认删除：决策将从所有视图中移除，之后可以恢复。",
+  "Decision deleted.": "决策已删除。",
+  "Undo": "撤销",
+  "Decision restored.": "决策已恢复。",
+  // Archive: read-only, listed apart; only the owner archives or unarchives.
+  "Archived · {name} {time}": "已归档 · {name} {time}",
+  "This decision is archived. Unarchive it to vote again.": "该决策已归档。取消归档后才能投票。",
+  "Archived. Votes, results and the discussion stay readable.": "已归档。投票、结果和讨论仍可查看。",
+  "Unarchived. Voting and comments are available again.": "已取消归档，可以继续投票和评论。",
+  "The source line was not pinned, so editing its text later may unlink this decision: {message}": "原文这一行未能固定，之后修改这行文字可能会让决策失去关联：{message}",
   "1 ballot": "1 张选票",
   "{count} ballots": "{count} 张选票",
   "1 comment": "1 条评论",
@@ -3011,6 +3367,8 @@ module.exports = {
   "Mention of all members": "提及所有成员",
   "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
   "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
+  "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
+  "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
   // Shared dialog parts
   "Remove {name}": "移除 {name}",
   "You": "我",
@@ -3106,6 +3464,12 @@ module.exports = {
   // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
+  // Journal storage tiers (status issues)
+  "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
+  "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
+  "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
+  "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
+  "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
 };
 
 },
@@ -3442,6 +3806,33 @@ module.exports = {
   "The source document changed": "原文有变化",
   "Applied a decision outcome": "应用了决策结果",
   "Pinned the source block": "固定了原文段落",
+  // History rows of observed changes, worded passively: {fields} joins field names with "、", {name} in "Source moved
+  // to" is the note, and in the eye icon's label the member whose device recorded the change.
+  "{fields} changed": "{fields}有变化",
+  "The source text changed": "原文文字有变化",
+  "First recorded": "首次记录",
+  "Appeared in the source": "出现在原文中",
+  "Removed from the source": "已从原文中移除",
+  "Source moved to {name}": "原文移到了“{name}”",
+  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
+
+  // Date picker (orbit-collab-core/date-picker.js), shared by Board and Notify. "Today" and "Yesterday" live in notify.js.
+  "Choose a date": "选择日期",
+  "Type a date": "输入日期",
+  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
+  "Quick choices": "快捷选择",
+  "Tomorrow": "明天",
+  "This Friday": "本周五",
+  "Next Friday": "下周五",
+  "Next Monday": "下周一",
+  "In one week": "一周后",
+  "In two weeks": "两周后",
+  "Clear": "清除",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  "Press Enter to set": "按 Enter 确认",
+  "Unrecognized date": "无法识别该日期",
+  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
 
   // Task editor
   "Subtask of {title}": "父任务：{title}",
@@ -3768,20 +4159,48 @@ module.exports = { personHue, personColor, PERSON_HUES };
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
 const ROOT = "Agent/collaboration/events";
 const LEGACY_ROOT = ".orbit-collab/events";
-// Deletion receipts: content-free files naming the records whose events were removed for good.
+// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
+// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
 const PURGED_ROOT = "Agent/collaboration/purged";
 const PURGEABLE = ["comment", "decision"];
+// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
+// predate flags never read this folder and show the record as before.
+const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGGABLE = Object.freeze({ archived: ["decision"] });
+// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
+// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
+// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
+const PACKS_ROOT = "Agent/collaboration/packs";
 const VERSION = 1;
-const MAX_EVENTS = 10000;
-const MAX_RECORD_EVENTS = 1000;
+// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
+// patches that let a topic settle stay allowed.
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
+// is left out on its own. Neither ever blocks the journal.
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
 const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// A UUID string; RegExp.test alone would accept a one-element array.
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
 const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const FIELDS = {
@@ -3925,12 +4344,18 @@ function envelope(event) {
 // late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
 function receiptEnvelope(receipt) {
   ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_EVENTS, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
   ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
 }
+function flagEnvelope(flag) {
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+}
 function project(kind, id, events) {
-  ensure(events.length <= MAX_RECORD_EVENTS, "Record history limit reached (1000 events); export and plan a migration before further edits.");
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
   const byId = new Map(events.map((event) => [event.id, event]));
   const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
   ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
@@ -3943,25 +4368,25 @@ function project(kind, id, events) {
     if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
     if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
   }
-  const visiting = new Set();
-  const ancestors = new Map();
-  function visit(event) {
-    if (ancestors.has(event.id)) return ancestors.get(event.id);
-    ensure(!visiting.has(event.id), "Cyclic event history.");
-    visiting.add(event.id);
-    const parents = new Set();
-    for (const parentId of event.parents) {
-      const parent = byId.get(parentId);
-      ensure(parent, `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      parents.add(parentId);
-      for (const ancestor of visit(parent)) parents.add(ancestor);
-    }
-    visiting.delete(event.id);
-    ancestors.set(event.id, parents);
-    return parents;
-  }
+  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
+  // safety limit project without per-event ancestor sets.
+  const children = new Map(), waiting = new Map();
   for (const event of events) {
-    visit(event);
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
     if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
@@ -3974,11 +4399,21 @@ function project(kind, id, events) {
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
   const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  // The fields written below each event (children first): a write is the latest for its field when no descendant
+  // writes that field again.
+  const below = new Map();
+  for (let index = order.length - 1; index >= 0; index--) {
+    const fields = new Set();
+    for (const child of children.get(order[index].id) || []) {
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(order[index].id, fields);
+  }
   const values = {};
   const conflicts = {};
   for (const field of ["owner", ...FIELDS[kind]]) {
-    const candidates = events.filter((event) => has(event.patch, field));
-    const latest = candidates.filter((candidate) => !candidates.some((other) => other.id !== candidate.id && ancestors.get(other.id).has(candidate.id)));
+    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
     const distinct = new Set(latest.map((event) => stable(event.patch[field])));
     if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
     else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
@@ -4039,18 +4474,171 @@ function parseDecisionBlock(source) {
   return value;
 }
 
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+// A review decision of an agent page, recognized by its own shape (as in reminders.js).
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+// The topics of a packed record: one name, or an array when it was packed under several.
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
+const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
+const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
+// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
+function packTopics(topics) {
+  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const records = new Map(), names = new Set();
+  for (const topic of topics) {
+    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
+    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
+    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
+    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
+    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
+    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
+    names.add(`${topic.kind}:${topic.id}`);
+    for (const item of topic.records) {
+      // A record belongs to exactly one topic of a pack.
+      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
+      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+    }
+  }
+  return records;
+}
+function packHeader(value, file, keys, suffix) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
+  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
+}
+function packIndex(index, file) {
+  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
+  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
+  packTopics(index.topics);
+  return index;
+}
+// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
+// it holds exactly once and nothing else. With its index, both must describe the same pack.
+function packBody(body, text, file, index = null) {
+  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
+  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
+  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const listed = packTopics(body.topics), held = new Set();
+  let previous = "";
+  for (const event of body.events) {
+    envelope(event);
+    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
+    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
+    previous = event.id; held.add(keyOf(event));
+  }
+  ensure(held.size === listed.size, INVALID_PACK);
+  if (index) {
+    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
+      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  }
+  return body;
+}
+// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
+// decision (also encoded in their IDs) and a task's decision.
+function references(event) {
+  const patch = event.patch, refs = [];
+  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
+  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
+  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
+  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
+  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
+  return refs;
+}
+// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
+function refKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
+// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
+function touchKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
+function settleTimes(active, limit) {
+  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
+  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+}
+// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
+// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+const retireOrder = (events) => causalOrder(events).reverse();
+// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
+// path, a repository or Git. Packing removes loose files only when its packs reach the team.
+function gitIgnores(base, paths) {
+  if (!base || !paths.length) return Promise.resolve(null);
+  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
+    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+}
+
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
     this.adapter = adapter;
     this.actor = actor;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
+    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
+    // adapter's stat decides, and a file with no stat at all is read again on every load.
+    this.fileStat = typeof fileStat === "function" ? fileStat : null;
+    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
+    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
+    const active = limits?.activeEvents;
+    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
     this.records = new Map();
     this.purged = new Set();
+    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
+    this.receipts = new Map();
+    this.hiddenBy = new Map();
+    this.hiddenRecords = new Map();
+    // "kind/id" → flag files naming it, earliest first.
+    this.flagged = new Map();
     this.diagnostics = [];
     this.signature = "";
     this.queue = Promise.resolve();
+    this.loading = Promise.resolve();
+    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
+    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
+    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
+    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
+    this.notes = []; this.passNotes = []; this.packFailures = new Map();
+    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
+    this.thawed = new Set(); this.thawRequests = new Map();
+    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
+    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
+    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
+    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
+    this.recordTopics = new Map(); this.warm = new Set();
+    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
   }
   serialize(action) {
     const pending = this.queue.then(action);
@@ -4058,80 +4646,534 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
+  notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
-  get(kind, id) { const record = this.records.get(`${kind}/${id}`); return record ? clone(record) : null; }
+  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
+  get(kind, id) {
+    const key = `${kind}/${id}`, record = this.records.get(key);
+    if (record) return clone(record);
+    if (this.isColdKey(key)) this.autoThaw(key);
+    return null;
+  }
+  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
+  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
+  autoThaw(key) {
+    const state = this.thawRequests.get(key);
+    if (this.diagnostics.length || state === true || state === this.packListing) return;
+    this.thawRequests.set(key, true);
+    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
+      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
+  }
+  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
+  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
+  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
+  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
+  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
+  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
+  // `batch` (any value the caller keeps for one feed batch).
+  async packedEvent(id, key, batch) {
+    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
+      this.packedBatch = batch;
+      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
+    }
+    const packs = new Set();
+    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
+    if (!packs.size) return null;
+    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
+    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
+    return null;
+  }
   refresh() { return this.serialize(() => this.load()); }
-  async load() {
-    const errors = [];
-    const records = new Map();
-    const events = [];
-    const purged = new Set();
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
+  load() {
+    const run = this.loading.then(() => this.loadOnce());
+    this.loading = run.catch(() => {});
+    return run;
+  }
+  async loadOnce() {
+    const errors = [], load = ++this.loads;
+    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    let loose = null, next = null;
     try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), PURGED_ROOT);
-      if (await this.adapter.exists(PURGED_ROOT)) {
-        const listing = await this.adapter.list(PURGED_ROOT);
-        ensure(!listing.folders.length, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.");
-        for (const path of listing.files.sort()) {
-          if ([`${PURGED_ROOT}/.DS_Store`, `${PURGED_ROOT}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(PURGED_ROOT.length + 1);
-            ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES * 8, "Deletion receipt is too large.");
-            const receipt = JSON.parse(await this.adapter.read(path));
-            receiptEnvelope(receipt);
-            ensure(file === `${receipt.id}.json`, "Deletion receipt ID does not match filename.");
-            for (const [entity, entityId] of receipt.entities) purged.add(`${entity}/${entityId}`);
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
+      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+      await this.readFlags(errors, load, flagged);
+      await this.readPacks(errors, load, packs, notes);
+      this.sweep(this.metaFiles, load, "meta");
+      loose = await this.readLoose(errors, load);
+      const snapshot = this.snapshot;
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
+        // Nothing changed on disk or in this session: the last complete projection stands.
+        this.diagnostics = [];
+        this.notes = [...notes, ...snapshot.notes];
+        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+        return;
       }
-      const eventIds = new Map();
-      for (const root of [LEGACY_ROOT, ROOT]) {
-        assertPhysicalPath(this.adapter.getBasePath?.(), root, { allowHiddenRoots: [".orbit-collab"] });
-        if (!await this.adapter.exists(root)) continue;
-        const listing = await this.adapter.list(root);
-        ensure(!listing.folders.length, "Unexpected nested journal folder. Preserve it and inspect before writing.");
-        ensure(listing.files.filter((path) => ![`${root}/.DS_Store`, `${root}/README.md`].includes(path)).length <= MAX_EVENTS, "Journal limit reached (10000 events); plan a migration before further edits.");
-        for (const path of listing.files.sort()) {
-          if ([`${root}/.DS_Store`, `${root}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(root.length + 1);
-            ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES, "Event is too large.");
-            const body = await this.adapter.read(path);
-            ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-            const event = JSON.parse(body);
-            envelope(event);
-            ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-            if (eventIds.has(event.id)) ensure(stable(eventIds.get(event.id)) === stable(event), "Legacy and Agent event copies disagree; preserve both and review.");
-            else { eventIds.set(event.id, event); events.push(event); }
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
-      }
-      ensure(events.length <= MAX_EVENTS, "Journal capacity exceeded across legacy and Agent events.");
-      const groups = new Map();
-      for (const event of events) {
-        const key = `${event.entity}/${event.entityId}`;
-        if (purged.has(key)) continue;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(event);
-      }
-      for (const [key, group] of groups) {
-        try { records.set(key, project(group[0].entity, group[0].entityId, group)); }
-        catch (error) { errors.push({ path: ROOT, message: `${key}: ${error.message}` }); }
-      }
+      next = await this.assemble({ purged, flagged, packs, loose }, errors);
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    const signature = stable([events, errors, [...purged].sort()]);
+    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
+    // warm topics, and a counter for an event file whose content changed in place.
+    const ids = next?.events || new Map();
+    let same = ids.size === this.lastIds.size;
+    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
+    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
+    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
     this.diagnostics = errors;
+    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length) { this.records = records; this.eventCount = events.length; this.purged = purged; }
+    if (!errors.length && next) {
+      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
+      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
+      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
+      this.warm = next.warm; this.stats = next.stats;
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
+    }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
+  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
+  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
+  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async readFile(path, limit, tooLarge, info) {
+    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    const body = await this.adapter.read(path);
+    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    return body;
+  }
+  async listing(root, nested, options) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root);
+    ensure(!listing.folders.length, nested);
+    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
+  }
+  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
+  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  async cachedMeta(path, load, limit, tooLarge, parse) {
+    const info = await this.statOf(path), hit = this.metaFiles.get(path);
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
+    const value = parse(await this.readFile(path, limit, tooLarge, info));
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    this.generations.meta++;
+    return value;
+  }
+  // A path that left its listing leaves the cache.
+  sweep(cache, load, generation) {
+    let gone = false;
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    if (gone) this.generations[generation]++;
+  }
+  async readReceipts(errors, load, receipts, purged, hiddenBy) {
+    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(PURGED_ROOT.length + 1);
+        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
+          const value = JSON.parse(text);
+          receiptEnvelope(value);
+          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+          return value;
+        });
+        receipts.set(receipt.id, receipt);
+        for (const [entity, entityId] of receipt.entities) {
+          const key = `${entity}/${entityId}`;
+          purged.add(key);
+          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+        }
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  async readFlags(errors, load, flagged) {
+    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(FLAGS_ROOT.length + 1);
+        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
+          const value = JSON.parse(text);
+          flagEnvelope(value);
+          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+          return value;
+        });
+        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
+  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
+  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
+  // (an unreadable index falls back to its body).
+  async readPacks(errors, load, packs, notes) {
+    const names = [];
+    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      names.push(file);
+      if (!packs.has(match[1])) packs.set(match[1], {});
+      const pack = packs.get(match[1]);
+      if (!match[2]) { pack.body = true; continue; }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
+    for (const [id, pack] of packs) {
+      if (!pack.body || pack.index) continue;
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
+          const body = packBody(JSON.parse(text), text, `${id}.json`);
+          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
+        });
+        pack.derived = true;
+      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+  }
+  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
+  // file is not parsed again on every poll.
+  async cachedPack(path, load, limit, tooLarge, parse) {
+    const failed = this.packFailures.get(path), info = await this.statOf(path);
+    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
+  }
+  async readLoose(errors, load) {
+    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    let files = 0, kept = 0;
+    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
+    // a listing and one lookup per file.
+    for (const root of [LEGACY_ROOT, ROOT]) {
+      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+      listed.push(paths);
+      for (const path of paths) {
+        files++;
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
+        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
+        catch (error) { failures.push({ path, message: error.message }); }
+      }
+    }
+    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
+    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
+    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    listed.forEach((paths, index) => {
+      for (const path of paths) {
+        const hit = this.looseFiles.get(path);
+        if (hit?.load !== load) continue;
+        const event = hit.event, copy = events.get(event.id);
+        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
+        if (!copy) events.set(event.id, event);
+        else if (copy !== event && this.verified.get(copy) !== event) {
+          if (stable(copy) === stable(event)) this.verified.set(copy, event);
+          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+        }
+      }
+    });
+    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
+    this.lastLoose = failures.length ? null : result;
+    return result;
+  }
+  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
+  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
+  async readEvent(root, path, hit, info, base, load) {
+    const file = path.slice(root.length + 1);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
+    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
+    envelope(event);
+    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+    // Event files are immutable; one changed in place re-projects its record and notifies views.
+    if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
+    this.generations.loose++;
+  }
+  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
+  // array for a record packed under several); rebuilt only when pack files change.
+  coldMaps(packs) {
+    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
+    const topics = new Map(), byRecord = new Map();
+    for (const id of [...packs.keys()].sort()) {
+      const index = packs.get(id).index;
+      if (!index) continue;
+      for (const entry of index.topics) {
+        const name = `${entry.kind}:${entry.id}`;
+        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
+        const info = topics.get(name);
+        // A topic packed more than once is described by its newest entry.
+        if (entry.last >= info.last) {
+          info.last = entry.last;
+          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
+          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
+        }
+        info.packs.add(id);
+        for (const [kind, recordId] of entry.records) {
+          const key = `${kind}/${recordId}`, current = byRecord.get(key);
+          info.records.add(key);
+          if (current === undefined) byRecord.set(key, name);
+          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
+        }
+      }
+    }
+    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
+  }
+  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
+  // are the same objects).
+  async assemble({ purged, flagged, packs, loose }, errors) {
+    const cold = this.coldMaps(packs), warm = new Set();
+    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
+    if (cold.byRecord.size) {
+      const looseKeys = new Set();
+      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
+      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
+      // Records with a loose event, and records a loose event refers to, need their packed history.
+      for (const key of looseKeys) warmRecord(key);
+      for (const event of loose.events.values()) references(event).forEach(warmRecord);
+      // Records on screen whose loose files another device packed stay warm until restart.
+      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
+        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
+        for (const name of namesOf(cold.byRecord.get(key))) {
+          warm.add(name);
+          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
+        }
+      }
+      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
+      // packed events and never projects from a part of its history.
+      const queue = [...warm];
+      while (queue.length) {
+        for (const key of cold.topics.get(queue.pop()).records) {
+          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
+        }
+      }
+    }
+    const needs = new Map();
+    for (const name of warm) {
+      const info = cold.topics.get(name);
+      for (const pack of info.packs) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { out, failures } = await this.packEvents(needs, packs);
+    for (const { path, message } of failures) errors.push({ path, message });
+    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
+    for (const [pack, entry] of out) {
+      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
+      for (const [key, list] of entry.events) {
+        if (!wanted.has(key)) continue;
+        for (const event of list) {
+          const copy = events.get(event.id);
+          if (!copy) events.set(event.id, event);
+          else if (copy !== event && this.verified.get(copy) !== event) {
+            if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+          }
+          if (!packed.has(event.id)) packed.set(event.id, event);
+          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
+          const name = listing.get(key), current = packedTopics.get(event.id);
+          if (name && current === undefined) packedTopics.set(event.id, name);
+          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
+        }
+      }
+    }
+    const groups = new Map();
+    for (const event of events.values()) {
+      const key = keyOf(event);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
+    }
+    const records = new Map(), hidden = new Map(), notes = [];
+    for (const [key, group] of groups) {
+      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
+      // left out on its own.
+      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
+      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
+      if (group.length > 1) group.sort(byId);
+      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
+      if (result.record) target.set(key, result.record);
+      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
+      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+    }
+    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    for (const [key, flags] of flagged) {
+      const record = records.get(key);
+      // Cached projections are shared across loads: per-load fields go on a shallow copy.
+      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
+    }
+    let active = 0, hiddenEvents = 0;
+    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
+    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  // "kind/id" → topic name in one pack index, kept per index object.
+  listingOf(index) {
+    if (!index) return new Map();
+    let listing = this.listings.get(index);
+    if (!listing) {
+      listing = new Map();
+      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
+      this.listings.set(index, listing);
+    }
+    return listing;
+  }
+  projection(key, group) {
+    const hit = this.projections.get(key);
+    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
+    const [kind, id] = splitKey(key);
+    let result;
+    try { result = { events: group, record: project(kind, id, group) }; }
+    catch (error) { result = { events: group, error: error.message }; }
+    this.projections.set(key, result);
+    return result;
+  }
+  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
+  // only for those records; a later need for more records of a pack reads it again.
+  async packEvents(needs, packs) {
+    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
+    for (const [id, keys] of needs) {
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        let info;
+        try { info = await this.statOf(path); } catch { info = undefined; }
+        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
+        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
+        let text, body;
+        try {
+          assertPhysicalPath(base, path);
+          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
+          body = JSON.parse(text);
+        } catch { throw new Error(PACK_MISSING); }
+        const pack = packs.get(id);
+        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
+        const keep = new Set(keys), events = new Map();
+        // The file is immutable: records kept before keep their event objects, so their projections are reused.
+        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
+        for (const event of body.events) {
+          const key = keyOf(event);
+          if (!keep.has(key) || (same && hit.events.has(key))) continue;
+          if (!events.has(key)) events.set(key, []);
+          events.get(key).push(event);
+        }
+        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
+        this.bodies.set(id, entry);
+        out.set(id, entry);
+      } catch (error) { failures.push({ id, path, message: error.message }); }
+    }
+    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
+    return { out, failures };
+  }
+  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
+  closure(names) {
+    const all = new Set(names), queue = [...names];
+    while (queue.length) {
+      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
+        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
+      }
+    }
+    return [...all];
+  }
+  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
+  // changes, then keeps the topics warm for this session; returns the topics added.
+  async warmTopics(names) {
+    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
+    for (const name of all) {
+      const info = this.coldTopicInfo.get(name);
+      for (const pack of info?.packs || []) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { failures } = await this.packEvents(needs, this.packFiles);
+    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
+    for (const name of all) this.thawed.add(name);
+    this.generations.thawed++;
+    return all;
+  }
+  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
+  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
+  async thawNames(names) {
+    const added = await this.warmTopics(names);
+    try { await this.load(); }
+    catch (error) {
+      for (const name of added) this.thawed.delete(name);
+      this.generations.thawed++;
+      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
+      throw Object.assign(error, { code: "ORBIT_PACK" });
+    }
+    return added;
+  }
+  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
+  async prepare(keysFor) {
+    await this.load();
+    for (let round = 0; round < 3; round++) {
+      const names = new Set();
+      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      if (!names.size) return;
+      await this.thawNames([...names]);
+    }
+  }
+  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
+  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
+  selectTopics(spec, required) {
+    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
+    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
+    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
+      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
+    const names = new Set();
+    if (keys !== undefined) {
+      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
+        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
+      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      return [...names];
+    }
+    for (const [name, info] of this.coldTopicInfo) {
+      if (this.warm.has(name)) continue;
+      let deleted = 0;
+      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
+      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
+      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
+        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
+          : true) names.add(name);
+    }
+    return [...names];
+  }
+  // Index facts (never content) of the cold topics a request names, newest first.
+  coldTopics(spec = {}) {
+    const topics = this.selectTopics(spec, false).map((name) => {
+      const info = this.coldTopicInfo.get(name);
+      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
+        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
+    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
+    return { count: topics.length, topics };
+  }
+  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
+  // the thaw and changes nothing.
+  thaw(spec) {
+    return this.serialize(async () => {
+      this.selectTopics(spec, true);
+      await this.load();
+      const names = this.selectTopics(spec, true);
+      if (!names.length) return 0;
+      await this.thawNames(names);
+      return names.filter((name) => this.warm.has(name)).length;
+    });
+  }
+  capacity() {
+    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
+    let coldTopics = 0;
+    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
+    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
+      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
+  }
   mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -4149,6 +5191,9 @@ class Journal {
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
+      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
+        "This decision is archived. Restore it before changing it, voting or commenting.");
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
         if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
@@ -4160,7 +5205,12 @@ class Journal {
           ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
         }
       }
-      ensure(this.eventCount < MAX_EVENTS, "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.");
+      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
+      // or soft-deleting a comment); deleting and packing free room.
+      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
+        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
+      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
+      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
       const at = new Date().toISOString();
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
@@ -4222,6 +5272,7 @@ class Journal {
         ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
         const comment = requireRecord("comment", values.commentId);
         ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
+        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
         assertCanEdit(topic, actor);
@@ -4234,12 +5285,7 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      for (const folder of ["Agent", "Agent/collaboration", ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.ensureFolder(ROOT);
       const path = `${ROOT}/${event.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -4249,6 +5295,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
+      await this.unpack(touchKeys(kind, id, values));
       await this.adapter.write(path, body);
       await this.load();
       return this.get(kind, id);
@@ -4276,11 +5323,133 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
-  // True deletion of the actor's own comment or decision: write a content-free receipt, then remove every event
-  // file of the affected records. Returns the deleted keys. Text stays only in Git history, never in the vault.
+  async ensureFolder(root) {
+    for (const folder of ["Agent", "Agent/collaboration", root]) {
+      if (!await this.adapter.exists(folder)) {
+        try { await this.adapter.mkdir(folder); }
+        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+      }
+    }
+  }
+  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
+  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
+  hidden(kind, id) {
+    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
+    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
+  }
+  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
+  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
+  // (receipts written before hiding replaced removal).
+  receiptList() {
+    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
+      const entities = receipt.entities.map(([kind, id]) => {
+        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
+        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
+      });
+      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
+    });
+  }
+  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
+  async writeBack(keys) {
+    const base = this.adapter.getBasePath?.();
+    let written = 0;
+    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
+      if (this.loose.has(event.id)) continue;
+      if (!written) await this.ensureFolder(ROOT);
+      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      assertPhysicalPath(base, path);
+      if (await this.adapter.exists(path)) continue;
+      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.adapter.write(path, body);
+      written++;
+    }
+    return written;
+  }
+  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
+  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
+  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
+  async unpack(keys) {
+    const records = new Set();
+    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
+    return records.size ? this.writeBack([...records]) : 0;
+  }
+  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
+  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
+  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
+  // the keys visible again.
+  restore(receiptId, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
+      await this.prepare(named);
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const receipt = this.receipts.get(receiptId);
+      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
+      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the restore.");
+      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
+      await this.unpack(named());
+      await this.adapter.remove(path);
+      await this.load();
+      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
+    });
+  }
+  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
+  // refuses every change, and is listed apart. `unarchive` removes the flag.
+  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      ensure(!record.archived, "This decision is already archived.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
+      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before archiving.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  unarchive(kind, id, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const record = this.get(kind, id);
+      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before restoring.");
+      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
+        if (flag.flag !== "archived") continue;
+        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        assertPhysicalPath(this.adapter.getBasePath?.(), path);
+        if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      }
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
+  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
@@ -4293,83 +5462,407 @@ class Journal {
       receiptEnvelope(receipt);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
-      for (const folder of ["Agent", "Agent/collaboration", PURGED_ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.unpack(keys);
+      await this.ensureFolder(PURGED_ROOT);
       const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      // The receipt goes first: if a removal fails, the receipt still hides every remaining event of these records.
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      for (const key of keys) {
-        for (const event of this.records.get(key)?.history || []) {
-          for (const root of [ROOT, LEGACY_ROOT]) {
-            const path = `${root}/${event.id}.json`;
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (await this.adapter.exists(path)) await this.adapter.remove(path);
-          }
-        }
-      }
       await this.load();
       return keys;
+    });
+  }
+  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
+  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
+  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
+  topicMap() {
+    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
+    const add = (name, key) => {
+      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
+      topics.get(name).keys.push(key);
+      topicOf.set(key, name);
+    };
+    for (const [key, record] of this.records) {
+      if (record.kind === "decision") add(`decision:${record.id}`, key);
+      if (record.kind !== "comment") continue;
+      comments.push(record);
+      const parent = record.values.parentId;
+      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+    }
+    for (const [key, record] of this.records) {
+      if (record.kind !== "ballot") continue;
+      const decision = record.values.decisionId || record.id.slice(0, 36);
+      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
+    }
+    for (const record of comments) {
+      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
+      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
+      else if (documentId) {
+        const root = this.records.get(`comment/${documentId}`);
+        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
+      } else if (!parentId && taskId) {
+        // A task thread: the root and every reply below it.
+        const queue = [record];
+        while (queue.length) {
+          const current = queue.shift();
+          add(`thread:${record.id}`, `comment/${current.id}`);
+          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
+        }
+      }
+    }
+    for (const [key, record] of this.records) {
+      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
+      if (name) add(name, key);
+    }
+    // Hidden records belong only to the receipt that hides them.
+    for (const key of this.hiddenRecords.keys()) {
+      const name = `hidden:${this.hiddenBy.get(key)}`;
+      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
+      topics.get(name).keys.push(key);
+    }
+    return topics;
+  }
+  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
+  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
+  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
+  settledTopics(now, settle) {
+    const result = [];
+    for (const [name, topic] of this.topicMap()) {
+      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
+      if (events.some((event) => this.legacyIds.has(event.id))) continue;
+      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      let owner, since = last, threshold = settle.topics, entry;
+      if (topic.kind === "hidden") {
+        const receipt = this.receipts.get(topic.id);
+        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
+        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
+        entry = { kind: "hidden", id: topic.id, last, records: [] };
+      } else {
+        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
+        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
+        // A task's threads never leave the loose files: every device projects them into member task documents.
+        if (topic.kind === "thread" && head.taskId) continue;
+        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
+        owner = head.owner;
+        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
+          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
+      }
+      if (!last || Date.parse(since) > now - threshold) continue;
+      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
+    }
+    return result;
+  }
+  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
+  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
+  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
+  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
+  retirement(now, settle, actor) {
+    const latest = new Map();
+    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+    const topics = this.settledTopics(now, settle)
+      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
+      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
+      .filter((topic) => topic.loose.length)
+      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
+    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
+    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    const packed = [], fresh = [];
+    for (const topic of topics) {
+      const own = new Map();
+      for (const event of topic.loose) {
+        const copy = this.packedEvents.get(event.id);
+        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
+          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
+          packed.push(copy);
+          continue;
+        }
+        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
+        own.get(keyOf(event)).push(event);
+      }
+      if (own.size) fresh.push({ ...topic, own });
+    }
+    // The packs that already hold the removal-only events, for the Git-ignore check.
+    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
+    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
+  }
+  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
+  // is larger than one.
+  planPacks(topics) {
+    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
+    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
+    let pack = null;
+    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
+    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
+      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
+    for (const topic of topics) {
+      const base = size(topic.entry);
+      for (const [key, events] of topic.own) {
+        const pair = splitKey(key), bytes = events.map(size);
+        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
+        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
+        let start = 0;
+        while (start < events.length) {
+          let end = start, used = 0;
+          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
+          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
+          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
+          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
+          pack.events.push(...events.slice(start, end));
+          pack.eventBytes += used;
+          start = end;
+        }
+      }
+    }
+    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
+  }
+  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
+  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
+  async writePack({ topics, events }, actor) {
+    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
+    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
+    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
+    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
+    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
+    await this.ensureFolder(PACKS_ROOT);
+    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+    }
+    ensure(this.actor() === actor, "Identity changed before the journal append.");
+    if (typeof this.adapter.rename === "function") {
+      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
+      await this.adapter.write(`${indexPath}.tmp`, indexText);
+      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
+      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
+    } else {
+      await this.adapter.write(bodyPath, bodyText);
+      await this.adapter.write(indexPath, indexText);
+    }
+    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
+    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
+    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
+    return { id, events: body.events, files: [bodyPath, indexPath] };
+  }
+  // Pack files that an interrupted pass left under temporary names, older than a day.
+  async removeTemporary(now) {
+    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    const base = this.adapter.getBasePath?.();
+    let removed = 0;
+    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+      const info = await this.statOf(path);
+      if (!info || !(now - info.mtime > DAY)) continue;
+      assertPhysicalPath(base, path);
+      await this.adapter.remove(path);
+      removed++;
+    }
+    return removed;
+  }
+  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
+  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
+  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
+  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
+  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
+  // triggers it, so a pass never writes back what it then packs again.
+  async heal() {
+    const keys = new Set();
+    for (const key of this.records.keys()) {
+      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
+      if (!loose.length || loose.length === events.length) continue;
+      const ids = new Set(loose.map((event) => event.id));
+      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
+    }
+    for (const topic of this.topicMap().values()) {
+      if (topic.kind === "hidden") continue;
+      let fresh = false, packedOnly = false;
+      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
+        if (!this.loose.has(event.id)) packedOnly = true;
+        else if (!this.packedEvents.has(event.id)) fresh = true;
+      }
+      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
+    }
+    const written = keys.size ? await this.unpack([...keys]) : 0;
+    if (written) await this.load();
+    return written;
+  }
+  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
+  // another device already removed is skipped; a differing copy stops the pass.
+  async removeLoose(events, summary) {
+    const base = this.adapter.getBasePath?.();
+    for (const event of retireOrder(events)) {
+      const path = `${ROOT}/${event.id}.json`;
+      assertPhysicalPath(base, path);
+      if (!await this.adapter.exists(path)) continue;
+      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
+      await this.adapter.remove(path);
+      summary.removed++;
+    }
+  }
+  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
+  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
+  // ones are packed again under their own topic by the same pass, so the repair never repeats.
+  async repair() {
+    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
+    if (!restored.length) return 0;
+    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
+    // (with the topics sharing their records) are warmed.
+    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
+    for (const [, info] of restored) for (const key of info.records) {
+      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
+    }
+    if (!keys.size) return 0;
+    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
+    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
+    const written = await this.writeBack([...keys]);
+    if (written) await this.load();
+    return written;
+  }
+  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
+  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
+  compact({ now = Date.now() } = {}) {
+    return this.serialize(async () => {
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
+      const actor = this.actor();
+      if (!validLogin(actor)) return { ...summary, reason: "identity" };
+      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      try {
+        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
+        summary.temporary = await this.removeTemporary(now);
+        summary.healed = await this.heal();
+        summary.repaired = await this.repair();
+        const plan = this.retirement(now, settle, actor);
+        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
+        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
+        // duplicates are fine, gaps are not.
+        const written = [];
+        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
+        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        // Removing loose files only makes sense when Git shares the packs.
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        let ignored = false;
+        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
+        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        if (ignored) return { ...summary, reason: "ignored" };
+        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        summary.topics = plan.topics;
+        return summary;
+      } finally {
+        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
     });
   }
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
 
 },
-"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
+const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
+const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent 撰写";
+// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const BANNERS = Object.freeze({
+  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
+  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
+// edit the page reports a revision.
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+
+// Review state of one page from its front matter, or null when the page is not an agent page under review.
+// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
+// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+function reviewState(frontmatter) {
+  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
+  const reviewers = loginList(frontmatter.orbit_reviewers);
+  if (!reviewers.length) return null;
+  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+  const open = frontmatter.status === "review";
+  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
+  if (!state) return null;
+  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
+  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+}
+function bannerLine(state, reviewers, actor = "") {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
+  return `${MARKER} · ${BANNERS[state](who)}`;
+}
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+function withBanner(raw, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+
+},
+"orbit-collab-core/document-metadata.js": (module, exports) => {
 "use strict";
 
-const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const HASH = /^[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-function validateAnchor(anchor) {
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
-    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
-    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
-    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
-    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
-    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
-  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
-    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
-  return anchor;
+// Keep this module independent of core/markdown: both consume these helpers.
+const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
+function normalizedLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return LOGIN.test(login) ? login : null;
 }
-function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
-  const text = normalized(raw), kind = from === to ? "document" : "range";
-  if (to > text.length) throw new Error("Selection is outside the saved document.");
-  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
-    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
-    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
-    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
+function authorValues(fm) {
+  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
+  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
+  return Array.isArray(value) ? value : [value];
 }
-function resolveAnchor(anchor, raw) {
-  validateAnchor(anchor);
-  const text = normalized(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0 };
-  if (digest(text) === anchor.textHash && text.slice(anchor.from, anchor.to) === anchor.quote) {
-    return { status: "attached", from: anchor.from, to: anchor.to, line: text.slice(0, anchor.from).split("\n").length - 1 };
+function documentAuthors(fm = {}) {
+  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
+}
+function canonicalAuthors(fm = {}) {
+  // Writers must not silently discard malformed contributors while appending.
+  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
+    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
   }
-  // Never pick the closest duplicate. Context must still match exactly after drift.
-  const hits = []; let at = text.indexOf(anchor.quote);
-  while (at !== -1 && hits.length < 2) { hits.push(at); at = text.indexOf(anchor.quote, at + 1); }
-  if (hits.length > 1) return { status: "ambiguous" };
-  if (!hits.length) return { status: "detached" };
-  const from = hits[0], to = from + anchor.quote.length;
-  if (text.slice(Math.max(0, from - anchor.prefix.length), from) !== anchor.prefix || text.slice(to, to + anchor.suffix.length) !== anchor.suffix) return { status: "detached" };
-  return { status: "attached", from, to, line: text.slice(0, from).split("\n").length - 1 };
+  const values = authorValues(fm);
+  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
+  return [...new Set(values.map(normalizedLogin))];
 }
-function commentTopic(values) {
-  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
+function documentOwner(fm = {}) {
+  // Invalid explicit ownership fails closed; contributors never grant ownership.
+  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
+  if (has(fm, "Author")) return null;
+  return normalizedLogin(fm?.orbit_author);
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic };
+function documentLogins(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
+}
+function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
+// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
+// contributor (Author) edits pass "owner" as the stricter fallback.
+function documentPolicy(fm = {}, fallback = "team") {
+  fm = fm || {};
+  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
+    assignees: documentLogins(fm.orbit_assignees) };
+}
+
+module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -4821,62 +6314,14 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
-"orbit-collab-core/document-metadata.js": (module, exports) => {
-"use strict";
-
-// Keep this module independent of core/markdown: both consume these helpers.
-const { normalizePriority } = __orbitUse("orbit-collab-core/permissions.js");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
-function normalizedLogin(value) {
-  if (typeof value !== "string") return null;
-  const login = value.trim().replace(/^@/, "").toLowerCase();
-  return LOGIN.test(login) ? login : null;
-}
-function authorValues(fm) {
-  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
-  const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
-  return Array.isArray(value) ? value : [value];
-}
-function documentAuthors(fm = {}) {
-  return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
-}
-function canonicalAuthors(fm = {}) {
-  // Writers must not silently discard malformed contributors while appending.
-  if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
-    throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
-  }
-  const values = authorValues(fm);
-  if (values.some(value => !normalizedLogin(value))) throw new Error("Author must contain GitHub logins, or an explicit empty list.");
-  return [...new Set(values.map(normalizedLogin))];
-}
-function documentOwner(fm = {}) {
-  // Invalid explicit ownership fails closed; contributors never grant ownership.
-  if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
-  if (has(fm, "Author")) return null;
-  return normalizedLogin(fm?.orbit_author);
-}
-function documentLogins(value) {
-  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
-  return [...new Set(values.map(normalizedLogin).filter(Boolean))];
-}
-function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
-// contributor (Author) edits pass "owner" as the stricter fallback.
-function documentPolicy(fm = {}, fallback = "team") {
-  fm = fm || {};
-  return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
-    assignees: documentLogins(fm.orbit_assignees) };
-}
-
-module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLogins, documentPriority, documentPolicy };
-
-},
 "orbit-collab-core/personal-tasks.js": (module, exports) => {
 "use strict";
 // This module owns only delimited task blocks. Text outside those blocks is never regenerated.
 const { createHash } = require("node:crypto");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
@@ -4884,7 +6329,7 @@ const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Cancele
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
 // Generated lines are a shared data format: every member's device must write identical bytes, so these labels
 // and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", source: "来源", comments: "评论", deleted: "（已删除）" });
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 // The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
@@ -4902,6 +6347,8 @@ function metaLine(data, context = {}) {
   if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
   if (data.sourceId && data.note) {
     const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
     const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
@@ -4948,6 +6395,8 @@ function validateMetadata(data) {
   for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -5131,17 +6580,632 @@ function syncComments(raw, id, comments) {
 module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
 },
+"orbit-collab-core/comment-anchor.js": (module, exports) => {
+"use strict";
+
+const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const HASH = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const normalized = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+function validateAnchor(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
+    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
+    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
+    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
+    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
+    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
+    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
+    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  return anchor;
+}
+function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
+  const text = normalized(raw), kind = from === to ? "document" : "range";
+  if (to > text.length) throw new Error("Selection is outside the saved document.");
+  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
+    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
+    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
+    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
+}
+function resolveAnchor(anchor, raw) {
+  validateAnchor(anchor);
+  const text = normalized(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0 };
+  if (digest(text) === anchor.textHash && text.slice(anchor.from, anchor.to) === anchor.quote) {
+    return { status: "attached", from: anchor.from, to: anchor.to, line: text.slice(0, anchor.from).split("\n").length - 1 };
+  }
+  // Never pick the closest duplicate. Context must still match exactly after drift.
+  const hits = []; let at = text.indexOf(anchor.quote);
+  while (at !== -1 && hits.length < 2) { hits.push(at); at = text.indexOf(anchor.quote, at + 1); }
+  if (hits.length > 1) return { status: "ambiguous" };
+  if (!hits.length) return { status: "detached" };
+  const from = hits[0], to = from + anchor.quote.length;
+  if (text.slice(Math.max(0, from - anchor.prefix.length), from) !== anchor.prefix || text.slice(to, to + anchor.suffix.length) !== anchor.suffix) return { status: "detached" };
+  return { status: "attached", from, to, line: text.slice(0, from).split("\n").length - 1 };
+}
+function commentTopic(values) {
+  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
+}
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic };
+
+},
+"orbit-collab-core/review.js": (module, exports) => {
+"use strict";
+// Review of agent pages. The state lives in the page's front matter (orbit_review) and on its first body line, the red
+// "Agent 撰写" banner, so people and agents read the same signal. A review decision in the journal records each
+// reviewer's verdict; the history joins that decision with the page's Git commits and its document comments.
+const { TFile, parseYaml } = require("obsidian");
+const { archivedPath, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
+const { newId } = __orbitUse("orbit-collab-core/core.js");
+const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { documentPolicy } = __orbitUse("orbit-collab-core/document-metadata.js");
+const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = __orbitUse("orbit-collab-core/review-state.js");
+
+function titleOf(path) { return String(path).split("/").at(-1).replace(/\.md$/i, ""); }
+
+class ReviewService {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queues = new Map(); }
+
+  allowed(path) {
+    try { this.plugin.validateNotePath(path); } catch { return false; }
+    return !archivedPath(path, this.app) && (this.plugin.workspaceService?.allowedSource?.(path) ?? true);
+  }
+  file(path) {
+    const file = typeof path === "string" ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path)) throw new Error(t("This page is not available for review."));
+    return file;
+  }
+  describe(file, frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter) {
+    const info = reviewState(frontmatter);
+    if (!info) return null;
+    const actor = this.plugin.getActor();
+    // A revision may be reported by the page's authors or by anyone the page lets edit (team-editable by default).
+    const canReview = Boolean(actor) && info.reviewers.includes(actor), canRevise = Boolean(actor) && (info.authors.includes(actor) || canEdit(documentPolicy(frontmatter || {}, "team"), actor));
+    return { path: file.path, title: titleOf(file.path), ...info, updated: file.stat?.mtime || 0, canReview, canRevise,
+      next: MOVES[info.state].filter(to => VERDICTS.includes(to) ? canReview : canRevise) };
+  }
+  // Every agent page under review (or approved) in the scanned scope, newest change first.
+  list() {
+    const rows = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      if (frontmatter?.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers") || !this.allowed(file.path)) continue;
+      const row = this.describe(file, frontmatter);
+      if (row) rows.push(row);
+    }
+    return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
+  }
+  get(path) { return this.describe(this.file(path)); }
+
+  // Moves a review one step. Verdicts first update the review decision (created on the first verdict) and the
+  // reviewer's ballot; then the front matter and the banner change. expected guards against a stale screen.
+  transition(path, to, { expected } = {}) {
+    const previous = this.queues.get(path) || Promise.resolve();
+    const run = previous.catch(() => {}).then(() => this.step(path, to, expected));
+    this.queues.set(path, run);
+    return run;
+  }
+  async step(path, to, expected) {
+    const actor = this.plugin.getActor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    const file = this.file(path), info = this.describe(file);
+    if (!info) throw new Error(t("This page is not under review."));
+    if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
+    if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
+    if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
+    const decisionId = VERDICTS.includes(to) ? await this.verdict(info, to, actor) : info.decisionId;
+    await this.app.fileManager.processFrontMatter(file, frontmatter => {
+      frontmatter.orbit_review = to;
+      // A reported revision and a reopened approval each start a new round.
+      if (to === "revised" || to === "pending") frontmatter.orbit_review_round = info.round + 1;
+      if (decisionId) frontmatter.orbit_review_decision = decisionId;
+      if (to === "approved") delete frontmatter.status; else frontmatter.status = "review";
+    });
+    await this.app.vault.process(file, raw => withBanner(raw, bannerLine(to, info.reviewers, actor)));
+    this.app.workspace.trigger("orbit-reviews:changed", file.path);
+    this.app.workspace.trigger("orbit-collab:changed");
+    return { ...info, state: to, decisionId, next: MOVES[to] };
+  }
+  // The page's review decision, created when missing (a request for review, or the first verdict) and recorded in
+  // the page's front matter so every device links the same decision.
+  ensureDecision(path) {
+    const previous = this.queues.get(path) || Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      const file = this.file(path), info = this.describe(file);
+      if (!info) throw new Error(t("This page is not under review."));
+      const decision = await this.decisionFor(info);
+      if (decision.id !== info.decisionId) await this.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter.orbit_review_decision = decision.id; });
+      this.app.workspace.trigger("orbit-reviews:changed", file.path);
+      return { ...info, decisionId: decision.id };
+    });
+    this.queues.set(path, run);
+    return run;
+  }
+  // A settled review decision may wait in a history pack: load it (with its ballots) before reading it, so a review
+  // reopened months later keeps its decision and trajectory instead of starting a new one.
+  async thawDecision(id) {
+    const api = this.plugin.api;
+    if (id && api?.isCold?.("decision", id)) await api.thaw({ keys: [`decision/${id}`] });
+  }
+  async decisionFor(info) {
+    await this.thawDecision(info.decisionId);
+    // A deleted or archived review decision takes no more verdicts; the page gets a new one.
+    const api = this.plugin.api, existing = info.decisionId ? api.get("decision", info.decisionId) : null;
+    if (existing && !existing.archived) {
+      if (Object.keys(existing.conflicts || {}).length) throw new Error(t("The review decision has conflicts. Resolve them in the decision first."));
+      return existing;
+    }
+    const id = newId(), link = info.path.replace(/\.md$/i, "");
+    return api.mutate("decision", id, { title: `审阅：${info.title}`.slice(0, 300), options: OPTIONS.map(option => ({ ...option })), mode: "single",
+      allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "", rationale: `审阅 [[${link}|${info.title}]]`, taskId: "", priority: "none" },
+    { expectedHeads: [] });
+  }
+  async verdict(info, to, actor) {
+    const api = this.plugin.api;
+    let decision = await this.decisionFor(info);
+    if (decision.values.status !== "open") {
+      // A closed review decision reopens only through its owner; another reviewer's verdict still moves the page.
+      if (to === "approved" && decision.values.outcome === "approve") return decision.id;
+      if (decision.values.owner !== actor) return decision.id;
+      decision = await api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: decision.heads });
+    }
+    if (to === "pending") return decision.id;
+    const choice = to === "approved" ? "approve" : "revise", ballotId = `${decision.id}--${actor}`, ballot = api.get("ballot", ballotId);
+    // Every verdict is a ballot event, also one that repeats the reviewer's earlier verdict, so each round shows in the history.
+    await api.mutate("ballot", ballotId, { decisionId: decision.id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [] });
+    if (to === "approved" && decision.values.owner === actor) {
+      const current = api.get("decision", decision.id);
+      await api.mutate("decision", decision.id, { status: "closed", outcome: "approve" }, { expectedHeads: current.heads });
+    }
+    return decision.id;
+  }
+
+  // The review history, oldest first: commits of the page (with the review state each one left behind), verdicts and
+  // decision steps from the journal, and document comments anchored in the page. lanes orders the people involved:
+  // writers and agents first, reviewers last.
+  async timeline(path) {
+    const file = this.file(path), info = this.describe(file), events = [], notes = [];
+    const api = this.plugin.api;
+    let git = null;
+    try {
+      const root = this.app.vault.adapter.getBasePath?.();
+      git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+      if (!(await git.available())) throw new Error(t("The vault is not a Git repository with commits."));
+      const commits = (await git.fileLog(file.path, 80)).reverse();
+      const texts = await git.blobs(commits.filter(commit => commit.path).map(commit => `${commit.sha}:${commit.path}`));
+      let previous = "";
+      for (const commit of commits) {
+        const text = texts.get(`${commit.sha}:${commit.path}`)?.text;
+        let state = previous;
+        if (typeof text === "string") { try { state = reviewState(splitFrontmatter(text, parseYaml).properties)?.state || ""; } catch { state = previous; } }
+        events.push({ type: "commit", at: commit.at, actor: commit.login || "", email: commit.login ? "" : commit.email, sha: commit.sha, subject: commit.subject,
+          added: commit.added, removed: commit.removed, assisted: commit.assisted, path: commit.path });
+        if (state !== previous) events.push({ type: "state", at: commit.at, actor: commit.login || "", from: previous, to: state, sha: commit.sha });
+        previous = state;
+      }
+    } catch (error) { notes.push(error.message); }
+    finally { try { git?.dispose(); } catch { /* Already closed. */ } }
+    try { await this.thawDecision(info?.decisionId); } catch (error) { notes.push(error.message); }
+    const decision = info?.decisionId ? api.get("decision", info.decisionId) : null;
+    if (decision) {
+      for (const event of decision.history || []) {
+        const patch = event.patch || {};
+        if (!event.parents?.length) events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "created" });
+        else if (patch.status === "closed") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "closed", outcome: patch.outcome || decision.values.outcome || "" });
+        else if (patch.status === "open") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "reopened" });
+      }
+      for (const ballot of api.list("ballot").filter(record => record.values.decisionId === decision.id)) {
+        for (const event of ballot.history || []) {
+          if (!Object.hasOwn(event.patch || {}, "choices") && !Object.hasOwn(event.patch || {}, "withdrawn")) continue;
+          const choice = event.patch.withdrawn ? "" : (event.patch.choices || ballot.values.choices || [])[0] || "";
+          events.push({ type: "verdict", at: Date.parse(event.at) || 0, actor: event.actor, choice });
+        }
+      }
+    }
+    const comments = api.list("comment"), roots = new Map(comments.filter(record => record.values.documentId === record.id).map(record => [record.id, record]));
+    for (const record of comments) {
+      const root = roots.get(record.values.documentId);
+      if (!root || root.values.anchor?.path !== file.path || record.values.deleted) continue;
+      const first = record.history?.[0];
+      events.push({ type: "comment", at: Date.parse(first?.at || "") || 0, actor: record.values.owner, id: record.id, reply: Boolean(record.values.parentId),
+        text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
+    }
+    // Stable by time: within one second (Git's precision) each commit keeps its own state change right after it.
+    events.sort((a, b) => a.at - b.at);
+    // Reviewers always get a lane, even before their first verdict.
+    const reviewers = info?.reviewers || [], seen = [...new Set(events.map(event => event.actor).filter(Boolean))];
+    return { path: file.path, title: titleOf(file.path), review: info, events, lanes: [...seen.filter(login => !reviewers.includes(login)), ...reviewers], notes };
+  }
+}
+
+module.exports = { ReviewService, reviewState, bannerLine, withBanner, REVIEW_STATES: STATES, REVIEW_MOVES: MOVES, REVIEW_MARKER: MARKER };
+
+},
+"orbit-collab-core/git-history.js": (module, exports) => {
+"use strict";
+
+// Read-only Git access for the activity feed: rev-parse, cat-file, merge-base, log, diff and blame only.
+// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
+const childProcess = require("node:child_process");
+const fs = require("node:fs");
+const paths = require("node:path");
+const { loginFromEmail } = __orbitUse("orbit-collab-core/core.js");
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MARK = "ORBIT-COMMIT";
+const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
+// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
+const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+function gitEnv() {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
+  for (const name of INHERITED) delete env[name];
+  return env;
+}
+function revision(value, head = true) {
+  if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
+  throw new TypeError("Invalid Git revision.");
+}
+function repoPath(value) {
+  if (typeof value !== "string" || !value || value.length > 4096 || /[\0\r\n]/.test(value) || value.startsWith("/")
+    || value.split("/").some(part => !part || part === "." || part === "..")) throw new TypeError("Invalid repository path.");
+  return value;
+}
+function blobSpec(value) {
+  const at = typeof value === "string" ? value.indexOf(":") : -1;
+  if (at < 0) return revision(value, false);
+  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
+}
+const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
+const zero = sha => /^0+$/.test(sha) ? "" : sha;
+function gitFailure(command, error, stderr = "") {
+  const detail = String(stderr || "").trim().split(/\r?\n/)[0].slice(0, 200);
+  const reason = error?.code === "ENOENT" ? "could not start Git" : error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "exceeded its output limit"
+    : error?.killed || error?.signal ? "timed out" : `failed${Number.isInteger(error?.code) ? ` with exit code ${error.code}` : ""}`;
+  return Object.assign(new Error(`git ${command} ${reason}${detail ? `: ${detail}` : "."}`), { code: error?.code ?? null });
+}
+const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const unexpected = command => new Error(`Unexpected git ${command} output.`);
+// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
+function parseLog(text) {
+  const tokens = text.split("\0"), commits = []; let current = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    if (token === MARK) {
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] }; commits.push(current); continue;
+    }
+    const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !current || !first || second === undefined || (two && !second)) throw unexpected("log");
+    const status = statusOf(match[1]);
+    if (status) current.paths.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first });
+  }
+  return commits;
+}
+// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
+function parseFileLog(text) {
+  const tokens = text.split("\0"), commits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) {
+      const [sha, email = "", time = "", subject = "", body = ""] = tokens.slice(i + 1, i + 6); i += 5;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      commits.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, subject: subject.trim(),
+        assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "" });
+      continue;
+    }
+    const match = /^([ACDMRT])\d*$/.exec(token), current = commits.at(-1);
+    if (!match || !current) continue;
+    const two = "RC".includes(match[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!current.path) { current.path = two ? second : first; current.oldPath = two ? first : ""; }
+  }
+  return commits;
+}
+// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map(); let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) { sha = tokens[++i] || ""; continue; }
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
+    if (!match || !SHA.test(sha)) continue;
+    if (!match[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
+  }
+  return counts;
+}
+function parseRaw(text) {
+  const tokens = text.split("\0"), changes = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (!token) continue;
+    const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[5]);
+    const first = tokens[++i], second = two ? tokens[++i] : "";
+    if (!match || !first || second === undefined || (two && !second)) throw unexpected("diff");
+    const status = statusOf(match[5]);
+    if (!status) continue;
+    // A copy is an add: its source is never read as the old version.
+    const copy = match[5] === "C";
+    changes.push({ status, path: two ? second : first, oldPath: status === "A" ? "" : first, oldMode: copy ? "000000" : match[1], newMode: match[2],
+      oldBlob: copy ? "" : zero(match[3]), newBlob: zero(match[4]) });
+  }
+  return changes;
+}
+
+class GitHistory {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576 } = {}) {
+    this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn;
+    this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
+    this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
+    this.children = new Set(); this.disposed = false;
+  }
+  ready() {
+    if (this.disposed) throw disposedError();
+    if (typeof this.root !== "string" || !paths.isAbsolute(this.root)) throw new TypeError("The Git history root must be an absolute vault path.");
+    if (typeof this.gitPath !== "string" || !this.gitPath.trim() || /[\0\r\n]/.test(this.gitPath)) throw new TypeError("Invalid Git binary.");
+  }
+  argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
+  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
+    return new Promise((resolve, reject) => {
+      try { this.ready(); } catch (error) { reject(error); return; }
+      let child = null;
+      const done = (error, stdout, stderr) => {
+        if (child) this.children.delete(child);
+        if (this.disposed) return reject(disposedError());
+        const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
+        if (!error) return resolve({ code: 0, stdout: output });
+        if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
+        reject(gitFailure(args[0], error, stderr));
+      };
+      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
+      catch (error) { reject(gitFailure(args[0], error)); return; }
+      if (child && !this.disposed) this.children.add(child);
+    });
+  }
+  async available() {
+    this.ready();
+    try {
+      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+      // Never borrow a parent repository for a nested, unrelated vault.
+      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
+      return Boolean(await this.head());
+    } catch (error) { if (this.disposed) throw error; return false; }
+  }
+  async head() {
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  async exists(sha) {
+    return (await this.run(["rev-parse", "--verify", "--quiet", `${revision(sha, false)}^{commit}`], { codes: [1] })).code === 0;
+  }
+  async isAncestor(a, b) {
+    return (await this.run(["merge-base", "--is-ancestor", revision(a), revision(b)], { codes: [1] })).code === 0;
+  }
+  async mergeBase(a, b) {
+    const { code, stdout } = await this.run(["merge-base", revision(a), revision(b)], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
+    return SHA.test(sha) ? sha : null;
+  }
+  async log(base, head) {
+    const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"));
+  }
+  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
+  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
+  async fileLog(path, limit = 60) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
+    return commits;
+  }
+  async diff(base, head) {
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });
+    return parseRaw(stdout.toString("utf8"));
+  }
+  // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
+  // so a large batch can be analyzed in exact parts at commit boundaries.
+  async ancestry(base, head) {
+    const from = revision(base, false), to = revision(head, false);
+    const { stdout } = await this.run(["log", "--ancestry-path", "--topo-order", "-z", "--no-color", "--no-show-signature", "--format=%H %P", `${from}..${to}`, "--"], { maxBuffer: LARGE });
+    const parents = new Map();
+    for (const entry of stdout.toString("utf8").split("\0")) {
+      const [sha, ...rest] = entry.trim().split(" ");
+      if (SHA.test(sha || "")) parents.set(sha, rest.filter(parent => SHA.test(parent)));
+    }
+    const chain = [], seen = new Set(); let current = to;
+    while (current && current !== from && parents.has(current) && !seen.has(current)) {
+      seen.add(current); chain.push(current);
+      current = parents.get(current).find(parent => parent === from || parents.has(parent));
+    }
+    return current === from ? chain.reverse() : [];
+  }
+  // One cat-file process per call. check: true uses --batch-check and returns { present: true, size } instead of text.
+  blobs(specs, { check = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let list;
+      try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
+      const results = new Map();
+      if (!list.length) { resolve(results); return; }
+      let child;
+      try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
+      catch (error) { reject(gitFailure("cat-file", error)); return; }
+      this.children.add(child);
+      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
+      const finish = error => {
+        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
+        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
+      };
+      // Inactivity timeout: a large batch may stream for long, but a silent Git process never hangs the run.
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { killed: true }, stderr)), this.timeout); };
+      const close = () => {
+        const { spec, type, size, keep, parts } = body; body = null; index++;
+        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+      };
+      const take = chunk => {
+        const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
+        let at = 0;
+        while (at < data.length) {
+          if (body) {
+            const count = Math.min(body.remaining, data.length - at);
+            if (body.keep) body.parts.push(data.subarray(at, at + count));
+            body.remaining -= count; at += count;
+            if (!body.remaining) close();
+            continue;
+          }
+          const newline = data.indexOf(10, at);
+          if (newline < 0) { pending = data.subarray(at); if (pending.length > 65536) throw unexpected("cat-file"); return; }
+          const header = data.toString("utf8", at, newline); at = newline + 1;
+          if (index >= list.length) throw unexpected("cat-file");
+          const spec = list[index];
+          if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
+          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          if (!match) throw unexpected("cat-file");
+          const type = match[1], size = Number(match[2]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          // Read past an oversized object without keeping its bytes.
+          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
+        }
+      };
+      child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
+      child.stderr?.on("data", chunk => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", error => finish(gitFailure("cat-file", error, stderr)));
+      child.on("close", code => {
+        if (this.disposed) finish(disposedError());
+        else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null }, stderr));
+        else finish();
+      });
+      child.stdin.on("error", () => { /* Reported by close. */ });
+      arm(); child.stdin.end(`${list.join("\n")}\n`);
+    });
+  }
+  async blame(rev, path, lines) {
+    const target = revision(rev), file = repoPath(path);
+    const wanted = [...new Set(Array.from(lines || [], Number).filter(line => Number.isSafeInteger(line) && line > 0))].sort((a, b) => a - b);
+    const result = new Map();
+    if (!wanted.length) return result;
+    let ranges = [];
+    for (const line of wanted) { const last = ranges.at(-1); if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
+    if (ranges.length > MAX_RANGES) ranges = [[wanted[0], wanted.at(-1)]];
+    const { stdout } = await this.run(["blame", "--porcelain", "--no-textconv", ...ranges.flatMap(([from, to]) => ["-L", `${from},${to}`]), target, "--", file], { maxBuffer: LARGE });
+    const owners = new Map(), emails = new Map(); let current = null;
+    for (const line of stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("\t")) continue;
+      const header = /^([0-9a-f]{40}|[0-9a-f]{64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+      if (header) { current = header[1]; owners.set(Number(header[2]), current); }
+      else if (current && line.startsWith("author-mail ")) emails.set(current, line.slice(12).trim().replace(/^<|>$/g, ""));
+    }
+    for (const line of wanted) {
+      const sha = owners.get(line), email = sha ? emails.get(sha) || "" : "";
+      if (sha) result.set(line, { sha, email, login: loginFromEmail(email) });
+    }
+    return result;
+  }
+  dispose() {
+    this.disposed = true;
+    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
+    this.children.clear();
+  }
+}
+
+// Obsidian Git keeps gitPath device-local (app local storage) in current versions and in data.json in older ones.
+// A configured binary must be named git or git.exe and live outside the vault, so a synced setting cannot run a vault file.
+function inside(folder, target) {
+  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
+  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
+}
+function trustedGit(value, app) {
+  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
+  const candidate = value.trim();
+  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
+  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
+  if (!paths.isAbsolute(candidate)) return null;
+  try {
+    const base = app?.vault?.adapter?.getBasePath?.();
+    if (typeof base === "string" && base) {
+      const real = value => { try { return fs.realpathSync(value); } catch { return value; } };
+      if ([candidate, real(candidate)].some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
+    }
+  } catch { return null; }
+  return candidate;
+}
+async function gitBinary(app) {
+  try {
+    let value = null;
+    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
+    if (typeof value !== "string" || !value.trim()) {
+      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
+      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
+        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
+      }
+    }
+    if (typeof value !== "string" || !value.trim()) return "git";
+    return trustedGit(value, app) || "git";
+  } catch { return "git"; }
+}
+
+function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
+  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
+  let stopped = false, busy = false, last = null;
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
+  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
+  const gitDir = async () => {
+    const dot = paths.join(root, ".git");
+    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    return pointer ? paths.resolve(root, pointer) : null;
+  };
+  // Ref names come from HEAD; Git forbids "..", but never let a damaged HEAD point the watcher outside the repository.
+  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
+  const signature = async () => {
+    const dir = await gitDir();
+    if (!dir) return "none";
+    const common = await read(paths.join(dir, "commondir")), shared = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
+    const parts = [dir, await stat(headFile), head];
+    if (ref && safeRef(ref)) for (const folder of new Set([dir, shared])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
+    parts.push(await stat(paths.join(shared, "packed-refs")), await stat(paths.join(shared, "reftable", "tables.list")));
+    return JSON.stringify(parts);
+  };
+  const tick = async () => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      const next = await signature();
+      if (stopped) return;
+      const changed = last !== null && next !== last; last = next;
+      if (changed) { try { const result = onChange?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ } }
+    } catch { /* The watcher never throws. */ } finally { busy = false; }
+  };
+  const timer = setInterval(() => { void tick(); }, Number.isFinite(interval) && interval >= 100 ? interval : 2000);
+  timer?.unref?.();
+  void tick();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+module.exports = { GitHistory, gitBinary, watchHead };
+
+},
 "orbit-collab-core/reminders.js": (module, exports) => {
 "use strict";
 
 const { Modal } = require("obsidian");
-const { digest, mentions, archivedPath, loginList } = __orbitUse("orbit-collab-core/markdown.js");
+const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-// Agent pages wait for review while they carry these front matter values and name the reader in orbit_reviewers.
-const reviewPage = (frontmatter, actor) => frontmatter?.origin === "agent" && frontmatter.status === "review" && loginList(frontmatter.orbit_reviewers).includes(actor);
+const { reviewState, OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
@@ -5150,7 +7214,17 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
-  const reviews = pages.filter(page => typeof page?.path === "string" && reviewPage(page.frontmatter, actor)), reviewed = new Set(reviews.map(page => page.path));
+  // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
+  const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
+  const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
+  // A mention or request already turned into a task (sourceId) or a decision (taskId) is one to-do: the result's.
+  const converted = new Set([...tasks.map(r => r.values?.sourceId), ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
+  // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
+  const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
+  const reviewOptions = REVIEW_OPTIONS.map(option => option.id).join(",");
+  const reviewDecision = record => reviewDecisions.has(record.id) || (String(record.values.title || "").startsWith("审阅：")
+    && (record.values.options || []).map(option => option.id).join(",") === reviewOptions);
   const add = (kind, record, reason, key, category, title = record.values.title, extra = {}) => rows.push({
     id: digest(JSON.stringify([actor, ...key])), kind, targetId: record.id, reason, category,
     title: title || t("Untitled"), sourcePath: record.source?.path || record.values.note || "", due: record.values.due || "", ...extra,
@@ -5164,7 +7238,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (["done", "canceled"].includes(record.values.status)) continue;
     const candidate = ["mention", "request"].includes(record.nativeKind);
     // Inherited paragraph candidates do not each repeat a document assignment.
-    if (candidate && record.source?.structure !== "document" && assignedDocuments.has(record.source?.path)) continue;
+    if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
     const assignment = [record.id, "assignment"];
     if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
     else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
@@ -5172,7 +7246,8 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else add("task", record, "Assigned to you", assignment, "assignment");
   }
   for (const record of decisions) {
-    if (!clean(record)) continue;
+    // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
+    if (!clean(record) || record.archived || reviewDecision(record)) continue;
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
@@ -5194,8 +7269,13 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
       { sender: record.values.owner, commentId: record.id });
   }
-  for (const page of reviews) rows.push({ id: digest(JSON.stringify([actor, "page", page.path])), kind: "page", targetId: page.path, reason: "Agent page waits for your review",
-    title: page.path.split("/").at(-1).replace(/\.md$/i, ""), sourcePath: page.path, due: "", category: "page-review" });
+  for (const { page, info } of reviews) {
+    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
+    // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+  }
   return rows;
 }
 
@@ -5259,7 +7339,8 @@ class ReminderService {
       const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? cache?.getFileCache?.(file)?.frontmatter : null;
       if (frontmatter?.origin !== "agent" || frontmatter.status !== "review" || !Object.hasOwn(frontmatter, "orbit_reviewers")) continue;
       if (this.app.vault.getAbstractFileByPath(path) !== file || !workspace.allowedSource(path) || archivedPath(path, this.app)) continue;
-      pages.push({ path, frontmatter: { origin: frontmatter.origin, status: frontmatter.status, orbit_reviewers: frontmatter.orbit_reviewers } });
+      const keep = ["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"];
+      pages.push({ path, frontmatter: Object.fromEntries(keep.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
     }
     return pages;
   }
@@ -5784,20 +7865,31 @@ module.exports = { IdentityExtension, untracked, liveMentionExtension };
 "orbit-collab-core/workspace.js": (module, exports) => {
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
-const { newId, validLogin, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT } = __orbitUse("orbit-collab-core/core.js");
+const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT } = __orbitUse("orbit-collab-core/core.js");
 const { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = __orbitUse("orbit-collab-core/markdown.js");
 const { canvasData, MAX_CANVAS_ITEMS } = __orbitUse("orbit-collab-core/canvas.js");
 const { assertCanEdit, canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { appendTask, updatePersonalTask, syncComments, emptyRegion, MANAGED_NOTICE } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { canonicalAuthors, documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
+const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = __orbitUse("orbit-collab-core/history-store.js");
 const clone = value => JSON.parse(JSON.stringify(value));
+// History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
+// scan; packing runs once per session, a few minutes after start.
+const FLUSH_DELAY_MS = 60000, FLUSH_MAX_MS = 600000, PACK_DELAY_MS = 180000;
+const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
 const BASE = `filters:\n  and:\n    - 'file.inFolder("${STORE}/tasks")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+// Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
+const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
+// Markers Orbit adds to a pinned source block; a converted task's copy of the block leaves them out.
+const stripMarkers = text => String(text).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
 function validateTaskPatch(patch) {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note"].includes(k))) throw new Error("Unsupported native task field.");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links"].includes(k))) throw new Error("Unsupported native task field.");
+  // Linked documents (member task notes only): up to 20 distinct vault-relative Markdown paths.
+  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw new Error("Link up to 20 distinct Markdown notes outside private and archive folders.");
   for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw new Error(`Invalid ${key}.`);
   if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw new Error("Enter a title of 1–300 characters on one line.");
   if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error("Unknown status.");
@@ -5871,6 +7963,9 @@ class WorkspaceService {
     this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.personalPaths = new Set();
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
+    // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
+    this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
+    this.packTimer = null; this.packStarted = false; this.packResult = null;
   }
   get actor() { return this.plugin.getActor(); }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
@@ -5913,6 +8008,7 @@ class WorkspaceService {
     if (this.actor) { await this.ensureStore(); await this.mirrorLegacy(); }
     await this.loadArchived();
     await this.scan();
+    this.schedulePacking();
   }
   // Removes every record, signature and document under oldPath without waiting for the debounced scan.
   // A destination in Archive or Excluded files marks the IDs as archived for Posts, Comments and history.
@@ -6138,55 +8234,141 @@ class WorkspaceService {
     }
     this.app.workspace.trigger("orbit-workspace:changed");
   }
+  // The index snapshot is this device's baseline. A scan that differs from it only outside observedItem writes nothing;
+  // a meaningful change schedules one flush. The first index and a move into an archive are written at once, pending
+  // changes first, because writing the snapshot moves the baseline.
   async persistIndex() {
     const actor = this.actor, generation = this.scopeLoad || 0;
-    const check = () => { this.assertActor(actor); if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence."); };
-    await this.ensureStore(); check();
+    if (this.flushing) await this.flushing.catch(() => {}); // Never compare against a baseline a flush is moving.
+    this.assertActor(actor); if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
+    let baseline = this.persisted?.observer === actor ? this.persisted : null;
+    if (!baseline) baseline = this.persisted = await this.storedIndex(actor);
+    const items = this.list(), plan = baseline && this.observation(baseline, items);
+    if (!plan || plan.archived.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
+    if (!plan.changed.length) { this.cancelFlush(); return; } // A change and its reversal leave nothing to record.
+    this.scheduleFlush(actor, generation, plan.signature);
+  }
+  async storedIndex(actor) {
     const path = `${STORE}/index/${actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-    let previous = this.persisted?.observer === actor ? this.persisted : null;
-    if (!previous && await this.app.vault.adapter.exists(path)) {
-      previous = JSON.parse(await this.app.vault.adapter.read(path));
-      if (previous.schema !== 1 || !Array.isArray(previous.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
-    }
-    const items = this.list(); const content = JSON.stringify(items);
-    if (previous && JSON.stringify(previous.items) === content) return;
-    const oldItems = new Map((previous?.items || []).map(item => [item.id, item]));
-    const newItems = new Map(items.map(item => [item.id, item]));
-    const changed = new Set([...oldItems.keys(), ...newItems.keys()].filter(id => JSON.stringify(oldItems.get(id)) !== JSON.stringify(newItems.get(id))));
-    // Records whose source moved into an archive get one compact observation of their IDs, not full snapshots.
-    for (const id of Array.isArray(previous?.archived) ? previous.archived : []) if (typeof id === "string") this.archivedIds.add(id);
+    if (!await this.app.vault.adapter.exists(path)) return null;
+    const stored = JSON.parse(await this.app.vault.adapter.read(path));
+    if (stored?.schema !== 1 || !Array.isArray(stored.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
+    return stored;
+  }
+  // Baseline against current items by observedItem: meaningful changes, and removed records whose source moved into
+  // an archive (one compact observation of their IDs, never full snapshots).
+  observation(baseline, items) {
+    if (this.baselineView?.snapshot !== baseline) this.baselineView = { snapshot: baseline, items: new Map(baseline.items.map(item => [item.id, item])),
+      projected: new Map(baseline.items.map(item => [item.id, stable(observedItem(item))])) };
+    const { items: oldItems, projected } = this.baselineView, newItems = new Map(items.map(item => [item.id, item]));
+    const current = new Map(items.map(item => [item.id, stable(observedItem(item))]));
+    const changed = [...new Set([...projected.keys(), ...current.keys()])].filter(id => projected.get(id) !== current.get(id));
+    for (const id of Array.isArray(baseline.archived) ? baseline.archived : []) if (typeof id === "string") this.archivedIds.add(id);
     for (const id of newItems.keys()) this.archivedIds.delete(id); // A restored source is live again.
-    const archived = [...changed].filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
-    for (const id of archived) { this.archivedIds.add(id); changed.delete(id); }
-    if (archived.length) { check(); await this.audit({ action: "moved-to-archive", actor: null, ids: archived, note: "Observed sources moving into an archive; their records left the live index." }); }
-    if (changed.size || !archived.length) {
-      check(); await this.audit({ action: previous ? "source-observation" : "initial-index", actor: null,
-        before: [...changed].map(id => oldItems.get(id)).filter(Boolean), after: [...changed].map(id => newItems.get(id)).filter(Boolean),
-        note: "Observed source state, not proof that the observing member authored external changes." });
-    }
+    const archived = changed.filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
+    for (const id of archived) this.archivedIds.add(id);
+    const rest = changed.filter(id => !archived.includes(id));
+    return { oldItems, newItems, archived, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
+  }
+  // Writes, for one view of the items, the observation against the baseline, then a move into an archive, then the
+  // snapshot that moves the baseline. While unloading Identity has already cleared the actor, so the flush keeps the
+  // captured one; a lost final flush is recorded against the older baseline at the next start.
+  async commitHistory({ actor, generation, items, final = false }) {
+    const unloading = () => final || this.disposed || this.plugin.disposed;
+    const check = () => {
+      if (!unloading()) this.assertActor(actor);
+      else if (this.plugin.settingsTrusted === false || this.scopeError || !validLogin(actor) || this.plugin.journal.errors().length) throw new Error("Collaboration data is not writable; the history flush stopped.");
+      if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
+    };
+    check(); if (unloading()) await this.ensureFolder(`${STORE}/index`); else await this.ensureStore();
+    const path = `${STORE}/index/${actor}.json`, stored = await this.storedIndex(actor); check();
+    // A plugin reload on this device may have written a newer snapshot than the one in memory.
+    const memory = this.persisted?.observer === actor ? this.persisted : null;
+    const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
+    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], changed: items.map(item => item.id) };
+    if (baseline && !plan.changed.length && !plan.archived.length) { this.persisted = baseline; return; }
+    // An item without a stable identity gets a new ID when it is edited, so its appearance or removal would read as an
+    // edit of another item: it is recorded only while its ID holds.
+    const sameId = id => plan.oldItems.has(id) && plan.newItems.has(id), stableItem = id => (plan.oldItems.get(id) || plan.newItems.get(id))?.source?.stable !== false;
+    const kept = plan.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(plan.oldItems.get(id), plan.newItems.get(id), actor)), records = [];
+    if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null, before: kept.filter(id => plan.oldItems.has(id)).map(id => observedItem(plan.oldItems.get(id))),
+      after: kept.filter(id => plan.newItems.has(id)).map(id => observedItem(plan.newItems.get(id))), note: OBSERVED });
+    if (plan.archived.length) records.push({ action: "moved-to-archive", actor: null, ids: plan.archived, note: "Observed sources moving into an archive; their records left the live index." });
+    for (const record of records) { check(); await this.appendHistory(actor, record, check); }
     const snapshot = { schema: 1, observer: actor, observedAt: new Date().toISOString(), scope: this.scope, items, ...(this.archivedIds.size ? { archived: [...this.archivedIds].slice(-10000) } : {}) };
     if (await this.app.vault.adapter.exists(path)) JSON.parse(await this.app.vault.adapter.read(path));
     check(); await this.app.vault.adapter.write(path, `${JSON.stringify(snapshot, null, 2)}\n`); this.persisted = snapshot;
+    // An explanation is spent on the flush that sees its task change, or dropped after one more flush.
+    const changed = new Set(plan.changed);
+    for (const [id, flush] of this.explained) if (changed.has(id) || flush < this.flushes) this.explained.delete(id);
+    this.flushes++;
+  }
+  scheduleFlush(actor, generation, signature) {
+    const pending = this.flushPlan, same = pending?.actor === actor && pending.generation === generation;
+    if (same && pending.signature === signature) return; // Nothing new since the last scan.
+    const now = Date.now(), first = same ? pending.first : now;
+    clearTimeout(pending?.timer);
+    const timer = setTimeout(() => { void this.flushHistory().catch(error => this.historyFailed(error)); }, Math.max(0, Math.min(FLUSH_DELAY_MS, first + FLUSH_MAX_MS - now)));
+    timer?.unref?.(); // A pending flush never keeps a Node process alive.
+    this.flushPlan = { actor, generation, signature, first, timer };
+  }
+  cancelFlush() { clearTimeout(this.flushPlan?.timer); this.flushPlan = null; }
+  async flushHistory({ final = false } = {}) {
+    const plan = this.flushPlan; if (!plan) return;
+    while (this.running || this.flushing) await (this.running || this.flushing).catch(() => {});
+    if (this.flushPlan !== plan) return; // A later scan rescheduled it.
+    this.cancelFlush();
+    // A scope or identity change cancels the flush; the baseline stays, so the next scan schedules the changes again.
+    if (plan.generation !== (this.scopeLoad || 0) || (!final && !this.disposed && this.actor !== plan.actor)) return;
+    this.flushing = this.commitHistory({ actor: plan.actor, generation: plan.generation, items: this.list(), final }).finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+  historyFailed(error) {
+    if (this.disposed) return;
+    this.diagnostics = [...this.diagnostics, `Agent index/history: ${error.message}`]; this.app.workspace.trigger("orbit-workspace:changed");
   }
   async audit(data) {
-    this.assertWrite(); const observer = this.actor; await this.ensureFolder(`${STORE}/history`);
-    const id = newId(); const record = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
-    if (await this.app.vault.adapter.exists(`${STORE}/history/${id}.json`)) throw new Error("History UUID collision; nothing was overwritten.");
-    this.assertActor(observer);
-    await this.app.vault.adapter.write(`${STORE}/history/${id}.json`, `${JSON.stringify(record, null, 2)}\n`);
+    this.assertWrite(); const observer = this.actor;
+    const id = await this.appendHistory(observer, data, () => this.assertActor(observer));
+    // The completed record says what happened, so the next flush leaves this task out of its observation.
+    if (typeof data.taskId === "string" && /-completed$/.test(data.action || "")) this.explained.set(data.taskId, this.flushes);
     return id;
   }
+  // A record is written under a temporary name that no reader lists, then renamed, so a crash never leaves a record
+  // cut short (older builds would fail to read it). Packing removes temporary files left for more than a day.
+  async appendHistory(observer, data, check) {
+    await this.ensureFolder(HISTORY_ROOT);
+    const adapter = this.app.vault.adapter, id = newId(), record = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
+    const path = `${HISTORY_ROOT}/${id}.json`, temporary = `${path}.tmp`, text = `${JSON.stringify(record, null, 2)}\n`;
+    if (await adapter.exists(path) || await adapter.exists(temporary)) throw new Error("History UUID collision; nothing was overwritten.");
+    check();
+    if (typeof adapter.rename !== "function") { await adapter.write(path, text); return id; } // In-memory test adapters only.
+    await adapter.write(temporary, text);
+    await adapter.rename(temporary, path);
+    return id;
+  }
+  // Newest first, from loose records and packs; no capacity limit.
   async history(id, limit = 50) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("History limit must be 1–500.");
-    const path = `${STORE}/history`; if (!await this.app.vault.adapter.exists(path)) return [];
-    const listing = await this.app.vault.adapter.list(path); const result = [];
-    if (listing.files.length > 10001) throw new Error("History exceeds the bounded reader capacity; retain all files and plan a migration.");
-    for (const file of listing.files.filter(p => /\/[0-9a-f-]{36}\.json$/.test(p)).slice(-10000)) {
-      assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), file);
-      const data = JSON.parse(await this.app.vault.adapter.read(file));
-      if (!id || data.taskId === id || (data.before || []).some?.(item => item.id === id) || (data.after || []).some?.(item => item.id === id) || (Array.isArray(data.ids) && data.ids.includes(id))) result.push(data);
-    }
-    return result.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+    return this.historyStore.query(id, limit);
+  }
+  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan.
+  schedulePacking() {
+    if (this.packTimer || this.packStarted || this.disposed) return;
+    this.packTimer = setTimeout(() => { this.packTimer = null; void this.packHistory().catch(error => { this.packResult = { error: error.message }; }); }, PACK_DELAY_MS);
+    this.packTimer?.unref?.();
+  }
+  async packHistory({ now = Date.now() } = {}) {
+    if (this.packStarted || this.disposed) return null;
+    this.packStarted = true;
+    const actor = this.actor, idle = async () => { while (this.running || this.flushing) await (this.running || this.flushing).catch(() => {}); this.assertActor(actor); };
+    await idle();
+    this.packResult = await this.historyStore.pack(actor, { now, check: idle, prepare: () => this.ensurePackFolder() });
+    return this.packResult;
+  }
+  async ensurePackFolder() {
+    await this.ensureFolder(PACK_ROOT); const path = `${PACK_ROOT}/README.md`;
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\nAuthor: []\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -6205,8 +8387,9 @@ class WorkspaceService {
       if (!parent || Object.keys(parent.conflicts || {}).length || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Task parent is missing, conflicted, or not a formal task.");
       parentId = parent.source && !parent.source.managed && !parent.source.documentTask ? "" : parent.values.parentId || "";
     }
-    // A link to a deleted decision is inert; it never blocks edits of the task.
-    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`)) {
+    // A link to a deleted decision is inert; it never blocks edits of the task. A packed decision is settled and
+    // conflict-free (packing requires both), so the link stays valid while it waits in its pack.
+    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`) && !this.plugin.journal.isCold?.("decision", values.decisionId)) {
       const decision = this.plugin.journal.get("decision", values.decisionId);
       if (!decision || Object.keys(decision.conflicts).length) throw new Error("The linked decision is missing or conflicted.");
     }
@@ -6293,7 +8476,8 @@ class WorkspaceService {
         data.sourceId = source.id; data.sourceBlock = source.source.blockId || ""; data.note = source.source.path;
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink; // Link target for the readable source link.
       }
-      const content = source ? source.source.text : values.description || "";
+      // A converted mention keeps a copy of its block (without Orbit's pin markers) after the dialog's description.
+      const content = source ? [values.description, stripMarkers(source.source.text)].filter(text => text?.trim()).join("\n\n") : values.description || "";
       const intent = await this.audit({ action: source ? "accept-candidate-intent" : "create-task-intent", actor, taskId: id, path, after: data });
       if (source) await this.verifyCandidate(source, actor);
       const check = () => {
@@ -6369,6 +8553,7 @@ class WorkspaceService {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
     options.beforeWrite?.();
     const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
+    if (patch.links !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link several documents.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
@@ -6473,13 +8658,24 @@ class WorkspaceService {
     if (!pinned || pinned.source.documentHash !== pinnedHash) throw new Error("Source changed after pinning. Review it before linking.");
     return pinned;
   }
-  async promote(id) {
-    this.assertWrite(); const record = this.get(id);
-    const tracked = this.list().find(item => item.source.managed && item.values.sourceId === id);
-    if (tracked) return tracked;
+  // Accepts a mention or request as a member task. `values` (the conversion dialog's choices) may set PROMOTE_FIELDS;
+  // the source link and the stable task ID stay. An unpinned source is pinned first, so later edits of the mention
+  // text keep this candidate ID (the task's sourceId). A source that cannot be pinned still converts; the reason is
+  // pushed to `notes` for the caller.
+  async promote(id, values, { notes } = {}) {
+    values ??= {};
+    if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(key => !PROMOTE_FIELDS.includes(key))) throw new Error("Unsupported conversion field.");
+    this.assertWrite(); let record = this.get(id);
+    const tracked = () => this.list().find(item => item.source.managed && item.values.sourceId === id);
+    if (tracked()) return tracked();
     if (!record || !["mention", "request"].includes(record.nativeKind)) throw new Error("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before accepting a candidate.");
-    return this.createTask({ title: record.values.title, assignees: record.assignees, priority: record.values.priority, status: "todo", note: record.source.path },
+    if (!record.source.stable) {
+      try { record = await this.pinTask(id, { expectedHeads: record.heads }); }
+      catch (error) { notes?.push?.(error instanceof Error ? error.message : String(error)); record = this.get(id) || record; }
+      if (tracked()) return tracked();
+    }
+    return this.createTask({ title: record.values.title, assignees: record.assignees, priority: record.values.priority, status: "todo", note: record.source.path, ...clone(values) },
       stableId(`accepted\0${record.source.path}\0${record.id}`), { sourceRecord: record });
   }
   // Every journal refresh (local post, edit or deletion, or a synced arrival) re-projects only tasks whose comments or
@@ -6625,9 +8821,280 @@ class WorkspaceService {
     catch (error) { throw new Error(`Canvas ${path} was created, but history logging failed: ${error.message}. Do not retry without checking the existing file.`); }
     return { path: file.path, count: records.length, snapshot: true };
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); }
+  dispose() {
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer);
+    void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
+  }
 }
 module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch };
+
+},
+"orbit-collab-core/history-store.js": (module, exports) => {
+"use strict";
+// Observation history in Agent/collaboration/history: the part of an index item worth recording, which devices record
+// a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
+// {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
+// history/*.json, so packs stay invisible to them and leave them fewer, recent files.
+const { newId, validLogin, gitIgnores } = __orbitUse("orbit-collab-core/core.js");
+const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const HISTORY_ROOT = `${STORE}/history`, PACK_ROOT = `${HISTORY_ROOT}/packs`;
+const DAY_MS = 86400000, MIB = 1048576;
+// A device packs its own records once 200 of them are older than 30 days; a pack holds at most 5,000 records and 8 MiB.
+const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
+// Pack bodies stay parsed once read, up to this many file bytes; the least recently used leave first.
+const BODY_CACHE_BYTES = 16 * MIB;
+const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
+const PACK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
+// Fields worth recording. Left out on purpose: heads, conflicts, history, childIds, progress and depth (derived),
+// values.rank (derived from the line for source items; reordering is not history), values.authors (document-level,
+// it changes for every item at once), values.documentReview, hashes, line numbers and headings. A fixed list also
+// keeps a plugin upgrade that adds a field from rewriting every item's history.
+const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
+const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
+const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
+// A member task block also holds derived text: its metadata line (fields, rank, links) and the projected comments,
+// which change with every reorder or comment. The recorded text leaves both out.
+const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm;
+const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const clone = value => JSON.parse(JSON.stringify(value));
+function ensure(condition, message) { if (!condition) throw new Error(message); }
+function pick(object, keys) { const result = {}; for (const key of keys) if (object[key] !== undefined) result[key] = object[key]; return result; }
+// Key-order independent JSON, so equal projections and record copies compare equal.
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+function isoTime(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function observedItem(item) {
+  if (!plain(item)) return null;
+  const result = pick(item, ITEM_FIELDS);
+  if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
+  if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
+  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_COMMENTS, "");
+  return result;
+}
+// Whether the observer's device records a change of this item (full index items; either may be missing): assignees
+// and owners record it; without either, its document's authors; with no authors either, every device, as before.
+function involved(before, after, observer) {
+  const sides = [before, after].filter(plain).map(item => ({ assignees: Array.isArray(item.assignees) ? item.assignees : [],
+    owner: typeof item.values?.owner === "string" ? item.values.owner : "", authors: Array.isArray(item.values?.authors) ? item.values.authors : [] }));
+  if (sides.some(side => side.assignees.includes(observer) || side.owner === observer)) return true;
+  if (sides.some(side => side.assignees.length || side.owner)) return false;
+  if (sides.some(side => side.authors.includes(observer))) return true;
+  return !sides.some(side => side.authors.length);
+}
+// The reader's index entry of a record: `items` are the IDs in before, after and ids.
+function entryOf(record) {
+  const items = new Set();
+  for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const item of list) if (plain(item) && typeof item.id === "string") items.add(item.id);
+  if (Array.isArray(record.ids)) for (const id of record.ids) if (typeof id === "string") items.add(id);
+  return { id: record.id, at: record.at, action: record.action, items: [...items], taskId: typeof record.taskId === "string" ? record.taskId : "" };
+}
+function recordProblem(record, name) {
+  if (!plain(record) || record.schema !== 1) return "not a schema 1 history record";
+  if (typeof record.id !== "string" || !RECORD_ID.test(record.id) || (name !== undefined && record.id !== name)) return "its id does not match the file name";
+  if (!validLogin(record.observedBy) || !isoTime(record.at) || typeof record.action !== "string" || !record.action || record.action.length > 200) return "invalid observer, time or action";
+  return "";
+}
+const sameKeys = (value, keys) => plain(value) && Object.keys(value).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
+const inOrder = list => list.every((item, index) => !index || compare(list[index - 1].at, item.at) < 0 || (list[index - 1].at === item.at && compare(list[index - 1].id, item.id) < 0));
+function parsePackIndex(raw, file) {
+  const match = PACK_INDEX.exec(file.slice(PACK_ROOT.length + 1)), index = JSON.parse(raw);
+  ensure(match && sameKeys(index, ["schema", "id", "observer", "at", "entries", "count", "bytes"]) && index.schema === 1 && index.id === match[1]
+    && validLogin(index.observer) && isoTime(index.at), "invalid pack index header");
+  ensure(Array.isArray(index.entries) && index.entries.length === index.count && index.count >= 1 && index.count <= PACK_LIMITS.maxRecords
+    && Number.isInteger(index.bytes) && index.bytes > 0 && index.bytes <= PACK_LIMITS.maxBytes, "invalid pack count or size");
+  for (const entry of index.entries) ensure(sameKeys(entry, ["id", "at", "action", "items", "taskId"]) && RECORD_ID.test(entry.id) && isoTime(entry.at)
+    && typeof entry.action === "string" && entry.action && Array.isArray(entry.items) && entry.items.every(item => typeof item === "string")
+    && new Set(entry.items).size === entry.items.length && typeof entry.taskId === "string", "invalid pack index entry");
+  ensure(inOrder(index.entries), "pack index entries are not sorted by time and ID");
+  return { ...index, file, body: `${PACK_ROOT}/${index.id}.json` };
+}
+// A body is one line of compact JSON that must agree with its index record by record.
+function parsePackBody(raw, pack) {
+  ensure(Buffer.byteLength(raw) === pack.bytes && raw.indexOf("\n") === raw.length - 1, "pack body size or layout differs from its index");
+  const body = JSON.parse(raw);
+  ensure(sameKeys(body, ["schema", "id", "observer", "at", "records"]) && body.schema === 1 && body.id === pack.id && body.observer === pack.observer
+    && body.at === pack.at && Array.isArray(body.records) && body.records.length === pack.count, "pack body header differs from its index");
+  body.records.forEach((record, index) => ensure(!recordProblem(record) && record.observedBy === pack.observer && stable(entryOf(record)) === stable(pack.entries[index]),
+    "a packed record differs from its index entry"));
+  return body.records;
+}
+// Splits sorted records into packs within the record and byte limits; a record too large for any pack stays loose.
+function packChunks(records, observer, limits, skipped) {
+  const overhead = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: newId(), observer, at: new Date(0).toISOString(), records: [] })}\n`);
+  const chunks = []; let chunk = [], size = overhead;
+  for (const record of records) {
+    const bytes = Buffer.byteLength(JSON.stringify(record));
+    if (overhead + bytes > limits.maxBytes) { skipped.push(record.id); continue; }
+    if (chunk.length && (chunk.length >= limits.maxRecords || size + 1 + bytes > limits.maxBytes)) { chunks.push(chunk); chunk = []; size = overhead; }
+    size += (chunk.length ? 1 : 0) + bytes; chunk.push(record);
+  }
+  if (chunk.length) chunks.push(chunk);
+  return chunks;
+}
+
+class HistoryStore {
+  constructor(adapter) {
+    this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
+  }
+  // Queries and packing take turns, so a query never sees half of a pack this device is writing.
+  locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
+  read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
+  // A parsed loose record, null when the file is not a valid record (skipped, never changed), undefined once it is gone.
+  async readLoose(file) {
+    let raw;
+    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
+    let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
+    const problem = recordProblem(record, file.slice(HISTORY_ROOT.length + 1, -".json".length));
+    if (problem) { this.problems.set(file, problem); return null; }
+    return record;
+  }
+  // Lists both folders and reads only names not seen before: history files are immutable.
+  async refresh() {
+    const adapter = this.adapter;
+    if (!await adapter.exists(HISTORY_ROOT)) { this.loose.clear(); this.packs.clear(); return; }
+    const files = (await adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && LOOSE.test(path.slice(HISTORY_ROOT.length + 1)));
+    const present = new Set(files), fresh = files.filter(file => !this.loose.has(file));
+    for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
+    for (let start = 0; start < fresh.length; start += 16) await Promise.all(fresh.slice(start, start + 16).map(async file => {
+      const record = await this.readLoose(file);
+      if (record !== undefined) this.loose.set(file, record && { ...entryOf(record), observedBy: record.observedBy, file });
+    }));
+    const indexes = await adapter.exists(PACK_ROOT) ? (await adapter.list(PACK_ROOT)).files.filter(path => path.startsWith(`${PACK_ROOT}/`) && PACK_INDEX.test(path.slice(PACK_ROOT.length + 1))) : [];
+    const listed = new Set(indexes);
+    for (const file of this.packs.keys()) if (!listed.has(file)) this.packs.delete(file);
+    for (const file of indexes) if (!this.packs.has(file)) {
+      let pack = null;
+      try { pack = parsePackIndex(await this.read(file), file); } catch (error) { if (!await adapter.exists(file)) continue; this.problems.set(file, error.message); }
+      this.packs.set(file, pack);
+    }
+  }
+  // A pack's records, read on first use and kept while the cache allows; null when the body is missing or invalid.
+  async packRecords(pack) {
+    const cached = this.bodies.get(pack.body);
+    if (cached) { this.bodies.delete(pack.body); this.bodies.set(pack.body, cached); return cached.records; }
+    let raw;
+    try { raw = await this.read(pack.body); }
+    catch (error) { if (await this.adapter.exists(pack.body)) throw error; this.problems.set(pack.body, "the pack body is missing"); return null; }
+    let records = null;
+    try { records = parsePackBody(raw, pack); this.problems.delete(pack.body); } catch (error) { this.problems.set(pack.body, error.message); }
+    this.bodies.set(pack.body, { records, bytes: records ? pack.bytes : 0 });
+    let total = 0; for (const entry of this.bodies.values()) total += entry.bytes;
+    for (const [path, entry] of this.bodies) { if (total <= BODY_CACHE_BYTES || path === pack.body) break; this.bodies.delete(path); total -= entry.bytes; }
+    return records;
+  }
+  async copy(location) {
+    if (location.file) return await this.readLoose(location.file) || null;
+    return (await this.packRecords(location.pack))?.[location.index] || null;
+  }
+  // Records about `id` (a task or item ID; all records when empty), newest first, at most `limit`. Only matching bodies
+  // are read. Copies of one record in several places count once; copies that differ are an error.
+  query(id = "", limit = 50) {
+    return this.locked(async () => {
+      await this.refresh();
+      const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
+      const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
+      for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
+      const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
+      for (const { entry, locations } of ordered) {
+        if (result.length >= limit) break;
+        const copies = [];
+        for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
+        if (!copies.length) continue;
+        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+        result.push(clone(copies[0]));
+      }
+      return result;
+    });
+  }
+  // Removes a loose file only while its current content equals the verified pack copy.
+  async removeLoose(file, copy) {
+    const current = await this.readLoose(file);
+    if (current === undefined) { this.loose.delete(file); return false; }
+    if (!current || stable(current) !== stable(copy)) throw new Error(`History record ${file} differs from its packed copy; both are kept for review.`);
+    assertPhysicalPath(this.adapter.getBasePath?.(), file);
+    await this.adapter.remove(file); this.loose.delete(file); return true;
+  }
+  // Writes body, then index, reads both back and compares every record; returns the stored records.
+  async writePack(observer, records, at) {
+    const id = newId(), body = `${JSON.stringify({ schema: 1, id, observer, at, records })}\n`;
+    const index = `${JSON.stringify({ schema: 1, id, observer, at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`;
+    const bodyPath = `${PACK_ROOT}/${id}.json`, indexPath = `${PACK_ROOT}/${id}.index.json`;
+    for (const path of [bodyPath, indexPath]) {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      if (await this.adapter.exists(path)) throw new Error("History pack UUID collision; nothing was overwritten.");
+    }
+    await this.adapter.write(bodyPath, body);
+    await this.adapter.write(indexPath, index);
+    const pack = parsePackIndex(await this.read(indexPath), indexPath), stored = parsePackBody(await this.read(bodyPath), pack);
+    stored.forEach((record, position) => ensure(stable(record) === stable(records[position]), "A record changed while it was packed; the loose files are kept."));
+    this.packs.set(indexPath, pack);
+    return { pack, records: stored };
+  }
+  // Removes `<id>.json.tmp` files older than a day: a crash between a record's write and its rename left them, and no
+  // reader lists them. Returns how many were removed.
+  async removeTemporary(now, check) {
+    if (!await this.adapter.exists(HISTORY_ROOT) || typeof this.adapter.stat !== "function") return 0;
+    let removed = 0;
+    for (const file of (await this.adapter.list(HISTORY_ROOT)).files.filter(path => path.startsWith(`${HISTORY_ROOT}/`) && TEMPORARY.test(path.slice(HISTORY_ROOT.length + 1)))) {
+      const stat = await this.adapter.stat(file);
+      if (!stat || !(now - stat.mtime > DAY_MS)) continue;
+      await check(); assertPhysicalPath(this.adapter.getBasePath?.(), file); await this.adapter.remove(file); removed++;
+    }
+    return removed;
+  }
+  // Packs the observer's loose records older than `minAge` once at least `minFiles` exist. Records already in a known
+  // pack are only removed. Order per pack: body, index, read back and compare, then remove each loose file after
+  // comparing it once more. Any failure stops: duplicates are fine, gaps are not.
+  // Before the first removal, Git must not ignore the packs (`git check-ignore`; `ignored` replaces it in tests): removing
+  // loose records that Git would not share stops the pass.
+  pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = paths => gitIgnores(this.adapter.getBasePath?.(), paths) } = {}) {
+    return this.locked(async () => {
+      let guarded = false;
+      const guard = async pack => {
+        if (guarded) return;
+        if (await ignored([pack.file, pack.body]) === true) throw new Error("Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.");
+        guarded = true;
+      };
+      ensure(validLogin(observer), "Packing needs a valid observer login.");
+      const summary = { candidates: 0, packs: [], packed: 0, removed: 0, skipped: [], temporary: await this.removeTemporary(now, check) };
+      await this.refresh();
+      const cutoff = now - limits.minAge;
+      const own = [...this.loose.values()].filter(entry => entry && entry.observedBy === observer && Date.parse(entry.at) < cutoff);
+      summary.candidates = own.length;
+      if (own.length < limits.minFiles) return summary;
+      const known = new Map();
+      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (!known.has(entry.id)) known.set(entry.id, { pack, index }); });
+      await prepare(); await check();
+      const records = [];
+      for (const entry of own) {
+        const packed = known.has(entry.id) ? await this.copy(known.get(entry.id)) : null;
+        if (packed) { await check(); await guard(known.get(entry.id).pack); if (await this.removeLoose(entry.file, packed)) summary.removed++; continue; }
+        const record = await this.readLoose(entry.file); if (record) records.push(record);
+      }
+      records.sort((a, b) => compare(a.at, b.at) || compare(a.id, b.id));
+      for (const chunk of packChunks(records, observer, limits, summary.skipped)) {
+        await check(); const { pack, records: stored } = await this.writePack(observer, chunk, new Date(now).toISOString());
+        summary.packs.push(pack.id); summary.packed += stored.length;
+        await guard(pack);
+        for (const record of stored) { await check(); if (await this.removeLoose(`${HISTORY_ROOT}/${record.id}.json`, record)) summary.removed++; }
+      }
+      return summary;
+    });
+  }
+}
+module.exports = { HistoryStore, observedItem, involved, stable, entryOf, HISTORY_ROOT, PACK_ROOT, PACK_LIMITS };
 
 },
 "orbit-collab-core/canvas.js": (module, exports) => {

@@ -2,15 +2,29 @@
 // Word/PDF-style sticky notes beside the text. One rail per main Markdown editor (the last child of
 // its scrollDOM) or Reading view (inside .markdown-preview-view). Notes are absolutely positioned in
 // that scroll container, so they scroll with the text and need no scroll handlers.
+// With the device setting marginAutoFold (default) the rail folds to markers at the right edge while it is not in
+// use, so the text keeps its centered column. It opens when the pointer rests near that edge, the cursor enters
+// underlined text, a marker or the count chip is used, a comment starts, a note gets keyboard focus or the toggle
+// command runs, and folds again once the pointer stays away (see holds() for what keeps it open). Where the open
+// rail needs room (reserve mode), the text column glides aside and back while the reader's line stays in place.
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
 const { renderDiscussion, relativeTime, excerpt } = require("../../orbit-collab-core/discussion");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { t, language } = require("../../orbit-collab-core/i18n");
+const { readingThreadsAt } = require("./reading-selection");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, QUOTE = 160, DRAFT = "orbit-comments-draft";
+// Folding: the hot zone along the pane's right edge and how long the pointer rests there before the rail opens, how
+// long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long the text
+// column glides (the CSS transition of --orbit-comments-glide; the place is kept a little longer).
+const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600, GLIDE_MS = 220;
+const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
+// What is still in use inside an expanded note's thread: a reply or edit composer, a delete confirmation, an armed
+// delete button or an undo row.
+const IN_USE = ".orbit-discussion-editor:not([hidden]), .orbit-discussion-edit, .orbit-discussion-confirm, .orbit-discussion-undo, .is-armed";
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 const createdAt = record => String(record?.history?.[0]?.at || "");
@@ -51,6 +65,13 @@ function layoutNotes(items, { activeId = "", gap = GAP, top = 0 } = {}) {
   flow(notes.slice(index + 1), active.top + active.height);
   return notes;
 }
+// The thread that a cursor or selection inside underlined text means when ranges overlap: the innermost (shortest)
+// range, then the earliest one by start and then by creation time. Candidates are {id, from, to, created?}.
+function pickThread(candidates) {
+  const ranked = (candidates || []).filter(item => item?.id && Number.isFinite(item.from) && Number.isFinite(item.to));
+  ranked.sort((a, b) => (a.to - a.from) - (b.to - b.from) || a.from - b.from || String(a.created || "").localeCompare(String(b.created || "")) || String(a.id).localeCompare(String(b.id)));
+  return ranked[0]?.id || "";
+}
 
 class NoteCard {
   constructor(rail, id) {
@@ -58,7 +79,7 @@ class NoteCard {
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note");
     el.tabIndex = 0; el.setAttribute("aria-expanded", "false");
-    // Compact mode shows only this marker: comment count in the author's color.
+    // Compact and folded rails show only this marker: comment count in the author's color.
     this.marker = node(el, "span", "orbit-comments-note-marker"); this.marker.setAttribute("aria-hidden", "true");
     // Collapsed: author and time, two lines of the first comment, then replies, reactions and state.
     const head = node(el, "div", "orbit-comments-note-head");
@@ -72,43 +93,64 @@ class NoteCard {
     this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
     this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
+    // A thread the member deleted a moment ago: while collapsed, the note is one line, Deleted · Undo.
+    this.undoLine = node(el, "div", "orbit-comments-note-undo"); this.undoLine.setAttribute("role", "status");
+    this.undoText = node(this.undoLine, "span", "");
+    node(this.undoLine, "span", "orbit-discussion-separator").textContent = "·";
+    this.undoButton = node(this.undoLine, "button", "orbit-discussion-undo"); this.undoButton.type = "button";
+    this.undoButton.addEventListener("click", event => { event.stopPropagation?.(); rail.undo(this); });
+    this.undoError = node(this.undoLine, "span", "orbit-discussion-error"); this.undoError.setAttribute("role", "alert");
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
+      if (this.ghost && !this.expanded) { rail.unfold(); return; }
       if (rail.mode === "compact") { rail.openSidebar(id); return; }
       if (!this.expanded && !event.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
     });
     el.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.expanded) { event.preventDefault(); rail.collapse(id, { focus: true }); return; }
-      if (event.target !== el || this.expanded || (event.key !== "Enter" && event.key !== " ")) return;
+      if (event.target !== el || this.expanded || this.ghost || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       if (rail.mode === "compact") rail.openSidebar(id); else rail.activate(id, { focus: true });
     });
+    // Keyboard focus on a folded marker opens the rail; a pointer opens it by click, so the click still lands here.
+    el.addEventListener("focus", () => rail.noteFocused(el));
     el.addEventListener("mouseenter", () => rail.hover(id, true));
     el.addEventListener("mouseleave", () => rail.hover(id, false));
     rail.observe(el);
   }
   // Rerenders only what changed; the Markdown body renders again only when the headline text changes. The headline
-  // is the thread's first comment; when an older build left that root as a deleted marker, its first live reply.
-  update(topic, api, members) {
+  // is the thread's first comment; a deleted first comment that keeps replies heads the note as a muted placeholder.
+  // `undo` is the member's own deletion that just emptied the thread ({ id, mode, gone }): the note offers Undo.
+  update(topic, api, members, undo = null) {
     const root = topic.record, live = (topic.comments || []).filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const headline = root && !root.values.deleted ? root : live[0] || root, values = headline?.values || {}, login = values.owner || "";
+    const headline = root || live[0], deleted = Boolean(headline?.values.deleted), values = deleted ? {} : headline?.values || {}, login = values.owner || "";
     const replies = live.filter(record => record.id !== headline?.id).length;
     let reactions = { like: 0, dislike: 0 };
-    try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { /* Counts are optional on a card. */ }
-    const label = labelOf(members, login), at = createdAt(headline), state = conflicted(headline) ? "conflict" : "";
+    if (!deleted) { try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { /* Counts are optional on a card. */ } }
+    const label = deleted ? t("This comment was deleted") : labelOf(members, login), at = deleted ? "" : createdAt(headline), state = conflicted(headline) ? "conflict" : "";
     this.document = root?.values.anchor?.kind === "document"; this.created = createdAt(root) || at;
     this.el.classList.toggle("is-resolved", Boolean(topic.resolved)); this.el.classList.toggle("is-document", this.document);
+    this.topic = topic; this.pending = undo; this.ghost = Boolean(undo?.gone);
+    this.el.classList.toggle("is-ghost", this.ghost);
+    this.undoText.textContent = t("Deleted"); this.undoButton.textContent = t("Undo"); this.undoButton.disabled = Boolean(this.busy);
+    this.undoError.textContent = this.failure || ""; this.undoError.hidden = !this.failure;
     if (this.login !== login || this.label !== label) {
       this.login = login; this.label = label; this.author.replaceChildren();
-      try { api.renderPerson?.(this.author, login, { members }); } catch { /* Avatars are optional. */ }
-      node(this.author, "span", "orbit-comments-note-name").textContent = label;
-      this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+      if (deleted) {
+        node(this.author, "span", "orbit-comments-note-ghost").setAttribute("aria-hidden", "true");
+        node(this.author, "span", "orbit-comments-note-name is-deleted").textContent = label;
+        this.el.style.removeProperty?.("--orbit-person-hue");
+      } else {
+        try { api.renderPerson?.(this.author, login, { members }); } catch { /* Avatars are optional. */ }
+        node(this.author, "span", "orbit-comments-note-name").textContent = label;
+        this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+      }
     }
-    if (this.text !== values.text || this.state !== state) {
-      this.text = values.text; this.state = state;
-      this.status.hidden = !state; this.body.hidden = Boolean(state);
+    if (this.text !== values.text || this.state !== state || this.deleted !== deleted) {
+      this.text = values.text; this.state = state; this.deleted = deleted;
+      this.status.hidden = !state; this.body.hidden = Boolean(state) || deleted;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
-      if (!state) void this.preview.update(values.text || "");
+      if (!state && !deleted) void this.preview.update(values.text || "");
     }
     const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
     if (foot !== this.footSignature) {
@@ -194,6 +236,13 @@ class MarginRail {
     this.plugin = plugin; this.app = plugin.app; this.adapter = adapter; this.alive = true;
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
+    // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
+    // coordinates, from pointer events) and the geometry and note boxes of the last layout, so pointer checks read no layout.
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null }; this.pointerFrame = null; this.listeners = [];
+    this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null; this.placed = [];
+    // A glide of the text column: requested by a fold change (applied in the next write, after the reader's place was
+    // measured), then running with that place until the transition ends.
+    this.pendingGlide = null; this.glide = null; this.glideFrame = null; this.afterGlide = null;
     const scroller = adapter.scroller; this.doc = scroller.ownerDocument; this.win = this.doc.defaultView;
     this.owner = new Component();
     if (typeof plugin.addChild === "function") plugin.addChild(this.owner); else this.owner.load();
@@ -201,6 +250,8 @@ class MarginRail {
     el.setAttribute("role", "complementary"); el.setAttribute("aria-label", t("Comments"));
     // The outer editor never sees pointer or key input aimed at notes: its caret and selection stay put.
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
+    // Escape that no note, composer or confirmation used folds the rail and returns to the text.
+    el.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && this.fold({ focusText: true })) event.preventDefault(); });
     // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and the comments page.
     const header = this.header = node(el, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
@@ -216,16 +267,42 @@ class MarginRail {
     this.sidebar = iconButton(tools, "panel-right-open", "Open comments in the sidebar", () => this.openSidebar(""));
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
     this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.openSidebar(""));
+    // Folded: a count chip at the top of the marker strip; resting the pointer on it or clicking it opens the rail.
+    this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
+    setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
+    this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
     this.list = node(el, "div", "orbit-comments-margin-notes");
+    // With All: this note's packed (settled) resolved threads load on request, from a row below the open rail's last
+    // note; a failure stays under it.
+    this.coldCount = 0; this.thawing = false;
+    this.older = node(el, "div", "orbit-comments-margin-older"); this.older.hidden = true;
+    // A quiet button, like the comments page's row: the rail sits beside the text, never over it.
+    this.olderButton = node(this.older, "button", "orbit-ui-btn mod-quiet mod-small"); this.olderButton.type = "button";
+    setIcon(node(this.olderButton, "span", "orbit-comments-older-icon"), "history"); this.olderLabel = node(this.olderButton, "span", "");
+    this.olderButton.addEventListener("click", () => this.showOlder());
+    this.olderError = node(this.older, "p", "orbit-discussion-error"); this.olderError.setAttribute("role", "alert"); this.olderError.hidden = true;
     this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
+    // Pointer tracking for folding: at most one check per frame, from cached geometry.
+    this.listen(scroller, "pointermove", event => this.pointerMoved(event), { passive: true });
+    this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
+    this.listen(scroller, "pointerdown", () => this.clear("hot"), { capture: true, passive: true });
+    this.listen(scroller, "scroll", () => this.scrolled(), { passive: true });
     adapter.init?.(this);
     plugin.rails?.add(this);
   }
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
+  get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
+  get isFolded() { return this.foldable && !this.unfolded; }
+  // Markers instead of notes: a narrow (compact) pane, or a folded rail.
+  get markersShown() { return this.mode === "compact" || this.isFolded; }
+  get hasContent() { return Boolean(this.draft) || this.topics.length > 0 || this.openCount > 0 || this.coldCount > 0; }
   contains(el) { return Boolean(el) && this.adapter.scroller.contains(el); }
   observe(el) { try { this.observer?.observe(el); } catch { /* Old hosts have no observer. */ } }
   unobserve(el) { try { this.observer?.unobserve(el); } catch { /* Disconnected. */ } }
+  listen(target, type, callback, options) { target?.addEventListener?.(type, callback, options); this.listeners.push(() => target?.removeEventListener?.(type, callback, options)); }
   defer(callback) { this.win?.setTimeout(() => { if (this.alive) callback(); }, 0); }
+  later(ms, callback) { return this.win?.setTimeout ? this.win.setTimeout(() => { if (this.alive) callback(); }, ms) : null; }
+  clear(name) { if (this.timers[name] != null) this.win?.clearTimeout?.(this.timers[name]); this.timers[name] = null; }
   schedule() { if (this.alive) this.adapter.request(this); }
   // Comment, workspace and identity events: coalesce to one data refresh per frame.
   requestSync() {
@@ -239,15 +316,31 @@ class MarginRail {
     // The leaf switched files: an open draft belongs to the old note (its text stays kept).
     if (this.draft && this.draft.capture.anchor.path !== path) this.cancelDraft(false);
     let topics = [];
-    // A thread with nothing left to read (only legacy deleted markers) gets no note.
-    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document" && (topic.comments || []).some(record => !record.values.deleted)) : []; } catch { topics = []; }
-    const open = topics.filter(topic => !topic.resolved), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
+    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document") : []; } catch { topics = []; }
+    // A thread with nothing left to read (all of it deleted) gets no note, except right after the member deleted it:
+    // then its note stays in place, also when a deletion receipt hid the whole thread, and offers Undo.
+    const pending = topic => { try { return api?.comments?.pendingUndo?.((topic.comments || []).map(record => record.id)) || null; } catch { return null; } };
+    const live = topic => (topic.comments || []).some(record => !record.values.deleted);
+    const undo = new Map(), listed = new Set(topics.map(topic => topic.id));
+    topics = topics.filter(topic => { if (live(topic)) return true; const found = pending(topic); if (found) undo.set(topic.id, { ...found, gone: true }); return Boolean(found); });
+    for (const [id, card] of this.cards) {
+      const found = !listed.has(id) && card.topic ? pending(card.topic) : null;
+      if (found) { undo.set(id, { ...found, gone: true }); topics.push(card.topic); }
+    }
+    const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
     this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
     this.attention.hidden = !attention; this.attention.textContent = t("{count} need attention", { count: attention });
     for (const [value, label, segment] of this.segments) { segment.textContent = t(label); segment.setAttribute("aria-pressed", String(showResolved === value)); }
     this.filter.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
     relabel(this.add, "Comment on the selection or the whole document"); relabel(this.sidebar, "Open comments in the sidebar");
     this.el.setAttribute("aria-label", t("Comments"));
+    // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
+    this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
+    this.chip.dataset.tone = attention ? "orange" : "accent"; this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: open.length }));
+    this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
+    if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
+    this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
+    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
     // Detached and ambiguous threads get no note; the header counts them and opens the sidebar list.
     this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending"].includes(topic.source?.status));
     const members = memberList(api), keep = new Set();
@@ -255,11 +348,12 @@ class MarginRail {
       keep.add(topic.id);
       let card = this.cards.get(topic.id);
       if (!card) { card = new NoteCard(this, topic.id); this.cards.set(topic.id, card); }
-      card.update(topic, api, members);
+      card.update(topic, api, members, undo.get(topic.id) || null);
       if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
     }
     for (const [id, card] of this.cards) if (!keep.has(id)) { card.destroy(); this.cards.delete(id); if (this.activeId === id) this.activeId = ""; }
     if (this.topics.some(topic => topic.record?.values.anchor?.kind === "range")) this.adapter.revive?.(this);
+    this.applyState();
     if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) return; }
     this.place();
   }
@@ -273,8 +367,10 @@ class MarginRail {
     for (const topic of this.topics) {
       const card = this.cards.get(topic.id); if (!card) continue;
       const ref = card.document ? null : this.adapter.ref(topic, this);
-      if (!card.document && ref == null) { card.el.hidden = true; continue; }
-      items.push({ id: topic.id, el: card.el, document: card.document, created: card.created, ref });
+      // A thread hidden a moment ago has no anchor any more; its note keeps the last place it had.
+      const fixed = ref == null && card.ghost && Number.isFinite(card.lastTop) ? card.lastTop : null;
+      if (!card.document && ref == null && fixed === null) { card.el.hidden = true; continue; }
+      items.push({ id: topic.id, el: card.el, document: card.document, created: card.created, ref, fixed });
     }
     if (this.draft) items.push({ id: DRAFT, el: this.draft.el, document: this.draft.document, created: "", ref: this.draft.document ? null : this.adapter.draftRef() });
     this.items = items; this.schedule();
@@ -285,37 +381,66 @@ class MarginRail {
     if (!this.alive || !this.el.isConnected) return null;
     const { scroller } = this.adapter, box = scroller.getBoundingClientRect();
     if (!box.width || !scroller.clientWidth) return { hidden: true };
-    const [sx, sy] = this.adapter.scale();
+    const [sx, sy] = this.adapter.scale(), inset = this.inset(scroller);
     const toY = y => (y - box.top) / sy + scroller.scrollTop, toX = x => (x - box.left) / sx + scroller.scrollLeft;
     const content = this.adapter.content()?.getBoundingClientRect(), extent = this.adapter.extent()?.getBoundingClientRect();
-    return { width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
+    const tops = this.adapter.anchors(this.items, toY);
+    for (const item of this.items) if (item.fixed != null && !tops.has(item.id)) tops.set(item.id, item.fixed);
+    // The reader's place: before a glide, the line to keep; during it, how far that line moved on screen.
+    const mark = this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null;
+    const drift = !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0;
+    return { mark, drift, width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
       // The sticky header rests below the scroller's top padding; notes start under it, never beneath it.
-      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + this.inset(scroller),
-      tops: this.adapter.anchors(this.items, toY), heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
+      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + inset,
+      headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
+      // The visible text area in client coordinates (without a scrollbar) for pointer checks between layouts.
+      box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx },
+      tops, heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
   write(m) {
     if (!m || m.hidden || !this.alive) return false;
-    const width = this.plugin.settings?.marginWidth || 280, key = `${m.width}|${width}|${m.readable}`;
-    // Reserve mode keeps its text column until the pane, width or line length changes; then measure the
+    const width = this.plugin.settings?.marginWidth || 280, fold = this.foldable, key = `${m.width}|${width}|${m.readable}|${fold}`;
+    // Reserve mode keeps its text column until the pane, width, line length or folding changes; then measure the
     // natural layout again, so the two modes never oscillate.
     if (this.mode === "reserve" && key !== this.modeKey) { this.reserve(false); this.mode = ""; return true; }
     if (this.mode !== "reserve") {
-      const mode = m.width - m.contentRight >= width + 2 * GUTTER ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
+      const room = m.width - m.contentRight >= width + 2 * GUTTER;
+      const mode = room ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
       if (mode !== this.mode) { this.setMode(mode, key, width); if (mode === "reserve") return true; }
     }
-    const compact = this.mode === "compact";
-    const left = compact ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
-    this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${compact ? MARKER : width}px`;
-    const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (compact ? MARKER : ESTIMATE), document: item.document, created: item.created })),
-      { activeId: compact ? "" : this.draft ? DRAFT : this.activeId, gap: compact ? 2 : GAP, top: compact ? 0 : m.header + GAP });
+    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : 0;
+    const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
+    // A fold change in reserve mode starts the glide now that the reader's place is known. Opening notes start just
+    // right of the still centered text and slide in with it. During the glide the place is kept by scrolling back by
+    // how far it moved; notes settle with their anchors each frame.
+    if (this.pendingGlide) {
+      const glide = this.pendingGlide; this.pendingGlide = null;
+      if (this.mode === "reserve") this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0);
+    } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
+    if (this.glide?.last) this.endGlide();
+    this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${markers ? MARKER : width}px`;
+    // The folded chip sits where the text starts; markers stack below it.
+    this.chip.style.top = `${Math.round(m.inset)}px`;
+    const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
+      { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
     let bottom = m.bottom;
     for (const item of this.items) {
       const note = tops.get(item.id); item.el.hidden = !note;
       if (note) { item.el.style.top = `${Math.round(note.top)}px`; bottom = Math.max(bottom, note.top + note.height + GAP); }
+      const card = this.cards.get(item.id);
+      if (card && m.tops.has(item.id)) card.lastTop = m.tops.get(item.id);
+    }
+    // The older-threads row follows the last note of an open rail (never on markers).
+    this.older.hidden = markers || !(this.coldCount > 0 || this.thawing);
+    if (!this.older.hidden) {
+      const top = placed.reduce((end, note) => Math.max(end, note.top + note.height + GAP), m.header + GAP);
+      this.older.style.top = `${Math.round(top)}px`; bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
     this.el.style.height = `${Math.ceil(Math.max(0, bottom))}px`;
+    this.placed = placed.map(note => ({ top: note.top, height: note.height })); this.scrollTop = m.scrollTop;
+    this.geometry = { ...m.box, railLeft: Math.max(0, Math.round(left)), railWidth: markers ? MARKER : width, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const draft = this.draft; draft.wantsFocus = false; this.defer(() => { if (this.draft === draft) draft.editor.focus(); }); }
     return false;
   }
@@ -325,25 +450,223 @@ class MarginRail {
     this.el.classList.toggle("is-compact", mode === "compact");
     if (mode === "compact") {
       for (const card of this.cards.values()) card.expand(false);
-      this.activeId = "";
+      this.activeId = ""; this.unfolded = false;
       if (this.draft) this.defer(() => this.draftToSidebar());
     }
+    this.applyState();
     if (shown !== this.shown) this.defer(() => this.plugin.syncBubbles?.());
   }
-  // The text column makes room: a class on the editor or preview root sets margin-inline-end on its sizer.
+  // The text column makes room: a class on the editor or preview root sets margin-inline-end on its sizer. A folding
+  // rail uses `orbit-comments-glide` instead: --orbit-comments-glide (0 folded, 1 open) moves the sizer between its
+  // centered place and that same reserve place; layout changes apply at once, only opening and folding glide.
   reserve(on, width = 0) {
     const root = this.adapter.root; if (!root) return;
-    root.classList.toggle("orbit-comments-reserve", on);
+    const glide = on && this.foldable;
+    root.classList.toggle("orbit-comments-reserve", on && !glide);
+    root.classList.toggle("orbit-comments-glide", glide);
     if (on) root.style.setProperty("--orbit-comments-reserve", `${width + 2 * GUTTER}px`); else root.style.removeProperty("--orbit-comments-reserve");
+    if (glide) this.glideTo(this.unfolded ? 1 : 0, { instant: true });
+    else { root.style.removeProperty("--orbit-comments-glide"); root.classList.remove("orbit-comments-glide-instant"); }
   }
-  activate(id, { focus = false } = {}) {
+  glideTo(value, { instant = false } = {}) {
+    const root = this.adapter.root; if (!root) return;
+    root.classList.toggle("orbit-comments-glide-instant", instant);
+    root.style.setProperty("--orbit-comments-glide", String(value));
+    // The value applies without a transition this frame; transitions apply again from the next one.
+    const token = this.instantToken = {};
+    if (instant) this.win?.requestAnimationFrame?.(() => { if (this.instantToken === token) root.classList.remove("orbit-comments-glide-instant"); });
+  }
+  // Opening or folding in reserve mode: the text column glides (CSS) and, frame by frame, the rail measures how far
+  // the reader's line moved and scrolls it back. Automatic folding and opening wait until the glide ends.
+  startGlide(open, mark, slide = 0) {
+    this.glideTo(open ? 1 : 0);
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    if (!this.glide) this.plugin.pauseMarks = (this.plugin.pauseMarks || 0) + 1;
+    this.glide = { mark, until: now() + GLIDE_MS + 60, last: false };
+    // Notes ride the same animated value as the text (CSS), starting `slide` px to the right; meanwhile they follow
+    // their anchors frame by frame (`is-gliding` turns off their own top transition, which would trail the text).
+    this.el.classList.add("is-gliding");
+    this.el.classList.toggle("is-sliding", open && slide > 0); this.el.style.setProperty("--orbit-comments-slide", `${Math.round(slide)}px`);
+    if (mark) this.adapter.holdAnchor?.(true);
+    // One measure per frame; the last one ends the glide in write(), or the next frame does when that measure ended early.
+    const tick = () => {
+      this.glideFrame = null;
+      if (!this.alive || !this.glide) return;
+      if (this.glide.last) { this.endGlide(); return; }
+      if (now() >= this.glide.until) this.glide.last = true;
+      this.glideFrame = this.win.requestAnimationFrame(tick);
+      this.schedule();
+    };
+    if (this.win?.requestAnimationFrame) this.glideFrame = this.win.requestAnimationFrame(tick); else this.endGlide();
+  }
+  endGlide() {
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    const after = this.afterGlide; this.afterGlide = null;
+    this.glideFrame = null; this.glide = null; this.adapter.holdAnchor?.(false); this.el.classList.remove("is-sliding", "is-gliding");
+    // Reading underlines were paused while the text moved (they follow client rectangles): draw them once now.
+    this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1);
+    if (!this.plugin.pauseMarks) for (const redraw of this.plugin.readingRefresh || []) redraw();
+    // The thread an opening activated expands now (its discussion is heavy to build while the text moves); the pointer
+    // may have moved meanwhile: open, fold or show the header.
+    this.defer(() => { after?.(); this.track(); });
+  }
+  // The line to keep while the text rewraps: the activated thread's anchor when it is on screen, else the adapter's
+  // caret line or top line (an editor keeps its top line itself). Screen offsets are relative to the scroller's top.
+  markPlace(keep, tops, scroller) {
+    if (keep?.topic && tops.has(keep.topic)) {
+      const y = tops.get(keep.topic) - scroller.scrollTop;
+      if (y >= 0 && y <= scroller.clientHeight) return { topic: keep.topic, y };
+    }
+    return this.adapter.mark?.(keep === "caret" ? "caret" : "top") || null;
+  }
+  driftOf(mark, tops, scroller) {
+    if (mark.topic) return tops.has(mark.topic) ? tops.get(mark.topic) - scroller.scrollTop - mark.y : 0;
+    return this.adapter.drift?.(mark) || 0;
+  }
+  // Classes, roles and the chip for the current mode and fold state; cheap, so every sync and change runs it.
+  applyState() {
+    if (!this.alive) return;
+    if (!this.foldable) { this.cursorTopic = ""; this.clear("hot"); this.clear("fold"); }
+    const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
+    this.el.classList.toggle("is-foldable", foldable); this.el.classList.toggle("is-folded", folded);
+    if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
+    if (!foldable || folded) this.el.classList.remove("is-header-shown");
+    this.chip.hidden = !folded || !this.hasContent;
+    // While folding is on, markers are buttons that name their thread.
+    const buttons = this.foldable && this.markersShown;
+    for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
+  }
+  // Opens (unfolds) or folds the rail in place. Folding collapses the expanded note; drafts stay in their maps. `keep`
+  // names the line the reader looks at while a reserve-mode text column glides: "caret", {topic} or "top".
+  setOpen(open, { keep = "top" } = {}) {
+    open = Boolean(open);
+    if (!this.foldable || open === this.unfolded) { this.applyState(); return; }
+    this.unfolded = open; this.clear("hot"); this.clear("fold");
+    // The rail's column moves with the fold state: until the next layout the pointer is over neither column.
+    if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0 };
+    if (!open) { for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); } this.activeId = ""; }
+    if (this.mode === "reserve" && this.adapter.root) this.pendingGlide = { open, keep };
+    this.applyState(); this.place();
+    // Opened by the cursor, a command or the keyboard: the fold timer starts at once if the pointer is elsewhere.
+    if (open) this.track();
+  }
+  unfold() { if (!this.alive || !this.shown || !this.foldable) return false; this.setOpen(true); return true; }
+  // Escape and the toggle command fold at once unless something is still in use; focus inside returns to the text.
+  fold({ focusText = false } = {}) {
+    if (!this.alive || !this.shown || !this.foldable || !this.unfolded || this.holds({ keyboard: true })) return false;
+    const inside = this.el.contains(this.doc.activeElement);
+    this.setOpen(false, { keep: "caret" });
+    if (focusText && inside) { this.adapter.focus?.(); if (this.el.contains(this.doc.activeElement)) this.doc.activeElement.blur?.(); }
+    return true;
+  }
+  // The toggle command: open the rail and move focus into it; with focus already inside, fold it (with folding off,
+  // return to the text). Narrow panes open the comments sidebar instead.
+  toggle() {
+    if (!this.alive) return;
+    if (!this.shown) { this.openSidebar(this.cursorTopic || ""); return; }
+    if (this.el.contains(this.doc.activeElement)) { if (!this.fold({ focusText: true }) && !this.foldable) this.adapter.focus?.(); return; }
+    this.unfold(); this.focusInside();
+  }
+  // Keyboard entry: the expanded note's collapse button, else the note at the cursor or the first one in view, else
+  // the header's new comment button (focus shows the header).
+  focusInside() {
+    const g = this.geometry, top = this.scrollTop || 0, bottom = top + (g ? g.bottom - g.top : Infinity);
+    const visible = card => Boolean(card) && !card.el.hidden && card.el.isConnected, active = this.cards.get(this.activeId), cursor = this.cards.get(this.cursorTopic);
+    const inView = [...this.cards.values()].filter(visible).map(card => [card, parseFloat(card.el.style.top) || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
+    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.sidebar : this.add);
+    target.focus?.({ preventScroll: true });
+  }
+  noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }
+  // What keeps an open rail from folding: a draft note, an open composer, edit form, menu or delete confirmation, a
+  // pending undo, and (unless the member pressed Escape or ran the command) keyboard focus or the pointer on a note.
+  holds({ keyboard = false } = {}) {
+    if (this.draft || this.thawing) return true;
+    for (const card of this.cards.values()) if (card.pending || (card.expanded && card.thread.querySelector(IN_USE))) return true;
+    if (this.doc.body?.querySelector?.(":scope > .menu")) return true;
+    if (keyboard) return false;
+    const active = this.doc.activeElement;
+    if (active && this.el.contains(active) && (active.matches?.(":focus-visible") || active.closest?.(".orbit-live-editor"))) return true;
+    return Boolean(this.list.matches?.(":hover"));
+  }
+  // The text cursor (or a Reading selection) entered underlined text, moved to another thread's text or left it.
+  // Typing inside the same range never triggers again. The thread opens without taking focus from the text.
+  cursorAt(id) {
+    id = this.alive && this.foldable ? String(id || "") : "";
+    if (id === this.cursorTopic) return;
+    this.cursorTopic = id;
+    if (!id) { this.scheduleFold(); return; }
+    // Narrow panes: an underline click opens the sidebar; the cursor alone never does.
+    if (this.shown) this.defer(() => { if (this.cursorTopic === id && this.cards.has(id)) this.activate(id, { keep: "caret" }); });
+  }
+  // A click in the text outside any underline folds an open rail that is not in use (not while the text glides).
+  textClick() { if (this.foldable && this.shown && this.unfolded && !this.glide && !this.holds()) this.setOpen(false, { keep: "caret" }); }
+  pointerMoved(event) {
+    const p = this.pointer;
+    if (event.clientX !== p.x || event.clientY !== p.y) p.moved = true;
+    p.x = event.clientX; p.y = event.clientY; p.buttons = event.buttons || 0; p.inside = true;
+    if (!this.foldable || this.pointerFrame !== null) return;
+    if (!this.win?.requestAnimationFrame) { this.track(); return; }
+    this.pointerFrame = this.win.requestAnimationFrame(() => { this.pointerFrame = null; this.track(); });
+  }
+  // Where the pointer is: in the hot zone along the right edge of the text area, or over the open rail's column.
+  near() {
+    const g = this.geometry, p = this.pointer;
+    if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false };
+    const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1);
+    return { hot: p.x >= g.right - HOT_ZONE, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1) };
+  }
+  // One pointer check per frame: a folded rail opens after the pointer rests in the hot zone with no button held (a
+  // text selection drag never opens it); an open rail schedules folding once the pointer is away and shows its header.
+  track() {
+    if (!this.alive) return;
+    // While the text glides nothing opens or folds again (the pointer may sit where the text moves); endGlide() checks.
+    if (!this.foldable || !this.shown || this.glide) { this.clear("hot"); return; }
+    const near = this.near();
+    if (!this.unfolded) {
+      if (!near.hot || this.pointer.buttons || !this.hasContent) { this.clear("hot"); return; }
+      if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
+      return;
+    }
+    if (near.hot || near.over) this.clear("fold"); else this.scheduleFold();
+    this.updateHeader(near);
+  }
+  scheduleFold(delay = FOLD_DELAY) {
+    if (!this.alive || !this.foldable || !this.unfolded || this.timers.fold != null) return;
+    this.timers.fold = this.later(delay, () => { this.timers.fold = null; this.tryFold(); });
+  }
+  // Folds unless the pointer came back (tracking starts the timer again once it leaves) or something is in use (check
+  // again later).
+  tryFold() {
+    if (!this.alive || !this.foldable || !this.unfolded || !this.shown) return;
+    const near = this.near();
+    if (near.hot || near.over) return;
+    if (this.glide || this.cursorTopic || this.holds()) { this.scheduleFold(); return; }
+    this.setOpen(false);
+  }
+  // The open rail's header shows while the pointer moves over the rail, the text has not scrolled for a moment and no
+  // note lies under the header; keyboard focus on one of its controls shows it too (CSS).
+  updateHeader(near = this.near()) {
+    const g = this.geometry;
+    let show = Boolean(g) && this.foldable && this.shown && this.unfolded && near.over && this.pointer.moved && Date.now() - this.scrolledAt >= SCROLL_QUIET;
+    if (show) { const top = this.scrollTop + g.inset, bottom = top + g.headerHeight + GAP / 2; show = !this.placed.some(note => note.top < bottom && note.top + note.height > top); }
+    this.el.classList.toggle("is-header-shown", show);
+  }
+  // Any scroll hides the header; it returns once the text rests and the pointer moves again.
+  scrolled() {
+    this.scrolledAt = Date.now(); this.pointer.moved = false;
+    try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { /* Detached. */ }
+    if (this.unfolded) this.el.classList.remove("is-header-shown");
+  }
+  activate(id, { focus = false, keep = null } = {}) {
     const card = this.cards.get(id);
     if (!this.shown || !card || card.el.hidden && !this.items.some(item => item.id === id)) return false;
+    if (this.isFolded) this.setOpen(true, { keep: keep || { topic: id } });
     for (const [other, entry] of this.cards) if (other !== id) entry.expand(false);
     this.activeId = id;
     for (const entry of this.cards.values()) entry.el.classList.toggle("is-active", entry.id === id);
-    card.expand(true, { focus });
-    this.place();
+    // While the text column glides, the thread expands once it has arrived (building a discussion mid-glide stalls it).
+    const expand = () => { if (this.alive && this.activeId === id && this.cards.get(id) === card) { card.expand(true, { focus }); this.place(); } };
+    if (this.pendingGlide || this.glide) { this.afterGlide = expand; this.place(); } else expand();
     return true;
   }
   collapse(id, { focus = false } = {}) {
@@ -363,6 +686,7 @@ class MarginRail {
   }
   compose(capture, ref) {
     if (!this.shown) return false;
+    if (this.isFolded) this.setOpen(true, { keep: "caret" });
     this.cancelDraft(false);
     for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); }
     this.activeId = ""; this.adapter.setDraft(ref);
@@ -394,11 +718,47 @@ class MarginRail {
     });
   }
   openSidebar(topicId) { void this.plugin.run(() => this.plugin.open(topicId ? { topicId, focus: false } : { path: this.path })); }
+  // Loads this note's packed threads for the session; Identity's reload (orbit-collab:changed) renders them here.
+  showOlder() {
+    if (this.thawing || !this.path || !this.alive) return;
+    this.thawing = true; this.olderError.hidden = true; this.requestSync();
+    void (async () => {
+      let failure = "";
+      try { await this.plugin.thawThreads(this.path); } catch (error) { failure = t(error?.message || "The action failed. Refresh and try again."); }
+      finally {
+        this.thawing = false;
+        if (this.alive) { this.olderError.textContent = failure; this.olderError.hidden = !failure; this.requestSync(); }
+      }
+    })();
+  }
+  // Undo on a note whose whole thread the member deleted a moment ago; a failure stays on that note.
+  undo(card) {
+    const entry = card.pending;
+    if (!entry || card.busy || !this.alive) return;
+    card.busy = true; card.failure = ""; card.undoButton.disabled = true;
+    void (async () => {
+      try {
+        const api = this.plugin.provider();
+        if (typeof api?.comments?.undo !== "function") throw new Error();
+        await api.comments.undo(entry.id);
+      } catch { card.failure = t("The action failed. Refresh and try again."); }
+      finally {
+        card.busy = false;
+        if (this.alive) { card.undoButton.disabled = false; card.undoError.textContent = card.failure; card.undoError.hidden = !card.failure; this.requestSync(); }
+      }
+    })();
+  }
   destroy() {
     if (!this.alive) return;
     this.alive = false;
     if (this.syncFrame !== null) this.win?.cancelAnimationFrame?.(this.syncFrame);
     if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
+    if (this.pointerFrame !== null) this.win?.cancelAnimationFrame?.(this.pointerFrame);
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    if (this.glide) { this.glide = null; this.adapter.holdAnchor?.(false); this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1); }
+    this.afterGlide = null;
+    for (const name of Object.keys(this.timers)) this.clear(name);
+    for (const off of this.listeners.splice(0)) off();
     this.observer?.disconnect();
     this.draft?.destroy(); this.draft = null;
     for (const card of this.cards.values()) card.destroy();
@@ -438,6 +798,17 @@ function editorRail(plugin, cm) {
     },
     highlight: id => cm.hover(id),
     provisional: (id, anchor) => cm.provisional(id, anchor),
+    // The reader's place while the text glides (read phase): the caret's visual line when it is on screen. The top
+    // line needs nothing: CodeMirror keeps its top line in place itself when line heights change.
+    mark(kind) {
+      if (kind !== "caret") return null;
+      const head = view.state.selection.main.head, at = view.coordsAtPos(head), box = view.scrollDOM.getBoundingClientRect();
+      return at && at.top >= box.top && at.bottom <= box.bottom ? { pos: head, y: at.top - box.top } : null;
+    },
+    drift(mark) {
+      const at = view.coordsAtPos(Math.min(mark.pos, view.state.doc.length));
+      return at ? at.top - view.scrollDOM.getBoundingClientRect().top - mark.y : 0;
+    },
     focus: () => { try { view.focus(); } catch { /* Destroyed editor. */ } },
     // The header's new comment takes the editor's selection, or the whole document when nothing is selected.
     captureNew: () => {
@@ -457,10 +828,33 @@ function readingRail(plugin, markdownView, scroller) {
   // Notes scroll with the text only when the scroller is their containing block.
   try { positioned = scroller.ownerDocument.defaultView?.getComputedStyle?.(scroller).position !== "static"; } catch { /* Keep the host layout. */ }
   if (!positioned) scroller.classList.add("orbit-comments-margin-host");
+  // Threads under a Reading selection or caret (exactly mapped sections only, like the underlines).
+  const threadsAt = (rail, range) => readingThreadsAt(plugin, markdownView.file?.path || "", range).map(item => ({ ...item, created: rail.cards.get(item.id)?.created }));
   return new MarginRail(plugin, {
     kind: "reading", scroller, root: scroller,
     // Reading view has no editor geometry events: pane resizes and section renders re-layout through these.
-    init: rail => { rail.observe(scroller); if (sizer() !== scroller) rail.observe(sizer()); },
+    init: rail => {
+      rail.observe(scroller); if (sizer() !== scroller) rail.observe(sizer());
+      // A caret or selection in underlined text opens its thread (one check per frame); a click in the text outside
+      // any underline folds the rail.
+      const doc = scroller.ownerDocument, win = doc.defaultView;
+      let frame = null;
+      const caret = () => {
+        frame = null;
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        if (!rail.alive || !range || !scroller.contains(range.startContainer) || rail.el.contains(range.startContainer)) return;
+        rail.cursorAt(pickThread(threadsAt(rail, range)));
+      };
+      rail.listen(doc, "selectionchange", () => { if (frame === null && win?.requestAnimationFrame) frame = win.requestAnimationFrame(caret); });
+      rail.listen(scroller, "click", event => {
+        if (event.target?.closest?.("a, button, input, textarea, select, label, .orbit-comments-margin")) return;
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        if (range && !range.collapsed) return;
+        if (range && scroller.contains(range.startContainer) && threadsAt(rail, range).length) return;
+        rail.textClick();
+      });
+      rail.listeners.push(() => { if (frame !== null) win?.cancelAnimationFrame?.(frame); });
+    },
     // A view rendered before its document became commentable registered no sections: render it once more.
     revive: rail => {
       if (rail.revived || plugin.readingSections?.get(markdownView.file?.path)?.size) return;
@@ -500,8 +894,27 @@ function readingRail(plugin, markdownView, scroller) {
       const snapshot = plugin.sourceSnapshots?.get(anchor.path);
       if (anchor.kind === "range" && snapshot) rail.lines.set(id, snapshot.text.slice(0, anchor.from).split("\n").length - 1);
     },
+    // Folding returns focus to the Reading view when it can take it.
+    focus: () => { try { scroller.focus?.({ preventScroll: true }); } catch { /* Not focusable. */ } },
+    // The reader's place while the text glides (read phase): the selection's line when it is on screen, else the first
+    // block that reaches into view. The browser's own scroll anchoring pauses meanwhile, so only this keeps the place.
+    mark(kind) {
+      const box = scroller.getBoundingClientRect(), doc = scroller.ownerDocument, inView = rect => rect && rect.height > 0 && rect.top >= box.top && rect.top <= box.bottom;
+      if (kind === "caret") {
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+        const rect = range && scroller.contains(range.startContainer) ? range.getClientRects?.()[0] || range.getBoundingClientRect() : null;
+        if (inView(rect)) return { range, y: rect.top - box.top };
+      }
+      for (const block of sizer().children) { const rect = block.getBoundingClientRect(); if (rect.height > 0 && rect.bottom > box.top + 1) return { el: block, y: rect.top - box.top }; }
+      return null;
+    },
+    drift(mark) {
+      const rect = mark.range ? mark.range.getClientRects?.()[0] || mark.range.getBoundingClientRect() : mark.el?.isConnected ? mark.el.getBoundingClientRect() : null;
+      return rect && rect.height > 0 ? rect.top - scroller.getBoundingClientRect().top - mark.y : 0;
+    },
+    holdAnchor: on => { scroller.style.overflowAnchor = on ? "none" : ""; },
     // Reading view has no source selection to capture here: the header comments on the whole document.
     captureNew: () => plugin.captureDocument(markdownView),
   });
 }
-module.exports = { layoutNotes, MarginRail, editorRail, readingRail, DRAFT };
+module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail, DRAFT };

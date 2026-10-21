@@ -10,6 +10,22 @@ const canonical = value => value && typeof value === "object" ? Array.isArray(va
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+// How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
+const UNDO_MS = 8000;
+// The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
+// keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
+// journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
+function recentDeletion(record, hidden, actor, now = Date.now()) {
+  if (!actor) return null;
+  if (record) {
+    if (!record.values?.deleted || record.values.owner !== actor) return null;
+    const event = [...(record.history || [])].reverse().find(item => Object.hasOwn(item?.patch || {}, "deleted"));
+    const at = Date.parse(event?.at || "");
+    return event?.patch.deleted === true && event.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+  }
+  const at = Date.parse(hidden?.at || "");
+  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
+}
 
 // One journal; this service owns only disposable source bindings/resolution caches.
 // A document topic UUID is its first comment ID, never a path-derived ID.
@@ -242,9 +258,10 @@ class CommentsService {
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
     return this.update(id, { resolved }, options);
   }
-  // True deletion of the actor's own comment through Identity: its replies (a document root takes the whole thread)
-  // and their reactions go too, with no placeholder. Bindings and resolved locations of removed roots are dropped
-  // at once, so margins and underlines update without waiting for the next refresh.
+  // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
+  // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
+  // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
+  // margins and underlines update without waiting for the next refresh.
   async remove(id, options = {}) {
     const record = this.journal.get("comment", id);
     if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
@@ -261,6 +278,38 @@ class CommentsService {
     if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
     this.schedule();
     return keys;
+  }
+  // The newest of the actor's deletions among `ids` that is still undoable in place ({ id, mode, until, receipt? }),
+  // or null. Views that list threads keep a vanished thread on screen while it returns a value.
+  pendingUndo(ids, now = Date.now()) {
+    if (this.disposed) return null;
+    const actor = this.plugin.getActor();
+    let best = null;
+    for (const id of ids || []) {
+      const record = this.journal.get("comment", id);
+      let hidden = null;
+      if (!record) { try { hidden = this.journal.hidden?.("comment", id) || null; } catch { hidden = null; } }
+      const found = recentDeletion(record, hidden, actor, now);
+      if (found && (!best || found.until > best.until)) best = { id, ...found };
+    }
+    return best;
+  }
+  // Undoes the actor's own deletion of comment `id`: removes the deletion receipt that hides it (its events return),
+  // or clears the soft delete with the reviewed comment and topic revisions.
+  async undo(id) {
+    const record = this.journal.get("comment", id), actor = this.plugin.getActor();
+    if (!record) {
+      const hidden = this.journal.hidden?.("comment", id);
+      if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
+      const keys = await this.plugin.restore(hidden.receipt);
+      this.schedule(); return keys;
+    }
+    if (record.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (!record.values.deleted) return record;
+    const topic = commentTopic(record.values);
+    return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
   }
   async reattach(id, anchor, options) {
     const root = this.journal.get("comment", id);
@@ -380,4 +429,4 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics };
+module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS };

@@ -1,22 +1,23 @@
 "use strict";
 
-const { Component, setIcon } = require("obsidian");
+const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("./comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
+const { recentDeletion } = require("./comments");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
 const { commentTopic } = require("./comment-anchor");
 const { personColor } = require("./person-style");
 const { t, language, configureI18n } = require("./i18n");
 // Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
-const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store")];
+const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
 
 // Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-// --discussion-depth is capped for the style variable; replies indent once and deeper answers name their parent.
-// A root's replies beyond REPLY_PEEK fold behind one control; an armed delete waits ARM_MS for the second click.
-const MAX_DEPTH = 4, REPLY_PEEK = 2, ARM_MS = 4000;
+// Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
+// replies beyond REPLY_PEEK fold behind one control; an armed delete (deleteButton) waits ARM_MS for the second click.
+const MAX_DEPTH = 2, REPLY_PEEK = 2, ARM_MS = 4000;
 const FOLD_STYLES = ["summary", "link", "none"];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
@@ -40,7 +41,7 @@ function action(parent, icon, label, callback, className = "") {
   return el;
 }
 // Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
-// within ARM_MS deletes. Blur, Escape or the timeout disarms it.
+// within ARM_MS deletes. Blur, Escape or the timeout disarms it. Orbit Decisions deletes decisions with it.
 function deleteButton(parent, armedLabel, onConfirm) {
   const el = action(parent, "trash-2", "Delete", null, "mod-delete");
   const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
@@ -59,6 +60,46 @@ function deleteButton(parent, armedLabel, onConfirm) {
   el.addEventListener("blur", disarm);
   el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
   return el;
+}
+// Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
+function openMenu(button, entries) {
+  if (typeof Menu !== "function") return null;
+  const menu = new Menu();
+  for (const entry of entries) {
+    menu.addItem(item => {
+      item.setTitle(t(entry.title));
+      if (entry.icon) item.setIcon(entry.icon);
+      if (entry.warning) item.setWarning?.(true);
+      if (entry.disabled) item.setDisabled?.(true);
+      item.onClick(() => { if (!entry.disabled) entry.action(); });
+    });
+  }
+  const box = button.getBoundingClientRect?.();
+  if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, button.ownerDocument);
+  return menu;
+}
+// While focus is inside `el`, Escape reaches its own handler instead of closing a surrounding dialog (Obsidian
+// dispatches hotkeys on window keydown capture). Returns the release function.
+function escapeScope(app, el) {
+  const keymap = app?.keymap;
+  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  let scope, pushed = false;
+  try { scope = new Scope(app.scope); scope.register([], "Escape", () => true); } catch { return () => {}; }
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
+  return pop;
+}
+// Undo rows end at their deadline. One shared timer then asks every view (threads, the comments page, margins, the
+// Board) to refresh, so a deleted comment settles to its placeholder or disappears everywhere at once.
+let expiry = null;
+function settleAt(app, until) {
+  if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
+  if (expiry && expiry.app === app && expiry.until <= until) return;
+  if (expiry) clearTimeout(expiry.timer);
+  const timer = setTimeout(() => { if (expiry?.timer === timer) expiry = null; try { app.workspace.trigger("orbit-comments:changed"); } catch { /* Unloaded. */ } }, Math.max(0, until - Date.now()) + 80);
+  timer?.unref?.();
+  expiry = { app, until, timer };
 }
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
@@ -79,12 +120,20 @@ function excerpt(text, limit = 140) {
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+// The receipt hiding a comment ({ receipt, actor, at }), or null; Identity may be reloading.
+const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
 
 // Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
 // thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
 // ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
 // never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
 // Obsidian Component.
+//
+// Every row follows one grid: a fixed avatar column, then the name line, body, reactions and actions in the body
+// column. Each reply level indents by one avatar column. A deleted comment is a soft delete (`deleted: true`, text
+// kept in the journal): for about 8 s its row offers Deleted · Undo; afterwards it stays as a muted placeholder
+// while replies remain, else it disappears. Delete permanently (inline confirmation) hides the comment with its
+// replies behind a deletion receipt; its undo removes the receipt. An archived decision's thread is read-only.
 function renderDiscussion(parent, options = {}) {
   const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
@@ -100,7 +149,9 @@ function renderDiscussion(parent, options = {}) {
   let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
   let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
-  const rows = new Map();
+  // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
+  let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
+  const rows = new Map(), undoButtons = new Map(), moreButtons = new Map();
   const provider = () => {
     const api = app.plugins?.plugins?.["orbit-identity"]?.api;
     return api?.version === 1 ? api : null;
@@ -113,15 +164,19 @@ function renderDiscussion(parent, options = {}) {
   const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
   const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
   const thread = node(body, "div", "orbit-discussion-thread");
+  const empty = node(body, "p", "orbit-discussion-empty", "No comments yet."); empty.hidden = true;
   const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
   setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
   const startLabel = node(start, "span", "");
   const slot = node(body, "div", "orbit-discussion-compose-slot");
+  // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
   const editorBox = node(slot, "div", "orbit-discussion-editor");
-  const context = node(editorBox, "div", "orbit-discussion-context");
+  const editorAvatar = node(editorBox, "div", "orbit-discussion-avatar");
+  const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
+  const context = node(editorMain, "div", "orbit-discussion-context");
   const contextText = node(context, "span", "");
   action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
-  const stale = node(editorBox, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
+  const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
   const staleText = node(stale, "span", "");
   const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
 
@@ -134,7 +189,7 @@ function renderDiscussion(parent, options = {}) {
   }
   function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
   const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const composer = createLiveEditor(app, editorBox, {
+  const composer = createLiveEditor(app, editorMain, {
     owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
     className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
     onChange: text => {
@@ -145,20 +200,24 @@ function renderDiscussion(parent, options = {}) {
     onEscape: () => cancelCompose(),
   });
   let previewPath = renderPath();
-  const footer = node(editorBox, "div", "orbit-discussion-submit");
+  const footer = node(editorMain, "div", "orbit-discussion-submit");
   node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
   const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
   const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
   named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
-  const error = node(editorBox, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
+  const error = node(editorMain, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
 
   function records(api) {
     return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
   }
+  // An archived decision keeps its discussion readable, but nothing in it can change.
+  function isArchived(api) {
+    try { return topicKind === "decision" && Boolean(api?.get("decision", topicId)?.archived); } catch { return false; }
+  }
   function available(api) {
     if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
     const target = api?.get(topicKind, topicId);
-    return Boolean(canEdit(target, api?.getActor()) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
+    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
   // A draft is stale only when its captured identity/topic/parent revision no longer matches.
@@ -172,15 +231,16 @@ function renderDiscussion(parent, options = {}) {
     return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
   }
   // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
-  async function write(callback, row = "") {
+  // Undoing a full deletion needs no writable topic (a document thread's root may be the hidden comment itself).
+  async function write(callback, row = "", { topic = true } = {}) {
     if (busy || !alive) return false;
     actionError = ""; rowError = null; busy = true; refresh();
     try {
       const api = provider(), actor = api?.getActor();
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      if (!api || (topic && !available(api))) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
       await api.refresh();
       if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      if (topic && !available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
       await callback(api, actor);
       commentsSignature = "";
       notify();
@@ -203,7 +263,7 @@ function renderDiscussion(parent, options = {}) {
       if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
       if (parentId) {
         const parentRecord = records(api).find(record => record.id === parentId);
-        if (!parentRecord || conflicted(parentRecord)) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
+        if (!parentRecord || conflicted(parentRecord) || parentRecord.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
       }
       if (api.comments) {
         const replyId = parentId || (topicKind === "document" ? topicId : "");
@@ -257,12 +317,13 @@ function renderDiscussion(parent, options = {}) {
     if (focused && !composer.hasFocus()) composer.focus();
   }
   // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
-  // while the member works in it; wait until focus leaves that form.
+  // while the member works in it; wait until focus leaves that form or the delete confirmation.
   function editingInThread() {
     const active = doc.activeElement;
     const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
     const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
-    return Boolean(replying || editing);
+    const confirming = draft.confirm && confirmBox?.contains(active);
+    return Boolean(replying || editing || confirming);
   }
 
   function editComment(row, record, api) {
@@ -305,7 +366,8 @@ function renderDiscussion(parent, options = {}) {
     editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
   }
 
-  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one.
+  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one. A read-only
+  // thread keeps the totals and has no hover bar (`tools` is null).
   function reactions(main, tools, row, record, api, topicHeads) {
     const summary = api.comments.reactions(record.id);
     const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
@@ -316,8 +378,10 @@ function renderDiscussion(parent, options = {}) {
       await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
     }, record.id); };
     for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
-      const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
-      quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
+      if (tools) {
+        const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
+        quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
+      }
       if (!summary[value]) continue;
       const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
       setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
@@ -325,7 +389,7 @@ function renderDiscussion(parent, options = {}) {
       pill.addEventListener("click", react(value));
     }
     if (!pills.children.length) pills.remove();
-    if (!conflicted(own)) return;
+    if (!conflicted(own) || !tools) return;
     const conflict = node(row, "div", "orbit-discussion-note");
     node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
     for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
@@ -337,6 +401,84 @@ function renderDiscussion(parent, options = {}) {
         await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
       }, record.id); });
     }
+  }
+
+  // Soft delete and its undo: the owner's `deleted` flag, written with the reviewed comment and topic revisions.
+  async function setDeleted(live, actor, id, deleted, topicHeads) {
+    const current = live.get("comment", id);
+    if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (current.values.owner !== actor) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    const options = { ...topicHeads, expectedHeads: current.heads };
+    if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
+    else await live.mutate("comment", id, { deleted }, options);
+  }
+  function softDelete(record, topicHeads) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (current && revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      await setDeleted(live, actor, record.id, true, topicHeads);
+      if (draft.parentId === record.id) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt.
+  function restoreComment(record, mode) {
+    void write(async (live, actor) => {
+      if (mode !== "receipt") {
+        let heads = {};
+        try { heads = topicRevision(live); } catch { /* The write reports the unavailable topic. */ }
+        return setDeleted(live, actor, record.id, false, heads);
+      }
+      const hidden = hiddenOf(live, record.id);
+      if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
+      else if (typeof live.restore === "function") await live.restore(hidden.receipt);
+      else throw new Error("Update Orbit Identity to delete comments.");
+    }, record.id, { topic: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
+  }
+  // Full deletion after the inline confirmation: a receipt hides the comment, its replies and their reactions.
+  function purgeComment(record) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
+      if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
+      else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
+      else throw new Error("Update Orbit Identity to delete comments.");
+      draft.confirm = null;
+      const gone = id => id && !live.get("comment", id);
+      if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // After a deletion, focus moves to the row's Undo, else to the control that starts a comment.
+  function settleFocus(id) { focusAfter = { kind: "undo", id }; if (alive) applyFocus(); }
+  function applyFocus() {
+    const target = focusAfter; focusAfter = null;
+    if (!target || !alive) return;
+    const el = target.kind === "undo" ? undoButtons.get(target.id) : target.kind === "confirm" ? confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel") : target.kind === "more" ? moreButtons.get(target.id) : null;
+    const fallback = !start.hidden && !body.hidden ? start : toggle;
+    try { (el && el.isConnected !== false ? el : fallback).focus?.({ preventScroll: true }); } catch { /* Detached. */ }
+  }
+  function openConfirm(record) { draft.confirm = { id: record.id }; rowError = null; commentsSignature = ""; focusAfter = { kind: "confirm" }; refresh(); applyFocus(); }
+  function closeConfirm(id) { draft.confirm = null; commentsSignature = ""; focusAfter = { kind: "more", id }; refresh(); applyFocus(); }
+  // The inline confirmation states what disappears; Cancel has the default focus and Escape cancels.
+  function confirmPanel(main, record, replies) {
+    const box = confirmBox = node(main, "div", "orbit-discussion-confirm");
+    box.setAttribute("role", "group");
+    const question = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
+    named(box, question);
+    node(box, "p", "orbit-discussion-confirm-title").textContent = question;
+    node(box, "p", "orbit-discussion-confirm-text", replies ? "No member will see them any more. The record stays in Git, and an agent can restore it." : "No member will see it any more. The record stays in Git, and an agent can restore it.");
+    const buttons = node(box, "div", "orbit-discussion-submit");
+    const keep = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-confirm-cancel", "Cancel"); keep.type = "button";
+    keep.addEventListener("click", () => closeConfirm(record.id));
+    const remove = node(buttons, "button", "orbit-ui-btn mod-danger mod-small orbit-discussion-confirm-delete", "Delete permanently"); remove.type = "button";
+    remove.disabled = busy; remove.setAttribute("aria-busy", String(busy));
+    remove.addEventListener("click", () => purgeComment(record));
+    box.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation?.(); closeConfirm(record.id); } });
+    releaseConfirm = escapeScope(app, box);
   }
 
   // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
@@ -363,87 +505,128 @@ function renderDiscussion(parent, options = {}) {
   const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
 
   const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
+  // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
   function renderFold(folded, order, api, members) {
     fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
     fold.setAttribute("aria-expanded", String(!folded));
     if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
+    // The chevron sits in the avatar column; the summary starts where comment bodies start.
     setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
+    const line = node(fold, "span", "orbit-discussion-fold-main");
     const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
     if (folded) {
-      const people = node(fold, "span", "orbit-discussion-people");
+      const people = node(line, "span", "orbit-discussion-people");
       for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
         try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
       }
     }
-    node(fold, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
+    node(line, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
     if (!folded) return;
     // First words of the root (the first comment in reading order), then the time of the latest one.
-    node(fold, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
+    node(line, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
     const last = createdAt(byTime.at(-1)?.record);
     if (Number.isFinite(Date.parse(last))) {
-      const time = node(fold, "time", "orbit-discussion-time"); time.dateTime = last;
+      const time = node(line, "time", "orbit-discussion-time"); time.dateTime = last;
       time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
     }
+  }
+
+  // Own deletions still undoable in place, keyed by comment ID: soft deletes from the records themselves; full
+  // deletions of comments shown last time, from their receipts. Only the topmost comment of one deletion gets a row.
+  function pendingUndo(api, list) {
+    const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(record => record.id)), ghosts = [];
+    for (const record of list) { const found = recentDeletion(record, null, actor, now); if (found) undo.set(record.id, found); }
+    for (const [id, previous] of lastShown) {
+      if (present.has(id)) continue;
+      const found = recentDeletion(null, hiddenOf(api, id), actor, now);
+      if (!found) continue;
+      const parent = lastShown.get(previous.values.parentId);
+      if (parent && !present.has(parent.id) && hiddenOf(api, parent.id)?.receipt === found.receipt) continue;
+      undo.set(id, found); ghosts.push(previous.purged ? previous : { ...previous, purged: true });
+    }
+    for (const found of undo.values()) settleAt(app, found.until);
+    return { undo, ghosts };
   }
 
   function renderComments(api, list) {
     let currentTopicRevision = {};
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
-    const members = memberList(api), folded = isFolded();
-    const signature = JSON.stringify([list, renderPath(), api?.list("reaction"), api?.getActor(), available(api), currentTopicRevision, draft.editId, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
+    const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
+    const actor = api?.getActor(), writable = available(api), archived = isArchived(api);
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision,
+      draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
     pendingRebuild = false; commentsSignature = signature;
     if (thread.contains(editorBox)) moveNode(slot, editorBox);
     if (lastEditor && lastEditor === editEditor) lastEditor = null;
     release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
+    releaseConfirm(); releaseConfirm = () => {}; confirmBox = null;
     commentsOwner = new Component(); component.addChild(commentsOwner);
     resizes?.disconnect();
-    thread.replaceChildren(); rows.clear(); times = []; clamps = [];
+    thread.replaceChildren(); rows.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
+    // A reply whose parent a deletion receipt hides (it synced after the deletion) keeps a placeholder parent.
+    const all = [...list, ...ghosts], byId = new Map(all.map(record => [record.id, record]));
+    for (const record of [...all]) {
+      const parentId = record.values.parentId;
+      if (!parentId || byId.has(parentId) || conflicted(record) || !hiddenOf(api, parentId)) continue;
+      const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
+      byId.set(parentId, stub); all.push(stub);
+    }
     // Journal order follows event file names; a conversation reads in time order.
-    list = [...list].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const byId = new Map(list.map(record => [record.id, record])), children = new Map(), seen = new Set();
-    for (const record of list) {
+    all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const children = new Map();
+    for (const record of all) {
       const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
       if (!children.has(parentId)) children.set(parentId, []);
       children.get(parentId).push(record);
     }
-    const threadRoot = record => {
-      const visited = new Set();
-      while (record?.values.parentId && byId.has(record.values.parentId) && !visited.has(record.id)) { visited.add(record.id); record = byId.get(record.values.parentId); }
-      return record;
-    };
-    // Display order: depth-first, cycle-safe. Legacy tombstones (`deleted`) are never drawn; their live replies
-    // take their place at their depth, so a deleted root's replies read as top-level comments.
-    const order = [];
+    const kindOf = record => undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
+    // A deleted comment stays as a placeholder only while something under it is still shown (post-order, cycle-safe).
+    const visible = new Set(), visited = new Set();
+    for (const first of all) {
+      const stack = [[first, false]];
+      while (stack.length) {
+        const [record, exit] = stack.pop();
+        if (exit) {
+          if (["live", "undo"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
+          continue;
+        }
+        if (visited.has(record.id)) continue;
+        visited.add(record.id); stack.push([record, true]);
+        for (const child of children.get(record.id) || []) if (!visited.has(child.id)) stack.push([child, false]);
+      }
+    }
+    // Display order: depth-first, cycle-safe; replies stay nested under a placeholder at their own depth.
+    const order = [], seen = new Set();
     const walk = first => {
       const pending = first.map(record => [record, 0, null]).reverse();
       while (pending.length) {
         const [record, depth, parentRecord] = pending.pop();
         if (seen.has(record.id)) continue;
         seen.add(record.id);
-        const next = children.get(record.id) || [];
-        if (record.values.deleted) { pending.push(...next.map(child => [child, depth, parentRecord]).reverse()); continue; }
-        order.push({ record, depth, parentRecord });
-        pending.push(...next.map(child => [child, depth + 1, record]).reverse());
+        if (!visible.has(record.id)) continue;
+        order.push({ record, depth, parentRecord, kind: kindOf(record) });
+        pending.push(...(children.get(record.id) || []).map(child => [child, depth + 1, record]).reverse());
       }
     };
     walk(children.get("") || []);
-    for (const record of list) if (!seen.has(record.id)) walk([record]);
-    // Folded: only the latest `peek` comments (newest by time, later rows first on ties) stay visible. A comment
-    // being answered or edited is never hidden.
-    const pinned = new Set([draft.parentId, draft.editId].filter(Boolean));
-    const latest = new Set(order.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
+    for (const record of all) if (!seen.has(record.id)) walk([record]);
+    // Folded: only the latest `peek` live comments (newest by time, later rows first on ties) stay visible, plus
+    // undo rows. A comment being answered, edited or confirmed for deletion is never hidden.
+    const live = order.filter(entry => entry.kind === "live");
+    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
+    const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
-    const foldable = foldStyle !== "none" && order.length > Math.max(peek, 1);
+    const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
-    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first and the latest stay.
+    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first, the latest and undo rows stay.
     const hiddenReplies = new Set(), moreAfter = new Map();
     for (let i = 0; i < order.length;) {
       let j = i + 1;
       while (j < order.length && order[j].depth > 0) j++;
-      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1), rootId = order[i].record.id;
-      if (!foldedNow && replies.length > REPLY_PEEK && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
+      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1).filter(entry => entry.kind !== "undo"), rootId = order[i].record.id;
+      if (!foldedNow && replies.length > REPLY_PEEK && middle.length && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
         for (const entry of middle) hiddenReplies.add(entry.record.id);
         moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
       }
@@ -451,92 +634,127 @@ function renderDiscussion(parent, options = {}) {
     }
     fold.hidden = !foldable;
     root.classList.toggle("is-folded", foldedNow);
-    if (foldable) renderFold(foldedNow, order, api, members);
-    const descendants = id => {
-      let total = 0; const stack = [...(children.get(id) || [])], visited = new Set([id]);
-      while (stack.length) { const item = stack.pop(); if (visited.has(item.id)) continue; visited.add(item.id); if (!item.values.deleted) total++; stack.push(...(children.get(item.id) || [])); }
+    if (foldable) renderFold(foldedNow, live, api, members);
+    // Live replies of a comment (a document root takes its whole thread): what a full deletion takes along.
+    const liveReplies = record => {
+      if (topicKind === "document" && record.id === topicId) return list.filter(item => item.id !== record.id && !item.values.deleted && !conflicted(item)).length;
+      let total = 0; const stack = [...(children.get(record.id) || [])], counted = new Set([record.id]);
+      while (stack.length) { const item = stack.pop(); if (counted.has(item.id)) continue; counted.add(item.id); if (kindOf(item) === "live") total++; stack.push(...(children.get(item.id) || [])); }
       return total;
     };
-    const actor = api?.getActor(), writable = available(api);
-    for (const { record, depth, parentRecord } of order) {
-      const login = record.values.owner, own = Boolean(login) && login === actor;
+    // Core refuses replies and edits below a comment that a deletion receipt hides.
+    const detached = record => {
+      const visited = new Set([record.id]);
+      for (let parentId = record.values.parentId; parentId; parentId = byId.get(parentId)?.values.parentId) {
+        const parent = byId.get(parentId), gone = Boolean(parent?.receiptHidden || parent?.purged);
+        if (!parent || gone || visited.has(parentId)) return gone;
+        visited.add(parentId);
+      }
+      return false;
+    };
+    const shown = new Map(), readOnly = archived;
+    for (const entry of order) {
+      const { record, depth, parentRecord, kind } = entry;
+      if (!record.receiptHidden) shown.set(record.id, record);
+      const login = record.values.owner, own = Boolean(login) && login === actor, placeholderRow = kind !== "live";
       const row = node(thread, "article", "orbit-discussion-comment");
-      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > 1);
-      row.classList.toggle("is-resolved", !record.values.parentId && Boolean(record.values.resolved));
+      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
+      row.classList.toggle("is-placeholder", placeholderRow); row.classList.toggle("is-undo", kind === "undo");
+      row.classList.toggle("is-resolved", !placeholderRow && !record.values.parentId && Boolean(record.values.resolved));
       row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
-      if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-      const hidden = foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
+      const hidden = kind === "undo" ? false : foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
       row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
       const avatar = node(row, "div", "orbit-discussion-avatar");
-      try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
       const main = node(row, "div", "orbit-discussion-main");
-      rows.set(record.id, main);
-      const meta = node(main, "div", "orbit-discussion-meta");
-      node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-      // Replies indent once; deeper answers (and replies shown alone while folded) name the comment they answer.
-      if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${labelOf(members, parentRecord.values.owner)}`;
-      const at = createdAt(record);
-      if (at && Number.isFinite(Date.parse(at))) {
-        const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
-        time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
-      }
-      if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
-      if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
-      const origin = threadRoot(record);
-      const tools = node(row, "div", "orbit-discussion-actions");
-      const editing = own && draft.editId === record.id;
-      if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
-      else if (!editing) {
-        const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
-        const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
-        more.addEventListener("click", () => {
-          const open = new Set(draft.unclamped || []);
-          if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
-          draft.unclamped = [...open]; measure(text, more, record.id);
-        });
-        clamps.push([text, more, record.id]);
-        void markdown(record.values.text, text, commentsOwner).then(() => {
-          try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
-          scheduleMeasure();
-        }, () => {});
-      }
-      if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
-      const reply = action(tools, "reply", "Reply", () => startReply(record));
-      reply.disabled = busy || !writable || conflicted(record) || Boolean(origin?.values.resolved);
-      if (own) {
-        const contextRevision = currentTopicRevision;
-        const edit = action(tools, "pencil", "Edit", () => {
-          draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
-          draft.editActor = api.getActor();
-          try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
-          commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
-        });
-        edit.disabled = busy || !writable;
-        if (!record.values.parentId) {
-          const resolved = Boolean(record.values.resolved);
-          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
-            const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
-            if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
-            else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
-          }, record.id); });
-          resolve.disabled = busy || !writable || conflicted(record);
+      if (placeholderRow) {
+        // Deleted: a neutral avatar and one muted line; no name, body, reactions or reply.
+        node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
+        const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted");
+        if (kind === "undo") {
+          node(line, "span", "orbit-discussion-deleted-text", "Deleted");
+          node(line, "span", "orbit-discussion-separator").textContent = "·";
+          const restore = node(line, "button", "orbit-discussion-undo", "Undo"); restore.type = "button"; restore.disabled = busy;
+          restore.addEventListener("click", () => restoreComment(record, undo.get(record.id)?.mode));
+          undoButtons.set(record.id, restore);
+        } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
+        // The owner can restore a placeholder or delete it for good, with the replies it keeps.
+        if (kind === "deleted" && own && !readOnly) {
+          const tools = node(row, "div", "orbit-discussion-actions");
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
+            { title: "Restore", icon: "rotate-ccw", disabled: busy || !writable || conflicted(record), action: () => restoreComment(record, "soft") },
+            { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) },
+          ]));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
         }
-        // True deletion: the comment, its replies (a document root takes its whole thread) and their reactions.
-        const replies = topicKind === "document" && record.id === topicId ? order.length - 1 : descendants(record.id);
-        const armed = replies ? t(replies === 1 ? "Click again to delete. 1 reply will be deleted too." : "Click again to delete. {count} replies will be deleted too.", { count: replies }) : t("Click again to delete");
-        const remove = deleteButton(tools, armed, () => { void write(async (live, actor) => {
-          const current = live.get("comment", record.id);
-          if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
-          if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
-          if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
-          else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
-          else throw new Error("Update Orbit Identity to delete comments.");
-          const gone = id => id && !live.get("comment", id);
-          if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
-          if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
-        }, record.id).then(done => { if (done && alive && !start.hidden) start.focus?.({ preventScroll: true }); }); });
-        remove.disabled = busy || !writable;
-        if (editing) editComment(main, record, api);
+        if (draft.confirm?.id === record.id && own && !readOnly) confirmPanel(main, record, liveReplies(record));
+      } else {
+        if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+        try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
+        rows.set(record.id, main);
+        const meta = node(main, "div", "orbit-discussion-meta");
+        node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
+        // Deeper answers (and replies shown alone while folded) name the comment they answer.
+        if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
+        const at = createdAt(record);
+        if (at && Number.isFinite(Date.parse(at))) {
+          const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
+          time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
+        }
+        if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
+        if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
+        let origin = record;
+        for (const visitedIds = new Set(); origin?.values.parentId && byId.has(origin.values.parentId) && !visitedIds.has(origin.id);) { visitedIds.add(origin.id); origin = byId.get(origin.values.parentId); }
+        // A read-only (archived) thread has no hover actions at all.
+        const tools = readOnly ? null : node(row, "div", "orbit-discussion-actions");
+        const editing = own && !readOnly && draft.editId === record.id, cut = detached(record);
+        if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
+        else if (!editing) {
+          const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
+          const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
+          more.addEventListener("click", () => {
+            const open = new Set(draft.unclamped || []);
+            if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
+            draft.unclamped = [...open]; measure(text, more, record.id);
+          });
+          clamps.push([text, more, record.id]);
+          void markdown(record.values.text, text, commentsOwner).then(() => {
+            try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
+            scheduleMeasure();
+          }, () => {});
+        }
+        if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
+        if (tools) {
+          const reply = action(tools, "reply", "Reply", () => startReply(record));
+          reply.disabled = busy || !writable || conflicted(record) || cut || Boolean(origin?.values.resolved);
+        }
+        if (own && tools) {
+          const contextRevision = currentTopicRevision;
+          const edit = action(tools, "pencil", "Edit", () => {
+            draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
+            draft.editActor = api.getActor();
+            try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
+            commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
+          });
+          edit.disabled = busy || !writable || cut;
+          if (!record.values.parentId) {
+            const resolved = Boolean(record.values.resolved);
+            const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+              const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
+              if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
+              else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
+            }, record.id); });
+            resolve.disabled = busy || !writable || conflicted(record);
+          }
+          // ⋯: Delete (soft; replies stay under a placeholder) and, on thread roots, comments with replies or ones
+          // below a hidden comment, Delete permanently (inline confirmation; a receipt hides everything it takes).
+          const replies = liveReplies(record), entries = [];
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+          if (editing) editComment(main, record, api);
+          if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
+        }
       }
       if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
       if (!foldedNow && moreAfter.has(record.id)) {
@@ -547,6 +765,9 @@ function renderDiscussion(parent, options = {}) {
         more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
       }
     }
+    lastShown = shown;
+    // A confirmation whose comment is gone (or became read-only) closes.
+    if (draft.confirm && !confirmBox) draft.confirm = null;
     placeComposer();
     scheduleMeasure();
   }
@@ -568,6 +789,14 @@ function renderDiscussion(parent, options = {}) {
     post.setAttribute("aria-busy", String(busy));
     toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
   }
+  // The composer row shows the writer's own avatar.
+  function renderWriter(api) {
+    let login = "";
+    try { login = api?.getActor?.() || ""; } catch { login = ""; }
+    if (editorAvatar.dataset.login === login) return;
+    editorAvatar.replaceChildren(); editorAvatar.dataset.login = login;
+    try { if (login) api?.renderPerson?.(editorAvatar, login, { members: memberList(api) }); } catch { /* Avatars are optional. */ }
+  }
   function restoreFocus() {
     // A host re-render may detach and re-attach this section; give the editor its focus back.
     if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
@@ -578,34 +807,41 @@ function renderDiscussion(parent, options = {}) {
   function refresh() {
     if (!alive) return;
     const api = provider();
-    let list = [], writable = false;
+    let list = [], writable = false, archived = false, gone = false;
     try {
-      list = records(api); writable = available(api);
+      list = records(api); writable = available(api); archived = isArchived(api);
+      // A document thread whose root a deletion hid is not read-only, it is gone: only its Undo row remains.
+      gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
       if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
     } catch { /* Retain unsent text when a provider is unavailable. */ }
     const path = renderPath();
     if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
     if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
-    // Legacy tombstones are not comments any more: counts exclude them.
+    // Deleted comments and placeholders are not comments: counts leave them out.
     count = list.filter(record => !record.values.deleted).length;
     const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
     body.hidden = !open; root.classList.toggle("is-open", open);
+    root.classList.toggle("is-read-only", archived);
     toggle.setAttribute("aria-expanded", String(open));
     named(toggle, t("Discussion ({count})", { count }));
     badge.textContent = count ? String(count) : ""; badge.hidden = !count;
     let resolved = false;
     try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
     const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
-    editorBox.hidden = !(composing || (hasDraft && !writable));
+    // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
+    editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
     start.hidden = !editorBox.hidden || !writable || resolved;
     startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
-    status.hidden = writable;
-    status.textContent = writable ? "" : t(hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
+    status.hidden = writable || (gone && !hasDraft);
+    status.textContent = writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
     const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
     context.hidden = !draft.parentId;
     contextText.textContent = draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "";
+    renderWriter(api);
     updateComposer(api, writable);
     try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
+    // An open, writable thread with nothing to read says so above its "Write a comment" control.
+    empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
     for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
     // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
     if (open && clamps.length) scheduleMeasure();
@@ -629,7 +865,7 @@ function renderDiscussion(parent, options = {}) {
   function openInline({ focus = true, scroll = false, reply = "" } = {}) {
     if (!alive) return;
     if (onOpen) { onOpen(); return; }
-    const target = reply && records(provider()).find(record => record.id === reply);
+    const target = reply && records(provider()).find(record => record.id === reply && !record.values.deleted);
     if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
     if (focus) composeIfEmpty();
     reveal(root); setOpen(true, { focus });
@@ -667,7 +903,7 @@ function renderDiscussion(parent, options = {}) {
   const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
   const teardown = () => {
     for (const ref of refs) app.workspace?.offref?.(ref);
-    watch(false); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
+    watch(false); releaseConfirm(); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
     resizes?.disconnect();
     if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
     root.remove(); toggle.remove();

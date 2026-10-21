@@ -2,7 +2,7 @@
 
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [require("./locales/ui-dialogs"), require("./locales/common"), require("./locales/board"), require("./locales/identity"), require("./locales/decisions"), require("./locales/comments"),
-  require("./locales/discussion"), require("./locales/store"), require("./locales/board-tasks"), require("./locales/board-panels"), require("./locales/board-posts"),
+  require("./locales/discussion"), require("./locales/store"), require("./locales/board-tasks"), require("./locales/board-panels"), require("./locales/board-posts"), require("./locales/reviews"),
   require("./locales/notify")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }

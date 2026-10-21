@@ -1,0 +1,65 @@
+/* Reviews ("审阅") tab: four lanes of kit cards (pending, changes requested, revised, approved). The lane frame
+   (.is-lanes, .orbit-board-lane, -lane-header, -lane-body) comes from the Board shell. */
+.orbit-board {
+  --orbit-review-pending: var(--interactive-accent);
+  --orbit-review-changes: rgb(var(--color-orange-rgb));
+  --orbit-review-revised: rgb(var(--color-blue-rgb));
+  --orbit-review-approved: rgb(var(--color-green-rgb));
+}
+.orbit-board-review-lane .orbit-board-lane-title { margin: 0; color: var(--text-normal); font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; }
+.orbit-board-review-dot { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--orbit-review-pending); }
+.orbit-board-review-dot[data-state="changes-requested"] { background: var(--orbit-review-changes); }
+.orbit-board-review-dot[data-state="revised"] { background: var(--orbit-review-revised); }
+.orbit-board-review-dot[data-state="approved"] { background: var(--orbit-review-approved); }
+.orbit-board-review-lane > .orbit-board-lane-body { gap: 8px; }
+.orbit-board-lane-footnote { margin: 4px var(--orbit-ui-inset, 12px); color: var(--text-faint); font-size: 12px; line-height: 1.45; }
+
+/* Card (the kit's 12px inset): state chip | page name | trajectory and ⋯, then the meta line (round, folder, time), the
+   people, and the reader's steps. */
+.orbit-board .orbit-board-review-card { display: flex; flex-direction: column; gap: 8px; border-radius: 8px; box-shadow: 0 1px 1px rgba(0, 0, 0, .03); cursor: pointer; }
+.orbit-board .orbit-board-review-card:hover { box-shadow: 0 2px 6px rgba(0, 0, 0, .06); }
+.orbit-board .orbit-board-review-card:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-board-review-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; min-width: 0; }
+.orbit-board-review-head > .orbit-review-state { margin-top: 1px; }
+.orbit-board-review-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.orbit-board-review-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden;
+  color: var(--text-normal); font: 550 14px / 1.45 var(--font-interface); overflow-wrap: anywhere;
+}
+.orbit-board-review-meta > .orbit-review-round { height: 18px; padding: 0 6px; font-size: 11px; }
+.orbit-board-review-actions { margin: -3px -6px -3px 0; }
+.orbit-board-review-meta { flex-wrap: nowrap; gap: 8px; overflow: hidden; white-space: nowrap; }
+.orbit-board-review-meta > * { flex: none; }
+.orbit-board-review-meta > .orbit-board-review-path { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); text-overflow: ellipsis; }
+.orbit-board-review-who { gap: 4px 12px; margin-top: -2px; }
+.orbit-board-review-who > * + *::before { content: none; }
+.orbit-board-review-comments { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.orbit-board-review-comments .orbit-board-glyph svg { width: 12px; height: 12px; }
+.orbit-board-review-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orbit-board-review-card > .orbit-review-steps { margin-top: 1px; }
+.orbit-board-review-status { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.orbit-board-review-status[data-tone="success"] { color: var(--orbit-review-approved-text); }
+.orbit-board-review-status[data-tone="error"] { color: var(--text-error); }
+/* Approved cards are compact: name, reviewers and time; the lane already names the state. */
+.orbit-board .orbit-board-review-card.is-compact { gap: 4px; padding: 7px calc(var(--orbit-ui-inset, 12px) - 1px); }
+.orbit-board-review-card.is-compact .orbit-board-review-chip { display: none; }
+.orbit-board-review-card.is-compact .orbit-board-review-head { grid-template-columns: minmax(0, 1fr) auto; }
+.orbit-board-review-card.is-compact .orbit-board-review-name { -webkit-line-clamp: 1; color: var(--text-muted); font-size: 13px; font-weight: 500; }
+@keyframes orbit-board-review-flash {
+  from { box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .5); border-color: hsla(var(--interactive-accent-hsl), .7); }
+  to { box-shadow: 0 0 0 0 hsla(var(--interactive-accent-hsl), 0); }
+}
+.orbit-board .orbit-board-review-card.is-flash { animation: orbit-board-review-flash 1.6s ease-out; }
+
+/* Dragging a card: lanes that accept the step are outlined and show where it lands; the others dim and say why not. */
+.orbit-board .orbit-board-review-card.is-dragging { opacity: .45; }
+.orbit-board-review-lane.is-drop-allowed { border: 1px dashed hsla(var(--interactive-accent-hsl), .5); }
+.orbit-board-review-lane.is-drop-target { border-style: solid; border-color: var(--interactive-accent); background: linear-gradient(hsla(var(--interactive-accent-hsl), .06), hsla(var(--interactive-accent-hsl), .06)), var(--orbit-lane-bg); }
+.orbit-board-review-lane.is-drop-refused :is(.orbit-board-lane-header, .orbit-board-review-card, .orbit-board-lane-empty) { opacity: .5; }
+.orbit-board-review-zone { flex: none; min-height: 48px; border-color: hsla(var(--interactive-accent-hsl), .5); color: var(--text-accent); font-weight: 500; }
+.orbit-board-review-lane.is-drop-target .orbit-board-review-zone { border-style: solid; background: hsla(var(--interactive-accent-hsl), .08); }
+.orbit-board-review-hint { flex: none; margin: 0; padding: 8px var(--orbit-ui-inset, 12px); border-radius: 8px; background: rgba(var(--color-red-rgb), .08); color: var(--text-error); font-size: 12px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) {
+  .orbit-board .orbit-board-review-card.is-flash { animation: none; box-shadow: var(--orbit-ui-focus); }
+}
+/* End Reviews tab */

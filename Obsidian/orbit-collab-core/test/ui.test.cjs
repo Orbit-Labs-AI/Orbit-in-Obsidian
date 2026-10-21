@@ -117,7 +117,7 @@ test("Board combines tabs/search and member/progress/filters without inferring m
   const { view, snapshot } = await boardFixture();
   const section = view.contentEl.querySelectorAll(".orbit-board-sectionbar")[0];
   const quickbar = view.contentEl.querySelectorAll(".orbit-board-quickbar")[0];
-  assert.equal(view.search.parentNode, section);
+  assert.equal(view.search.parentNode.parentNode, section);
   assert.equal(view.tabs.get("tasks").parentNode.parentNode, section);
   assert.equal(view.memberBar.parentNode, quickbar);
   assert.equal(view.progress.parentNode, quickbar);

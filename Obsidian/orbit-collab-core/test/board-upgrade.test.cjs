@@ -77,6 +77,16 @@ const host = {
   ItemView: class extends Component {},
   Modal: class { constructor(app) { this.app = app; this.contentEl = app.document.createElement("div"); this.modalEl = app.document.createElement("div"); } open() { this.onOpen(); } close() { this.onClose(); } },
   Notice: class { constructor(message) { notices.push(message); } },
+  // Records the last menu's entries so a test can choose one; nothing is shown.
+  Menu: class {
+    constructor() { this.items = []; host.Menu.last = this; }
+    addItem(build) {
+      const item = { setTitle(value) { this.title = value; return this; }, setIcon(value) { this.icon = value; return this; }, setWarning(value) { this.warning = value; return this; },
+        setDisabled(value) { this.disabled = value; return this; }, setChecked() { return this; }, onClick(callback) { this.click = callback; return this; } };
+      build(item); this.items.push(item); return this;
+    }
+    addSeparator() { return this; } showAtPosition() {} showAtMouseEvent() {}
+  },
   TFile: class {}, MarkdownView: class {},
   setIcon(node, icon) { node.dataset.icon = icon; },
   MarkdownRenderer: { render(app, text, target, sourcePath, owner) { assert.ok(owner instanceof Component); assert.ok(owner.loaded); markdown.push({ text, sourcePath, owner }); target.textContent = text; return Promise.resolve(); } },
@@ -150,7 +160,7 @@ test("four core status lanes; backlog and canceled lanes only when shown; cards 
   assert.deepEqual(lanes().map(lane => lane.children[0].querySelectorAll("h3")[0].textContent), ["Todo", "In progress", "In review", "Done"]);
   f.view.showSecondary = true; f.view.renderData();
   assert.deepEqual(lanes().map(lane => lane.dataset.group), ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "decisions", "posts"]);
+  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts"]);
   const card = f.view.board.querySelectorAll(".orbit-board-card")[0];
   for (const name of ["panel-right-open", "more-horizontal", "message-square"]) assert.ok(icon(card, name), name);
   for (const name of ["arrow-up-right", "move", "pencil"]) assert.equal(icon(card, name), undefined, name);
@@ -174,7 +184,9 @@ test("mentions use full Markdown blocks and source paths, not task columns; prom
   assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
   const row = f.view.board.querySelectorAll(".orbit-board-mention-row")[0]; assert.equal(row.style.values["--orbit-depth"], 2);
   assert.ok(markdown.some(call => call.text === mention.source.text && call.sourcePath === mention.source.path));
-  icon(row, "list-plus").emit("click"); await tick(); assert.deepEqual(f.writes, [{ promote: mention.id }]);
+  // Converting opens the "Convert to task" dialog; creating from it promotes through the provider.
+  icon(row, "list-plus").emit("click"); await tick(); assert.deepEqual(f.writes, []);
+  [...f.plugin.modals].at(-1).form.emit("submit"); await tick(); await tick(); assert.deepEqual(f.writes, [{ promote: mention.id }]);
   assert.equal(mention.source.text.includes("Nested **detail**"), true);
   f.cleanup();
 });
@@ -214,15 +226,17 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   assert.equal([...f.events.values()].reduce((n, refs) => n + refs.size, 0), 0);
 });
 
-test("shared discussion hides legacy deleted comments, promotes their replies and guards cycles", async () => {
+test("shared discussion keeps a deleted comment with live replies as a placeholder, nests its replies and guards cycles", async () => {
   const item = task("Topic"), removed = comment(item.id, "Never render this deleted body", { deleted: true });
   const child = comment(item.id, "Visible reply", { parentId: removed.id, owner: "bob" });
   const a = comment(item.id, "Cycle A"), b = comment(item.id, "Cycle B", { parentId: a.id }); a.values.parentId = b.id;
   const f = await fixture({ tasks: [item], comments: [removed, child, a, b] });
-  const rows = f.view.board.querySelectorAll(".orbit-discussion-comment"); assert.equal(rows.length, 3);
-  assert.ok(rows[0].textContent.includes("Visible reply")); assert.equal(rows[0].style.values["--discussion-depth"], 0);
-  assert.equal(rows[0].querySelectorAll("button").some(node => node.dataset.icon === "pencil"), false);
-  assert.equal(rows[2].style.values["--discussion-depth"], 1);
+  // The deleted comment stays in place as a muted placeholder (no body); its live reply keeps its depth under it.
+  const rows = f.view.board.querySelectorAll(".orbit-discussion-comment"); assert.equal(rows.length, 4);
+  assert.ok(rows[0].classList.contains("is-placeholder")); assert.ok(rows[0].textContent.includes("This comment was deleted")); assert.equal(rows[0].style.values["--discussion-depth"], 0);
+  assert.ok(rows[1].textContent.includes("Visible reply")); assert.equal(rows[1].style.values["--discussion-depth"], 1);
+  assert.equal(rows[1].querySelectorAll("button").some(node => node.dataset.icon === "pencil"), false);
+  assert.equal(rows[3].style.values["--discussion-depth"], 1);
   assert.equal(f.view.board.textContent.includes("Never render this deleted body"), false);
   assert.equal(f.view.board.textContent.includes("Visible reply"), true); f.cleanup();
 });
@@ -254,10 +268,13 @@ test("own comments edit with reviewed heads and are deleted for good after a two
   let editor = row().querySelectorAll(".orbit-discussion-edit")[0]; const input = editor.querySelectorAll("textarea")[0];
   input.value = "After $x$"; input.emit("input"); editor.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick();
   assert.deepEqual(f.writes[0].options.expectedHeads, firstHeads); assert.equal(own.values.text, "After $x$");
-  const remove = icon(row(), "trash-2"); remove.emit("click"); await tick();
-  // The first click only arms the button and says what goes with it.
-  assert.equal(purged.length, 0); assert.match(remove.attributes["aria-label"], /1 reply/);
-  remove.emit("click"); await tick();
+  // The owner's ⋯ offers Delete (soft) and Delete permanently; the latter first asks inline and says what goes with it.
+  icon(row(), "more-horizontal").emit("click");
+  const menu = host.Menu.last; assert.deepEqual(menu.items.map(item => item.title), ["Delete", "Delete permanently"]);
+  menu.items.find(item => item.title === "Delete permanently").click(); await tick();
+  const confirm = row().querySelectorAll(".orbit-discussion-confirm")[0];
+  assert.equal(purged.length, 0); assert.match(confirm.textContent, /and its reply\?/);
+  confirm.querySelectorAll("button").find(node => node.textContent === "Delete permanently").emit("click"); await tick();
   assert.deepEqual(purged, [["comment", own.id, { expectedHeads: own.heads }]]); assert.equal(f.writes.length, 1);
   assert.equal(f.view.board.querySelectorAll(".orbit-discussion-comment").length, 0);
   assert.equal(f.view.board.textContent.includes("After $x$"), false); assert.equal(f.view.board.textContent.includes("Child"), false); f.cleanup();
@@ -448,7 +465,7 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   await plugin.onload();
-  assert.deepEqual(commands.map(command => command.id), ["open-comments", "comment-document", "comment-selection"]);
+  assert.deepEqual(commands.map(command => command.id), ["open-comments", "comment-document", "comment-selection", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   assert.ok(plugin.editorExtension); assert.deepEqual(commands[2].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
   plugin.updateBubbles(); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);

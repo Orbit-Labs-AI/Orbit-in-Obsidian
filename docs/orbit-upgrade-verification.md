@@ -4,6 +4,192 @@ This is an acceptance record, **not a release or deployment approval**. Unless a
 section says otherwise, no live shared vault was changed, and no commit, push,
 release or publication was made.
 
+## 2026-10-21 (third round): storage without a wall, folding margin and alignment
+
+A note in the same session warned that Orbit's shared journal refused new
+comments, votes and decisions at 10,000 entries, and that deletion freed no
+room since it only hides. `yhyfhgs` asked to resolve the limitation. The
+history store had the same kind of limit and was closer to it: its reader
+stopped at 10,001 files, and it had grown by 729 files and 27 MB in four days,
+mostly from snapshots of unchanged items. In the same session `yhyfhgs` asked
+for a comment margin that folds when not in use, opens at the right edge or
+from underlined text, keeps its header off the notes, and glides the text aside
+when it opens. An alignment pass over every Orbit surface ran alongside. The
+behavior is described in [CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md)
+("Storage tiers and capacity", "Index snapshots and observation history", the
+Orbit UI kit and the margin bullets) and in the plugins' READMEs.
+
+### Offline checks (integrated build of the second and third rounds)
+
+- `node --test` over the orbit-collab-core, orbit-identity and orbit-notify
+  tests: 254 passed, 0 failed. Tests adapted on purpose: `core.test.cjs` (the
+  capacity test uses a small `limits.activeEvents`), `board-upgrade.test.cjs`
+  (the `toggle-margin` command) and `ui.test.cjs` (Board's toolbar group). No
+  test was added.
+- `build.mjs`, then `build.mjs --check`: all five bundles and the generated
+  Board stylesheet are fresh; `npm run check` in orbit-collab-core passes.
+- Scratch checks (in memory, outside the repository), each run once on the
+  integrated sources: journal tiers 1–7 and 9–13 (equivalence after packing
+  and loading, late events from unsynced devices, two devices packing the same
+  topics, crash points, restore write-back, caps and the per-record guard,
+  automatic loading, the packing schedule and its issues, edits from installed
+  builds, a linear `project()` compared with the original on 300 random
+  histories, and the review fixes); history store 1–7 (a replay of TeamHub's
+  650 observations gives 14 records instead of 650 and 643 KB instead of
+  26.42 MB; reader results equal the old reader's; packing and crash points;
+  flush timing; Board history rows 1,940 → 122; member-task text; temporary
+  files); Board "Show older" 8/8; margin folding 44/44 and older threads
+  16/16. Assertions about old builds load the core installed in TeamHub
+  (`66235ed`).
+- Measured with 50,000 synthetic events and an in-memory adapter: first load
+  517 → 408 ms, heap 105 → 87 MB, unchanged reload 467 ms → 3–6 ms; after
+  packing, the next start took 38 ms and 12 MB.
+
+### Independent review
+
+A separate reviewer read the journal tiers against the installed core and
+reproduced its findings with scripts: partial history when a record was listed
+under two topics, member task documents rewritten back and forth between
+devices, an interrupted pack write that blocked the journal, a pack folder
+ignored by Git, a sticky failure of automatic loading, Markdown tasks linked to
+a packed decision, several old-build cases, a cap that refused the changes that
+let topics settle, and smaller ones. All were fixed: topics that share a record
+load together and a failing load rolls back, task threads are never packed,
+packs are validated and written under temporary names, a Git-ignore guard runs
+before removals, installed builds are healed by writing whole topics back,
+settling changes pass at the cap, and oversized records become read-only
+notices instead of diagnostics. Each repro script now shows the fixed behavior,
+except `review-1`, whose task-thread precondition no longer occurs (its
+document-thread form is covered by check 13). Neither before nor after the
+fixes did any path remove the only copy of an event.
+
+### Isolated Obsidian checks
+
+Obsidian **1.14.4** on macOS, temporary hosts as above, each opened once:
+
+- **Journal tiers.** Seeded old topics were packed through
+  `api.request({operation: "journal.compact"})` (1 pack, 3 topics, 11 events);
+  `journal.cold`, `journal.thaw` and `journal.receipts` behaved as documented;
+  a decision loaded by a lookup and a resolved thread loaded by path rendered
+  in the decision dialog and as a margin note.
+- **History store.** A status edit by `bob` arriving through Git gave one
+  record 60 s after its scan and a text edit one more; an explicit Board edit
+  gave only its action records; a plugin reload with a pending change wrote no
+  duplicate; 250 records older than 30 days went into one pack. Task History
+  showed observed changes (eye icon) and explicit actions in light and dark
+  themes.
+- **Show older.** The Decisions tab's row, its busy state and the loaded
+  decisions in light and dark themes; the Discussions row; task details
+  loading a packed linked decision; the Comments page and margin rows for a
+  packed resolved thread.
+- **Folding margin.** Folded markers with the text centered at 1280 px and in
+  a 940 px pane; every opening trigger (resting at the edge, the cursor in
+  underlined text with nested ranges, a marker, the count chip, the command)
+  and every folding trigger; drafts holding it open; the header hidden while
+  scrolling; Reading view; reduced motion. Opening and folding glide in
+  220 ms between the centered and the reserved text column (462 → 376 px,
+  width 700 → 560 px in a 940 px pane), and the caret line or clicked line kept
+  its height on screen.
+- **Alignment.** 41 surfaces measured at 1280 px, in a 470 px leaf and in the
+  dark theme: flagged misalignments went from 201, 148 and 38 to 0.
+
+### Not verified
+
+Packs, write-back and repair across two real devices synced by Git; the first
+real retirement (deletions from late November 2026, decisions and threads from
+April 2027); installed builds on members' devices meeting written-back files;
+TeamHub's own history after packing; IME and touch input in the margin; the
+narrow-pane marker opening the sidebar; Reading view in a visible window for
+the alignment pass; Windows.
+
+## 2026-10-21 (second round): reviews, deletion with restore, task dates and to-dos
+
+In the same session, `yhyfhgs` asked for a second round: read items in Notify's
+Activity fold away; to-dos get a read state instead of "remove", and finishing
+one is the work itself, with linked effects (an article review changes the
+page's banner and status); agent pages waiting for review appear on the Board,
+and each review gets a decision and an automatically tracked, Git-graph-like
+trajectory; due dates no longer cut off typing, use a better calendar and
+default to one week out; converting a mention opens a dialog, and the assignee
+of a new task is notified. Deletion was redefined at the same time: deleting
+only hides and can be restored, a single comment delete is a soft delete, and
+decisions can be archived. The behavior is described in the plugins' READMEs
+and in [CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) ("Deletion,
+restore and archive", "Agent page reviews", "Due dates and the date picker" and
+"Notifications and Git activity"). Where the first-round section below
+disagrees with this one, this section wins.
+
+### Isolated Obsidian checks
+
+Obsidian **1.14.4** on macOS, one temporary host per area (temporary profile
+and HOME), each built from the current sources with a synthetic Git vault: the
+identities `alice`, `bob` and `carol`, seeded tasks, decisions and comments,
+mention-heavy notes, and three agent pages under `Reviews/` with a
+multi-commit history (pending; changes requested by `bob`; revised, round 2).
+Native banners were stubbed, so no OS banner was shown. Each area took before
+and after screenshots, in the light theme and once in the dark theme.
+
+- **Reviews and decisions.** The Board's Reviews tab with all four lanes, a
+  card's hover actions, the sort options, the narrow-pane layout, a drag into a
+  lane that takes the step and one that refuses it (the card says why), and
+  `openReviews` scrolling to and highlighting a card. A review taken through
+  changes requested, a revision and an approval, with commits in the vault
+  between the steps, showed in the trajectory as two rounds with commits (one
+  marked Agent), state changes, the vote, the closed review decision and a
+  comment; the trajectory also showed the "Git unavailable" note, an unsynced
+  current state, the dark theme and the English interface. Review decisions
+  showed their chip and Reviewed page section on the Board and in the decision
+  dialog. Archiving: the collapsed and open archived group on the Board, an
+  archived decision's dialog and note block. Deleting a decision: the armed
+  button and the notice with Undo. Proposing a decision from a mention pinned
+  the source, and a refused pin showed the warning. The Board's status line
+  with an action button, and the decision dialog and trajectory with Board
+  disabled.
+- **Tasks and dates.** The date picker open in light and dark themes and with
+  the keyboard; typing `2027-01-05` and Enter saved the date once, without the
+  earlier cut-off. The editor's default due date with its hint. The conversion
+  dialog from a Mentions card, filled in, its success line with Open details,
+  the note shown when the source could not be pinned, the converted card and
+  the mention's details afterwards. Linked documents in task details, the note
+  picker and the document chips on cards; task details in both themes and with
+  a long description.
+- **Notifications.** Activity with unread rows above a collapsed and an
+  expanded Read group; tasks assigned in a commit by `bob` arriving as rows
+  with their due date and priority; a deleted comment's row showing "Content
+  deleted" and an archived decision's result with its Archived chip; opening a
+  task from a row. To-dos: review rows with Approve and Request changes, an
+  author's row with Mark revised, task rows with Complete and Set due date
+  (the date picker opened from the row), the conversion dialog opened from a
+  mention's row, the vote dialog opened from its row, read to-dos in the Read
+  group, and both tabs in the dark theme.
+- **Comments.** Soft deletion with its undo row; a deleted comment with two
+  replies as a placeholder in light and dark themes, with its Restore and
+  Delete permanently menu; the permanent-delete confirmation, its undo and the
+  restored thread; a reply that synced after its parent was hidden; a margin
+  note whose first comment was deleted; Board's Posts with a placeholder; the
+  read-only discussion of an archived decision; the composer and empty state in
+  task details; thread alignment in the comments sidebar and in the decision
+  dialog, folded and unfolded.
+
+Tests adapted because behavior changed on purpose: `native.test.cjs`
+(converting a mention now pins its source), `board-upgrade.test.cjs` (the
+Reviews tab, the conversion dialog, the delete menu, placeholders and the
+permanent-delete confirmation) and `orbit-notify/test/notifications.test.cjs`
+(the banner title names the item). The offline results of the integrated build, together with the third
+round, are in the section above.
+
+### Not verified
+
+Synchronization across devices (deletion receipts, archive flags, review states
+and front matter changed on another device, and to-do read marks, which stay
+on each device by design); IME input in the date picker and in comment
+composers; Obsidian's native menus (⋯ and right-click) in hosts running in the
+background; real macOS or Windows banners with the new titles and texts; the
+user's own vault; Windows; the alignment pass (recorded in the third-round
+section); and the reminder rule, added after these checks, that makes each review
+one to-do (a review decision raises no vote, draft or deadline reminder), which
+neither a host check nor an offline fixture covers.
+
 ## 2026-10-21: Suite redesign, true deletion and scanner folding
 
 `yhyfhgs` asked (session teamhub-63) for a redesigned Board (fewer stacked bars,
@@ -14,9 +200,11 @@ toggle, redesigned detail dialogs, a redesigned Notify inbox and comments page,
 Markdown and LaTeX in notifications, complete rendering of author-declared
 documents without repeated rows, true deletion of one's own comments and
 decisions, collapsible comments, correct Chinese, and real banners. The behavior
-is described in the plugins' READMEs and in
-[CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) (see "True deletion"
-and the scanner rules).
+was described in the plugins' READMEs and in
+[CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) (then "True deletion",
+now "Deletion, restore and archive", and the scanner rules). The second round
+above replaced true deletion: deletions now only hide records and keep their
+event files, so the deletion results below describe the first-round build.
 
 ### Offline checks
 
@@ -78,6 +266,8 @@ the last check below.
 Windows, other members' Macs, Focus modes, two-device Obsidian Git sync, IME
 input, performance with large journals and themes other than the default
 light and dark themes.
+
+## 2026-10-20: Comments and Notify upgrade
 
 This round moved the comment service and every discussion UI into Orbit
 Comments (Identity keeps a provider slot), added margin notes, broadcast

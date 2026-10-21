@@ -8,29 +8,47 @@
 
 - 扫描器：在已列出的提及或请求容器内（通过 `orbit_assignees` 或第一行提及指派的文档、标题提到成员的章节、列表项、引用块），正文块不再重复列出；其中提到的人并入该容器的 `assignees`。复选框任务、已固定的块和 `#decision` 请求仍单独提取，并入的人员绝不会加到任务上。
 - 扫描器生成的标题会去掉开头提及留下的分隔符（`- @alice ：每天…` 的标题为 `每天…`）。
-- `discussion.js`：讨论串可折叠（`renderDiscussion` 新增选项 `collapsed`、`peek` 和 `foldStyle`，句柄新增方法 `compose()`、`fold(bool)` 和 getter `isFolded`），`showComposer` 默认值改为 `false`，`maxVisible` 只作为 `peek` 的链接式别名保留，回复只缩进一级。旧版本标记为 `deleted: true` 的评论不再渲染，其仍有效的回复显示在原位置，计数也不包括它。界面中的删除改为真正删除。
-- `notifications.js`：横幅预览通过新的 `preview` 投递选项，在标题（最多 80 个字符）之外加入纯文本的正文摘录（最多 120 个字符）；`NotificationDelivery` 新增 `setRead` 和 `markUnread`。
-- `discussion.js`（连同 `live-editor.js`、`comment-render.js` 和 `comment-panel.js`）现在也打包进 Orbit Decisions，供其使用 `deleteButton`。
+- `discussion.js`：讨论串可折叠（`renderDiscussion` 新增选项 `collapsed`、`peek` 和 `foldStyle`，句柄新增方法 `compose()`、`fold(bool)` 和 getter `isFolded`），`showComposer` 默认值改为 `false`，`maxVisible` 只作为 `peek` 的链接式别名保留。每一行都使用同一网格，左侧是 24 px 的头像列；每级回复缩进一个头像列，最多缩进两级，输入框一行显示写评论者本人的头像。本人评论的操作收在**更多操作**（⋯）中。
+- `discussion.js`：删除评论分两级。**删除**是软删除（`deleted: true`，文字仍保留在协作日志中），之后 8 秒内该行显示**已删除 · 撤销**；此后仍有回复的评论保留为灰色的“此评论已删除”占位，回复仍嵌套在它下方，评论作者可以**恢复**。**永久删除**会在行内先确认，并说明哪些内容会消失，然后用删除回执把该评论连同回复一起隐藏，同样可以**撤销**。所有视图共用撤销时限，在时限结束前，被删空的讨论串会以占位卡片留在原处。旧版本写下、仍有有效回复的 `deleted: true` 评论现在也显示为占位。已归档决策的讨论只读。
+- `notifications.js`：每个横幅都写明对象。标题是第一条的页面、任务或决策（约 40 个字符），正文说明谁做了什么，再附一行背景信息（截止日期、优先级、审阅轮次、段落或改动行数）；预览只额外加入纯文本的正文摘录（最多 120 个字符）。收件箱标题用引号标出对象。`NotificationDelivery` 新增 `setRead`、`markUnread` 以及 `facts` 和 `preview` 选项。同一任务的指派和截止提醒与该任务的 `assigned-task` 动态共用一个合并组（`task:<id>`）。
+- `activity.js`：读取成员任务文档中的任务块，任务的负责人新加入读者时生成一条 `assigned-task` 动态（类型 `assignment`）；被删除回执隐藏的记录不再产生动态；编辑类动态记录新增和删除的行数（`added`、`removed`）。此前版本的 Notify 会拒绝带这两个字段的条目。
+- `workspace.promote(id, values, {notes})` 接受“转为任务”对话框中的值（`title`、`description`、`assignees`、`priority`、`due`、`labels`、`project`、`cycle`、`status`）。任务内容依次包含说明和原文块的副本。未固定的原文会先被固定，这样之后修改提及时任务仍与它保持关联；固定失败时，原因写入 `notes`，转换照常进行。Agent 请求 `task.accept` 接受同样的 `values`。
+- 提醒随 Agent 页面审阅变化（`page-review`、`page-rereview` 和 `page-revise`，带 `review` 和 `round`），一次审阅只对应一条待办：审阅决策不再产生投票、草稿或到期提醒，页面的审阅提醒就是这次审阅唯一的待办和提醒横幅。处于审阅中的页面通过 `orbit_review_decision` 关联的决策，以及标题以 `审阅：` 开头、选项恰好为 `approve` 和 `revise` 的决策，都算作审阅决策。其他决策仍照常提醒投票。已转为任务或已被决策关联的提及／请求，以及已归档的决策，不再单独产生提醒。
+- `discussion.js`（连同 `live-editor.js`、`comment-render.js` 和 `comment-panel.js`）现在也打包进 Orbit Decisions，供其使用 `deleteButton`；经由 `discussion.js`，该构建也包含 `comments.js`。
 - `build.mjs`：带 `styles/` 文件夹的插件（Board）按文件名顺序由 `styles/*.css` 生成 `styles.css`；`--check` 会检查它。
+- `i18n.js` 在 `locales/notify.js` 之前查找新增的 `locales/reviews.js`。
+- 历史记录（`workspace.js`）：扫描只记录有意义的变化，通过 `observedItem` 比较（字段、文字、路径；不含版本头、哈希、行号、排序值、作者或派生的上下级关系，也不含成员任务的元数据行和同步进来的评论），没有这类变化时既不写历史也不写索引。每次合并写入一条 `source-observation`：在最近一次改变待写内容的扫描 60 秒后写入，最迟在第一次这类扫描 10 分钟后写入；其中只有变化条目的精简投影，只由这些条目的负责人和所有者（没有时为所在文档的作者）的设备记录，并略去本设备已用显式操作记录过的任务。没有稳定标识的条目（`source.stable: false`）只在其 ID 不变时记录，不记录其出现或移除（编辑未固定的提及就会产生这两种变化）。设备的首个索引只记录与它相关、有稳定标识的条目。移入归档目录时，先写待写的观察记录再写归档记录；插件卸载时会启动待写的合并。每条记录先写成 `<id>.json.tmp` 再改名，崩溃不会留下写了一半的记录；打包时会删除超过一天的临时文件。记录格式不变。在 TeamHub 历史记录的副本上，四天的 650 条观察记录（26.4 MB）变为 14 条（643 KB，大部分来自旧版本尚未写入的字段），索引写入从 650 次降为 80 次。
+- `workspace.history(id, limit)`（以及 Agent 请求 `history.query`）不再有文件数上限：首次调用时建立索引，之后只读新增文件和匹配记录的正文，也读取历史记录包。
+- 协作日志（`core.js`）改为增量加载：事件、删除回执、标记和历史记录包索引文件只解析一次，文件状态不变时重复使用（Identity 把 Obsidian 的文件索引作为 `fileStat` 传入；没有文件状态的文件每次重新读取，内容不变时沿用缓存）；投影按记录缓存，加载不会重叠，变更签名改由 ID 构成，不再把所有事件序列化。50,000 个松散事件时，无变化的重新加载约 3 毫秒，此前约 500 毫秒。协作日志的大小不再导致加载失败：取消了 10,000 个文件和 10,000 个事件的检查。
+- 协作日志容量：只有活跃条目（可见记录的松散事件）达到 50,000 条时才停止写入新事件，提示会说明该怎么做。达到上限后仍可结束决策、解决或软删除评论，让主题得以完结；删除、归档、恢复和打包也仍可进行，其中删除和打包能腾出空间。`Journal` 构造函数可用 `limits: {activeEvents}` 为测试改小上限。单条记录拒绝第 1,001 个事件（“This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.”）。事件更多的记录也不会导致加载失败：超过 1,000 个事件时只读并给出提示，超过 5,000 个时只略去这一条记录并给出提示（`Journal.notices()`）。投影耗时与记录的事件数成线性关系。删除回执仍最多列出 10,000 条记录。
+- `Journal.restore` 在移除回执之前，先把所恢复记录所在主题的打包事件写回松散文件，内容与原文件逐字节相同，让所有设备和版本都能再次看到。
+- 打包与写入：只有当某个历史记录包把一条松散事件列在同一主题下时，该事件才视为已打包、只需移除；否则打包流程会写入新的历史记录包，因此恢复的删除记录会重新作为讨论串列出和载入，修复旧版本所做的恢复也不会反复进行。写入已打包的主题（编辑、回复、投票、回应、删除或恢复；归档只写入标记）之前，会先把该主题的打包事件按先父后子的顺序逐字节写回松散文件，让活跃主题对所有版本都完整可见；下一次打包只会移除这些副本。
+- `activity.js`：新增的事件文件若与其在历史记录包中的副本相同（由恢复、修复、补全或写入已打包主题时写回），不再产生动态；它仍可作为本批新事件的前序事件。没有任何历史记录包包含的迟到事件照常提示。此功能需要调用方传入的 `journal` 对象包含 `packedEvent`（Identity 的 `api.packedEvent`）；对尚无历史记录包索引列出的记录，它每批最多刷新一次协作日志。
 
 ### 新增
 
-- 真正删除：`Journal.purge(kind, id, {expectedHeads})` 和 Identity 的 `api.purge` 删除你自己的评论（连同其回复及这些评论的回应；文档根评论连同整个讨论串）或决策（连同其选票和讨论）。先写入不含内容的回执 `Agent/collaboration/purged/<uuid>.json`（`{schema: 1, id, actor, at, entities}`），再从两个协作日志文件夹中移除这些记录的事件文件。加载时跳过回执所列记录的所有事件，拒绝再写入这些记录，任务指向已删除决策的链接保持失效但不阻止编辑。删除任务评论后，Identity 会重写该任务的评论投影。
-- `CommentsService.remove(id, {expectedHeads})`；Comments API 新增 `remove` 和 `reveal`；`discussion.js` 导出两步删除按钮 `deleteButton`。
+- 只隐藏的删除：`Journal.purge(kind, id, {expectedHeads})` 和 Identity 的 `api.purge` 用不含内容的回执 `Agent/collaboration/purged/<uuid>.json`（`{schema: 1, id, actor, at, entities}`）隐藏你自己的评论（连同其回复及这些评论的回应；文档根评论连同整个讨论串）或决策（连同其选票和讨论）。事件文件仍保留在仓库和 Git 中。加载时把回执所列记录的所有事件放在一边，拒绝再写入这些记录，任务指向已删除决策的链接保持失效但不阻止编辑。`restore(receiptId)`、`hidden(kind, id)` 和 `receiptList()` 用于撤销和列出删除（Identity 的 `api.restore`、`api.hidden`、`api.receipts`；Agent 请求 `journal.receipts` 和 `journal.restore`）。删除或恢复后，Identity 会重写任务的评论投影，恢复决策时还会重新创建其引用笔记。
+- 归档：`Journal.archive("decision", id, {expectedHeads})` 和 `unarchive(kind, id)`（Identity 的 `api.archive`、`api.unarchive`）在 `Agent/collaboration/flags/<uuid>.json` 写入或移除一个不含内容的标记。已归档的决策带有 `record.archived`，仍可查看，但拒绝对它及其选票、讨论和回应的任何修改。
+- `CommentsService.remove(id, {expectedHeads})`、`undo(id)` 和 `pendingUndo(ids)`；`comments.js` 导出 `recentDeletion` 和 `UNDO_MS`；Comments API 新增 `remove` 和 `reveal`；`discussion.js` 导出两步删除按钮 `deleteButton`，供 Decisions 使用。
+- Agent 页面审阅：`review-state.js` 从 front matter 读取页面的审阅状态（待审阅、需修改、已修改、已通过），Identity 的 `ReviewService`（`review.js`，以 `api.reviews` 提供 `list`、`get`、`transition`、`timeline` 和 `ensureDecision`）推动状态变化，重写红色的“Agent 撰写”横幅，并使审阅决策保持同步。其时间线汇集页面的 Git 提交、状态变化、审阅意见和文档评论。新增事件 `orbit-reviews:changed`，以及 Agent 请求 `review.list`、`review.timeline`、`review.request` 和 `review.revised`。
+- `trajectory.js`：Board、Decisions 和 Notify 共用的审阅界面（状态和轮次标签、操作按钮），以及审阅轨迹：类似 Git 提交图、每人一条轨道的历史（`openTrajectory`、`renderTrajectory`）。
+- `date-picker.js`：`openDatePicker` 和 `dateField`，弹出层支持输入日期（`10-28`、`明天`、`下周一`、`in 2 weeks`）、快捷选择和周一开始的月历，只保存明确的选择。
+- `git-history.js` 新增 `fileLog(path, limit)`：单个页面的提交，含提交说明、`Assisted-by` 标记和行数统计。
+- 成员任务元数据 `links`（最多 20 个关联文档），在易读信息行中显示为 `文档：`。
 - `build.mjs --out <dir>` 为隔离的测试仓库写入开发副本（`main.js`、`manifest.json`、`styles.css`），不触碰源码仓库中的文件。
-- 共享的 Orbit UI 组件库（`orbit-ui-*` 类）位于 Identity 的 `styles.css` 中，Board、Decisions、Comments 和 Notify 都使用它。
-- `locales/ui-dialogs.js`，`i18n.js` 最先查找它。
+- 共享的 Orbit UI 组件库（`orbit-ui-*` 类）位于 Identity 的 `styles.css` 中，另含共享的**日期选择器**（Date picker）和**审阅（共享）**（Reviews (shared)）两节；Board、Decisions、Comments 和 Notify 都使用它。
+- `locales/ui-dialogs.js`（`i18n.js` 最先查找它）和 `locales/reviews.js`。
 - `renderPerson` 为每个头像和提及标签设置 `data-initials`。
-- `notifications.js` 导出 `plainText` 和 `plainTitle`；`activity.js` 导出 `lineKey`。
+- `notifications.js` 导出 `plainText`、`plainTitle`、`quote` 和 `contextText`；`activity.js` 导出 `lineKey`。
+- `history-store.js`：`observedItem`、`involved`、`stable` 和 `HistoryStore`（带索引的读取器和打包器）。历史记录包位于 `Agent/collaboration/history/packs/`（正文 `<uuid>.json`，索引 `<uuid>.index.json`）：每台设备只打包自己写下、超过 30 天的记录，满 200 条才打包，每次启动最多一次；两份历史记录包文件都读回核对、且 Git 不忽略它们时，才删除对应的单条记录文件。此前的版本不会读取历史记录包。
+- 协作日志分层存储：已完结的主题（已结束或草稿状态的决策、已解决或已软删除的文档讨论串、删除记录，各连同其记录；任务的讨论串始终保留为松散文件）在完结 180 天后（删除记录 30 天后，空间紧张时更早）从 `events/` 移入 `Agent/collaboration/packs/` 中的历史记录包（正文 `<uuid>.json`，索引 `<uuid>.index.json`）。启动时只读取索引；需要某些记录时才读取正文，共享记录的主题会一起载入，对已打包记录的 `get` 未命中时会在后台载入。`Journal` 新增 `compact({now})`、`thaw(spec)`、`coldTopics(spec)`、`isCold(kind, id)`、`capacity()`、`packedEvent(id, key, batch)`、`notices()` 及构造选项 `fileStat` 和 `checkIgnore`；`core.js` 导出 `gitIgnores`。写入前会先载入涉及的已打包记录；载入后出现诊断问题时，这次载入会被撤销。打包可承受崩溃（历史记录包文件先以临时文件名写入再改名，一次打包的所有历史记录包都读回核对后才移除松散文件，移除时从记录最新的事件往前，残留的临时文件一天后删除），也可安全合并（重复的历史记录包按事件 ID 去重）；Git 忽略历史记录包文件夹时，打包会在移除任何文件之前停止。无法读取的历史记录包文件会被跳过并给出提示，不再阻塞协作日志。此前的版本不会读取历史记录包；打包前的等待时间足够长，旧版本只会看到整个已完结的主题消失，旧版本迟到的编辑或新增内容所在的主题会由下一次打包完整写回，它所做的恢复也会写回。`review.js` 读取审阅决策前会先载入已打包的决策，因此几个月后重新打开的审阅仍沿用原决策。
 
 ### 修复
 
 - 不再扫描 Excalidraw 绘图（`*.excalidraw.md`，或 front matter 含 `excalidraw-plugin` 的笔记）中的任务和提及。
 - `@orbit/sdk` 之类的包名和路径不再被识别为提及。
-
-### 移除
-
-- 评论界面中的软删除。旧版本写入的事件中的 `deleted` 字段仍然有效。
+- 协作日志不再在 10,000 个事件（包括已隐藏的事件）时停止接受写入；单条记录的上限改为在写入时检查：此前让记录超过 1,000 个事件的那次写入会成功，随后所有人的下一次加载都会失败。
+- 历史记录读取器不再在 10,001 个文件处停止（“History exceeds the bounded reader capacity”），也不再每次调用都读取全部文件。
 
 ### 此前未发布的变更
 
@@ -73,7 +91,7 @@
 
 - 说明默认中文的共享界面词典及 Identity 本地英文切换，保留英文协议／源码标识和用户内容。新增决策优先级元数据，仅所有者可更新，进行中卡片显示边框，并使用受生命周期管理的 Markdown 预览。
 - 扩展共享协议，加入可选决策优先级／权限／编辑者及决策／回复评论。旧记录缺省为 `none`／`team`；决策仅所有者管理、选票／评论仅本人编辑的规则不变。权限是本地保护，不是 ACL。
-- 使用作为权威来源的成员任务 Markdown，包含受管理块／状态分节，保留早期任务笔记／日志任务／历史。显式提升提及会创建独立任务，绝不改写来源；结构化标题／列表和唯一别名提供上下文，不编造作者。
+- 使用作为权威来源的成员任务 Markdown，包含受管理块／状态分节，保留早期任务笔记／日志任务／历史。显式提升提及会创建独立任务，不转换或移动原文；结构化标题／列表和唯一别名提供上下文，不编造作者。
 - 说明四个主要任务列表及辅助待规划／已取消、提及行、分组决策及 Posts 线程；嵌套回复复用同一行内讨论模块和视图草稿 Map。
 - 说明新范围默认覆盖安全笔记库而保留已有配置，以及带个人看板链接的受保护 `<alias> (@<login>)` 成员／周报文件夹。别名重命名使用 Obsidian 更新链接的 `app.fileManager.renameFile`，不覆盖／接管手写目标，保留所有权／部分操作记录。Git 传输仍是外部 Obsidian Git 配置，不是集成同步功能。
 

@@ -26,6 +26,33 @@ module.exports = {
   "The source document changed": "原文有变化",
   "Applied a decision outcome": "应用了决策结果",
   "Pinned the source block": "固定了原文段落",
+  // History rows of observed changes, worded passively: {fields} joins field names with "、", {name} in "Source moved
+  // to" is the note, and in the eye icon's label the member whose device recorded the change.
+  "{fields} changed": "{fields}有变化",
+  "The source text changed": "原文文字有变化",
+  "First recorded": "首次记录",
+  "Appeared in the source": "出现在原文中",
+  "Removed from the source": "已从原文中移除",
+  "Source moved to {name}": "原文移到了“{name}”",
+  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
+
+  // Date picker (orbit-collab-core/date-picker.js), shared by Board and Notify. "Today" and "Yesterday" live in notify.js.
+  "Choose a date": "选择日期",
+  "Type a date": "输入日期",
+  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
+  "Quick choices": "快捷选择",
+  "Tomorrow": "明天",
+  "This Friday": "本周五",
+  "Next Friday": "下周五",
+  "Next Monday": "下周一",
+  "In one week": "一周后",
+  "In two weeks": "两周后",
+  "Clear": "清除",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  "Press Enter to set": "按 Enter 确认",
+  "Unrecognized date": "无法识别该日期",
+  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
 
   // Task editor
   "Subtask of {title}": "父任务：{title}",

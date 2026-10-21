@@ -6,7 +6,7 @@ const { validLogin, validateFields, ROOT, LEGACY_ROOT } = require("./core");
 const { STORE, digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
-const { isPersonalTaskPath } = require("./personal-tasks");
+const { isPersonalTaskPath, parsePersonalTasks } = require("./personal-tasks");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -159,11 +159,16 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   }
   const movedUnseen = change => change.status in unseen && Boolean(unseen[change.status === "D" ? "A" : "D"].get(leaf(change.path))?.length);
   // Path checks run before any read; paths only the reader's commits touched (or only merges) are skipped unread.
-  const eventFiles = [], pages = [];
+  const eventFiles = [], pages = [], taskFiles = [];
   for (const change of changes) {
     const who = touchers(change);
     if (who.every(entry => entry.login === actor)) continue;
     if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { eventFiles.push({ change, who }); continue; }
+    // Member task documents are read for their task blocks only (assigned-task rows), never for mentions or edits.
+    if ([change.path, change.oldPath].some(path => path && isPersonalTaskPath(path))) {
+      if (visible(change.path) && !movedUnseen(change) && (change.status !== "R" || visible(change.oldPath))) taskFiles.push({ change, who });
+      continue;
+    }
     if (!visible(change.path) || managed(change.path) || movedUnseen(change)) continue;
     // A move out of a skipped place is never read; a move into one already failed the check above.
     if (change.status === "R" && (!visible(change.oldPath) || managed(change.oldPath))) continue;
@@ -176,11 +181,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     return chain.length > 1 ? { rows: [], notices: [], tooLarge: { commits: [...chain] } } : null;
   };
   const overBudget = () => Date.now() - started > budget;
-  if (eventFiles.length + pages.length > maxPaths) { const parts = await split(); if (parts) return parts; }
+  if (eventFiles.length + pages.length + taskFiles.length > maxPaths) { const parts = await split(); if (parts) return parts; }
 
   // Journal lookups: the event content comes from Git; the journal (one poll behind at most) supplies older records.
   const batch = new Map();
   const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
+  // Deleting hides a comment thread or decision behind a receipt while its event files stay: hidden records announce nothing.
+  const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
   const historyOf = (kind, id) => {
     const all = new Map();
     for (const event of recordOf(kind, id)?.history || []) if (event?.id) all.set(event.id, event);
@@ -227,12 +234,38 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const mirrors = await git.blobs(eventFiles.map(({ change }) => legacySpec(change)), { check: true });
     const fresh = eventFiles.filter(({ change }) => { const found = mirrors.get(legacySpec(change)); return !found || found.missing; });
     const bodies = fresh.length ? await git.blobs(fresh.map(({ change }) => `${head}:${change.path}`)) : new Map();
+    // An event equal to its copy in a history pack was written back (a restore, a repair or a write to a packed topic):
+    // it is old, not new. It still serves as an ancestor of the batch's new events; a late event no pack holds is new.
+    // One token per batch: the journal refreshes at most once per batch for records it does not know yet.
+    const token = {};
+    const packedOf = async (event, key) => {
+      try { const copy = await journal?.packedEvent?.(event.id, key, token); return Boolean(copy) && JSON.stringify(copy) === JSON.stringify(event); }
+      catch { return false; }
+    };
     for (const { change } of fresh) {
       const event = parseEvent(change.path, bodies.get(`${head}:${change.path}`));
       if (!event) { notice("event-unreadable", change.path); continue; }
       const key = `${event.entity}/${event.entityId}`;
       if (!batch.has(key)) batch.set(key, []);
-      batch.get(key).push(event); loaded.push(event);
+      batch.get(key).push(event);
+      if (!await packedOf(event, key)) loaded.push(event);
+    }
+    // Packed records that the new events belong to or refer to (parent, document root, decision, comment) are loaded
+    // first, in one thaw, so a late reply under a packed comment still finds its parent and topic.
+    if (loaded.length && typeof journal?.thaw === "function") {
+      const keys = new Set();
+      for (const event of loaded) {
+        const patch = event.patch;
+        keys.add(`${event.entity}/${event.entityId}`);
+        if (patch.decisionId) keys.add(`decision/${patch.decisionId}`);
+        if (patch.documentId) keys.add(`comment/${patch.documentId}`);
+        if (patch.commentId) keys.add(`comment/${patch.commentId}`);
+        if (patch.parentId) keys.add(`${event.entity === "task" ? "task" : "comment"}/${patch.parentId}`);
+      }
+      const list = [...keys];
+      for (let at = 0; at < list.length; at += 1000) {
+        try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch { /* An unreadable pack leaves those records unresolved. */ }
+      }
     }
   }
   const topicContext = async (topic, values, id) => {
@@ -285,11 +318,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   };
   const commentEvent = async event => {
     const id = event.entityId, creation = !event.parents.length, values = creation ? { ...event.patch, owner: event.actor } : valuesOf("comment", id);
-    if (!values || event.patch.deleted === true || latest("comment", id, "deleted") === true) return;
+    if (!values || event.patch.deleted === true || latest("comment", id, "deleted") === true || hiddenOf("comment", id)) return;
     // A creation, or a later text edit that adds a mention, is announced; other edits are not.
     if (!creation && !has(event.patch, "text")) return;
     const topic = commentTopic(values);
-    if (!topic.id) return;
+    // A hidden decision hides its discussion; a hidden document thread root hides its replies.
+    if (!topic.id || (topic.kind === "decision" && hiddenOf("decision", topic.id)) || (topic.kind === "document" && hiddenOf("comment", topic.id))) return;
     const context = await topicContext(topic, values, id);
     if (!context) return;
     const row = (key, reason, line = 0) => add({ id: key, group: `thread:${topic.kind}:${topic.id}:${event.actor}`, kind: "comment", reason, sender: event.actor, senders: [event.actor],
@@ -316,7 +350,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   // A result is the owner's step into "closed with an outcome": closing after the outcome was set, or setting it after closing.
   const decisionEvent = event => {
     const id = event.entityId, patch = event.patch;
-    if (!has(patch, "status") && !has(patch, "outcome")) return;
+    if ((!has(patch, "status") && !has(patch, "outcome")) || hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
     if (!values.owner || event.actor !== values.owner) return;
     const prior = {};
@@ -363,12 +397,23 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     old: change.status !== "A" && REGULAR.test(change.oldMode || "100644") ? `${base}:${change.oldPath || change.path}` : null,
     next: change.status !== "D" && REGULAR.test(change.newMode || "100644") ? `${head}:${change.path}` : null,
   });
+  // Both versions of a path as text (null where the path is absent), or a notice and null when Git cannot supply them.
+  const versions = (change, blobs) => {
+    const spec = specsOf(change), oldBlob = spec.old ? blobs.get(spec.old) : null, newBlob = spec.next ? blobs.get(spec.next) : null;
+    if (oldBlob?.tooLarge || newBlob?.tooLarge) { notice("file-too-large", change.path, change.newBlob || change.oldBlob || head); return null; }
+    if ((spec.old && typeof oldBlob?.text !== "string") || (spec.next && typeof newBlob?.text !== "string")) { notice("git-failed", change.path, head); return null; }
+    return { old: spec.old ? oldBlob.text : null, next: spec.next ? newBlob.text : null };
+  };
+  // Member task documents, analyzed together once every page is read (a task can move between member files).
+  const taskTexts = [];
   const page = async ({ change, who }, blobs) => {
-    const path = change.path, spec = specsOf(change), oldBlob = spec.old ? blobs.get(spec.old) : null, newBlob = spec.next ? blobs.get(spec.next) : null;
-    if (oldBlob?.tooLarge || newBlob?.tooLarge) return notice("file-too-large", path, change.newBlob || change.oldBlob || head);
-    if ((spec.old && typeof oldBlob?.text !== "string") || (spec.next && typeof newBlob?.text !== "string")) return notice("git-failed", path, head);
-    const before = spec.old ? parsePage(oldBlob.text) : null, after = spec.next ? parsePage(newBlob.text) : null;
-    if ((!before && !after) || [before, after].some(item => item && MANAGED.has(item.properties.orbit_kind))) return;
+    const path = change.path, texts = versions(change, blobs);
+    if (!texts) return;
+    const before = texts.old !== null ? parsePage(texts.old) : null, after = texts.next !== null ? parsePage(texts.next) : null;
+    if ((!before && !after) || [before, after].some(item => item && MANAGED.has(item.properties.orbit_kind))) {
+      if ([before, after].some(item => item?.properties.orbit_kind === "personal-tasks")) taskTexts.push({ change, who, ...texts });
+      return;
+    }
     const readerTouched = who.some(entry => entry.login === actor), authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
     // A path with one author in the batch: every line that is new at head is theirs, so head needs no blame.
     const sole = authors.size === 1 && !readerTouched ? { login: who[0].login, email: who[0].email } : null;
@@ -376,10 +421,10 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
     // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits.
     const significant = all.filter(h => squash((before?.keys || []).slice(h.a0, h.a1)) !== squash((after?.keys || []).slice(h.b0, h.b1)));
-    const docRow = (kind, reason, author, { id, line = 0, request = false }) => {
+    const docRow = (kind, reason, author, { id, line = 0, request = false, added = 0, removed = 0 }) => {
       const sender = author?.login || "";
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: latestAt(who, author), count: 1, head });
+        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}) });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -440,16 +485,19 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     if (edits.length) {
-      const marks = new Map();
+      const marks = new Map(), sizes = new Map();
       const mark = (author, field, line) => {
         const sender = author?.login || "", entry = marks.get(sender) || { author, text: null, page: null };
         if (entry[field] === null || line < entry[field]) entry[field] = line;
         marks.set(sender, entry);
       };
+      // The size of each sender's edit, for the row's context: the lines they wrote, and the lines their hunks removed.
+      const grow = (sender, lines, removed) => { const entry = sizes.get(sender) || { lines: new Set(), removed: 0 }; for (const line of lines) entry.lines.add(line); entry.removed += removed; sizes.set(sender, entry); };
       const replaced = [], deletions = [];
       for (const h of edits) {
         const gone = range(h.a0, h.a1).filter(i => before.keys[i]), fresh = after ? range(h.b0, h.b1).filter(j => after.keys[j]) : [];
         const writers = addedLines.length ? fresh.map(j => ({ line: fileLine(after, j), author: authorAt(fileLine(after, j)) })).filter(item => item.author.login !== actor) : [];
+        for (const sender of new Set(writers.map(item => item.author.login || ""))) grow(sender, writers.filter(item => (item.author.login || "") === sender).map(item => item.line), gone.length);
         if (pageOwner) for (const { line, author } of writers) mark(author, "page", line);
         if (!gone.length) continue;
         if (writers.length) replaced.push({ gone, writers });
@@ -464,10 +512,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       if (removal) {
         // Blame cannot name who deleted lines: the commit that deleted the file, else the latest other author of the path.
         const others = who.filter(entry => entry.login !== actor), remover = [...others].reverse().find(entry => entry.deleted) || others.at(-1);
-        if (remover) mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0);
+        if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
       }
       for (const [sender, entry] of marks) {
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line: entry.text ?? entry.page });
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line: entry.text ?? entry.page,
+          added: sizes.get(sender)?.lines.size || 0, removed: sizes.get(sender)?.removed || 0 });
       }
     }
     if (gained) {
@@ -483,6 +532,39 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       try { await page(item, blobs); }
       catch (error) { if (fatal(error)) throw error; notice("git-failed", item.change.path, head); }
     }
+  }
+  for (let index = 0; index < taskFiles.length; index += CHUNK) {
+    if (overBudget()) { const parts = await split(); if (parts) return parts; }
+    const chunk = taskFiles.slice(index, index + CHUNK);
+    const blobs = await git.blobs(chunk.flatMap(({ change }) => Object.values(specsOf(change)).filter(Boolean)));
+    for (const item of chunk) { const texts = versions(item.change, blobs); if (texts) taskTexts.push({ ...item, ...texts }); }
+  }
+  // Task blocks whose assignees newly include the reader: one assigned-task row per task, sent by whoever wrote the
+  // task's lines (blamed at head). A task keeps its ID when it moves between member files, so every old block in the
+  // batch counts as the task's earlier state; an unreadable block never guesses.
+  const blocks = text => { if (text === null) return []; try { return parsePersonalTasks(text)?.tasks || []; } catch { return null; } };
+  const tasked = taskTexts.map(item => ({ ...item, before: blocks(item.old), after: blocks(item.next) })), earlier = new Map();
+  for (const { before } of tasked) for (const task of before || []) earlier.set(task.data.id, task.data.assignees);
+  for (const { change, who, next, before, after } of tasked) {
+    if (!before || !after) continue;
+    const fresh = after.filter(({ data }) => data.assignees.includes(actor) && !data.archived && !["done", "canceled"].includes(data.status) && !(earlier.get(data.id) || []).includes(actor));
+    if (!fresh.length) continue;
+    try {
+      const starts = lineStarts(next), lineOf = offset => lineAt(starts, offset) + 1;
+      const authors = new Set(who.map(entry => entry.login || `email:${entry.email}`));
+      const sole = authors.size === 1 && !who.some(entry => entry.login === actor) ? { login: who[0].login, email: who[0].email } : null;
+      // The metadata line holds the assignees, the readable meta line names them, the checkbox line holds the title.
+      const picks = fresh.map(task => { const meta = /^[^\r\n]*<!-- orbit-meta -->/m.exec(task.text); return { task, lines: [lineOf(task.start), ...(meta ? [lineOf(task.start + meta.index)] : []), lineOf(task.primaryStart)] }; });
+      const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
+      for (const { task, lines } of picks) {
+        const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
+        if (!author) continue;
+        const sender = author.login || "";
+        add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
+          path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
+          at: latestAt(who, author), count: 1, head });
+      }
+    } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
   }
 
   // A sender who changed more than bulkFiles relevant pages gets one summary row instead of their edit rows.

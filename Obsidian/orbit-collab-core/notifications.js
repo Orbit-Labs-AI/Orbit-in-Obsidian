@@ -7,29 +7,62 @@ const { digest } = require("./markdown");
 const { t } = require("./i18n");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
 const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
-// Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less.
-const TITLE_CHARS = 80, EXCERPT_CHARS = 120;
+// Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
+// (the titles that notifications name) are cut to about 40 characters.
+const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
 const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
-const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review"];
+const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
+  "page-rereview", "page-revise"];
+// Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
+const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
 const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
-// Reason codes of activity rows. Comment relations accept both the activity module's spelling and the shorter one.
+// The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
+// item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
+// both the activity module's spelling and the shorter one.
 const REASONS = [
-  ["bulk-change", "{name} changed {count} pages, including yours"], ["edited-your-page", "{name} edited your page"], ["edited-your-text", "{name} edited your text"],
-  ["replied-in-thread", "{name} replied in a thread you joined", "thread-reply"], ["commented-your-decision", "{name} commented on your decision", "comment-your-decision"],
-  ["commented-your-task", "{name} commented on your task", "comment-your-task"], ["commented-your-document", "{name} commented on your page", "comment-your-page"],
-  ["commented-your-text", "{name} commented on your text", "comment-your-text"], ["replied-to-you", "{name} replied to you", "reply"],
-  ["assigned-page", "{name} assigned a page to you"], ["mention-all", "{name} mentioned everyone"], ["comment-mention-all", "{name} mentioned everyone in a comment"],
-  ["mention", "{name} mentioned you"], ["comment-mention", "{name} mentioned you in a comment"], ["decision-request", "{name} asked for your decision"],
-  ["decision-result", "A decision has an outcome"], ["agent-finished", "Your agent finished a task: please review"],
+  ["bulk-change", ["{name} changed {count} pages, including {item}", "{name} changed {count} pages, including yours"]],
+  ["edited-your-page", ["{name} edited your page {item}", "{name} edited your page"]],
+  ["edited-your-text", ["{name} edited your text in {item}", "{name} edited your text"]],
+  ["replied-in-thread", ["{name} replied in a thread you joined on {item}", "{name} replied in a thread you joined"], "thread-reply"],
+  ["commented-your-decision", ["{name} commented on your decision {item}", "{name} commented on your decision"], "comment-your-decision"],
+  ["commented-your-task", ["{name} commented on your task {item}", "{name} commented on your task"], "comment-your-task"],
+  ["commented-your-document", ["{name} commented on your page {item}", "{name} commented on your page"], "comment-your-page"],
+  ["commented-your-text", ["{name} commented on your text in {item}", "{name} commented on your text"], "comment-your-text"],
+  ["replied-to-you", ["{name} replied to your comment on {item}", "{name} replied to your comment"], "reply"],
+  ["assigned-page", ["{name} assigned the page {item} to you", "{name} assigned this page to you"]],
+  ["assigned-task", ["{name} assigned you the task {item}", "{name} assigned you this task"]],
+  ["mention-all", ["{name} mentioned everyone in {item}", "{name} mentioned everyone"]],
+  ["comment-mention-all", ["{name} mentioned everyone in a comment on {item}", "{name} mentioned everyone in a comment"]],
+  ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
+  ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
+  ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
+  ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
+  ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
 ];
-const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, template, alias]) => [[code, template], ...(alias ? [[alias, template]] : [])]));
+const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
+const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
 // Rows that fold into one inbox row show the most specific reason among them (a later entry above ranks higher).
 const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
+// Reminder sentences by category: [with the person behind the reminder (author, reviewer, owner, commenter), without one].
+const REVIEW = [["{name} asked you to review {item}", "{name} asked you to review this page"], ["{item} waits for your review", "An agent page waits for your review"]];
+const REMINDERS = {
+  "page-review": REVIEW, "document-review": REVIEW,
+  "page-rereview": [["{name} revised {item}: please review it again", "{name} revised this page: please review it again"], ["{item} was revised: please review it again", "Revised page waits for your re-review"]],
+  "page-revise": [["{name} requested changes to {item}", "{name} requested changes to your page"], ["Changes were requested to {item}", "Changes were requested on your page"]],
+  assignment: [["{name} assigned you the task {item}", "{name} assigned you this task"], ["Your task {item}", "Your task"]],
+  deadline: [null, ["Task {item} is due soon", "This task is due soon"]], overdue: [null, ["Task {item} is overdue", "This task is overdue"]],
+  "mention-candidate": [null, ["You were mentioned in {item}", "You were mentioned on a page"]],
+  "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
+  vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
+  draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
+  expired: [null, ["Decision {item} reached its deadline: close the vote", "Your decision reached its deadline: close the vote"]],
+  "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
+};
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
 const HEADLINE = ["kind", "reason", "line", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
 const NOTICES = {
@@ -57,6 +90,8 @@ const FIELDS = {
   agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
   head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
   paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
+  // Edit sizes: lines another member added and removed on the page (numbers, never text).
+  added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
 };
 const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
@@ -128,6 +163,7 @@ function merge(target, row) {
   if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
   target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
   if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
+  for (const key of ["added", "removed"]) if (row[key]) target[key] = Math.min(1e6, (target[key] || 0) + row[key]);
 }
 // Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
 // expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
@@ -171,22 +207,37 @@ function displayName(login, roster = [], agent = false) {
   const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
   return agent ? t("{name} (Agent)", { name }) : name;
 }
-function activityText(row, name) {
+// The item a notification names: a title quoted and cut to about 40 characters ("「…」" in Chinese).
+const quote = title => t("“{title}”", { title: plainTitle(title, ITEM_CHARS) });
+// The sentence of an activity row: with item (the quoted title, or a marker the inbox replaces) it is the inbox headline;
+// without it, the banner body under a banner title that names the item. facts.outcome names a decision's result.
+function activityText(row, name, item = "", facts = {}) {
   const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
   if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
-  return t(own(TEMPLATES, row.reason, "{name} has an update for you"), { name, count: row.count });
+  const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "" });
 }
-function reminderText(row, name) {
-  if (row.kind === "page") return t("An agent page waits for your review");
-  // Only comment mentions carry a known sender; older Identity builds sent them without a category.
-  if (row.sender && (row.category === "comment-mention" || row.category === undefined)) return t("{name} mentioned you in a comment", { name });
-  return t(row.reason);
+// The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
+// asked for changes, the task's owner) or a comment's sender picks the personal form.
+function reminderText(row, name, item = "", facts = {}) {
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
+  // Older Identity builds sent comment mentions without a category; only those carry a sender.
+  const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
+  if (!pair) return t(row.reason);
+  const [inline, body] = (row.sender || facts.sender) && pair[0] ? pair[0] : pair[1];
+  return t(item ? inline : body, { name, item });
+}
+// One line of context after the action: due date, priority, review round, section, size or state, as plain text.
+function contextText(parts = []) {
+  return parts.map(part => (typeof part === "string" ? part : Array.isArray(part?.size) ? `+${part.size[0]} −${part.size[1]}` : part?.text || "")).filter(Boolean).join(" · ");
 }
 
 class NotificationDelivery {
+  // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
   constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    preview = async () => "", clock = Date.now }) {
-    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.preview = preview; this.clock = clock;
+    facts = async () => ({}), preview = async () => "", clock = Date.now }) {
+    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
+    this.preview = preview; this.clock = clock;
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -273,24 +324,29 @@ class NotificationDelivery {
         const waiting = row.kind === "page" && entry?.status === "pending";
         if (waiting && entry.until > now) continue;
         if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
-        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "";
+        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
         // An expired snooze is the member's own request, so it always fires.
         const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
         const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
           || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
-          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now)));
+          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
+          || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
         (silent ? quiet : banner).push({ activity: false, row });
         if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
+        // A task reminder that banners first holds the task's group, so the Git feed's assigned-task row for it folds.
+        if (!silent && task) reserve(`task:${row.targetId}`);
       }
       for (const { row } of quiet) bucket.receipts[row.id] = receipt("folded", now);
       if (!banner.length) { if (dirty || quiet.length) await this.persist(next); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
-      // Previews (off by default) also quote the first row's text, read from the live vault before anything is reserved;
-      // an identity change meanwhile leaves every row pending for the next cycle.
-      let excerpt = "";
-      if (next.previews) {
-        try { excerpt = plainText(await this.preview(banner[0].row, banner[0].activity, context), EXCERPT_CHARS); } catch { excerpt = ""; }
-        if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
-      }
+      // Every banner names its item (the banner title) and adds one line of context; previews (off by default) add the
+      // start of the text. Both are read from the live vault before anything is reserved; an identity change meanwhile
+      // leaves every row pending for the next cycle.
+      const lead = banner[0];
+      let facts = {}, excerpt = "", item = "";
+      try { facts = (await this.facts(lead.row, lead.activity, context)) || {}; } catch { facts = {}; }
+      try { item = plainTitle(String(facts.item || (await this.title(lead.row, context)) || ""), ITEM_CHARS); } catch { item = ""; }
+      if (next.previews) { try { excerpt = plainText(await this.preview(lead.row, lead.activity, context), EXCERPT_CHARS); } catch { excerpt = ""; } }
+      if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
       // Reserve BEFORE native delivery: reloads/crashes cannot produce a burst of duplicates. A crash in this
       // small window can lose a banner, not the inbox.
       for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
@@ -303,10 +359,10 @@ class NotificationDelivery {
       };
       if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
       // One native banner per refresh, regardless of batch size. Every row stays in the inbox or the To do list.
-      const first = this.line(banner[0], next, context, excerpt), id = banner.length === 1 ? banner[0].row.id : null;
+      const first = this.line(lead, next, context, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
       const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
       let result;
-      try { result = this.notify({ title: "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
+      try { result = this.notify({ title: item || "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
       catch { result = { ok: false, status: "error" }; }
       if (!result?.ok) {
         await fail();
@@ -315,15 +371,12 @@ class NotificationDelivery {
       return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
     });
   }
-  // Banner text: the sender and the action only; previews add the page or topic title and the start of the text, as
-  // plain text (banners cannot render Markdown or math).
-  line({ activity, row }, state, context, excerpt = "") {
-    const name = displayName(row.sender, members(context), row.agent === true && row.kind !== "agent");
-    const body = activity ? activityText(row, name) : reminderText(row, name);
-    let title = "";
-    if (state.previews) { try { title = plainTitle(this.title(row, context) || "", TITLE_CHARS); } catch { title = ""; } }
-    const text = title ? t("{text}: {title}", { text: body, title }) : body;
-    return state.previews && excerpt ? t("{text} — {excerpt}", { text, excerpt }) : text;
+  // Banner body: who did what, then one line of context ("Bob assigned you this task · Due Oct 28 · High") under a title
+  // that names the item; previews add the start of the text. Plain text only: banners cannot render Markdown or math.
+  line({ activity, row }, state, context, facts = {}, excerpt = "") {
+    const name = displayName(row.sender || facts.sender || "", members(context), row.agent === true && row.kind !== "agent");
+    const text = [activity ? activityText(row, name, "", facts) : reminderText(row, name, "", facts), contextText(facts.context)].filter(Boolean).join(" · ");
+    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
   }
   snooze(actor, id, milliseconds, rows, context) {
     return this.serial(async () => {
@@ -361,4 +414,4 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, plainText, plainTitle, rowId, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, LIMIT, INBOX, KINDS };

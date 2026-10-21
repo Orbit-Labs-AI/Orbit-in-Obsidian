@@ -1,6 +1,6 @@
 "use strict";
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { exactSectionMap, stackedRanges, attachedRanges } = require("../../orbit-collab-core/comment-ranges");
+const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors } = require("../../orbit-collab-core/comment-ranges");
 const { t } = require("../../orbit-collab-core/i18n");
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
@@ -54,7 +54,9 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
     }); } });
   }
   function draw() {
-    frame = null; overlay.replaceChildren(); const ctx = context(); if (!ctx?.mapping) return;
+    // While a margin glides the text column, the bars hide (they follow client rectangles); the margin redraws them.
+    frame = null; overlay.hidden = Boolean(plugin.pauseMarks); if (overlay.hidden) return;
+    overlay.replaceChildren(); const ctx = context(); if (!ctx?.mapping) return;
     const segments = stackedRanges(attachedRanges(ctx.api, path, ctx.snapshot.hash), ctx.snapshot.text.length), occupied = [];
     for (const segment of segments) {
       const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
@@ -84,6 +86,22 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
   const resize = win.ResizeObserver ? new win.ResizeObserver(redraw) : null; resize?.observe(container); redraw();
   owner.register(() => { alive = false; plugin.readingRefresh.delete(redraw); if (frame !== null) win.cancelAnimationFrame(frame); resize?.disconnect(); for (const off of listeners) off(); for (const ref of refs) plugin.app.workspace.offref(ref); overlay.remove(); toolbar.hide(source); });
 }
+// Underlined threads under a Reading caret, or meeting a selection, as [{id, from, to}] in source offsets. Uses the
+// same exact section mapping as the underlines: a section whose rendered text differs from its source never answers.
+function readingThreadsAt(plugin, path, range) {
+  const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
+  const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;
+  if (!entry) return [];
+  const nodes = textNodes(entry.el), mapping = exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(text => text.textContent).join(""));
+  const start = mapping ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  if (start === null) return [];
+  const inside = !range.collapsed && entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null;
+  const end = range.collapsed ? start : inside ?? mapping.length;
+  const from = mapping.from + start, to = mapping.from + Math.max(start, end);
+  return documentAnchors(api, path, snapshot.hash)
+    .filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.owners.length && (from === to ? anchor.from <= from && from <= anchor.to : anchor.from < to && from < anchor.to))
+    .map(anchor => ({ id: anchor.topicId, from: anchor.from, to: anchor.to }));
+}
 const lineCache = new WeakMap();
 function lineStarts(snapshot) {
   let starts = lineCache.get(snapshot);
@@ -102,4 +120,4 @@ function sectionTop(container, info, snapshot, from) {
   const rect = domRange(container.ownerDocument, nodes, from - start, from - start + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
-module.exports = { trackReadingSelection, textNodes, offsetOf, domRange, sectionTop };
+module.exports = { trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };

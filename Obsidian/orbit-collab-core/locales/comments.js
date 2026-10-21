@@ -74,9 +74,17 @@ module.exports = {
   "{count} replies": "{count} 条回复",
   "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
+  // Folding margin: the command (a toggle) and the folded count chip.
+  "Show comments in the margin": "展开或收起页边评论",
+  "Show comments ({count})": "展开评论（{count}）",
+  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
+  "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
+  "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
   "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Fold comments when not in use": "不用时自动收起评论",
+  "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",

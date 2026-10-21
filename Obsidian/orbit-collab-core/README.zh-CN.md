@@ -6,11 +6,11 @@
 
 | 插件 | 职责 |
 | --- | --- |
-| [Orbit Identity](../orbit-identity/README.zh-CN.md) | Git noreply 操作者、自动自行加入、别名、成员及 `@all` 提及高亮、受管理成员文件夹、人员控件、安全署名、文档优先级／权限、带真正删除（`api.purge`）的协作日志／工作区服务、评论服务槽位、本机提醒，以及共享的 Orbit UI 组件库样式表。 |
-| [Orbit Board](../orbit-board/README.zh-CN.md) | 随宽度切换、支持拖放和子任务的任务状态列／列表，成员进度、原生 Markdown 任务、提及卡片、决策状态列、讨论页、行内讨论、历史、白板快照与可选 Bases 视图。 |
-| [Orbit Decisions](../orbit-decisions/README.zh-CN.md) | Markdown／斜杠入口、草稿提案、一键投票的透明选票／“其他”回答、所有者明确结论、经审阅的任务应用及所有者删除。 |
-| [Orbit Comments](../orbit-comments/README.zh-CN.md) | 评论服务及全部讨论串；以正文旁的页边便签和侧栏中的评论页提供 Markdown 文档／选区讨论，以及选区操作、成员色下划线、赞同／不赞同、本人解决／重新打开、连同回复删除自己的评论，以及共享的看板讨论页。 |
-| [Orbit Notify](../orbit-notify/README.zh-CN.md) | 只读的 Git 动态、带横幅测试的 pi-notify macOS／Windows 原生横幅适配器、分“动态”和“待办”两个标签页并渲染内容摘录的通知收件箱、Agent 审阅请求、合并、延后与本机投递去重。 |
+| [Orbit Identity](../orbit-identity/README.zh-CN.md) | Git noreply 操作者、自动自行加入、别名、成员及 `@all` 提及高亮、受管理成员文件夹、人员控件、安全署名、文档优先级／权限、协作日志／工作区服务（删除只隐藏、可恢复，决策可归档）、Agent 页面审阅服务、评论服务槽位、本机提醒，以及共享的 Orbit UI 组件库样式表。 |
+| [Orbit Board](../orbit-board/README.zh-CN.md) | 随宽度切换、支持拖放和子任务的任务状态列／列表，成员进度、带关联文档和日期选择器的原生 Markdown 任务、可通过对话框转为任务的提及卡片、带审阅轨迹的“审阅”页、决策状态列、讨论页、行内讨论、历史、白板快照与可选 Bases 视图。 |
+| [Orbit Decisions](../orbit-decisions/README.zh-CN.md) | Markdown／斜杠入口、草稿提案、一键投票的透明选票／“其他”回答、所有者明确结论、经审阅的任务应用、可撤销的所有者删除、归档，以及推动页面审阅的审阅决策。 |
+| [Orbit Comments](../orbit-comments/README.zh-CN.md) | 评论服务及全部讨论串；以正文旁的页边便签和侧栏中的评论页提供 Markdown 文档／选区讨论，以及选区操作、成员色下划线、赞同／不赞同、本人解决／重新打开、分两级且可撤销地删除自己的评论，以及共享的看板讨论页。 |
+| [Orbit Notify](../orbit-notify/README.zh-CN.md) | 只读的 Git 动态（包括分配给你的新任务）、带横幅测试的 pi-notify macOS／Windows 原生横幅适配器、分“动态”和“待办”两个标签页的通知收件箱（已读条目收进“已读”组，渲染内容摘录，待办上有完成它的操作）、Agent 审阅请求、合并、延后与本机投递去重。 |
 
 ## 设计与参考
 
@@ -28,7 +28,7 @@
 | [Notion 点赞工作流](https://www.notion.com/help/guides/create-and-use-an-upvote-formula-for-team-decisions) | 按人员透明计数；使用专用选票协议，不声称 Notion 原生拥有此协议。 |
 | [JSON Canvas 1.0 规范（英文）](https://jsoncanvas.org/spec/1.0/) | 新 `.canvas` 白板文件中的原生 Markdown 文件卡片、快照说明／分组及已纳入项之间的依赖边，不使用未公开的 Canvas API。 |
 
-界面默认使用**简体中文**，可在 Identity 本机的语言设置中切换为 **English**。界面文字和错误消息（包括扫描器、协作日志、评论协议及白板错误）在 [`locales/`](locales/) 中都有中文条目；少数协作日志诊断（例如“Invalid deleted records.”和“Linked comment is missing or conflicted.”）仍显示英文。源码标识符和已保存用户文字不随语言变化。界面使用 Obsidian 主题变量和 Identity 样式表中共享的 Orbit UI 组件库（按钮、彩色标签、卡片、对话框布局、属性列表和表单字段），并以本地圆形首字母标识显示成员，每位成员在所有插件中颜色一致，不获取远程头像。评论输入框使用 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式），回退方案是文本框加实时预览；其他行内字段（如任务说明）是普通文本框，完整编辑请使用原文笔记。渲染内容不作为原始 HTML 执行，链接和嵌入由宿主渲染器处理。日常和后台事件绝不弹出 Notice：明确操作的错误显示在视图、对话框或行内，只有没有打开的视图可以显示错误时，或已删除决策的引用笔记无法移到回收站时，才保留 Notice。拖动有键盘替代方式（手动排序下的 Alt+↑／↓）；不常用的任务字段收在**更多字段**中。点击选票选项即立即保存，只有“其他”回答需要点击**保存回答**。视图保持打开时，普通刷新应保留未保存输入。
+界面默认使用**简体中文**，可在 Identity 本机的语言设置中切换为 **English**。界面文字和错误消息（包括扫描器、协作日志、评论协议及白板错误）在 [`locales/`](locales/) 中都有中文条目；少数协作日志诊断（例如“Invalid deleted records.”和“Linked comment is missing or conflicted.”）仍显示英文。源码标识符和已保存用户文字不随语言变化。界面使用 Obsidian 主题变量和 Identity 样式表中共享的 Orbit UI 组件库（按钮、彩色标签、卡片、对话框布局、属性列表和表单字段），并以本地圆形首字母标识显示成员，每位成员在所有插件中颜色一致，不获取远程头像。评论输入框使用 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式），回退方案是文本框加实时预览；其他行内字段（如任务说明）是普通文本框，完整编辑请使用原文笔记。渲染内容不作为原始 HTML 执行，链接和嵌入由宿主渲染器处理。日常和后台事件绝不弹出 Notice：明确操作的错误显示在视图、对话框或行内，只有没有打开的视图可以显示错误时、删除决策后（对话框已关闭，因此用“决策已删除。”加**撤销**的 Notice），或已删除决策的引用笔记无法移到回收站时，才保留 Notice。拖动有键盘替代方式（手动排序下的 Alt+↑／↓）；不常用的任务字段收在**更多字段**中。日期统一用日期选择器选择，只保存明确的选择，不会每按一个键就保存。点击选票选项即立即保存，只有“其他”回答需要点击**保存回答**。视图保持打开时，普通刷新应保留未保存输入。
 
 ### 一个服务，轻量适配器
 
@@ -38,13 +38,15 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 
 | 共享模块 | 职责 |
 | --- | --- |
-| `core.js` | 协作日志、身份及记录规则，以及带不含内容回执的真正删除（`purge`）。 |
+| `core.js` | 协作日志、身份及记录规则；用不含内容的回执隐藏记录的删除（`purge`、`restore`），以及决策的归档标记（`archive`、`unarchive`）。 |
 | `markdown.js`、`workspace.js`、`personal-tasks.js` | 结构化 Markdown 扫描器、工作区服务及成员任务文档。 |
 | `identity-extension.js`、`member-folders.js`、`people.js`、`person-style.js` | 提及高亮、受管理成员文件夹、人员控件及共享成员颜色。 |
 | `permissions.js`、`document-metadata.js` | 记录与文档的优先级、权限及署名规则。 |
-| `comments.js`、`comment-*.js`、`discussion.js`、`live-editor.js` | 评论协议、锚点、范围、回应、行内讨论串、两步删除按钮及实时预览输入框。`CommentsService`（`comments.js`、`comment-reactions.js`）、`comment-ranges.js` 和 `comment-selection.js` 只打包进 Orbit Comments。`discussion.js` 连同 `live-editor.js`、`comment-render.js` 和 `comment-panel.js` 也打包进 Orbit Decisions：它使用其中的 `deleteButton`，但讨论串仍通过 Orbit Comments 渲染。`comment-anchor.js` 中的锚点规则由所有构建共用。 |
+| `comments.js`、`comment-*.js`、`discussion.js`、`live-editor.js` | 评论协议、锚点、范围、回应、分两级删除的行内讨论串（可撤销的删除并保留占位，以及需确认、同样可撤销的永久删除）、决策使用的两步删除按钮及实时预览输入框。`comment-ranges.js` 和 `comment-selection.js` 只打包进 Orbit Comments。`discussion.js` 连同 `live-editor.js`、`comment-render.js` 和 `comment-panel.js` 也打包进 Orbit Decisions：它使用其中的 `deleteButton`，但讨论串仍通过 Orbit Comments 渲染；`discussion.js` 会把 `comments.js`（及 `comment-reactions.js`）一并带入，但只有 Orbit Comments 创建 `CommentsService`。`comment-anchor.js` 中的锚点规则由所有构建共用。 |
+| `review-state.js`、`review.js`、`trajectory.js` | Agent 页面审阅：从 front matter 读取状态的规则、Identity 的 `ReviewService`（`api.reviews`：状态流转、审阅决策、时间线），以及 Board、Decisions 和 Notify 共用的审阅界面和审阅轨迹。 |
+| `date-picker.js` | 日期字段及其弹出层（输入日期、快捷选择、月历），供 Board 和 Notify 使用。 |
 | `reminders.js`、`notifications.js`、`native-notification.js` | 本地提醒（稳定 ID、类别、Agent 页面审阅）及 Notify 投递状态（schema 2：回执、合并时间、Git 读取位置和收件箱）；`native-notification.js` 由 pi-notify 生成。 |
-| `git-history.js`、`activity.js` | Orbit Notify 动态背后的只读 Git 历史读取器和动态分类器；只打包进 Orbit Notify。 |
+| `git-history.js`、`activity.js` | Orbit Notify 动态背后的只读 Git 历史读取器和动态分类器。`activity.js` 只打包进 Orbit Notify；`git-history.js` 也打包进 Identity，用于审阅时间线。 |
 | `canvas.js`、`bases-view.js` | 白板快照及可选 Bases 视图。 |
 | `i18n.js`、`locales/` | 以英文文字为键、默认中文的界面词典；最先查找 `ui-dialogs.js`，第一个含有该键的词典生效。 |
 | `agent.mjs`、`build.mjs` | 本地 Agent CLI 桥接及构建器。 |
@@ -81,9 +83,9 @@ Identity 自动管理 `团队/成员与分工/<alias> (@<login>)/` 及 `团队/�
 
 **归档内容在所有地方都视为不存在。** 含 `Archive` 路径段的路径，或被 Obsidian“已排除的文件”覆盖的路径（`metadataCache.isUserIgnored`，例如 TeamHub 的 `Archive/`），不会进入扫描、查询、候选、计数、提及补全、评论、讨论、讨论页、提醒、通知或白板导出。归档笔记里的决策块只显示一张不可操作的只读卡片。原文移入归档后，其记录立即移出索引，历史只记录一条精简的 `moved-to-archive` 观察（仅含记录 ID）；这些原文上的讨论不再显示，协作日志条目保留不变。`includeArchived` 只显示带 `orbit_archived` 标记的记录。这项保护是内置的，不要把 `Archive` 加入 `excludedFolders`。Split Explorer 可能列出的隐藏（点开头）路径会被扫描器、成员文件夹和所有仓库事件处理忽略。
 
-- 已有待办保留在原 Markdown 中。结构化标题、嵌套列表、显式提及／唯一别名及 `#decision`、`#decision-needed`、`#决策`、`#待决策` 请求提供候选项上下文。代码／注释／链接及类似邮箱的文本不是指派。**显式提升提及会创建独立任务，绝不改写原文**，包括原文锚点和复选框状态。
+- 已有待办保留在原 Markdown 中。结构化标题、嵌套列表、显式提及／唯一别名及 `#decision`、`#decision-needed`、`#决策`、`#待决策` 请求提供候选项上下文。代码／注释／链接及类似邮箱的文本不是指派。**显式提升提及会创建独立任务**：原文的文字和复选框状态保持不变，只多一个稳定的块 ID，这样之后修改提及时任务仍与它保持关联。
 - 提及的归属按结构确定：标题上的 @提及覆盖整个章节，列表项上的覆盖其子列表，段落、标注块首行或整篇文档上的覆盖该块。只是继承提及的子块不再重复列出；其中的待办仍是独立任务，嵌套在该块之下。在已列出的提及块内，又提到其他人的正文也不再单独列出：这些人并入该块的负责人，而待办、已固定的块和 `#decision` 请求仍单独提取。标题会去掉开头提及留下的分隔符（`- @alice ：每天…` 的标题为 `每天…`）。Excalidraw 绘图不被扫描，`@orbit/sdk` 之类的包名也不是提及。记录包含 `source.structure`、`source.headings` 标题路径、`childIds` 及跨文件统计的已完成／总数 `progress`。文档的 `orbit_priority` 会被继承，Tasks 优先级表情（🔺 ⏫ 🔼 🔽 ⏬）设置待办的优先级。
-- 新看板／Agent 任务是 `团队/成员与分工/<alias> (@<login>)/任务与待办.md` 中按状态分节的稳定 ID 受管理块；状态变化会把任务块移到对应标题下。每项任务下有一行易读信息，显示父任务、负责人、优先级、截止日期及回到所接受提及的文档和标题的链接；任务评论以 `@login · 时间：内容` 列表项投影在 `评论：` 下，回复缩进。生成的标签使用中文，投影时间在所有设备上都使用团队时间（UTC+08:00）。接受提及时，如果接受者是负责人，任务记入其本人文档；未分配的子任务存放在父任务所在的任务文档中。带分隔标记的元数据／内容及主锚点保护无关手写正文；格式错误或有歧义时停止写入。早期 `Agent/collaboration/tasks/<uuid>.md` 笔记仍支持 frontmatter／Bases，要求主复选框的 **`^orbit-<uuid>` 与 `orbit_id`** 匹配。两种格式都不能拿无关复选框代替。
+- 新看板／Agent 任务是 `团队/成员与分工/<alias> (@<login>)/任务与待办.md` 中按状态分节的稳定 ID 受管理块；状态变化会把任务块移到对应标题下。每项任务下有一行易读信息，显示父任务、负责人、优先级、截止日期、关联文档（`文档：`，每项任务最多 20 个）及回到所接受提及的文档和标题的链接；任务评论以 `@login · 时间：内容` 列表项投影在 `评论：` 下，回复缩进。生成的标签使用中文，投影时间在所有设备上都使用团队时间（UTC+08:00）。接受提及时打开看板的“转为任务”对话框（标题、负责人、优先级、截止日期等；Agent 请求 `task.accept` 不经对话框，接受同样的 `values`），如果接受者是负责人，任务记入其本人文档；未分配的子任务存放在父任务所在的任务文档中。看板编辑器和“转为任务”对话框默认把截止日期设为一周后。带分隔标记的元数据／内容及主锚点保护无关手写正文；格式错误或有歧义时停止写入。早期 `Agent/collaboration/tasks/<uuid>.md` 笔记仍支持 frontmatter／Bases，要求主复选框的 **`^orbit-<uuid>` 与 `orbit_id`** 匹配。两种格式都不能拿无关复选框代替。
 - 整篇笔记作为任务须显式设置 **`orbit_kind: document-task`**。`orbit_assignees`、`orbit_status`、`orbit_due`、`orbit_decision` 将指派、执行状态、截止日期及决策链接保存在 frontmatter。未显式加入时，指派／审阅可产生候选项，不会静默接受为执行任务。文档任务编辑保留正文及编辑审阅标记 **`status: review`**；缺省执行状态为 `backlog`，审阅、正文或决策链接均不推断执行状态或结果。无需主复选框。参阅 [Board 示例](../orbit-board/README.zh-CN.md#文档任务)。
 - 行内待办支持标题／状态／人员编辑；高级字段属于受管理任务笔记、显式加入的文档任务或旧协作日志任务。受保护的 `document.update` 要求当前完整 `expectedHash`；普通文档可更新指派／优先级／决策链接／权限元数据，但执行状态／截止日期编辑须显式加入文档任务。工作流更新保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。受管理复选框／状态协调依据已观察到的变化，不猜测初始不一致的胜出值。
 - 原文编辑检查**完整文档哈希**和选定块。持久任务／提及评论或决策链接（不包括独立文档评论）写入前先固定持久 ID，使用块锚点或整篇文档的 `orbit_document_id`；这是有意的原文编辑，不是整体转换，也不随意改选另一个相同段落。
@@ -91,19 +93,19 @@ Identity 自动管理 `团队/成员与分工/<alias> (@<login>)/` 及 `团队/�
 - 行内完成在可用时使用 **Tasks 7.2+ `apiV1.executeToggleTaskDoneCommand`**，由 Tasks 处理重复规则。缺少重复任务 API 时阻止完成重复任务，不做近似实现。Orbit 没有独立重复任务引擎，也绝不猜测缺失日期；截止提醒不会为工作排期。看板／Bases 阻止完成重复任务笔记；请使用行内 Tasks 待办，不复制受管理笔记的身份。
 - `Agent/collaboration/tasks.base` 提供标准任务笔记表格，以及可选、**通过功能检测启用的原生 Bases 自定义视图**。标准 Bases 行是**笔记，不是每个受管理任务块或复选框**；成员文档内的多项任务请使用看板。自定义视图最多显示 500 篇匹配任务笔记；普通看板不需要 Bases。
 
-在**显示**中选定布局之前，看板在约 880 px 及以上宽度的窗格中把四个主要状态（**待处理／进行中／待验收／已完成**）显示为并排、各自滚动的状态列，较窄时显示为一个分组标题固定在顶部的列表；**待规划／已取消**按需显示，不计入进度。拖动卡片可更改状态或负责人，也可调整顺序。子任务缩进显示在父任务下，并显示已完成／总数进度。**任务／提及／决策／讨论**页分别提供任务卡片、按文档分组的提及卡片（整篇被指派的笔记是一张文档卡片）、两列决策（未结束的决策、已结束）以及带类型筛选的讨论主题；每个页签各自保留成员筛选。讨论直接在每张卡片下方行内展开并嵌套回复，草稿由内存 Map 持有，共用评论协作日志而不另建存储。受管理 Markdown 评论投影是派生内容，每次协作日志刷新时按任务更新；手动修改后须审阅才能替换。这些是本地索引数据的视图，不是实时在线状态或仓库 ACL。Identity 另行根据这些数据生成本地提醒；视图不提供远程投递。
+在**显示**中选定布局之前，看板在约 880 px 及以上宽度的窗格中把四个主要状态（**待处理／进行中／待验收／已完成**）显示为并排、各自滚动的状态列，较窄时显示为一个分组标题固定在顶部的列表；**待规划／已取消**按需显示，不计入进度。拖动卡片可更改状态或负责人，也可调整顺序。子任务缩进显示在父任务下，并显示已完成／总数进度。**任务／提及／审阅／决策／讨论**页分别提供任务卡片、按文档分组的提及卡片（整篇被指派的笔记是一张文档卡片）、分四列（待审阅、需修改、已修改·待复审、已通过）的待审阅 Agent 页面、两列决策（未结束的决策、已结束，已归档的决策归在末尾一组）以及带类型筛选的讨论主题；每个页签各自保留成员筛选。讨论直接在每张卡片下方行内展开并嵌套回复，草稿由内存 Map 持有，共用评论协作日志而不另建存储。受管理 Markdown 评论投影是派生内容，每次协作日志刷新时按任务更新；手动修改后须审阅才能替换。这些是本地索引数据的视图，不是实时在线状态或仓库 ACL。Identity 另行根据这些数据生成本地提醒；视图不提供远程投递。
 
 ## 文档与选区评论
 
-[Orbit Comments](../orbit-comments/README.zh-CN.md) 拥有 `CommentsService` 及全部讨论界面：正文旁页边中的便签（实时预览、源码模式和阅读视图）、右侧栏中的评论页、文档／原文节气泡，以及 Board 和 Decisions 通过其 API 显示的行内讨论。未启用时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。看板的讨论页把文档、任务、提及／请求和决策讨论（包括主题缺失项）汇集到一个带类型筛选（全部、任务、提及、决策、文档）的列表中，支持成员／文字筛选；点击主题标题打开原文，**打开详情**打开详情或评论页。每个讨论主题包含类型、标题路径、作者、被提及成员、评论数、最近活动、最新评论及与所选成员的关联。全部复用 `renderDiscussion` 和**同一个评论协作日志**。只有评论作者可编辑或删除评论；删除会连同回复（删除文档根评论时为整个讨论串）及这些评论的回应永久移除。只有根评论作者可解决／重新打开。已解决的讨论串保留历史，重新打开前拒绝新回复。
+[Orbit Comments](../orbit-comments/README.zh-CN.md) 拥有 `CommentsService` 及全部讨论界面：正文旁页边中的便签（实时预览、源码模式和阅读视图）、右侧栏中的评论页、文档／原文节气泡，以及 Board 和 Decisions 通过其 API 显示的行内讨论。未启用时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。看板的讨论页把文档、任务、提及／请求和决策讨论（包括主题缺失项）汇集到一个带类型筛选（全部、任务、提及、决策、文档）的列表中，支持成员／文字筛选；点击主题标题打开原文，**打开详情**打开详情或评论页。每个讨论主题包含类型、标题路径、作者、被提及成员、评论数、最近活动、最新评论及与所选成员的关联。全部复用 `renderDiscussion` 和**同一个评论协作日志**。只有评论作者可编辑或删除评论。**删除**只是可**撤销**的软删除：仍有回复的已删除评论保留为“此评论已删除”占位。**永久删除**会先请你确认，再用删除回执把该评论连同回复（删除文档根评论时为整个讨论串）及这些评论的回应一起隐藏，同样可以**撤销**；记录仍留在仓库和 Git 中，删除者本人（或应其要求的 Agent）可以恢复。只有根评论作者可解决／重新打开。已解决的讨论串保留历史，重新打开前拒绝新回复。已归档决策的讨论只读。
 
-Identity 以 `api.comments` 提供已注册的服务，包括 query/capture/add/edit/remove/resolve/reattach/open/react/reactions，并显式检查评论／主题／父评论／原文版本。工作区使用**已有的共享扫描范围**自动索引所有允许的 Markdown 元数据，包括普通正文：新范围默认覆盖安全仓库，绝不静默扩大已有配置。文档评论不固定或改写任意源 Markdown。根快照保存完整原文／文本哈希、UTF-16 范围、引用及上下文；漂移后只在文字及上下文唯一且完全匹配时关联，否则标为脱离／有歧义。不可变讨论串 ID 在会话内跟随同一文件的重命名。重载后或在另一设备上，讨论绑定到带其唯一既有文档 ID 的页面，否则绑定到捕获路径上的页面，即使该页面此后已修改；范围仍只关联到唯一、完全相同的引用及上下文。本机未观察到的重命名可能要求本人明确重新关联，不做模糊猜测。完整字段见[使用方协议（英文）](CONTRACT.md#document-comments-and-consumer-api)。
+Identity 以 `api.comments` 提供已注册的服务，包括 query/capture/add/edit/remove/undo/resolve/reattach/open/react/reactions，并显式检查评论／主题／父评论／原文版本。工作区使用**已有的共享扫描范围**自动索引所有允许的 Markdown 元数据，包括普通正文：新范围默认覆盖安全仓库，绝不静默扩大已有配置。文档评论不固定或改写任意源 Markdown。根快照保存完整原文／文本哈希、UTF-16 范围、引用及上下文；漂移后只在文字及上下文唯一且完全匹配时关联，否则标为脱离／有歧义。不可变讨论串 ID 在会话内跟随同一文件的重命名。重载后或在另一设备上，讨论绑定到带其唯一既有文档 ID 的页面，否则绑定到捕获路径上的页面，即使该页面此后已修改；范围仍只关联到唯一、完全相同的引用及上下文。本机未观察到的重命名可能要求本人明确重新关联，不做模糊猜测。完整字段见[使用方协议（英文）](CONTRACT.md#document-comments-and-consumer-api)。
 
-讨论在行内展开：直接位于每张看板或决策卡片下方、任务详情中及评论页中，绝不使用弹窗或浮动面板。只有回复或新建评论时才出现输入框；它是 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式，通过功能检测启用），回退方案是自动增高的文本框加原生实时预览；Cmd/Ctrl+Enter 发送，Escape 关闭输入框并保留草稿，不打断中文输入法输入。回复时输入框移到该评论下方。回复只缩进一级，更深的回复显示“↳ 别名”。讨论串会折叠：卡片和对话框在一行摘要后只显示最新一条评论，讨论页在**展开全部 N 条评论**后显示最新两条，一条评论下超过两条的回复收在**展开其余 N 条回复**后。删除需要两次点击红色的**删除**。已保存评论使用受生命周期管理的原生 Obsidian Markdown／LaTeX 渲染，仅显示最新代次的异步输出，不插入原始 HTML。讨论及输入框样式位于 Orbit Comments 的样式表中，Identity 保留提及标签样式。在输入框中键入 `@` 会打开 Identity 的成员选择列表，其中的 **@所有人** 行插入 `@all`。选择文字立即显示操作，无需右键且不抢焦点；支持建议快捷键 `Mod+Shift+M`、指针及 Shift＋方向键。CM6 源码装饰为重叠范围叠放每位作者的成员色下划线；阅读选区／覆盖线要求完整节精确映射，否则安全拒绝。排除及脱离／有歧义／过期范围绝不使用猜测标记。宿主 `@codemirror/view`／`@codemirror/state` 保持外部模块，通过 `registerEditorExtension` 注册，不安装或打包副本。
+讨论在行内展开：直接位于每张看板或决策卡片下方、任务详情中及评论页中，绝不使用弹窗或浮动面板。只有回复或新建评论时才出现输入框；它是 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式，通过功能检测启用），回退方案是自动增高的文本框加原生实时预览；Cmd/Ctrl+Enter 发送，Escape 关闭输入框并保留草稿，不打断中文输入法输入。回复时输入框移到该评论下方。每级回复缩进一个头像列，最多缩进两级，更深的回复显示“↳ 别名”。讨论串会折叠：卡片和对话框在一行摘要后只显示最新一条评论，讨论页在**展开全部 N 条评论**后显示最新两条，一条评论下超过两条的回复收在**展开其余 N 条回复**后。你自己评论的**更多操作**（⋯）中有**删除**；会连带回复或整个讨论串时，还有红色的**永久删除**。已保存评论使用受生命周期管理的原生 Obsidian Markdown／LaTeX 渲染，仅显示最新代次的异步输出，不插入原始 HTML。讨论及输入框样式位于 Orbit Comments 的样式表中，Identity 保留提及标签样式。在输入框中键入 `@` 会打开 Identity 的成员选择列表，其中的 **@所有人** 行插入 `@all`。选择文字立即显示操作，无需右键且不抢焦点；支持建议快捷键 `Mod+Shift+M`、指针及 Shift＋方向键。CM6 源码装饰为重叠范围叠放每位作者的成员色下划线；阅读选区／覆盖线要求完整节精确映射，否则安全拒绝。排除及脱离／有歧义／过期范围绝不使用猜测标记。宿主 `@codemirror/view`／`@codemirror/state` 保持外部模块，通过 `registerEditorExtension` 注册，不安装或打包副本。
 
 **Like 和 Dislike** 使用独立、归操作者所有的 `reaction` 协作日志记录，ID 为 `<comment UUID>--<login>`，`value` 为 `like|dislike|neutral`。再次选择当前回应即撤回为中立。写入检查本人回应／评论／主题／原文版本，不修改他人评论。相同并发根选择收敛，不同值在本人明确解决／撤回前不计数，计数按成员去重。这不是决策选票或通知确认。`api.comments.react/reactions` 和 JSON `comment.react/comment.reactions` 共用原存储及容量限制。参见 [Comments 使用与限制](../orbit-comments/README.zh-CN.md#位置下划线与回应)。
 
-Comments 只在本机保存页边设置及评论页的筛选和排序（`data.json`），不保存恢复草稿。引用及上下文是共享协作日志数据；关闭视图／重载会丢失内存中的未保存草稿。页边便签和评论页卡片不是原生 Word 评论、修订跟踪或 `.docx` 实现。2026-10-20 的隔离宿主检查覆盖了页边便签、下划线分层和草稿便签（见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)）；该检查早于 2026-10-21 的改版和真正删除。输入法输入、其他主题及多设备同步仍未经验证。
+Comments 只在本机保存页边设置及评论页的筛选和排序（`data.json`），不保存恢复草稿。引用及上下文是共享协作日志数据；关闭视图／重载会丢失内存中的未保存草稿。页边便签和评论页卡片不是原生 Word 评论、修订跟踪或 `.docx` 实现。2026-10-20 的隔离宿主检查覆盖了页边便签、下划线分层和草稿便签，2026-10-21 的隔离检查覆盖了改版及可撤销的两级删除（见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)）。输入法输入、其他主题及多设备同步仍未经验证。
 
 ## 白板快照
 
@@ -117,7 +119,7 @@ Comments 只在本机保存页边设置及评论页的筛选和排序（`data.js
 
 ## 决策与所有者意图
 
-Decisions 提供 `/decision`、`/vote` 建议，也接受 `/决策`、`/投票`，并注册可由 Obsidian 核心 Slash commands 功能调用的命令。Markdown 围栏只含决策 ID。看板任务／候选项操作会打开 Decisions 预填好的**发起决策**对话框，看板的**新建决策**和 Decisions 的 `api.create` 打开同一个创建对话框，Agent `decision.propose` 则直接保存草稿；这样创建的决策会在 `Agent/collaboration/decisions/` 中获得引用笔记。所有者可以连同选票和讨论永久删除决策；引用笔记未被改动时会移到回收站。
+Decisions 提供 `/decision`、`/vote` 建议，也接受 `/决策`、`/投票`，并注册可由 Obsidian 核心 Slash commands 功能调用的命令。Markdown 围栏只含决策 ID。看板任务／候选项操作会打开 Decisions 预填好的**发起决策**对话框，看板的**新建决策**和 Decisions 的 `api.create` 打开同一个创建对话框，Agent `decision.propose` 则直接保存草稿；这样创建的决策会在 `Agent/collaboration/decisions/` 中获得引用笔记。所有者可以连同选票和讨论删除决策：它会从所有视图中消失，未被改动的引用笔记移到回收站，**撤销**（或之后的恢复）会把这些全部带回。所有者也可以归档决策：归档后结果和讨论仍可查看，但不再接受投票、评论或所有者修改，并单独列出，直到取消归档。Agent 页面的审阅决策会推动该页面的审阅：选择其**通过**或**需修改**选项会改变页面的状态和横幅。
 
 **已保存定义即使处于草稿状态也不可变。** 修改问题／选项／资格／模式／“其他”设置／法定人数／截止时间须新建提案。草稿表示尚未开始投票，不表示已保存定义可以编辑。只有所有者显式开始投票、结束／重新开始投票或记录结论。把已结束且已记录的结果应用到关联任务，是独立的经审阅／确认的所有者操作；多数票、法定人数、截止时间、链接或扫描器绝不自动执行。
 
@@ -129,7 +131,7 @@ Decisions 提供 `/decision`、`/vote` 建议，也接受 `/决策`、`/投票`�
 
 ## 本地提醒
 
-可选的 [Orbit Notify 适配器](../orbit-notify/README.zh-CN.md) 读取同一收件箱，提供带本机横幅测试的 macOS／Windows 原生横幅、分**动态**和**待办**两个标签页并渲染内容摘录的右侧栏收件箱，以及延后（**稍后提醒**）。它还以只读命令读取仓库的 Git 历史（`git-history.js`、`activity.js`）：其他成员的提交到达后，连同发送者通知每位成员与其有关的事，例如提及（包括 `@all`）、对其文字或页面的评论、回复、对其文字的编辑以及决策结果。Agent 会话可以用 `notify.review` 请操作者审阅已完成的工作。连续的更新在每次刷新中合并为一条收件箱条目和一个横幅。每个身份首次基线静默处理，后续到达通过独立的本机投递回执去重。不增加居中弹窗回退、Git 写入、Git 传输或后台推送服务器，实际可见性由系统权限与专注设置控制。其构建生成的原生模块来自 `Pi/pi-notify/shared/notification.js`，不维护第二份实现。Identity 的 `remindersEnabled` 控制状态提示；Notify 另有本地横幅开关。参见[通知协议（英文）](CONTRACT.md#notifications-and-git-activity)和[设计说明（英文）](../../docs/orbit-notifications-design.md)。
+可选的 [Orbit Notify 适配器](../orbit-notify/README.zh-CN.md) 读取同一收件箱，提供带本机横幅测试的 macOS／Windows 原生横幅、分**动态**和**待办**两个标签页的右侧栏收件箱（已读条目收进**已读**组，渲染内容摘录）、延后（**稍后提醒**），并在每条待办上提供完成它的操作（审阅意见、**完成**、**设置截止日期**、**转为任务**、投票或回复）。它还以只读命令读取仓库的 Git 历史（`git-history.js`、`activity.js`）：其他成员的提交到达后，连同发送者通知每位成员与其有关的事，例如提及（包括 `@all`）、分配给其的任务、对其文字或页面的评论、回复、对其文字的编辑以及决策结果。Agent 会话可以用 `notify.review` 请操作者审阅已完成的工作。连续的更新在每次刷新中合并为一条收件箱条目和一个横幅。每个身份首次基线静默处理，后续到达通过独立的本机投递回执去重。不增加居中弹窗回退、Git 写入、Git 传输或后台推送服务器，实际可见性由系统权限与专注设置控制。其构建生成的原生模块来自 `Pi/pi-notify/shared/notification.js`，不维护第二份实现。Identity 的 `remindersEnabled` 控制状态提示；Notify 另有本地横幅开关。参见[通知协议（英文）](CONTRACT.md#notifications-and-git-activity)和[设计说明（英文）](../../docs/orbit-notifications-design.md)。
 
 Identity 管理 **ReminderService**：本机的应用内收件箱、常驻 **Orbit 提醒：…**（Orbit reminders: …）状态计数及新条目状态提示，**不自动弹出提醒 Notice**。使用 **Orbit Identity: 查看我的提醒**（Show my reminders）打开；启用 Orbit Notify 后，该命令和状态计数会打开 Notify 的收件箱。在 Identity 自己的收件箱中，**打开条目**（Open item）将 `task` 提醒交给 Board、`decision` 交给 Decisions、`document` 交给 Comments 插件打开，`page` 提醒直接打开其页面。**在本机标为已读**（Acknowledge on this device）只消除本机该版本提醒。Identity 本机的 **`remindersEnabled` 默认为 `true`**，控制新条目状态提示及其本地 `shown` 回执记录；关闭后收件箱及待处理计数仍可用，不改变共享状态。明确操作的错误／验证 Notice 属于独立反馈，仍保留。
 
@@ -139,39 +141,42 @@ Identity 管理 **ReminderService**：本机的应用内收件箱、常驻 **Orb
 - 没有截止日期的已指派任务：**截止日期待确认**（Deadline needs confirmation），不编造或写入日期。
 - **三天内**（包括今天）到期或已逾期的已指派任务：**即将到期**／**已逾期**（Due soon／Overdue），条件仍满足时使用每日本地日历提醒键。
 - 带 **`status: review`**、已指派且未归档的整篇文档记录：待编辑审阅，**即使执行状态已完成／已取消仍提醒**。编辑审阅与执行状态分开；归档记录被排除。
-- 投票中的决策里有资格、尚无有效未撤回本人选票的参与者；草稿或已到截止时间的投票中决策的所有者也收到处理／审阅提醒。不自动投票、结束投票、记录结论或应用结果。
+- 投票中的决策里有资格、尚无有效未撤回本人选票的参与者；草稿或已到截止时间的投票中决策的所有者也收到处理／审阅提醒。Agent 页面的审阅决策不产生这些提醒，下方页面的审阅提醒就是这次审阅唯一的待办；处于审阅中的页面通过 `orbit_review_decision` 关联的决策，以及标题以 `审阅：` 开头、选项恰好为 `approve` 和 `revise` 的决策，都算作审阅决策。不自动投票、结束投票、记录结论或应用结果。
 - 他人在未删除、无冲突的任务／决策／文档评论中通过显式登录名／无歧义别名或 `@all` 进行的提及，也包括选区主题。文档／选区提醒要求 Orbit Comments 的评论服务提供已验证、当前允许的原文绑定，且根评论未解决、无冲突。缺少服务／绑定时不生成这些提醒；不推断原文重新关联或编辑。
-- 允许访问、未归档，且带 `origin: agent`、`status: review` 及列出操作者的 `orbit_reviewers` 的页面：**Agent 页面等待你审阅**（Agent page waits for your review），直到有人移除 `status: review`。这类页面只显示这一条审阅提醒，不再另显示文档审阅提醒。
+- 允许访问、未归档的待审阅 Agent 页面（`origin: agent`、`status: review`、`orbit_reviewers`）：页面待审阅时，每位审阅人收到 **Agent 页面等你审阅**（Agent page waits for your review）；每轮修改完成后，每位审阅人收到一次 **页面已修改，等你复审**（Revised page waits for your re-review）；要求修改期间，每位作者收到 **审阅人要求修改你的页面**（Changes were requested on your page）。审阅进入下一步时，对应提醒消失。这类页面只显示这一条审阅提醒，不再另显示文档审阅提醒。
 
 冲突记录被排除；阻止操作的设置／工作区／协作日志诊断会使收件箱不可用。操作者／扫描范围失效及诊断错误会立即清空并重新渲染已打开的收件箱，避免保留旧操作者内容。其他成员只有在共享数据通过外部同步到达其设备、且运行 Obsidian／Identity 后，才会收到自己的提醒。**不实现推送、邮件或离线远程投递。多设备投递／验收仍未经验证。** 本地轮询不是同步或投递证明。
 
-Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱。列表 `kind` 为 `task`、`decision`、`document` 或 `page`；文档／选区评论提及使用 `document`，Agent 页面审阅使用 `page`，整篇文档任务／审阅提醒仍使用 `task`。每行都带有 `category`。提醒 ID 按对象保持稳定（每项任务指派、文档审阅、投票、草稿、评论提及和审阅页面各一个）；只有即将到期、已逾期和到期决策提醒每日更新。本次升级一次性改变了 ID，因此升级前已确认的提醒可能再出现一次。已展示／已确认回执保存在 **`<config>/plugins/orbit-identity/reminders.json`**，不进入协作日志或共享状态，须排除在 Git／同步之外。`shown` 记录新条目状态提示，不证明收件箱条目已读。确认不完成工作、不清除审阅、不投票，也不证明其他成员收到提醒；记录变化和每日截止键可产生新提醒。重置本地回执可能让旧提醒重新出现。请求／结果及回执限制见 [CONTRACT.md（英文）](CONTRACT.md#local-reminder-service)。
+Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱。列表 `kind` 为 `task`、`decision`、`document` 或 `page`；文档／选区评论提及使用 `document`，Agent 页面审阅使用 `page`，整篇文档任务／审阅提醒仍使用 `task`。每行都带有 `category`，审阅行还带有 `review`（状态）和 `round`（轮次）。提醒 ID 按对象保持稳定（每项任务指派、文档审阅、投票、草稿和评论提及各一个，审阅页面按页面、状态和轮次各一个）；只有即将到期、已逾期和到期决策提醒每日更新。已转为任务或已被决策关联的提及／请求、已归档的决策和审阅决策，不再单独产生提醒。本次升级一次性改变了 ID，因此升级前已确认的提醒可能再出现一次。已展示／已确认回执保存在 **`<config>/plugins/orbit-identity/reminders.json`**，不进入协作日志或共享状态，须排除在 Git／同步之外。`shown` 记录新条目状态提示，不证明收件箱条目已读。确认不完成工作、不清除审阅、不投票，也不证明其他成员收到提醒；记录变化和每日截止键可产生新提醒。重置本地回执可能让旧提醒重新出现。请求／结果及回执限制见 [CONTRACT.md（英文）](CONTRACT.md#local-reminder-service)。
 
 ## 存储、历史与迁移
 
 | 仓库位置 | 职责 |
 | --- | --- |
-| `Agent/collaboration/events/` | 成员、旧任务、评论、本人回应、共享视图、决策和选票的不可变 UUID JSON 协作日志事件；新事件写在这里。只有所有者删除评论或决策时才会移除事件文件。 |
-| `Agent/collaboration/purged/` | 不含内容的删除回执（`{schema, id, actor, at, entities}`）：记录谁在何时删除了哪些记录，从不包含其文字。它们是共享协作记录；设备收到回执后即隐藏被删除的记录。 |
+| `Agent/collaboration/events/` | 成员、旧任务、评论、本人回应、共享视图、决策和选票的不可变 UUID JSON 协作日志事件；新事件写在这里。只有打包流程会在历史记录包写入并读回核对之后移除事件文件；删除只是隐藏记录。 |
+| `Agent/collaboration/packs/` | 已完结的协作日志主题的不可变历史记录包（正文 `<uuid>.json`，索引 `<uuid>.index.json`）：已结束或草稿状态的决策、已解决的文档讨论串和删除记录（任务的讨论串从不移动）。启动时只读取索引；需要某些记录时才读取正文；写入已打包的主题前，会先把它的事件写回松散文件（见[分层存储与容量（英文）](CONTRACT.md#storage-tiers-and-capacity)）。旧版本不读取此文件夹。 |
+| `Agent/collaboration/purged/` | 不含内容的删除回执（`{schema, id, actor, at, entities}`）：记录谁在何时删除了哪些记录，从不包含其文字。它们是共享协作记录；设备收到回执后即隐藏被删除的记录，恢复时移除回执。 |
+| `Agent/collaboration/flags/` | 不含内容的记录标记；`archived` 把一项决策设为只读并单独列出，直到其所有者取消归档。2026-10-21 之前的构建会忽略此文件夹。 |
 | `Agent/collaboration/index/` | 按观察者生成的派生 Markdown 快照，包含原文上下文。 |
-| `Agent/collaboration/history/` | 仅追加的意图、完成和观察记录。 |
+| `Agent/collaboration/history/` | 仅追加的意图、完成和观察记录。各设备超过 30 天的记录会移入 `history/packs/`（正文和索引），见[历史记录协议（英文）](CONTRACT.md#index-snapshots-and-observation-history)。 |
 | `团队/成员与分工/<alias> (@<login>)/任务与待办.md` | 新任务的权威来源：成员状态节中的稳定 ID 任务块。 |
 | `团队/成员与分工/<alias> (@<login>)/个人看板.md`、`团队/进展汇报/周报/<alias> (@<login>)/` | 个人看板链接及受管理周报文件夹。 |
 | `Agent/collaboration/member-folders/` | 所有权映射及可恢复的文件夹操作；与文件夹标记一同保留。 |
 | 扫描范围内带 `orbit_kind: document-task` 的 Markdown | 显式加入的整篇文档任务；执行字段存于 frontmatter，保留原正文及编辑审阅。 |
+| 带 `origin: agent` 和 `orbit_reviewers` 的 Agent 页面 | front matter 中的审阅状态（`status: review`、`orbit_review`、`orbit_review_round`、`orbit_review_decision`），以及正文首行的红色 `> [!danger] Agent 撰写 · …` 横幅，两者都由 Identity 的审阅服务写入（见 [Agent 页面审阅（英文）](CONTRACT.md#agent-page-reviews)）。 |
 | `Agent/collaboration/tasks/` | 早期逐任务 Markdown 笔记，仍可读取，不静默迁移。 |
-| `Agent/collaboration/decisions/` | 生成的提案引用笔记，不是第二套定义存储。删除决策时，未改动的引用笔记会移到回收站。 |
+| `Agent/collaboration/decisions/` | 生成的提案引用笔记，不是第二套定义存储。删除决策时，未改动的引用笔记会移到回收站；恢复决策时会重新创建它。 |
 | `Agent/collaboration/canvases/` | 新建的 JSON Canvas 1.0 白板快照，含关联原文文件、说明文字、分组及已纳入项之间的依赖边。 |
 | `Agent/collaboration/members.json` | 可选名册来源的派生快照，不是自行加入证据。 |
 | `Agent/collaboration/settings.json` | 共享扫描范围／名册设置。 |
 | `Agent/collaboration/tasks.base` | 任务笔记的原生 Bases 定义。 |
-| `.orbit-collab/events/` | 仍读取的旧协作日志；已验证事件逐字节镜像到新目录，原件保留。所有者删除记录时，也会移除这些记录事件的旧副本。 |
+| `.orbit-collab/events/` | 仍读取的旧协作日志；已验证事件逐字节镜像到新目录，原件保留。 |
 | `<config>/plugins/orbit-identity/data.json`、`creation-baseline.json` | 本机偏好与创建跟踪路径，绝不是共享操作者覆盖。 |
 | `<config>/plugins/orbit-identity/reminders.json` | 本机的已展示／已确认提醒回执，不是共享投递或接受证据。 |
-| `<config>/plugins/orbit-board/data.json` | Orbit Board 的本机显示设置：布局（留空表示随窗格宽度切换）、分组、每个页签的排序、**显示待规划和已取消**、**提及显示为头像**及讨论页的类型筛选。 |
+| `<config>/plugins/orbit-board/data.json` | Orbit Board 的本机显示设置：布局（留空表示随窗格宽度切换）、分组、每个页签的排序、**显示待规划和已取消**、**提及显示为头像**、讨论页的类型筛选，以及“决策”页的已归档组是否展开。 |
 | `<config>/plugins/orbit-comments/data.json` | Orbit Comments 的本机设置：页边、页边宽度和已解决讨论，以及评论页的筛选（`listFilter`）和排序（`listSort`）。 |
 | `<config>/plugins/orbit-notify/data.json` | Orbit Notify 的本机通知状态（schema 2）：偏好、回执、合并时间、Git 读取位置及收件箱，不含笔记或评论文字。 |
-| Obsidian 本地存储 `orbit-notify-device` | Notify 在本机为该仓库保存的横幅测试回答和所选标签；不是文件。 |
+| Obsidian 本地存储 `orbit-notify-device` | Notify 在本机为该仓库保存的横幅测试回答、所选标签、“已读”组的展开状态及待办的已读标记；不是文件。 |
 
 两处协作日志中的相同 UUID 相同事件会去重，不重复计数；不同副本阻止写入，须保留并审阅。迁移不删除旧文件夹，也不把旧任务转换为 Markdown。身份有效时，启动可创建受管理存储、镜像事件及持久化派生索引；“加载始终不写任何内容”的旧假设不再成立。
 
@@ -181,9 +186,9 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 
 协作日志事件包含协议版本、实体／ID、操作者登录名、ISO 时间、因果父事件和字段补丁。覆盖依据因果关系，而不是时钟排序。独立字段合并；不同并发值保持显式冲突，不计入数量／选票统计。兼容的同时首次成员卡片／选票／回应保留所有根事件：同值收敛，异值须解决。
 
-解决操作观察所有当前头事件，并提供全部冲突字段。本地协作日志写入串行化，对已审阅版本使用预期头事件保护。损坏、未知字段／协议、缺失父事件、意外文件、无效的删除回执和 Git 冲突标记会阻止写入。内存中最后完整的协作日志快照可带诊断继续读取，但重启不能从无效数据重建它。不得自动选择“ours/theirs”、删除事件来隐藏故障，或把原生文件编辑视为分布式事务。
+解决操作观察所有当前头事件，并提供全部冲突字段。本地协作日志写入串行化，对已审阅版本使用预期头事件保护。损坏、未知字段／协议、缺失父事件、意外文件、无效的删除回执或记录标记和 Git 冲突标记会阻止写入。内存中最后完整的协作日志快照可带诊断继续读取，但重启不能从无效数据重建它。不得自动选择“ours/theirs”、删除事件来隐藏故障，或把原生文件编辑视为分布式事务。
 
-限制仍为**单个协作日志事件 64 KiB、10,000 个不同事件、每实体 1,000 个事件**。超过容量前停止写入，仍可读取。协作日志每五秒及聚焦时轮询，Markdown 随扫描范围内的文件事件／显式扫描更新。该有界设计面向小型工作区，没有历史压缩；接近容量前安排经审阅的迁移，不得删除历史腾空间。
+限制：**单个协作日志事件 64 KiB**；只有活跃条目（可见记录的松散事件）达到 **50,000 条**时才停止写入新事件；单条记录拒绝第 1,001 个事件；事件更多的记录也不会导致加载失败（超过 1,000 个事件时只读，超过 5,000 个时略去并给出提示）。协作日志的大小不会导致加载失败：已完结的主题会移入历史记录包，需要时才载入（见[分层存储与容量（英文）](CONTRACT.md#storage-tiers-and-capacity)）。达到上限时仍可结束决策、解决或删除评论，也仍可删除、归档和打包；其中删除和打包能腾出空间。协作日志每五秒及聚焦时轮询，只读取新增或改动过的文件；Markdown 随扫描范围内的文件事件／显式扫描更新。
 
 ## 本地 Agent CLI
 
@@ -203,7 +208,7 @@ node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input 
 
 三个参数都必填。桥接程序先向 Obsidian 查询所选仓库的路径，比较解析后的根目录，再发送请求，仅有注册名称不足够。它输出 JSON 结果或错误；宿主没有返回结果时，重试写入前先检查 Obsidian，因为操作可能已成功。请求／结果文件包含笔记文字时应保持私有。
 
-显式创建使用 `document.create`（默认 `Author: []`，操作者仅作审计记录），追加贡献者使用 `document.author`，受保护的 frontmatter 编辑使用 `document.update`；确定性索引使用 `workspace.query`／`workspace.scan`，[白板快照](#白板快照)使用 `workspace.canvas`，受保护编辑／接受使用任务操作，提案及主动所有者操作使用决策操作。`reminders.list`／`reminders.ack` 查询或确认当前操作者的[本地提醒](#本地提醒)，绝不代表共享完成状态或远程回执。`notify.review` 请操作者审阅已完成的工作（一个横幅和一条“动态”），`notify.list` 读取通知收件箱；供审阅的 Agent 页面应带 `origin: agent`、`status: review` 和 `orbit_reviewers`。[CONTRACT.md（英文）](CONTRACT.md) 定义所有请求字段、所需当前 `expectedHeads`／任务版本、默认值和失败语义。不要把编辑派生 JSON 索引当作另一套 API，也不要让扫描器推断作者／决策。没有任何请求可以删除内容：删除评论或决策只能在界面中进行，或通过 Identity 的 `api.purge`。
+显式创建使用 `document.create`（默认 `Author: []`，操作者仅作审计记录），追加贡献者使用 `document.author`，受保护的 frontmatter 编辑使用 `document.update`；确定性索引使用 `workspace.query`／`workspace.scan`，[白板快照](#白板快照)使用 `workspace.canvas`，受保护编辑／接受使用任务操作，提案及主动所有者操作使用决策操作。`reminders.list`／`reminders.ack` 查询或确认当前操作者的[本地提醒](#本地提醒)，绝不代表共享完成状态或远程回执。`notify.review` 请操作者审阅已完成的工作（一个横幅和一条“动态”），`notify.list` 读取通知收件箱；供审阅的 Agent 页面应带 `origin: agent`、`status: review` 和 `orbit_reviewers`。`review.list` 和 `review.timeline` 读取审阅，`review.request` 为页面创建审阅决策，`review.revised` 报告修改已完成；Agent 从不通过审阅或要求修改。[CONTRACT.md（英文）](CONTRACT.md) 定义所有请求字段、所需当前 `expectedHeads`／任务版本、默认值和失败语义。不要把编辑派生 JSON 索引当作另一套 API，也不要让扫描器推断作者／决策。没有任何请求可以删除内容：删除评论或决策只能在界面中进行，或通过 Identity 的 `api.purge`。`journal.receipts` 列出删除记录，`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。
 
 ## 构建、安装与分发
 
@@ -217,11 +222,11 @@ node Obsidian/orbit-collab-core/build.mjs
 
 按各插件文档使用安装器，或将其 **`main.js`、`manifest.json`、`styles.css`** 复制到 `<vault>/<config>/plugins/<id>/`。替换前禁用插件，将已安装的使用方与 Identity 同时更新，然后先启用 Identity，再启用使用方。不要把本核心目录或源码适配器当插件安装。安装器不会启用插件或修改 Git／同步设置。使用稳定副本，保留本地安装链接／配置。
 
-外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。`data.json`、`creation-baseline.json`、`reminders.json`、布局、缓存、备份和 `community-plugins.json` 留在本机。`Agent/collaboration/purged/` 中的删除回执是共享记录，应与事件一起分发。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
+外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。`data.json`、`creation-baseline.json`、`reminders.json`、布局、缓存、备份和 `community-plugins.json` 留在本机。`Agent/collaboration/purged/` 中的删除回执、`Agent/collaboration/flags/` 中的记录标记，以及 `Agent/collaboration/packs/` 和 `Agent/collaboration/history/packs/` 中的历史记录包都是共享记录，应与事件一起分发。若 Git 忽略了某个历史记录包文件夹，Orbit 会在移除任何文件之前停止打包。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
 
 ## 隐私与信任边界
 
-不使用模型、遥测、头像／身份网络请求或付费服务。本套件**不提交、拉取、推送，也不实现同步**；Orbit Notify 只用 `rev-parse`、`cat-file`、`merge-base`、`log`、`diff` 和 `blame` 读取 Git 历史。五秒协作日志轮询是本地刷新，不是传输。如果需要且获授权，五秒 Git 间隔属于另行配置的 **Obsidian Git**，不是 Orbit 集成功能。共享 JSON／Markdown 可能包含扫描范围内的源文本、标签、登录名、评论、选票、“其他”回答及旧版本。白板导出还保留说明文字、人员、原文路径及依赖；没有锚点时文件卡片可能展示整篇笔记。后续原文编辑或排除设置不会擦除已有快照。扫描前排除敏感路径，传输、访问和备份由外部管理。删除你自己的评论或决策会从仓库中移除其事件文件，以及其回复、回应和选票的事件文件，并留下只含操作者、时间和记录 ID 的回执；但无论这样删除，还是后续编辑或卸载，都不能擦除 Git 历史、备份或尚未同步的设备中已有的副本。
+不使用模型、遥测、头像／身份网络请求或付费服务。本套件**不提交、拉取、推送，也不实现同步**；Orbit Notify 只用 `rev-parse`、`cat-file`、`merge-base`、`log`、`diff` 和 `blame` 读取 Git 历史。五秒协作日志轮询是本地刷新，不是传输。如果需要且获授权，五秒 Git 间隔属于另行配置的 **Obsidian Git**，不是 Orbit 集成功能。共享 JSON／Markdown 可能包含扫描范围内的源文本、标签、登录名、评论、选票、“其他”回答及旧版本。白板导出还保留说明文字、人员、原文路径及依赖；没有锚点时文件卡片可能展示整篇笔记。后续原文编辑或排除设置不会擦除已有快照。扫描前排除敏感路径，传输、访问和备份由外部管理。删除你自己的评论或决策时，它连同其回复、回应和选票会被一份只含操作者、时间和记录 ID 的回执隐藏；事件文件仍留在仓库和 Git 中，因此删除可以撤销。无论删除、归档、后续编辑还是卸载，都不会从仓库、Git 历史、备份或尚未同步的设备中擦除这些文字。
 
 Git noreply 身份是**署名，不是认证**。仓库编辑者可以冒充操作者或修改历史。普通 UI／API 所有权检查是协作规则，不是 ACL 或密码学审计。提供本地应用内提醒，但不提供推送／邮件或离线远程提醒投递、实时共编／在线状态、不记名投票、完整 Linear／Notion 对等功能、任意数据库构建器或跨记录回滚保证。
 
@@ -236,9 +241,9 @@ node --test Obsidian/orbit-notify/test/*.test.cjs
 node --test scripts/release-policy.test.mjs
 ```
 
-`--check` 将原生镜像、生成的构建文件和看板生成的样式表与其源文件比较，不改写它们。在本目录运行 `npm run check` 会对每个共享模块和词典文件、`agent.mjs`、Comments 插件入口（`src/plugin.js`）及其安装器做语法检查，然后运行 `build.mjs --check`。夹具覆盖共享规则及适配器／安装器；原生 Markdown、署名、重复任务和提案回归仍在扩充。没有夹具覆盖 `Journal.purge`、删除回执、跳过 Excalidraw 绘图或包名形式的标记；`board-upgrade.test.cjs` 只用替身 `purge` 检查删除按钮。请对当前集成源码运行上述命令；早先结果不能证明本次升级通过，也不承诺固定测试数量。离线检查不是宿主验收或发布批准。仅语法级 LSP 输出不是类型检查；本 JavaScript 实现使用运行时验证。
+`--check` 将原生镜像、生成的构建文件和看板生成的样式表与其源文件比较，不改写它们。在本目录运行 `npm run check` 会对每个共享模块和词典文件、`agent.mjs`、Comments 插件入口（`src/plugin.js`）及其安装器做语法检查，然后运行 `build.mjs --check`。夹具覆盖共享规则及适配器／安装器；原生 Markdown、署名、重复任务和提案回归仍在扩充。没有夹具覆盖 `Journal.purge`、`restore`、`archive`、删除回执、记录标记、审阅服务、审阅轨迹、日期选择器、`assigned-task` 动态行、Notify 的待办操作、跳过 Excalidraw 绘图或包名形式的标记；`board-upgrade.test.cjs` 只用替身 `purge` 检查评论删除菜单、占位及永久删除确认，`native.test.cjs` 检查把提及转为任务时会固定原文。请对当前集成源码运行上述命令；早先结果不能证明本次升级通过，也不承诺固定测试数量。离线检查不是宿主验收或发布批准。仅语法级 LSP 输出不是类型检查；本 JavaScript 实现使用运行时验证。
 
-2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)。该检查早于 2026-10-21 的改版和真正删除；之后的检查见该记录，删除回执在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
+2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 
 发布策略登记仍是阻碍：现行策略没有登记这个协作插件组合，通常只允许每次发布一个已登记工具。同步开发 0.0.2 不代表可绕过此限制。发布前维护者须按已批准的[发布流程（英文）](../../docs/releases.md)解决登记／分组，再相对 `origin/main` 验证候选版本。获批发布分支登记后，验证器调用形式为：
 
@@ -250,6 +255,6 @@ node scripts/release-policy.mjs --base origin/main --head HEAD --branch "$APPROV
 
 ## 卸载与许可证
 
-保存所需草稿，禁用／移除目标插件目录；链接安装只移除链接。保留原生笔记、`Agent/collaboration/` 与旧 `.orbit-collab/events/`。移除 Identity 会使使用方只读／不可用；删除插件不擦除署名、任务笔记、历史或 Git 副本。所有者在界面中删除自己的评论或决策时，会连带移除其他成员在其下的回复、回应和选票；除此之外，删除共享历史须另行协调授权。
+保存所需草稿，禁用／移除目标插件目录；链接安装只移除链接。保留原生笔记、`Agent/collaboration/` 与旧 `.orbit-collab/events/`。移除 Identity 会使使用方只读／不可用；删除插件不擦除署名、任务笔记、历史或 Git 副本。所有者在界面中删除自己的评论或决策时，会连带隐藏其他成员在其下的回复、回应和选票，直到该所有者恢复它们；删除共享历史须另行协调授权。
 
 [MIT](../../LICENSE) © 2026 Orbit Labs contributors。见[更新日志](CHANGELOG.zh-CN.md)。

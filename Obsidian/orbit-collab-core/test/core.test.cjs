@@ -200,14 +200,14 @@ test("identical concurrent initial ballots converge", async () => {
   assert.equal(tallyDecision(a.journal.get("decision", id), a.journal.list("ballot")).voters, 1);
 });
 test("at journal capacity reads work and the next append writes nothing", async () => {
-  const a = setup(); a.adapter.dirs.add(ROOT);
-  for (let i = 0; i < 10000; i++) {
+  const limit = 100, a = setup(); a.adapter.dirs.add(ROOT); a.journal = new Journal({ adapter: a.adapter, actor: () => "alice", limits: { activeEvents: limit } });
+  for (let i = 0; i < limit; i++) {
     const id = newId(), actor = `user${i}`;
     a.adapter.files.set(`${ROOT}/${id}.json`, JSON.stringify({ schema: 1, id, entity: "member", entityId: actor,
       actor, at: "2026-01-01T00:00:00.000Z", parents: [], patch: { owner: actor, label: actor } }));
   }
   a.adapter.files.set(`${ROOT}/.DS_Store`, "ignored");
-  await a.journal.refresh(); assert.equal(a.journal.list("member").length, 10000);
-  await assert.rejects(a.journal.mutate("member", "alice", { label: "alice" }), /capacity reached/);
-  assert.equal(a.adapter.files.size, 10001); await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
+  await a.journal.refresh(); assert.equal(a.journal.list("member").length, limit);
+  await assert.rejects(a.journal.mutate("member", "alice", { label: "alice" }), /50,000 active entries/);
+  assert.equal(a.adapter.files.size, limit + 1); await a.journal.refresh(); assert.deepEqual(a.journal.errors(), []);
 });

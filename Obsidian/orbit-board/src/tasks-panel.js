@@ -1,8 +1,9 @@
 "use strict";
 
 // Tasks tab: OrbitBoardView methods applied by plugin.js. The board layout shows one lane per status (or member), each
-// scrolling on its own; the list layout is one scroll region with sticky group headers. A card body opens its source;
-// details, the comment toggle and the ⋯ menu are quiet hover actions. Moving and reordering are drag and drop.
+// scrolling on its own; the list layout is one scroll region with sticky group headers. A card body opens its source
+// (details for Orbit-managed tasks); details, the comment toggle and the ⋯ menu are quiet hover actions. Moving and
+// reordering are drag and drop.
 const { setIcon } = require("obsidian");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t, language } = require("../../orbit-collab-core/i18n");
@@ -12,7 +13,8 @@ const {
   renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
   subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin,
 } = require("./ui");
-const { TaskEditorModal } = require("./task-modals");
+const { TaskEditorModal, documentLinks, noteName } = require("./task-modals");
+const { warmRecord } = require("./decisions-panel");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
 const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
@@ -233,6 +235,18 @@ const tasksPanel = {
       due.title = t("Due {date}", { date: value.due });
       due.classList.toggle("is-overdue", isOverdue(value));
     }
+    // Up to two linked documents; each opens its note without opening the card, the rest fold into "+N".
+    const documents = documentLinks(task);
+    for (const path of documents.slice(0, 2)) {
+      const doc = button(meta, "", () => { void this.runTask("Open linked note", () => this.plugin.openNote(path), doc); }, "orbit-ui-chip orbit-board-doc-chip-card");
+      setIcon(element(doc, "span", "orbit-board-glyph"), "file-text");
+      element(doc, "span", "orbit-board-doc-name").textContent = noteName(path);
+      doc.title = path.replace(/\.md$/i, ""); doc.dataset.focusKey = `${task.id}-doc-${path}`;
+    }
+    if (documents.length > 2) {
+      const more = element(meta, "span", "orbit-ui-chip orbit-board-doc-more", `+${documents.length - 2}`);
+      more.title = documents.slice(2).map(noteName).join(language() === "en" ? ", " : "、");
+    }
     const progress = subtaskProgress(task, snapshot.tasks), count = progress.total ? `${progress.done}/${progress.total}` : "";
     if (children) {
       const folded = Boolean(this.folded.get(`children:${task.id}`));
@@ -270,13 +284,20 @@ const tasksPanel = {
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
       { title: value.decisionId ? "View linked decision" : "Propose decision", icon: "vote", disabled: !value.decisionId && !writable,
-        action: () => value.decisionId ? this.plugin.openDecision(value.decisionId) : this.plugin.propose(task.id) },
+        action: () => value.decisionId ? this.openLinkedDecision(value.decisionId) : this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
       // Inline todos live in their source line, which has no archive flag.
       (!task.source || task.source.managed) && "separator",
       (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
         disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
+  },
+
+  // A packed (settled) linked decision loads before its dialog opens, so the dialog shows it at once; a pack that
+  // cannot be read is reported in the status line under "View linked decision".
+  async openLinkedDecision(id) {
+    await warmRecord(this.plugin, "decision", id);
+    return this.plugin.openDecision(id);
   },
 
   async copyTaskLink(task) {
@@ -293,9 +314,11 @@ const tasksPanel = {
     await api.mutate("task", task.id, { archived }, { expectedHeads: task.heads });
   },
 
-  // A card opens its source document at the task line; a journal task without one opens its details.
+  // A card opens its source document at the task line. Member task files and task notes are Orbit's data format, not
+  // reading material, so those cards open details instead ("Open source" stays in details and the ⋯ menu); a journal
+  // task without a source or note opens its details too.
   openCard(task) {
-    return taskLocation(task) ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
+    return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
   cardKey(event, card, task, siblings, groupKey, writable) {

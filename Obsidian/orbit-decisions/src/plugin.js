@@ -6,6 +6,8 @@ const { STORE, lineContext, safePath, archivedPath } = require("../../orbit-coll
 const { newId, validLogin, parseDecisionBlock, tallyDecision } = require("./core");
 // The two-step red delete of the comment threads, so deleting a decision looks and behaves the same.
 const { deleteButton } = require("../../orbit-collab-core/discussion");
+// Review decisions: the page each one reviews, its state and steps, and the review trajectory.
+const { openTrajectory, reviewsByDecision, reviewSteps, stateChip, roundChip, relativeTime, VERDICT_STEPS } = require("../../orbit-collab-core/trajectory");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
@@ -198,13 +200,19 @@ function cascadeCounts(api, id) {
   } catch (_) { return { ballots: 0, comments: 0 }; }
 }
 
-// The armed delete text, phrased like the comment threads' ("…, N replies will be deleted too").
+// The armed delete text: what leaves every view with the decision, and that the deletion can be undone.
 function armedText({ ballots, comments }) {
   const parts = [
     ballots ? t(ballots === 1 ? "1 ballot" : "{count} ballots", { count: ballots }) : "",
     comments ? t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) : "",
   ].filter(Boolean);
-  return parts.length ? t("Click again to delete. {items} will be deleted too.", { items: parts.join(t(" and ")) }) : t("Click again to delete");
+  return parts.length ? t("Click again to remove this decision with its {items} from every view. You can restore it.", { items: parts.join(t(" and ")) })
+    : t("Click again to remove this decision from every view. You can restore it.");
+}
+
+// "Archived · Alice 3 days ago": who archived the decision and when.
+function archivedText(api, archived) {
+  return t("Archived · {name} {time}", { name: personName(api, archived?.actor), time: relativeTime(Date.parse(archived?.at || "")) });
 }
 
 // Render display-only Markdown; raw HTML is text, never injected into the DOM.
@@ -408,9 +416,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
-    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "layout-change"]) {
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "layout-change"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
     }
+    // A review decision shows its page's state, which changes with the page's front matter.
+    const cache = this.plugin.app.metadataCache;
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", file => { if (this.review && file?.path === this.review.path) this.refresh(); }));
     this.refresh();
     // The document button appears once the decision's note is known.
     void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
@@ -432,16 +443,26 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.titleEl.setAttribute("aria-level", "2");
     const chips = element(hero, "div", undefined, "orbit-decisions-chips");
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
+    this.archivedChip = chip(chips, t("Archived"), "gray", "orbit-decisions-archived-chip");
+    this.reviewChip = chip(chips, t("Page review"), "cyan", "orbit-decisions-review-chip");
     this.deadlineEl = chip(chips, "", "gray", "orbit-decisions-deadline");
     this.priorityEl = chip(chips, "", "gray", "orbit-decisions-priority");
-    this.deadlineEl.hidden = this.priorityEl.hidden = true;
+    this.deadlineEl.hidden = this.priorityEl.hidden = this.archivedChip.hidden = this.reviewChip.hidden = true;
     this.metaEl = element(hero, "div", undefined, "orbit-ui-meta orbit-decisions-meta");
+    // Archived: one muted line naming who archived it and when; the dialog below is read-only.
+    this.archivedEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-archived-banner");
+    this.archivedEl.setAttribute("role", "status"); this.archivedEl.hidden = true;
     this.bannerEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-banner");
     this.bannerEl.dataset.tone = "warning";
     this.bannerEl.setAttribute("role", "status");
     const layout = element(root, "div", undefined, "orbit-decisions-layout");
     this.content = element(layout, "div", undefined, "orbit-decisions-main");
     this.sideEl = element(layout, "aside", undefined, "orbit-decisions-side");
+    // A review decision: the reviewed page with its state, the steps its options do not cover, and its trajectory.
+    this.reviewEl = element(this.content, "section", undefined, "orbit-decisions-review");
+    this.reviewEl.hidden = true;
+    this.reviewBody = element(this.reviewEl, "div", undefined, "orbit-decisions-review-body");
+    this.reviewStatus = feedbackLine(this.reviewEl);
     this.outcomeEl = element(this.content, "div", undefined, "orbit-decisions-outcome");
     this.contextEl = element(this.content, "section", undefined, "orbit-decisions-context");
     this.ballotEl = element(this.content, "section", undefined, "orbit-decisions-ballot");
@@ -492,6 +513,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const end = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
     this.deleteSlot = element(start, "span", undefined, "orbit-decisions-delete");
     this.renderDeleteButton(t("Click again to delete"));
+    // The owner archives a decision (read-only, listed apart) or brings it back.
+    this.archiveButton = kitButton(start, "Archive", () => this.plugin.guard(() => this.setArchived(!this.lastDecision?.archived), this.ownerStatus), { icon: "archive", mods: ["quiet"] });
+    this.archiveButton.hidden = true;
     this.documentButton = kitButton(start, "Open source", () => this.plugin.guard(async () => {
       if (!await this.plugin.openDocument(this.id)) throw new Error("This decision is not in any note yet.");
       this.closeDialog?.();
@@ -573,7 +597,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.closeDiscussion();
         clearMarkdown(this, this.root);
         this.root.remove();
-        Object.assign(this, { definitionKey: null, definitionConflictRevision: null, outcomeInput: null, outcomeOptions: null, factCells: null, outcomeKey: null, contextKey: null, metaKey: null, deleteButton: null, deleteLabel: null });
+        Object.assign(this, { definitionKey: null, definitionConflictRevision: null, outcomeInput: null, outcomeOptions: null, factCells: null, outcomeKey: null, contextKey: null, metaKey: null, deleteButton: null, deleteLabel: null, reviewKey: null });
         this.buildShell();
         this.advanced.open = advancedOpen;
       }
@@ -660,8 +684,20 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
     const allowed = !values.eligible?.length || values.eligible.includes(this.actor);
     const writable = !stale && !conflict && !diagnostics.length && Boolean(this.actor);
-    this.canEdit = writable && allowed && !tally.closed && !this.busy;
-    this.canManage = writable && values.owner === this.actor && !this.busy;
+    // An archived decision is read-only: results, votes and the discussion stay; only its owner may unarchive it.
+    const archived = Boolean(decision.archived);
+    this.archived = archived;
+    this.root.dataset.archived = String(archived);
+    this.archivedChip.hidden = !archived;
+    this.archivedEl.hidden = !archived;
+    if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
+    this.canEdit = writable && allowed && !tally.closed && !this.busy && !archived;
+    this.canManage = writable && values.owner === this.actor && !this.busy && !archived;
+    this.canArchive = writable && values.owner === this.actor && !this.busy && typeof api?.archive === "function";
+    // A review decision follows its page: options perform review steps, owner steps move to the page.
+    this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
+    this.reviewWritable = writable && !archived && !this.busy;
+    this.renderReview(this.review);
     this.renderMeta(values, api, decision);
     this.renderFacts(values, api, stale || conflict);
     if (this.definitionConflictRevision !== this.decisionRevision) {
@@ -679,6 +715,53 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderOther(tally);
     this.updateOwner(values, api, stale || conflict, tally);
     this.scheduleDeadline(values.closesAt, values.status);
+  }
+
+  // The reviewed page: name (opens it), review state and round, the steps the options do not cover (a revision report,
+  // reopening), and the trajectory. Rebuilt only when the page's review changes, so its status line survives refreshes.
+  renderReview(review) {
+    this.reviewChip.hidden = !review;
+    this.reviewEl.hidden = !review;
+    const key = JSON.stringify([review, this.reviewWritable, language()]);
+    if (this.reviewKey === key) return;
+    this.reviewKey = key;
+    this.reviewBody.replaceChildren();
+    if (!review) return;
+    const app = this.plugin.app;
+    element(this.reviewBody, "h3", t("Reviewed page"), "orbit-ui-modal-section-title");
+    const row = element(this.reviewBody, "div", undefined, "orbit-decisions-review-row");
+    const page = element(row, "button", undefined, "orbit-decisions-review-page");
+    page.type = "button";
+    if (typeof setIcon === "function") setIcon(element(page, "span", undefined, "orbit-decisions-glyph"), "file-text");
+    element(page, "span", review.title, "orbit-decisions-review-title");
+    page.title = review.path;
+    page.addEventListener("click", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus));
+    stateChip(row, review.state); roundChip(row, review.round);
+    element(row, "span", undefined, "orbit-ui-spacer");
+    const steps = this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [];
+    reviewSteps(row, review, { app, steps, report: (text, tone) => report(this.reviewStatus, text, tone === "error" ? "error" : "success"), onDone: () => this.refresh() });
+    kitButton(row, "Review trajectory", () => this.plugin.guard(() => openTrajectory(app, review.path), this.reviewStatus), { icon: "git-graph", mods: ["quiet", "small"] });
+  }
+
+  // Archive or unarchive the owner's decision; an archived one is read-only and listed apart.
+  async setArchived(archive) {
+    if (!this.canArchive || this.busy) return;
+    const actor = this.actor, expected = this.decisionRevision;
+    this.busy = true;
+    this.refresh();
+    try {
+      const api = await freshIdentity(this.plugin.app, actor);
+      if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
+      const decision = api.get("decision", this.id);
+      if (!decision || decision.values.owner !== actor) throw new Error("Only the owner can update a conflict-free decision.");
+      if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
+      if (archive) await api.archive("decision", this.id, { expectedHeads: decision.heads });
+      else await api.unarchive("decision", this.id);
+      report(this.ownerStatus, t(archive ? "Archived. Votes, results and the discussion stay readable." : "Unarchived. Voting and comments are available again."));
+    } finally {
+      this.busy = false;
+      this.refresh();
+    }
   }
 
   // Who proposed it and when.
@@ -716,7 +799,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.taskInput = pick("taskId", () => {});
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
-    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor;
+    // An archived decision shows plain values, even to its owner.
+    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor && !this.archived;
     const setText = (key, text) => { cells[key].text.textContent = text; };
     cells.owner.text.replaceChildren();
     if (values.owner) person(cells.owner.text, api, values.owner); else setText("owner", t("Unknown"));
@@ -920,6 +1004,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   // Voting needs no extra confirm: a choice saves at once. "Other" waits for its written answer.
   choose(id, values) {
+    if (this.review) return this.plugin.guard(() => this.reviewVerdict(id), this.ballotStatus);
     if (!this.canEdit || !this.draft || this.busy) return;
     const choices = new Set(this.draft.choices);
     if (values.mode === "single") {
@@ -937,6 +1022,24 @@ class DecisionRenderChild extends MarkdownRenderChild {
     return this.plugin.guard(() => this.saveBallot(!choices.size), this.ballotStatus);
   }
 
+  // A review decision's options approve the page or request changes through the review service, so the page's state,
+  // its banner and this decision stay in step (a bare ballot would leave the page behind).
+  async reviewVerdict(option) {
+    const review = this.review, to = VERDICT_STEPS[option];
+    if (!review || !to || !this.reviewWritable || !review.next.includes(to)) return;
+    const reviews = provider(this.plugin.app)?.reviews;
+    if (reviews?.version !== 1) throw new Error("Update and enable Orbit Identity first.");
+    this.busy = true;
+    this.refresh();
+    try {
+      await reviews.transition(review.path, to, { expected: review.state });
+      report(this.ballotStatus, t("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }));
+    } finally {
+      this.busy = false;
+      this.refresh();
+    }
+  }
+
   updateDirtyLabel() {
     if (!this.dirtyLabel) return;
     this.dirtyLabel.textContent = this.draft?.dirty ?
@@ -945,9 +1048,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   updateBallot(values, tally, own, state) {
-    const multiple = values.mode === "multiple";
+    const multiple = values.mode === "multiple", review = this.review;
     this.ballotHelp.textContent = t(state.stale ? "Provider unavailable. Any local draft is kept in this view." :
       state.conflict || state.diagnostics.length ? "Voting is read-only until the journal is repaired." :
+      this.archived ? "This decision is archived. Unarchive it to vote again." :
+      review ? review.state === "approved" ? "The page passed review. Reopen the review to change it."
+        : !review.canReview ? "Only the page's reviewers give a verdict here." : "Choose Approve or Request changes; the page's review state and banner update too." :
       values.status === "draft" ? values.owner === this.actor ? "Voting has not started. Start it when the options are ready." : "Voting has not started yet." :
       tally.closed ? "Voting has ended." :
       !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot." :
@@ -958,7 +1064,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     for (const [id, view] of this.optionElements) {
       const selected = Boolean(this.draft?.choices.has(id));
       const count = tally.counts[id] || 0;
-      view.control.disabled = !this.canEdit;
+      view.control.disabled = review ? !this.reviewWritable || !review.next.includes(VERDICT_STEPS[id]) : !this.canEdit;
       view.control.setAttribute("aria-checked", String(selected));
       view.control.classList.toggle("is-selected", selected);
       view.control.classList.toggle("is-leading", count > 0 && count === leading);
@@ -989,7 +1095,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const resolutionReady = !conflict || (resolvable && this.draft?.resolve);
     this.saveButton.disabled = !this.canEdit || !resolutionReady;
     this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !resolutionReady;
-    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || tally.closed;
+    // A review verdict changes with the page's state, never by withdrawing it here.
+    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || tally.closed || Boolean(review) || this.archived;
     const label = id => id === "other" ? t("Other") : values.options?.find((item) => item.id === id)?.label || t("Unavailable option");
     this.ballotSaved.textContent = conflict ? t(resolvable ?
       "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More." :
@@ -1064,19 +1171,27 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.leadingEl.hidden = !leaders.length;
     setLabel(this.ownerSaveButton, t(this.concluding === "outcome" ? "Save outcome" : "End voting"));
     for (const control of [this.outcomeInput, this.rationaleInput, this.ownerSaveButton]) control.disabled = !this.canManage || unavailable;
-    // Footer: the owner's next step is the one primary action.
-    const status = values.status;
-    if (owner && api) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
-    this.deleteButton.hidden = !owner;
+    // Footer: the owner's next step is the one primary action. A review decision opens and closes with its page's
+    // review steps, and an archived one only offers to unarchive it.
+    const status = values.status, frozen = this.archived || Boolean(this.review);
+    if (owner && api && !this.archived) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
+    this.deleteButton.hidden = !owner || this.archived;
     this.deleteButton.disabled = !this.canManage;
-    this.closeButton.hidden = !owner || Boolean(this.concluding);
+    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || Boolean(this.concluding);
+    setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
+    const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
+    if (glyph && glyph.dataset.icon !== (this.archived ? "archive-restore" : "archive") && typeof setIcon === "function") {
+      glyph.replaceChildren(); setIcon(glyph, this.archived ? "archive-restore" : "archive"); glyph.dataset.icon = this.archived ? "archive-restore" : "archive";
+    }
+    this.archiveButton.disabled = !this.canArchive || unavailable;
+    this.closeButton.hidden = !owner || Boolean(this.concluding) || frozen;
     setLabel(this.closeButton, t(status === "draft" ? "Start voting" : status === "closed" ? "Reopen voting" : "End voting and record the outcome"));
     this.closeButton.classList.toggle("mod-primary", status !== "closed");
     this.closeButton.classList.toggle("mod-quiet", status === "closed");
     this.closeButton.disabled = !this.canManage || unavailable;
-    this.reviseButton.hidden = !owner || status !== "closed" || Boolean(this.concluding);
+    this.reviseButton.hidden = !owner || status !== "closed" || Boolean(this.concluding) || frozen;
     this.reviseButton.disabled = !this.canManage || unavailable;
-    this.applyButton.hidden = !owner || status !== "closed" || !values.outcome || !values.taskId || Boolean(this.concluding);
+    this.applyButton.hidden = !owner || status !== "closed" || !values.outcome || !values.taskId || Boolean(this.concluding) || frozen;
     this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
     this.applyButton.disabled = !this.canManage || unavailable;
     this.updateOwnerDraftLabel();
@@ -1299,17 +1414,20 @@ class DecisionCardChild extends MarkdownRenderChild {
       this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable" : "This decision was deleted.");
       return;
     }
-    const values = decision.values, conflict = hasConflicts(decision);
+    const values = decision.values, conflict = hasConflicts(decision), archived = Boolean(decision.archived);
     let tally = null;
     try { tally = conflict ? null : tallyDecision(decision, ballots); } catch (_) { tally = null; }
-    const state = decisionState(values, { conflict, closed: tally?.closed });
+    const state = archived ? { state: "archived", label: "Archived", tone: "gray" } : decisionState(values, { conflict, closed: tally?.closed });
     renderMarkdown(this, this.titleEl, values.title || t("Decision"), app, this.sourcePath);
     this.statusEl.textContent = t(state.label);
     this.statusEl.dataset.tone = state.tone;
     this.statusEl.dataset.state = state.state;
     this.root.dataset.state = state.state;
-    this.root.classList.toggle("is-muted", values.status === "closed");
+    // An archived decision reads like the dialog: results and the thread stay, without vote or comment controls.
+    this.root.dataset.archived = this.discussionEl.dataset.archived = String(archived);
+    this.root.classList.toggle("is-muted", values.status === "closed" || archived);
     this.metaEl.replaceChildren();
+    if (archived) element(this.metaEl, "span", archivedText(api, decision.archived), "orbit-decisions-archived-note");
     if (values.closesAt && values.status !== "closed") element(this.metaEl, "span", t(Date.parse(values.closesAt) <= Date.now() ? "Ended {date}" : "Closes {date}", { date: dateLabel(values.closesAt) }));
     if (tally && values.status !== "draft") {
       const total = values.eligible?.length || 0;
@@ -1322,7 +1440,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     const priority = priorityOf(values);
     if (priority !== "none" && values.status !== "closed") chip(this.metaEl, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority]);
     const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null;
-    const canVote = Boolean(tally) && !tally.closed && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
+    const canVote = !archived && Boolean(tally) && !tally.closed && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
     this.voteButton.hidden = !canVote;
     // Only a vote still to cast is the card's primary action.
     const voted = Boolean(own) && !own.values.withdrawn;
@@ -1409,7 +1527,7 @@ class OpenDecisionModal extends Modal {
     const api = provider(this.app);
     let records = [];
     try { records = api ? api.list("decision") : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
-    const signature = JSON.stringify([language(), Boolean(api), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record)])]);
+    const signature = JSON.stringify([language(), Boolean(api), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived)])]);
     if (signature === this.signature) return;
     this.signature = signature;
     clearMarkdown(this.markdownOwner, this.listEl);
@@ -1417,11 +1535,14 @@ class OpenDecisionModal extends Modal {
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
     if (!api) { element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
     if (!records.length) { element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
-    const active = records.filter(record => record.values?.status !== "closed"), closed = records.filter(record => record.values?.status === "closed");
+    // Archived decisions are listed apart, in their own group that starts folded.
+    const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
+    const active = live.filter(record => record.values?.status !== "closed"), closed = live.filter(record => record.values?.status === "closed");
     const order = (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)]
       || String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
     const state = this.plugin.listState ||= new Map();
-    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false]]) {
+    this.reviews = reviewsByDecision(this.app);
+    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
       const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
       details.open = state.has(key) ? state.get(key) : defaultOpen;
       details.addEventListener("toggle", () => state.set(key, details.open));
@@ -1439,12 +1560,14 @@ class OpenDecisionModal extends Modal {
     const values = record.values || {};
     const conflict = hasConflicts(record);
     const deadline = values.status === "open" && values.closesAt && Date.parse(values.closesAt) <= Date.now();
-    const state = decisionState(values, { conflict, closed: deadline });
+    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : decisionState(values, { conflict, closed: deadline });
+    const review = this.reviews?.get(record.id) || null;
     const row = element(parent, "div", undefined, "orbit-decisions-row");
     row.dataset.state = state.state;
     row.tabIndex = 0;
     row.setAttribute("role", "button");
     chip(row, t(state.label), state.tone, "orbit-decisions-status");
+    if (review) chip(row, t("Page review"), "cyan", "orbit-decisions-review-chip");
     const title = element(row, "div", undefined, "orbit-decisions-row-title");
     // Rendered links must not act inside the row; the row and its icons own interaction.
     title.setAttribute("inert", "");
@@ -1457,6 +1580,7 @@ class OpenDecisionModal extends Modal {
     if (logins.length > 3) element(people, "span", `+${logins.length - 3}`, "orbit-decisions-more");
     const actions = element(row, "div", undefined, "orbit-decisions-row-actions");
     const open = (options) => this.plugin.guard(() => { this.close(); this.plugin.openDecision(record.id, options); }, this.feedback);
+    if (review) iconButton(actions, "git-graph", "Review trajectory", () => this.plugin.guard(() => { this.close(); return openTrajectory(this.app, review.path); }, this.feedback));
     iconButton(actions, "message-square", "Discussion", () => open({ discussion: true }));
     iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => {
       await this.plugin.copy(decisionBlock(record.id));
@@ -1595,6 +1719,8 @@ class CreateDecisionModal extends Modal {
     const where = this.source?.path ? t("Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : this.defaults.taskId ? t("Linked to the task “{title}”", { title: this.defaults.title || t("Untitled task") }) : "";
     if (where) element(hero, "p", where, "orbit-ui-meta");
+    // A non-blocking note, for example a source line that could not be pinned.
+    if (this.defaults.note) element(hero, "div", this.defaults.note, "orbit-ui-banner orbit-decisions-create-note").dataset.tone = "warning";
     const form = this.form = element(this.contentEl, "form", undefined, "orbit-decisions-form");
     this.titleInput = element(form, "input", undefined, "orbit-decisions-title-input");
     this.titleInput.type = "text";
@@ -1667,7 +1793,7 @@ class CreateDecisionModal extends Modal {
     element(head, "span", undefined, "orbit-ui-spacer");
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
-    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small"] });
+    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
     const self = this;
@@ -1897,8 +2023,11 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     new CreateDecisionModal(this, null, api.getActor(), defaults).open();
   }
 
-  // The decision's generated reference note, else the first note outside archives that embeds its block.
+  // A review decision's page; else the decision's generated reference note, else the first note outside archives that
+  // embeds its block.
   async locate(id) {
+    const review = reviewsByDecision(this.app).get(id);
+    if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
     const reference = `${STORE}/decisions/${id}.md`;
     if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
     const needle = JSON.stringify({ id });
@@ -1915,6 +2044,12 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     return null;
   }
 
+  async openPage(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || file.extension !== "md") throw new Error("This page is not available for review.");
+    await this.app.workspace.getLeaf(false).openFile(file);
+  }
+
   async openDocument(id) {
     const found = await this.locate(id);
     const file = found && this.app.vault.getAbstractFileByPath(found.path);
@@ -1923,8 +2058,9 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     return true;
   }
 
-  // True deletion of the actor's own decision with its ballots and discussion (Identity purge), then its generated
-  // reference note goes to the trash. A user note that merely embeds the block is never touched.
+  // Deletes the actor's own decision with its ballots and discussion from every view (Identity purge hides them; the
+  // events stay), then its generated reference note goes to the trash. A user note that merely embeds the block is never
+  // touched. One notice offers to undo it.
   async deleteDecision(id, expectedHeads) {
     const api = requireIdentity(this.app);
     if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
@@ -1934,13 +2070,43 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       try { if (generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
       catch (error) { new Notice(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(error) })); }
     }
+    this.offerUndo(id);
     return keys;
   }
 
+  // The dialog closes after a deletion, so a short notice carries "Undo" (Identity restores the decision, its ballots,
+  // its discussion and its generated note).
+  offerUndo(id) {
+    const api = provider(this.app);
+    let receipt = "";
+    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+    if (!receipt || typeof api.restore !== "function") { new Notice(t("Decision deleted.")); return; }
+    const doc = globalThis.activeDocument || globalThis.document;
+    const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
+    line.className = "orbit-decisions-undo-notice";
+    line.append(doc.createTextNode(t("Decision deleted.")));
+    const undo = doc.createElement("button");
+    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
+    line.append(undo); fragment.append(line);
+    const notice = new Notice(fragment, 10000);
+    undo.addEventListener("click", event => {
+      event.stopPropagation(); undo.disabled = true;
+      void this.guard(async () => { await api.restore(receipt); notice.hide?.(); new Notice(t("Decision restored.")); });
+    });
+  }
+
   async proposeFromTask(id) {
-    const api = await freshIdentity(this.app); const task = api.get("task", id);
+    const api = await freshIdentity(this.app);
+    let task = api.get("task", id);
     if (!task || hasConflicts(task)) throw new Error("Refresh the source task or request before proposing a decision.");
-    new CreateDecisionModal(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values) }).open();
+    // An unpinned mention or request gets a block ID on its source line first, so the candidate ID that the decision
+    // keeps in taskId survives later edits of its text. Without permission it stays unpinned and the dialog says so.
+    let note = "";
+    if (["mention", "request"].includes(task.nativeKind) && task.source && !task.source.managed && !task.source.stable && typeof api.workspace?.pinTask === "function") {
+      try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
+      catch (error) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(error) }); }
+    }
+    new CreateDecisionModal(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values), note }).open();
   }
 
   async request(request) {

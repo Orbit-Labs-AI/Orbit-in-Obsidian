@@ -1,0 +1,51 @@
+"use strict";
+// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
+const { loginList } = require("./markdown");
+const { documentAuthors } = require("./document-metadata");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent 撰写";
+// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const BANNERS = Object.freeze({
+  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
+  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
+// edit the page reports a revision.
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+
+// Review state of one page from its front matter, or null when the page is not an agent page under review.
+// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
+// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+function reviewState(frontmatter) {
+  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
+  const reviewers = loginList(frontmatter.orbit_reviewers);
+  if (!reviewers.length) return null;
+  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+  const open = frontmatter.status === "review";
+  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
+  if (!state) return null;
+  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
+  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+}
+function bannerLine(state, reviewers, actor = "") {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
+  return `${MARKER} · ${BANNERS[state](who)}`;
+}
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+function withBanner(raw, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };

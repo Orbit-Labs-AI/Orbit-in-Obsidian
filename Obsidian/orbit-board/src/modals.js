@@ -34,6 +34,7 @@ function chip(parent, text, tone = "gray", raw = false) {
   return node;
 }
 
+let dialogSerial = 0;
 class BoardModal extends Modal {
   constructor(plugin) {
     super(plugin.app);
@@ -48,9 +49,12 @@ class BoardModal extends Modal {
     this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
     if (size) this.modalEl.classList.add(`mod-${size}`);
     this.contentEl.classList.add("orbit-board-modal");
-    this.modalEl.setAttribute("aria-label", t(title));
     this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
     this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
+    // Named by its visible heading: Obsidian shows an aria-label on the dialog as a hover tooltip.
+    this.heading.id = `orbit-board-dialog-title-${++dialogSerial}`;
+    this.modalEl.removeAttribute("aria-label");
+    this.modalEl.setAttribute("aria-labelledby", this.heading.id);
     this.plugin.modals.add(this);
     this.bindPrimaryKey();
   }

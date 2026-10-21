@@ -60,6 +60,38 @@ function parseLog(text) {
   }
   return commits;
 }
+// fileLog output: a header of five positional tokens (an empty body stays a token), then status entries of that commit.
+function parseFileLog(text) {
+  const tokens = text.split("\0"), commits = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) {
+      const [sha, email = "", time = "", subject = "", body = ""] = tokens.slice(i + 1, i + 6); i += 5;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      commits.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, subject: subject.trim(),
+        assisted: /^Assisted-by:/mi.test(body), path: "", oldPath: "" });
+      continue;
+    }
+    const match = /^([ACDMRT])\d*$/.exec(token), current = commits.at(-1);
+    if (!match || !current) continue;
+    const two = "RC".includes(match[1]), first = tokens[++i] || "", second = two ? tokens[++i] || "" : "";
+    if (!current.path) { current.path = two ? second : first; current.oldPath = two ? first : ""; }
+  }
+  return commits;
+}
+// Numstat with -z: "added\tremoved\tpath", or "added\tremoved\t" followed by the old and new paths of a rename.
+function parseNumstat(text) {
+  const tokens = text.split("\0"), counts = new Map(); let sha = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^\n+/, "");
+    if (token === MARK) { sha = tokens[++i] || ""; continue; }
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
+    if (!match || !SHA.test(sha)) continue;
+    if (!match[3]) i += 2;
+    if (!counts.has(sha)) counts.set(sha, { added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
+  }
+  return counts;
+}
 function parseRaw(text) {
   const tokens = text.split("\0"), changes = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -137,6 +169,19 @@ class GitHistory {
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
       `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"));
+  }
+  // One page's history, newest first, following renames: author, time, subject, whether the message carries an
+  // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
+  async fileLog(path, limit = 60) {
+    const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(200, Math.max(1, limit)) : 60;
+    const common = ["log", "--follow", `-n${count}`, "-M", "-z", "--no-color", "--no-show-signature"];
+    const [names, stats] = await Promise.all([
+      this.run([...common, "--name-status", `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%s%x00%b`, "--", file], { maxBuffer: LARGE }),
+      this.run([...common, "--numstat", `--format=%x00${MARK}%x00%H`, "--", file], { maxBuffer: LARGE }),
+    ]);
+    const commits = parseFileLog(names.stdout.toString("utf8")), counts = parseNumstat(stats.stdout.toString("utf8"));
+    for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
+    return commits;
   }
   async diff(base, head) {
     const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });

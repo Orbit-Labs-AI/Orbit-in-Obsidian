@@ -15,12 +15,19 @@
 - 成员选择器：顶部为搜索框；每行显示头像、别名和 `@login`；只在名册中的成员带**未加入**标签；选择多人时使用复选框和**应用**。方向键移动，空格勾选，Enter 应用。保存期间选择器保持打开，被拒绝时直接在其中显示原因；多选时保留不在名册中的已选登录名。
 - 设置分为“身份”“新笔记”“提醒”“隐私”几组。**保存设置**一行中的**保存**负责保存偏好，取代原来的 **Save preferences**；该行会提示是否有未保存的更改。
 - 状态栏项显示你的头像；身份缺失、文件夹待重命名或有问题需要处理时，头像上会出现圆点。
+- 提醒随 Agent 页面审阅变化：页面待审阅时，审阅人收到 **Agent 页面等你审阅**，每轮修改完成后收到一次 **页面已修改，等你复审**；作者收到 **审阅人要求修改你的页面**。页面的审阅决策不提醒投票，因此一次审阅只有一条提醒。已转为任务或已被决策关联的提及／请求，以及已归档的决策，不再单独产生提醒。
+- 五秒刷新只读取新增或改动过的协作日志文件：Identity 把 Obsidian 的文件索引（`fileStat`）交给协作日志，内容未变时刷新不再重新读取和投影所有事件。共享日志不再在 10,000 条处停止，见下文的分层存储。
+- 以下情况作为状态栏问题显示，从不弹窗：容量提醒（达到 50,000 条活跃条目的 60%、达到上限，或松散文件超过 100,000 个）、打包失败、协作日志提示（跳过的历史记录包文件、超过 1,000 或 5,000 次更改的条目、被 Git 忽略的历史记录包）、无法读取的任务历史记录文件（已跳过并保留）以及任务历史记录打包失败。
+- 共享 Orbit 界面组件对齐整理：新增对齐变量（`--orbit-ui-inset`、`--orbit-ui-section-gap`、`--orbit-ui-label-width`、`--orbit-ui-line`、`--orbit-ui-avatar`、`--orbit-ui-indent`、`--orbit-ui-list-indent`）和 `mod-flush`（位于行首的轻量按钮对齐到边缘）；渲染列表的符号、编号和复选框挂在文字边缘之外；分组箭头位于边缘；属性标签与值的第一行居中对齐；日期和成员选择器的输入框、高亮和文字共用同一边缘。
 
 ### 新增
 
-- `api.purge(kind, id, {expectedHeads})` 永久删除你自己的评论（连同其回复及这些评论的回应）或决策（连同其选票和讨论），在 `Agent/collaboration/purged/` 写入不含内容的回执，并返回被删除的 `kind/id` 键。删除任务评论时，会立即重写该任务在成员任务文档中的评论列表。
-- 共享的 **Orbit UI 组件库**（Orbit UI kit）位于 Identity 的样式表中：按钮、图标按钮、彩色标签、计数、分段控件、分区、卡片、Markdown 渲染容器、折叠长文本、横幅、对话框布局、属性列表和表单字段。Board、Decisions、Comments 和 Notify 都使用它。
+- `api.purge(kind, id, {expectedHeads})` 用 `Agent/collaboration/purged/` 中不含内容的回执，让你自己的评论（连同其回复及这些评论的回应）或决策（连同其选票和讨论）从所有视图中隐藏，并返回被隐藏的 `kind/id` 键；事件仍留在仓库和 Git 中。`api.hidden`、`api.receipts` 和 `api.restore` 用于查看和撤销删除，`api.archive`／`api.unarchive` 归档你自己的决策（只读，单独列出）。删除或恢复任务评论时，会立即重写该任务在成员任务文档中的评论列表；恢复决策时会重新创建其引用笔记。JSON 请求 `journal.receipts` 和 `journal.restore` 列出删除记录并撤销操作者本人的删除。
+- Agent 页面审阅：`api.reviews`（`list`、`get`、`transition`、`timeline`、`ensureDecision`）把每个页面的审阅状态保存在其 front matter 和红色的“Agent 撰写”横幅中，把每次审阅意见记录在审阅决策上，并把页面的 Git 提交、审阅意见和评论汇集为时间线。新增事件 `orbit-reviews:changed`，以及 JSON 请求 `review.list`、`review.timeline`、`review.request` 和 `review.revised`。
+- `task.accept` 接受可选的 `values`（标题、说明、负责人、优先级、截止日期、标签、项目、周期、状态），并先固定提及的原文。
+- 共享的 **Orbit UI 组件库**（Orbit UI kit）位于 Identity 的样式表中：按钮、图标按钮、彩色标签、计数、分段控件、分区、卡片、Markdown 渲染容器、折叠长文本、横幅、对话框布局、属性列表和表单字段，以及共用的日期选择器和审阅样式。Board、Decisions、Comments 和 Notify 都使用它。
 - `renderPerson` 为每个头像和提及标签设置 `data-initials`。
+- 协作日志分层存储：`api.isCold(kind, id)`、`api.coldTopics(spec)`、`api.thaw(spec)`、`api.capacity()` 和 `api.packedEvent(id, key, batch)`（供 Git 动态使用）；JSON 请求 `journal.capacity`、`journal.cold`、`journal.thaw` 和 `journal.compact`，`journal.receipts` 现在会先载入已打包的删除记录，以便显示其标签。Identity 每次启动后执行一次打包，约在第一次没有诊断问题的刷新两分钟后；活跃条目达到上限的 80% 或上次打包失败时，最多每小时再执行一次。
 
 ### 此前未发布的变更
 
@@ -65,7 +72,7 @@
 - 周期刷新失败保留在 Identity 状态栏和诊断中，不再反复弹出右上角通知。用户明确操作仍保留反馈；评论写入失败在草稿旁提示。
 - 说明本地 `language` 偏好：套件默认简体中文、可切换英文，不翻译已保存内容或协议标识。
 - 新增受保护的自动成员／周报文件夹，命名为 `<alias> (@<login>)`，并提供个人看板链接及权威成员任务文档。本人别名重命名通过 `app.fileManager.renameFile`，检查链接更新、所有权、操作者、排除、打开编辑器及同名冲突；保留手写文件夹、映射及部分操作历史。
-- 结构化标题／列表提及只解析无歧义别名。新范围覆盖整个安全 Markdown 笔记库；保留已有显式范围及所有受保护路径／物理路径排除。提及提升创建独立任务，绝不改写来源。
+- 结构化标题／列表提及只解析无歧义别名。新范围覆盖整个安全 Markdown 笔记库；保留已有显式范围及所有受保护路径／物理路径排除。提及提升创建独立任务，不转换或移动原文。
 - 明确本地权限／编辑者保护与 ACL 的区别、旧任务／历史兼容、未知作者，以及外部配置的 Obsidian Git。不声称新测试通过、宿主验收或已经发布。
 
 ### 0.0.2 迭代（尚未发布）

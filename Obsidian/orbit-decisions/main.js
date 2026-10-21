@@ -33,6 +33,8 @@ const { STORE, lineContext, safePath, archivedPath } = __orbitUse("orbit-collab-
 const { newId, validLogin, parseDecisionBlock, tallyDecision } = __orbitUse("orbit-collab-core/core.js");
 // The two-step red delete of the comment threads, so deleting a decision looks and behaves the same.
 const { deleteButton } = __orbitUse("orbit-collab-core/discussion.js");
+// Review decisions: the page each one reviews, its state and steps, and the review trajectory.
+const { openTrajectory, reviewsByDecision, reviewSteps, stateChip, roundChip, relativeTime, VERDICT_STEPS } = __orbitUse("orbit-collab-core/trajectory.js");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
@@ -225,13 +227,19 @@ function cascadeCounts(api, id) {
   } catch (_) { return { ballots: 0, comments: 0 }; }
 }
 
-// The armed delete text, phrased like the comment threads' ("…, N replies will be deleted too").
+// The armed delete text: what leaves every view with the decision, and that the deletion can be undone.
 function armedText({ ballots, comments }) {
   const parts = [
     ballots ? t(ballots === 1 ? "1 ballot" : "{count} ballots", { count: ballots }) : "",
     comments ? t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) : "",
   ].filter(Boolean);
-  return parts.length ? t("Click again to delete. {items} will be deleted too.", { items: parts.join(t(" and ")) }) : t("Click again to delete");
+  return parts.length ? t("Click again to remove this decision with its {items} from every view. You can restore it.", { items: parts.join(t(" and ")) })
+    : t("Click again to remove this decision from every view. You can restore it.");
+}
+
+// "Archived · Alice 3 days ago": who archived the decision and when.
+function archivedText(api, archived) {
+  return t("Archived · {name} {time}", { name: personName(api, archived?.actor), time: relativeTime(Date.parse(archived?.at || "")) });
 }
 
 // Render display-only Markdown; raw HTML is text, never injected into the DOM.
@@ -435,9 +443,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
-    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "layout-change"]) {
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "layout-change"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
     }
+    // A review decision shows its page's state, which changes with the page's front matter.
+    const cache = this.plugin.app.metadataCache;
+    if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", file => { if (this.review && file?.path === this.review.path) this.refresh(); }));
     this.refresh();
     // The document button appears once the decision's note is known.
     void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
@@ -459,16 +470,26 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.titleEl.setAttribute("aria-level", "2");
     const chips = element(hero, "div", undefined, "orbit-decisions-chips");
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
+    this.archivedChip = chip(chips, t("Archived"), "gray", "orbit-decisions-archived-chip");
+    this.reviewChip = chip(chips, t("Page review"), "cyan", "orbit-decisions-review-chip");
     this.deadlineEl = chip(chips, "", "gray", "orbit-decisions-deadline");
     this.priorityEl = chip(chips, "", "gray", "orbit-decisions-priority");
-    this.deadlineEl.hidden = this.priorityEl.hidden = true;
+    this.deadlineEl.hidden = this.priorityEl.hidden = this.archivedChip.hidden = this.reviewChip.hidden = true;
     this.metaEl = element(hero, "div", undefined, "orbit-ui-meta orbit-decisions-meta");
+    // Archived: one muted line naming who archived it and when; the dialog below is read-only.
+    this.archivedEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-archived-banner");
+    this.archivedEl.setAttribute("role", "status"); this.archivedEl.hidden = true;
     this.bannerEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-banner");
     this.bannerEl.dataset.tone = "warning";
     this.bannerEl.setAttribute("role", "status");
     const layout = element(root, "div", undefined, "orbit-decisions-layout");
     this.content = element(layout, "div", undefined, "orbit-decisions-main");
     this.sideEl = element(layout, "aside", undefined, "orbit-decisions-side");
+    // A review decision: the reviewed page with its state, the steps its options do not cover, and its trajectory.
+    this.reviewEl = element(this.content, "section", undefined, "orbit-decisions-review");
+    this.reviewEl.hidden = true;
+    this.reviewBody = element(this.reviewEl, "div", undefined, "orbit-decisions-review-body");
+    this.reviewStatus = feedbackLine(this.reviewEl);
     this.outcomeEl = element(this.content, "div", undefined, "orbit-decisions-outcome");
     this.contextEl = element(this.content, "section", undefined, "orbit-decisions-context");
     this.ballotEl = element(this.content, "section", undefined, "orbit-decisions-ballot");
@@ -519,6 +540,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const end = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
     this.deleteSlot = element(start, "span", undefined, "orbit-decisions-delete");
     this.renderDeleteButton(t("Click again to delete"));
+    // The owner archives a decision (read-only, listed apart) or brings it back.
+    this.archiveButton = kitButton(start, "Archive", () => this.plugin.guard(() => this.setArchived(!this.lastDecision?.archived), this.ownerStatus), { icon: "archive", mods: ["quiet"] });
+    this.archiveButton.hidden = true;
     this.documentButton = kitButton(start, "Open source", () => this.plugin.guard(async () => {
       if (!await this.plugin.openDocument(this.id)) throw new Error("This decision is not in any note yet.");
       this.closeDialog?.();
@@ -600,7 +624,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.closeDiscussion();
         clearMarkdown(this, this.root);
         this.root.remove();
-        Object.assign(this, { definitionKey: null, definitionConflictRevision: null, outcomeInput: null, outcomeOptions: null, factCells: null, outcomeKey: null, contextKey: null, metaKey: null, deleteButton: null, deleteLabel: null });
+        Object.assign(this, { definitionKey: null, definitionConflictRevision: null, outcomeInput: null, outcomeOptions: null, factCells: null, outcomeKey: null, contextKey: null, metaKey: null, deleteButton: null, deleteLabel: null, reviewKey: null });
         this.buildShell();
         this.advanced.open = advancedOpen;
       }
@@ -687,8 +711,20 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
     const allowed = !values.eligible?.length || values.eligible.includes(this.actor);
     const writable = !stale && !conflict && !diagnostics.length && Boolean(this.actor);
-    this.canEdit = writable && allowed && !tally.closed && !this.busy;
-    this.canManage = writable && values.owner === this.actor && !this.busy;
+    // An archived decision is read-only: results, votes and the discussion stay; only its owner may unarchive it.
+    const archived = Boolean(decision.archived);
+    this.archived = archived;
+    this.root.dataset.archived = String(archived);
+    this.archivedChip.hidden = !archived;
+    this.archivedEl.hidden = !archived;
+    if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
+    this.canEdit = writable && allowed && !tally.closed && !this.busy && !archived;
+    this.canManage = writable && values.owner === this.actor && !this.busy && !archived;
+    this.canArchive = writable && values.owner === this.actor && !this.busy && typeof api?.archive === "function";
+    // A review decision follows its page: options perform review steps, owner steps move to the page.
+    this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
+    this.reviewWritable = writable && !archived && !this.busy;
+    this.renderReview(this.review);
     this.renderMeta(values, api, decision);
     this.renderFacts(values, api, stale || conflict);
     if (this.definitionConflictRevision !== this.decisionRevision) {
@@ -706,6 +742,53 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderOther(tally);
     this.updateOwner(values, api, stale || conflict, tally);
     this.scheduleDeadline(values.closesAt, values.status);
+  }
+
+  // The reviewed page: name (opens it), review state and round, the steps the options do not cover (a revision report,
+  // reopening), and the trajectory. Rebuilt only when the page's review changes, so its status line survives refreshes.
+  renderReview(review) {
+    this.reviewChip.hidden = !review;
+    this.reviewEl.hidden = !review;
+    const key = JSON.stringify([review, this.reviewWritable, language()]);
+    if (this.reviewKey === key) return;
+    this.reviewKey = key;
+    this.reviewBody.replaceChildren();
+    if (!review) return;
+    const app = this.plugin.app;
+    element(this.reviewBody, "h3", t("Reviewed page"), "orbit-ui-modal-section-title");
+    const row = element(this.reviewBody, "div", undefined, "orbit-decisions-review-row");
+    const page = element(row, "button", undefined, "orbit-decisions-review-page");
+    page.type = "button";
+    if (typeof setIcon === "function") setIcon(element(page, "span", undefined, "orbit-decisions-glyph"), "file-text");
+    element(page, "span", review.title, "orbit-decisions-review-title");
+    page.title = review.path;
+    page.addEventListener("click", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus));
+    stateChip(row, review.state); roundChip(row, review.round);
+    element(row, "span", undefined, "orbit-ui-spacer");
+    const steps = this.reviewWritable ? review.next.filter(to => !Object.values(VERDICT_STEPS).includes(to)) : [];
+    reviewSteps(row, review, { app, steps, report: (text, tone) => report(this.reviewStatus, text, tone === "error" ? "error" : "success"), onDone: () => this.refresh() });
+    kitButton(row, "Review trajectory", () => this.plugin.guard(() => openTrajectory(app, review.path), this.reviewStatus), { icon: "git-graph", mods: ["quiet", "small"] });
+  }
+
+  // Archive or unarchive the owner's decision; an archived one is read-only and listed apart.
+  async setArchived(archive) {
+    if (!this.canArchive || this.busy) return;
+    const actor = this.actor, expected = this.decisionRevision;
+    this.busy = true;
+    this.refresh();
+    try {
+      const api = await freshIdentity(this.plugin.app, actor);
+      if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
+      const decision = api.get("decision", this.id);
+      if (!decision || decision.values.owner !== actor) throw new Error("Only the owner can update a conflict-free decision.");
+      if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
+      if (archive) await api.archive("decision", this.id, { expectedHeads: decision.heads });
+      else await api.unarchive("decision", this.id);
+      report(this.ownerStatus, t(archive ? "Archived. Votes, results and the discussion stay readable." : "Unarchived. Voting and comments are available again."));
+    } finally {
+      this.busy = false;
+      this.refresh();
+    }
   }
 
   // Who proposed it and when.
@@ -743,7 +826,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.taskInput = pick("taskId", () => {});
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
-    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor;
+    // An archived decision shows plain values, even to its owner.
+    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor && !this.archived;
     const setText = (key, text) => { cells[key].text.textContent = text; };
     cells.owner.text.replaceChildren();
     if (values.owner) person(cells.owner.text, api, values.owner); else setText("owner", t("Unknown"));
@@ -947,6 +1031,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
 
   // Voting needs no extra confirm: a choice saves at once. "Other" waits for its written answer.
   choose(id, values) {
+    if (this.review) return this.plugin.guard(() => this.reviewVerdict(id), this.ballotStatus);
     if (!this.canEdit || !this.draft || this.busy) return;
     const choices = new Set(this.draft.choices);
     if (values.mode === "single") {
@@ -964,6 +1049,24 @@ class DecisionRenderChild extends MarkdownRenderChild {
     return this.plugin.guard(() => this.saveBallot(!choices.size), this.ballotStatus);
   }
 
+  // A review decision's options approve the page or request changes through the review service, so the page's state,
+  // its banner and this decision stay in step (a bare ballot would leave the page behind).
+  async reviewVerdict(option) {
+    const review = this.review, to = VERDICT_STEPS[option];
+    if (!review || !to || !this.reviewWritable || !review.next.includes(to)) return;
+    const reviews = provider(this.plugin.app)?.reviews;
+    if (reviews?.version !== 1) throw new Error("Update and enable Orbit Identity first.");
+    this.busy = true;
+    this.refresh();
+    try {
+      await reviews.transition(review.path, to, { expected: review.state });
+      report(this.ballotStatus, t("Now {state}. The page banner is updated.", { state: t(to === "approved" ? "Approved" : "Changes requested") }));
+    } finally {
+      this.busy = false;
+      this.refresh();
+    }
+  }
+
   updateDirtyLabel() {
     if (!this.dirtyLabel) return;
     this.dirtyLabel.textContent = this.draft?.dirty ?
@@ -972,9 +1075,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   updateBallot(values, tally, own, state) {
-    const multiple = values.mode === "multiple";
+    const multiple = values.mode === "multiple", review = this.review;
     this.ballotHelp.textContent = t(state.stale ? "Provider unavailable. Any local draft is kept in this view." :
       state.conflict || state.diagnostics.length ? "Voting is read-only until the journal is repaired." :
+      this.archived ? "This decision is archived. Unarchive it to vote again." :
+      review ? review.state === "approved" ? "The page passed review. Reopen the review to change it."
+        : !review.canReview ? "Only the page's reviewers give a verdict here." : "Choose Approve or Request changes; the page's review state and banner update too." :
       values.status === "draft" ? values.owner === this.actor ? "Voting has not started. Start it when the options are ready." : "Voting has not started yet." :
       tally.closed ? "Voting has ended." :
       !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot." :
@@ -985,7 +1091,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     for (const [id, view] of this.optionElements) {
       const selected = Boolean(this.draft?.choices.has(id));
       const count = tally.counts[id] || 0;
-      view.control.disabled = !this.canEdit;
+      view.control.disabled = review ? !this.reviewWritable || !review.next.includes(VERDICT_STEPS[id]) : !this.canEdit;
       view.control.setAttribute("aria-checked", String(selected));
       view.control.classList.toggle("is-selected", selected);
       view.control.classList.toggle("is-leading", count > 0 && count === leading);
@@ -1016,7 +1122,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const resolutionReady = !conflict || (resolvable && this.draft?.resolve);
     this.saveButton.disabled = !this.canEdit || !resolutionReady;
     this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !resolutionReady;
-    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || tally.closed;
+    // A review verdict changes with the page's state, never by withdrawing it here.
+    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || tally.closed || Boolean(review) || this.archived;
     const label = id => id === "other" ? t("Other") : values.options?.find((item) => item.id === id)?.label || t("Unavailable option");
     this.ballotSaved.textContent = conflict ? t(resolvable ?
       "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More." :
@@ -1091,19 +1198,27 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.leadingEl.hidden = !leaders.length;
     setLabel(this.ownerSaveButton, t(this.concluding === "outcome" ? "Save outcome" : "End voting"));
     for (const control of [this.outcomeInput, this.rationaleInput, this.ownerSaveButton]) control.disabled = !this.canManage || unavailable;
-    // Footer: the owner's next step is the one primary action.
-    const status = values.status;
-    if (owner && api) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
-    this.deleteButton.hidden = !owner;
+    // Footer: the owner's next step is the one primary action. A review decision opens and closes with its page's
+    // review steps, and an archived one only offers to unarchive it.
+    const status = values.status, frozen = this.archived || Boolean(this.review);
+    if (owner && api && !this.archived) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
+    this.deleteButton.hidden = !owner || this.archived;
     this.deleteButton.disabled = !this.canManage;
-    this.closeButton.hidden = !owner || Boolean(this.concluding);
+    this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || Boolean(this.concluding);
+    setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
+    const glyph = this.archiveButton.querySelector(".orbit-decisions-glyph");
+    if (glyph && glyph.dataset.icon !== (this.archived ? "archive-restore" : "archive") && typeof setIcon === "function") {
+      glyph.replaceChildren(); setIcon(glyph, this.archived ? "archive-restore" : "archive"); glyph.dataset.icon = this.archived ? "archive-restore" : "archive";
+    }
+    this.archiveButton.disabled = !this.canArchive || unavailable;
+    this.closeButton.hidden = !owner || Boolean(this.concluding) || frozen;
     setLabel(this.closeButton, t(status === "draft" ? "Start voting" : status === "closed" ? "Reopen voting" : "End voting and record the outcome"));
     this.closeButton.classList.toggle("mod-primary", status !== "closed");
     this.closeButton.classList.toggle("mod-quiet", status === "closed");
     this.closeButton.disabled = !this.canManage || unavailable;
-    this.reviseButton.hidden = !owner || status !== "closed" || Boolean(this.concluding);
+    this.reviseButton.hidden = !owner || status !== "closed" || Boolean(this.concluding) || frozen;
     this.reviseButton.disabled = !this.canManage || unavailable;
-    this.applyButton.hidden = !owner || status !== "closed" || !values.outcome || !values.taskId || Boolean(this.concluding);
+    this.applyButton.hidden = !owner || status !== "closed" || !values.outcome || !values.taskId || Boolean(this.concluding) || frozen;
     this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
     this.applyButton.disabled = !this.canManage || unavailable;
     this.updateOwnerDraftLabel();
@@ -1326,17 +1441,20 @@ class DecisionCardChild extends MarkdownRenderChild {
       this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable" : "This decision was deleted.");
       return;
     }
-    const values = decision.values, conflict = hasConflicts(decision);
+    const values = decision.values, conflict = hasConflicts(decision), archived = Boolean(decision.archived);
     let tally = null;
     try { tally = conflict ? null : tallyDecision(decision, ballots); } catch (_) { tally = null; }
-    const state = decisionState(values, { conflict, closed: tally?.closed });
+    const state = archived ? { state: "archived", label: "Archived", tone: "gray" } : decisionState(values, { conflict, closed: tally?.closed });
     renderMarkdown(this, this.titleEl, values.title || t("Decision"), app, this.sourcePath);
     this.statusEl.textContent = t(state.label);
     this.statusEl.dataset.tone = state.tone;
     this.statusEl.dataset.state = state.state;
     this.root.dataset.state = state.state;
-    this.root.classList.toggle("is-muted", values.status === "closed");
+    // An archived decision reads like the dialog: results and the thread stay, without vote or comment controls.
+    this.root.dataset.archived = this.discussionEl.dataset.archived = String(archived);
+    this.root.classList.toggle("is-muted", values.status === "closed" || archived);
     this.metaEl.replaceChildren();
+    if (archived) element(this.metaEl, "span", archivedText(api, decision.archived), "orbit-decisions-archived-note");
     if (values.closesAt && values.status !== "closed") element(this.metaEl, "span", t(Date.parse(values.closesAt) <= Date.now() ? "Ended {date}" : "Closes {date}", { date: dateLabel(values.closesAt) }));
     if (tally && values.status !== "draft") {
       const total = values.eligible?.length || 0;
@@ -1349,7 +1467,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     const priority = priorityOf(values);
     if (priority !== "none" && values.status !== "closed") chip(this.metaEl, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority]);
     const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null;
-    const canVote = Boolean(tally) && !tally.closed && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
+    const canVote = !archived && Boolean(tally) && !tally.closed && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
     this.voteButton.hidden = !canVote;
     // Only a vote still to cast is the card's primary action.
     const voted = Boolean(own) && !own.values.withdrawn;
@@ -1436,7 +1554,7 @@ class OpenDecisionModal extends Modal {
     const api = provider(this.app);
     let records = [];
     try { records = api ? api.list("decision") : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
-    const signature = JSON.stringify([language(), Boolean(api), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record)])]);
+    const signature = JSON.stringify([language(), Boolean(api), records.map((record) => [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived)])]);
     if (signature === this.signature) return;
     this.signature = signature;
     clearMarkdown(this.markdownOwner, this.listEl);
@@ -1444,11 +1562,14 @@ class OpenDecisionModal extends Modal {
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
     if (!api) { element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
     if (!records.length) { element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
-    const active = records.filter(record => record.values?.status !== "closed"), closed = records.filter(record => record.values?.status === "closed");
+    // Archived decisions are listed apart, in their own group that starts folded.
+    const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
+    const active = live.filter(record => record.values?.status !== "closed"), closed = live.filter(record => record.values?.status === "closed");
     const order = (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)]
       || String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
     const state = this.plugin.listState ||= new Map();
-    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false]]) {
+    this.reviews = reviewsByDecision(this.app);
+    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
       const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
       details.open = state.has(key) ? state.get(key) : defaultOpen;
       details.addEventListener("toggle", () => state.set(key, details.open));
@@ -1466,12 +1587,14 @@ class OpenDecisionModal extends Modal {
     const values = record.values || {};
     const conflict = hasConflicts(record);
     const deadline = values.status === "open" && values.closesAt && Date.parse(values.closesAt) <= Date.now();
-    const state = decisionState(values, { conflict, closed: deadline });
+    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : decisionState(values, { conflict, closed: deadline });
+    const review = this.reviews?.get(record.id) || null;
     const row = element(parent, "div", undefined, "orbit-decisions-row");
     row.dataset.state = state.state;
     row.tabIndex = 0;
     row.setAttribute("role", "button");
     chip(row, t(state.label), state.tone, "orbit-decisions-status");
+    if (review) chip(row, t("Page review"), "cyan", "orbit-decisions-review-chip");
     const title = element(row, "div", undefined, "orbit-decisions-row-title");
     // Rendered links must not act inside the row; the row and its icons own interaction.
     title.setAttribute("inert", "");
@@ -1484,6 +1607,7 @@ class OpenDecisionModal extends Modal {
     if (logins.length > 3) element(people, "span", `+${logins.length - 3}`, "orbit-decisions-more");
     const actions = element(row, "div", undefined, "orbit-decisions-row-actions");
     const open = (options) => this.plugin.guard(() => { this.close(); this.plugin.openDecision(record.id, options); }, this.feedback);
+    if (review) iconButton(actions, "git-graph", "Review trajectory", () => this.plugin.guard(() => { this.close(); return openTrajectory(this.app, review.path); }, this.feedback));
     iconButton(actions, "message-square", "Discussion", () => open({ discussion: true }));
     iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => {
       await this.plugin.copy(decisionBlock(record.id));
@@ -1622,6 +1746,8 @@ class CreateDecisionModal extends Modal {
     const where = this.source?.path ? t("Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
       : this.defaults.taskId ? t("Linked to the task “{title}”", { title: this.defaults.title || t("Untitled task") }) : "";
     if (where) element(hero, "p", where, "orbit-ui-meta");
+    // A non-blocking note, for example a source line that could not be pinned.
+    if (this.defaults.note) element(hero, "div", this.defaults.note, "orbit-ui-banner orbit-decisions-create-note").dataset.tone = "warning";
     const form = this.form = element(this.contentEl, "form", undefined, "orbit-decisions-form");
     this.titleInput = element(form, "input", undefined, "orbit-decisions-title-input");
     this.titleInput.type = "text";
@@ -1694,7 +1820,7 @@ class CreateDecisionModal extends Modal {
     element(head, "span", undefined, "orbit-ui-spacer");
     const presets = element(head, "div", undefined, "orbit-decisions-presets");
     this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
-    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small"] });
+    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small", "flush"] });
     this.rows = [];
     this.presetInput = { value: "yesno" };
     const self = this;
@@ -1924,8 +2050,11 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     new CreateDecisionModal(this, null, api.getActor(), defaults).open();
   }
 
-  // The decision's generated reference note, else the first note outside archives that embeds its block.
+  // A review decision's page; else the decision's generated reference note, else the first note outside archives that
+  // embeds its block.
   async locate(id) {
+    const review = reviewsByDecision(this.app).get(id);
+    if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
     const reference = `${STORE}/decisions/${id}.md`;
     if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
     const needle = JSON.stringify({ id });
@@ -1942,6 +2071,12 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     return null;
   }
 
+  async openPage(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || file.extension !== "md") throw new Error("This page is not available for review.");
+    await this.app.workspace.getLeaf(false).openFile(file);
+  }
+
   async openDocument(id) {
     const found = await this.locate(id);
     const file = found && this.app.vault.getAbstractFileByPath(found.path);
@@ -1950,8 +2085,9 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     return true;
   }
 
-  // True deletion of the actor's own decision with its ballots and discussion (Identity purge), then its generated
-  // reference note goes to the trash. A user note that merely embeds the block is never touched.
+  // Deletes the actor's own decision with its ballots and discussion from every view (Identity purge hides them; the
+  // events stay), then its generated reference note goes to the trash. A user note that merely embeds the block is never
+  // touched. One notice offers to undo it.
   async deleteDecision(id, expectedHeads) {
     const api = requireIdentity(this.app);
     if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
@@ -1961,13 +2097,43 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       try { if (generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
       catch (error) { new Notice(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(error) })); }
     }
+    this.offerUndo(id);
     return keys;
   }
 
+  // The dialog closes after a deletion, so a short notice carries "Undo" (Identity restores the decision, its ballots,
+  // its discussion and its generated note).
+  offerUndo(id) {
+    const api = provider(this.app);
+    let receipt = "";
+    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+    if (!receipt || typeof api.restore !== "function") { new Notice(t("Decision deleted.")); return; }
+    const doc = globalThis.activeDocument || globalThis.document;
+    const fragment = doc.createDocumentFragment(), line = doc.createElement("span");
+    line.className = "orbit-decisions-undo-notice";
+    line.append(doc.createTextNode(t("Decision deleted.")));
+    const undo = doc.createElement("button");
+    undo.type = "button"; undo.className = "orbit-decisions-undo"; undo.textContent = t("Undo");
+    line.append(undo); fragment.append(line);
+    const notice = new Notice(fragment, 10000);
+    undo.addEventListener("click", event => {
+      event.stopPropagation(); undo.disabled = true;
+      void this.guard(async () => { await api.restore(receipt); notice.hide?.(); new Notice(t("Decision restored.")); });
+    });
+  }
+
   async proposeFromTask(id) {
-    const api = await freshIdentity(this.app); const task = api.get("task", id);
+    const api = await freshIdentity(this.app);
+    let task = api.get("task", id);
     if (!task || hasConflicts(task)) throw new Error("Refresh the source task or request before proposing a decision.");
-    new CreateDecisionModal(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values) }).open();
+    // An unpinned mention or request gets a block ID on its source line first, so the candidate ID that the decision
+    // keeps in taskId survives later edits of its text. Without permission it stays unpinned and the dialog says so.
+    let note = "";
+    if (["mention", "request"].includes(task.nativeKind) && task.source && !task.source.managed && !task.source.stable && typeof api.workspace?.pinTask === "function") {
+      try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
+      catch (error) { note = t("The source line was not pinned, so editing its text later may unlink this decision: {message}", { message: errorMessage(error) }); }
+    }
+    new CreateDecisionModal(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values), note }).open();
   }
 
   async request(request) {
@@ -2067,748 +2233,963 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
 };
 
 },
-"orbit-collab-core/discussion.js": (module, exports) => {
+"orbit-collab-core/trajectory.js": (module, exports) => {
+"use strict";
+// Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
+// of a decision, and the review trajectory, a Git-graph-like history of one reviewed page built from Identity's
+// api.reviews.timeline(). Contract (kept stable): openTrajectory(app, path) opens the view and resolves once it is shown;
+// renderTrajectory(parent, timeline, options) draws it inline and returns a cleanup function.
+// Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin runs. Only obsidian
+// and i18n are imported, so any plugin can bundle this module without the comment editor.
+const { Modal, setIcon } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+
+// Review states: chip label and tone, and the lane title on the Board.
+const REVIEW_STATES = Object.freeze({
+  pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
+  "changes-requested": Object.freeze({ label: "Changes requested", tone: "orange", lane: "Changes requested" }),
+  revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised · awaiting re-review" }),
+  approved: Object.freeze({ label: "Approved", tone: "green", lane: "Approved" }),
+});
+// Steps a person takes (api.reviews.transition targets), in button order: an author's revision report first, then the
+// verdicts; reopening an approved page usually lives in menus.
+const REVIEW_STEPS = Object.freeze({
+  revised: Object.freeze({ label: "Mark revised", icon: "file-check-2" }),
+  approved: Object.freeze({ label: "Approve", icon: "check" }),
+  "changes-requested": Object.freeze({ label: "Request changes", icon: "pencil-line" }),
+  pending: Object.freeze({ label: "Reopen review", icon: "rotate-ccw" }),
+});
+const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
+// Verdict options of a review decision (review-state.js OPTIONS) and the step each one performs.
+const VERDICT_STEPS = Object.freeze({ approve: "approved", revise: "changes-requested" });
+const VERDICT_LABELS = Object.freeze({ approve: "Approve", revise: "Request changes" });
+const VERDICT_TONES = Object.freeze({ approve: "green", revise: "orange" });
+
+function el(parent, tag, className = "", text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+function identity(app) {
+  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
+  return api?.version === 1 ? api : null;
+}
+function reviewsApi(app) {
+  const reviews = identity(app)?.reviews;
+  return reviews?.version === 1 ? reviews : null;
+}
+function reviewRows(app) {
+  try { return reviewsApi(app)?.list() || []; } catch { return []; }
+}
+// Review decisions: the decision each review page links through orbit_review_decision (front matter, read by Identity).
+function reviewsByDecision(app) {
+  return new Map(reviewRows(app).filter(row => row.decisionId).map(row => [row.decisionId, row]));
+}
+function memberName(api, login) {
+  if (!login) return t("Unknown");
+  try { return api?.getMembers?.().find(member => member.id === login)?.label || login; } catch { return login; }
+}
+function hueOf(api, login) {
+  try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
+}
+function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
+// Local copies of the discussion helpers keep this module light (Notify bundles it without discussion.js).
+function relativeTime(ms, now = Date.now()) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
+  catch { return new Date(ms).toLocaleString(); }
+}
+function exactTime(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
+  catch { return new Date(ms).toLocaleString(); }
+}
+function plain(text, limit = 140) {
+  return String(text || "").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
+
+// Highlighter chips: the review state and, from the second round on, the round.
+function stateChip(parent, state, className = "") {
+  const info = REVIEW_STATES[state];
+  const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
+  node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
+  return node;
+}
+function roundChip(parent, round, className = "") {
+  if (!(round > 1)) return null;
+  const node = el(parent, "span", `orbit-ui-chip orbit-review-round${className ? ` ${className}` : ""}`, t("Round {n}", { n: round }));
+  node.dataset.tone = "gray";
+  return node;
+}
+function kitButton(parent, label, icon, mods = []) {
+  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
+  node.type = "button";
+  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
+  el(node, "span", "orbit-review-label", t(label));
+  return node;
+}
+function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
+function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
+
+// One review step through Identity, guarded by the state the caller displayed.
+async function performStep(app, row, to) {
+  const reviews = reviewsApi(app);
+  if (!reviews) throw new Error("Update and enable Orbit Identity first.");
+  return reviews.transition(row.path, to, { expected: row.state });
+}
+// Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
+// report(message, tone) receives the inline result, onDone runs after a successful step.
+function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
+  const group = el(parent, "div", "orbit-review-steps");
+  const shown = STEP_ORDER.filter(to => steps.includes(to));
+  shown.forEach((to, index) => {
+    const mods = [...(small ? ["small"] : []), index === 0 && to !== "pending" ? "primary" : "quiet"];
+    const control = kitButton(group, REVIEW_STEPS[to].label, REVIEW_STEPS[to].icon, mods);
+    control.dataset.step = to;
+    control.classList.toggle("orbit-review-approve", to === "approved");
+    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
+    control.addEventListener("click", async event => {
+      event.stopPropagation();
+      if (control.dataset.busy === "true") return;
+      const buttons = [...group.querySelectorAll("button")];
+      for (const node of buttons) node.disabled = true;
+      control.dataset.busy = "true"; control.setAttribute("aria-busy", "true");
+      report("", "");
+      try { await performStep(app, row, to); report(doneText(to), "success"); await onDone?.(to); }
+      catch (error) { report(message(error), "error"); }
+      finally { for (const node of buttons) node.disabled = false; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
+    });
+  });
+  group.hidden = !shown.length;
+  return group;
+}
+
+// ----- Trajectory: rows newest first, a lane per person, the page's history as one line across the lanes. -----
+const SVG = "http://www.w3.org/2000/svg";
+// Row height, round rule height, lane-head row height, lane spacing and the graph's side paddings (px). The first lane
+// sits half a 20px head in, so the lane heads start on the dialog's column edge; the end keeps room before the rows.
+const ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
+
+function svg(parent, tag, attributes = {}, className = "") {
+  const node = parent.ownerDocument.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+  if (className) node.setAttribute("class", className);
+  parent.appendChild(node);
+  return node;
+}
+
+// Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
+// commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
+function historyOf(timeline) {
+  const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
+  const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [];
+  for (const event of events) {
+    if (event.type === "state" && commits.has(event.sha)) continue;
+    ordered.push(event);
+    if (event.type === "commit") ordered.push(...events.filter(other => other.type === "state" && other.sha && other.sha === event.sha));
+  }
+  const review = timeline?.review, last = ordered.findLast(event => event.type === "state");
+  if (review?.state && (last?.to || "") !== review.state) {
+    ordered.push({ type: "state", at: Math.max(Number(review.updated) || 0, ordered.at(-1)?.at || 0), actor: "", from: last?.to || "", to: review.state,
+      unsynced: true, lane: ordered.at(-1)?.actor || review.reviewers?.[0] || "" });
+  }
+  return ordered;
+}
+// Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
+// reopened review) starts the next one. Numbers end at the page's current round when history was cut short.
+function roundsOf(events, current = 0) {
+  let round = 1;
+  const rounds = events.map(event => {
+    if (event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
+    return round;
+  });
+  // The commit that recorded such a change opens the round with it.
+  events.forEach((event, index) => { if (index && event.type === "state" && events[index - 1].type === "commit" && events[index - 1].sha === event.sha) rounds[index - 1] = rounds[index]; });
+  const offset = Math.max(0, (Number(current) || 0) - round);
+  return { rounds: rounds.map(value => value + offset), total: round + offset, first: 1 + offset };
+}
+
+function edgePath(x1, y1, x2, y2) {
+  if (x1 === x2) return `M${x1} ${y1}V${y2}`;
+  // The line climbs its own lane and bends into the newer event's lane within the last row, like a branch merging.
+  const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
+  return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
+}
+// Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
+// speech glyph and decision square.
+function drawNode(group, event) {
+  const mark = svg(group, "g", {}, "orbit-trajectory-mark");
+  if (event.type === "commit" && event.assisted) {
+    svg(mark, "circle", { r: 7.5 }, "orbit-trajectory-ring");
+    svg(mark, "path", { d: "M0 -4.6C.5 -1.4 1.4 -.5 4.6 0C1.4 .5 .5 1.4 0 4.6C-.5 1.4 -1.4 .5 -4.6 0C-1.4 -.5 -.5 -1.4 0 -4.6Z" }, "orbit-trajectory-spark");
+  } else if (event.type === "commit") svg(mark, "circle", { r: 5 }, "orbit-trajectory-dot");
+  else if (event.type === "state") {
+    svg(mark, "circle", { r: 8 }, `orbit-trajectory-state${event.unsynced ? " is-unsynced" : ""}`).dataset.state = event.to || "";
+    if (!event.unsynced) svg(mark, "circle", { r: 2.6 }, "orbit-trajectory-core");
+  } else if (event.type === "verdict") {
+    svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 1.6, transform: "rotate(45)" }, "orbit-trajectory-diamond").dataset.choice = event.choice || "withdrawn";
+  } else if (event.type === "comment") {
+    svg(mark, "circle", { r: 7 }, "orbit-trajectory-bubble");
+    for (const x of [-2.6, 0, 2.6]) svg(mark, "circle", { cx: x, cy: 0, r: 1 }, "orbit-trajectory-speech");
+  } else {
+    const square = svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.2 }, "orbit-trajectory-square");
+    square.dataset.step = event.step || ""; square.dataset.outcome = event.outcome || "";
+  }
+  return mark;
+}
+
+function outcomeChip(parent, choice) {
+  const node = el(parent, "span", "orbit-ui-chip", t(VERDICT_LABELS[choice] || choice));
+  node.dataset.tone = VERDICT_TONES[choice] || "gray";
+  return node;
+}
+// Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
+// resolve to a short confirmation shown in place of the time.
+function describe(row, event, context) {
+  const { app, api, timeline, close } = context, what = el(row, "span", "orbit-trajectory-what");
+  const verb = text => el(what, "span", "orbit-trajectory-verb", text);
+  const decision = () => {
+    const id = timeline?.review?.decisionId;
+    return id ? async () => {
+      const decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api, board = app?.plugins?.plugins?.["orbit-board"];
+      if (decisions?.version === 1 && typeof decisions.openDecision === "function") return void await decisions.openDecision(id);
+      if (typeof board?.openDecision === "function") return void await board.openDecision(id);
+      throw new Error("Enable Orbit Decisions to open this decision.");
+    } : null;
+  };
+  if (event.type === "commit") {
+    verb(t("Commit"));
+    el(what, "code", "orbit-trajectory-sha", String(event.sha || "").slice(0, 7));
+    if (event.assisted) el(what, "span", "orbit-ui-chip orbit-trajectory-agent", "Agent").dataset.tone = "purple";
+    el(what, "span", "orbit-trajectory-subject", event.subject || "");
+    const stats = el(what, "span", "orbit-trajectory-stats");
+    if (event.added) el(stats, "span", "is-added", `+${event.added}`);
+    if (event.removed) el(stats, "span", "is-removed", `−${event.removed}`);
+    stats.hidden = !event.added && !event.removed;
+    const clipboard = globalThis.navigator?.clipboard;
+    return { hint: "Copy the commit SHA", icon: "copy", action: event.sha && typeof clipboard?.writeText === "function" ? async () => { await clipboard.writeText(event.sha); return "Copied"; } : null };
+  }
+  if (event.type === "state") {
+    verb(t(event.unsynced ? "Current state" : "Status"));
+    if (event.from) { stateChip(what, event.from, "is-from"); el(what, "span", "orbit-trajectory-arrow", "→"); }
+    stateChip(what, event.to);
+    if (event.unsynced && !(timeline?.notes || []).length) el(what, "span", "orbit-trajectory-note", t("Not synced yet"));
+    return {};
+  }
+  if (event.type === "verdict") {
+    if (event.choice) { verb(t("Vote")); outcomeChip(what, event.choice); } else verb(t("Withdrew the vote"));
+    return { hint: "Open decision", icon: "chevron-right", action: decision() };
+  }
+  if (event.type === "decision") {
+    if (event.step === "closed") { verb(t("Closed the review decision")); if (event.outcome) outcomeChip(what, event.outcome); }
+    else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
+    return { hint: "Open decision", icon: "chevron-right", action: decision() };
+  }
+  verb(t(event.reply ? "Reply" : "Comment"));
+  el(what, "span", "orbit-trajectory-subject", plain(event.text) || "…");
+  if (event.resolved) el(what, "span", "orbit-ui-chip", t("Resolved")).dataset.tone = "green";
+  const comments = api?.comments;
+  return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
+}
+
+// Legend glyphs reuse the node shapes in a neutral color.
+function legend(parent) {
+  const list = el(parent, "div", "orbit-trajectory-legend");
+  for (const [label, event] of [["Commit", { type: "commit" }], ["Agent commit", { type: "commit", assisted: true }], ["Status change", { type: "state", to: "pending" }],
+    ["Vote", { type: "verdict", choice: "approve" }], ["Comment", { type: "comment" }], ["Decision", { type: "decision", step: "created" }]]) {
+    const item = el(list, "span", "orbit-trajectory-legend-item");
+    const icon = svg(item, "svg", { width: 18, height: 18, viewBox: "-9 -9 18 18", "aria-hidden": "true" }, "orbit-trajectory-legend-glyph");
+    drawNode(svg(icon, "g", {}, "orbit-trajectory-node is-legend"), event);
+    el(item, "span", "", t(label));
+  }
+  return list;
+}
+
+// options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
+function renderTrajectory(parent, timeline, options = {}) {
+  const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
+  const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
+  const notes = (timeline?.notes || []).filter(Boolean);
+  if (notes.length) el(root, "div", "orbit-ui-banner orbit-trajectory-notes", notes.map(note => t(note)).join(" ")).dataset.tone = "info";
+  const events = historyOf(timeline);
+  if (!events.length) {
+    el(root, "p", "orbit-ui-empty orbit-trajectory-empty", t("No review history yet. Commits, votes and comments on this page appear here."));
+    return () => root.remove();
+  }
+  const { rounds, total, first } = roundsOf(events, timeline?.review?.round);
+  // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
+  const laneOf = event => event.lane ?? event.actor ?? "";
+  const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
+  const x = login => PAD + lanes.indexOf(login) * GAP, width = PAD + PAD_END + (lanes.length - 1) * GAP;
+  root.style.setProperty("--orbit-trajectory-graph", `${width}px`);
+  // Layout, newest first: a dashed rule names each round above its events once there is more than one.
+  const items = [], y = new Map();
+  let top = HEAD;
+  for (let index = events.length - 1; index >= 0; index--) {
+    if (total > first && (index === events.length - 1 || rounds[index] !== rounds[index + 1])) { items.push({ round: rounds[index], top }); top += RULE; }
+    items.push({ index, top }); y.set(index, top + ROW / 2); top += ROW;
+  }
+  const body = el(root, "div", "orbit-trajectory-body");
+  body.style.height = `${top}px`;
+  const graph = svg(body, "svg", { width, height: top, viewBox: `0 0 ${width} ${top}`, "aria-hidden": "true" }, "orbit-trajectory-graph");
+  const heads = el(body, "div", "orbit-trajectory-heads");
+  heads.style.height = `${HEAD}px`;
+  for (const login of lanes) {
+    const head = el(heads, "span", "orbit-trajectory-head");
+    head.style.left = `${x(login)}px`;
+    if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
+  }
+  legend(heads);
+  // Faint lane lines span each person's first to last event; the history line joins consecutive events.
+  const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
+  for (const login of lanes) {
+    const marks = events.map((event, index) => laneOf(event) === login ? y.get(index) : null).filter(value => value !== null);
+    if (marks.length > 1) tint(svg(graph, "line", { x1: x(login), y1: Math.min(...marks), x2: x(login), y2: Math.max(...marks) }, "orbit-trajectory-lane"), login);
+  }
+  for (let index = 1; index < events.length; index++) {
+    const older = events[index - 1], newer = events[index];
+    tint(svg(graph, "path", { d: edgePath(x(laneOf(older)), y.get(index - 1), x(laneOf(newer)), y.get(index)) }, `orbit-trajectory-edge${newer.unsynced ? " is-unsynced" : ""}`), laneOf(newer));
+  }
+  const nodes = new Map();
+  events.forEach((event, index) => {
+    const group = tint(svg(graph, "g", { transform: `translate(${x(laneOf(event))} ${y.get(index)})` }, "orbit-trajectory-node"), laneOf(event));
+    group.dataset.type = event.type; drawNode(group, event); nodes.set(index, group);
+  });
+  const context = { app, api, timeline, close: options.close }, rows = [];
+  for (const item of items) {
+    if (item.round !== undefined) {
+      const rule = el(body, "div", "orbit-trajectory-rule");
+      rule.style.top = `${item.top}px`; rule.style.height = `${RULE}px`;
+      el(rule, "span", "orbit-trajectory-rule-label", t("Round {n}", { n: item.round }));
+      continue;
+    }
+    const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
+    row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
+    row.dataset.type = event.type;
+    const who = el(row, "span", "orbit-trajectory-who");
+    if (event.unsynced) who.classList.add("is-empty");
+    else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
+    else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
+    const { action, hint, icon } = describe(row, event, context);
+    const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
+    when.title = exactTime(event.at);
+    if (Number.isFinite(event.at) && event.at > 0) when.setAttribute("datetime", new Date(event.at).toISOString());
+    // Every row keeps the cue's slot so times line up; rows that act show it on hover or focus.
+    const cue = el(row, "span", "orbit-trajectory-cue");
+    cue.setAttribute("aria-hidden", "true");
+    const node = nodes.get(item.index), active = on => node?.classList.toggle("is-active", on);
+    row.addEventListener("mouseenter", () => active(true));
+    row.addEventListener("mouseleave", () => active(false));
+    if (action) {
+      row.classList.add("is-action"); row.tabIndex = 0; row.setAttribute("role", "button");
+      setIcon(cue, icon);
+      el(row, "span", "orbit-trajectory-sr", ` · ${t(hint)}`);
+      let busy = false;
+      row.addEventListener("click", async () => {
+        if (busy) return;
+        busy = true; row.classList.remove("is-failed");
+        try {
+          const done = await action();
+          if (done) {
+            // A short confirmation replaces the time for a moment; the exact time stays in its tooltip.
+            when.textContent = t(done); row.classList.add("is-done");
+            const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
+            timers.add(timer);
+          }
+        } catch (error) { when.textContent = message(error); row.classList.add("is-failed"); }
+        finally { busy = false; }
+      });
+      row.addEventListener("focus", () => active(true));
+      row.addEventListener("blur", () => active(false));
+    }
+    rows.push(row);
+  }
+  // Arrow keys move between rows that act; Enter or Space acts.
+  body.addEventListener("keydown", event => {
+    const current = rows.indexOf(event.target);
+    if (current < 0) return;
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.target.click(); return; }
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    for (let index = current + step; index >= 0 && index < rows.length; index += step) if (rows[index].tabIndex === 0) { rows[index].focus(); break; }
+  });
+  return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
+}
+
+// ----- Trajectory dialog: the page with its state and next steps, the graph, links to the page and the decision. -----
+class TrajectoryModal extends Modal {
+  constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
+
+  onOpen() {
+    this.closed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal");
+    this.titleEl?.setText?.(t("Review trajectory"));
+    this.modalEl.setAttribute("aria-label", t("Review trajectory"));
+    this.contentEl.classList.add("orbit-trajectory-dialog");
+    this.hero = el(this.contentEl, "header", "orbit-ui-modal-hero orbit-trajectory-hero");
+    this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
+    this.status.setAttribute("role", "status"); this.status.hidden = true;
+    this.body = el(this.contentEl, "section", "orbit-trajectory-section");
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history…"));
+    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
+    const links = el(footer, "div", "orbit-review-steps");
+    el(footer, "span", "orbit-ui-spacer");
+    this.openPage = kitButton(links, "Open document", "file-text", ["quiet"]);
+    this.openPage.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
+    this.openDecision = kitButton(links, "Open review decision", "vote", ["quiet"]);
+    this.openDecision.hidden = true;
+    this.openDecision.addEventListener("click", () => { void this.attempt(async () => {
+      const id = this.row?.decisionId, decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api, board = this.app.plugins?.plugins?.["orbit-board"];
+      if (!id) return;
+      if (decisions?.version === 1 && typeof decisions.openDecision === "function") await decisions.openDecision(id);
+      else if (typeof board?.openDecision === "function") await board.openDecision(id);
+      else throw new Error("Enable Orbit Decisions to open this decision.");
+    }); });
+    // Live: review steps, journal records (votes, comments) and front matter edits of this page refresh it.
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const workspace = this.app.workspace, cache = this.app.metadataCache;
+    this.refs = [
+      [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
+      [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
+    ].filter(([, ref]) => ref);
+    void this.load();
+  }
+
+  async attempt(action) {
+    this.report("", "");
+    try { await action(); } catch (error) { this.report(message(error), "error"); }
+  }
+
+  report(text, tone) {
+    clearTimeout(this.statusTimer);
+    this.status.textContent = text || ""; this.status.hidden = !text; this.status.dataset.tone = tone || "info";
+    if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
+  }
+
+  async revealPage() {
+    const file = this.app.vault.getAbstractFileByPath(this.path);
+    if (!file || file.extension !== "md") throw new Error("This page is not available for review.");
+    this.close();
+    await this.app.workspace.getLeaf(false).openFile(file);
+  }
+
+  async load() {
+    const serial = ++this.serial, reviews = reviewsApi(this.app);
+    if (!reviews) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
+    let row, timeline;
+    try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
+    catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
+    if (this.closed || serial !== this.serial) return;
+    const key = JSON.stringify([row, timeline, language()]);
+    if (key === this.key) return;
+    this.key = key; this.row = row;
+    this.renderHero(row, timeline);
+    this.openDecision.hidden = !row?.decisionId;
+    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
+    const scroller = this.contentEl, scroll = scroller.scrollTop;
+    this.cleanup?.(); this.body.replaceChildren();
+    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    scroller.scrollTop = scroll;
+  }
+
+  renderHero(row, timeline) {
+    const api = identity(this.app);
+    this.hero.replaceChildren();
+    const page = el(this.hero, "button", "orbit-trajectory-page");
+    page.type = "button";
+    setIcon(el(page, "span", "orbit-review-glyph"), "file-text");
+    el(page, "span", "orbit-trajectory-page-title", row?.title || timeline?.title || titleOf(this.path));
+    page.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
+    const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta");
+    if (row) { stateChip(meta, row.state); roundChip(meta, row.round); }
+    for (const [label, people] of [["Reviewers", row?.reviewers || []], ["Authors", row?.authors || []]]) {
+      if (!people.length) continue;
+      const group = el(meta, "span", "orbit-review-people");
+      el(group, "span", "orbit-review-people-label", t(label));
+      for (const login of people) api?.renderPerson?.(group, login);
+    }
+    if (row?.updated) { const time = el(meta, "time", "", relativeTime(row.updated)); time.title = exactTime(row.updated); }
+    if (row?.next?.length) reviewSteps(this.hero, row, { app: this.app, small: false, report: (text, tone) => this.report(text, tone), onDone: () => this.load() });
+  }
+
+  onClose() {
+    this.closed = true;
+    clearTimeout(this.timer); clearTimeout(this.statusTimer);
+    for (const [source, ref] of this.refs || []) source?.offref?.(ref);
+    this.refs = [];
+    this.cleanup?.(); this.cleanup = null;
+    this.contentEl.replaceChildren();
+  }
+}
+
+async function openTrajectory(app, path) {
+  if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
+  const modal = new TrajectoryModal(app, path);
+  modal.open();
+  return modal;
+}
+
+module.exports = { openTrajectory, renderTrajectory, reviewsApi, reviewRows, reviewsByDecision, reviewSteps, performStep, stateChip, roundChip,
+  stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
+
+},
+"orbit-collab-core/i18n.js": (module, exports) => {
 "use strict";
 
-const { Component, setIcon } = require("obsidian");
-const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
-const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
-const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
-const { newId } = __orbitUse("orbit-collab-core/core.js");
-const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
-const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
-// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
-const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js")];
-
-// Posts rows may pass mention/request topics: they are task discussions.
-const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-// --discussion-depth is capped for the style variable; replies indent once and deeper answers name their parent.
-// A root's replies beyond REPLY_PEEK fold behind one control; an armed delete waits ARM_MS for the second click.
-const MAX_DEPTH = 4, REPLY_PEEK = 2, ARM_MS = 4000;
-const FOLD_STYLES = ["summary", "link", "none"];
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-const revision = record => JSON.stringify(record?.heads || []);
-const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
-const createdAt = record => String(record?.history?.[0]?.at || "");
-// There is no floating panel any more; the shim keeps former panel callers harmless.
-const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = t(text);
-  parent.appendChild(el);
-  return el;
+// The first catalog that has a key wins; each key lives in exactly one catalog.
+const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
+  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
+  __orbitUse("orbit-collab-core/locales/notify.js")];
+let localeProvider = () => "zh-CN";
+function configureI18n(provider) { localeProvider = provider; }
+function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
+function t(source, values = {}) {
+  let result = source == null ? "" : String(source);
+  if (language() !== "en") {
+    for (const catalog of catalogs) if (Object.prototype.hasOwnProperty.call(catalog, result)) { result = catalog[result]; break; }
+  }
+  return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
-// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
-function named(el, label) { el.setAttribute("aria-label", label); return el; }
-function action(parent, icon, label, callback, className = "") {
-  const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
-  el.type = "button"; named(el, t(label)); setIcon(el, icon);
-  if (callback) el.addEventListener("click", callback);
-  return el;
-}
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
-// within ARM_MS deletes. Blur, Escape or the timeout disarms it.
-function deleteButton(parent, armedLabel, onConfirm) {
-  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
-  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
-  let timer = null;
-  const disarm = () => {
-    if (timer === null) return;
-    clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
-  };
-  el.addEventListener("click", event => {
-    event.stopPropagation?.();
-    if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
-    timer = setTimeout(disarm, ARM_MS);
-  });
-  el.addEventListener("blur", disarm);
-  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
-  return el;
-}
-function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(time).toLocaleString(); }
-}
-// One plain line from Markdown for summaries: no syntax, links reduced to their text.
-function excerpt(text, limit = 140) {
-  return String(text || "")
-    .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
-}
-const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
-// Aliases are user content: never pass them through t().
-const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+module.exports = { t, language, configureI18n };
 
-// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
-// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
-// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
-// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
-// Obsidian Component.
-function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
-  const topicKind = TOPIC_KINDS[options.topicKind];
-  if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
-  configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
-  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
-  const foldedByDefault = options.collapsed !== false;
-  const key = `${topicKind}:${topicId}`;
-  if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
-  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
-  const component = new Component(); owner.addChild(component);
-  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
-  let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
-  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
-  const rows = new Map();
-  const provider = () => {
-    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
-    return api?.version === 1 ? api : null;
-  };
-  const root = node(parent, "section", "orbit-discussion");
-  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
-  setIcon(toggle, "message-square");
-  const badge = node(toggle, "span", "orbit-discussion-count");
-  const body = node(root, "div", "orbit-discussion-body");
-  const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
-  const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
-  const thread = node(body, "div", "orbit-discussion-thread");
-  const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
-  setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
-  const startLabel = node(start, "span", "");
-  const slot = node(body, "div", "orbit-discussion-compose-slot");
-  const editorBox = node(slot, "div", "orbit-discussion-editor");
-  const context = node(editorBox, "div", "orbit-discussion-context");
-  const contextText = node(context, "span", "");
-  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
-  const stale = node(editorBox, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
-  const staleText = node(stale, "span", "");
-  const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+},
+"orbit-collab-core/locales/notify.js": (module, exports) => {
+"use strict";
 
-  function release(child) { if (child) component.removeChild(child); }
-  function renderPath() {
-    try {
-      const api = provider();
-      return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
-    } catch { return sourcePath; }
-  }
-  function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
-  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const composer = createLiveEditor(app, editorBox, {
-    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
-    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => {
-      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
-      draft.text = text; updateComposer();
-    },
-    onSubmit: () => submit(),
-    onEscape: () => cancelCompose(),
-  });
-  let previewPath = renderPath();
-  const footer = node(editorBox, "div", "orbit-discussion-submit");
-  node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-  const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
-  const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
-  named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
-  const error = node(editorBox, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
+// Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
+module.exports = {
+  // Every notification names who did what to which item. Each sentence has an inbox form, with the quoted item as {item},
+  // and a banner form, whose banner title names the item. Activity from Git and the journal:
+  "“{title}”": "「{title}」",
+  "{name} mentioned you in {item}": "{name} 在{item}提到了你",
+  "{name} mentioned you": "{name} 提到了你",
+  "{name} mentioned everyone in {item}": "{name} 在{item}提到了所有人",
+  "{name} mentioned everyone": "{name} 提到了所有人",
+  "{name} asked for your decision in {item}": "{name} 在{item}请你做决定",
+  "{name} asked for your decision": "{name} 请你做决定",
+  "{name} assigned the page {item} to you": "{name} 把页面{item}分配给了你",
+  "{name} assigned this page to you": "{name} 把这个页面分配给了你",
+  "{name} assigned you the task {item}": "{name} 给你分配了任务{item}",
+  "{name} assigned you this task": "{name} 给你分配了任务",
+  "{name} edited your text in {item}": "{name} 修改了你在{item}写的内容",
+  "{name} edited your text": "{name} 修改了你写的内容",
+  "{name} edited your page {item}": "{name} 修改了你的页面{item}",
+  "{name} edited your page": "{name} 修改了你的页面",
+  "{name} changed {count} pages, including {item}": "{name} 修改了 {count} 个页面，包括{item}",
+  "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
+  "{name} mentioned you in a comment on {item}": "{name} 在{item}的评论中提到了你",
+  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
+  "{name} mentioned everyone in a comment on {item}": "{name} 在{item}的评论中提到了所有人",
+  "{name} mentioned everyone in a comment": "{name} 在评论中提到了所有人",
+  "{name} replied to your comment on {item}": "{name} 回复了你在{item}的评论",
+  "{name} replied to your comment": "{name} 回复了你的评论",
+  "{name} commented on your text in {item}": "{name} 评论了你在{item}写的内容",
+  "{name} commented on your text": "{name} 评论了你写的内容",
+  "{name} commented on your page {item}": "{name} 评论了你的页面{item}",
+  "{name} commented on your page": "{name} 评论了你的页面",
+  "{name} commented on your task {item}": "{name} 评论了你的任务{item}",
+  "{name} commented on your task": "{name} 评论了你的任务",
+  "{name} commented on your decision {item}": "{name} 评论了你的决策{item}",
+  "{name} commented on your decision": "{name} 评论了你的决策",
+  "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
+  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
+  "Decision closed: {outcome}": "决策已结束：{outcome}",
+  "Decision {item} closed": "决策{item}已结束",
+  "Decision closed": "决策已结束",
+  "Your agent asks you to review {item}": "你的 Agent 请你审阅{item}",
+  "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
+  "{name} updated {item}": "{name} 更新了{item}",
+  "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
+  // Reminders (to-dos): with the person behind them, then without one.
+  "{name} asked you to review {item}": "{name} 请你审阅{item}",
+  "{name} asked you to review this page": "{name} 请你审阅这个页面",
+  "{item} waits for your review": "{item}等你审阅",
+  "An agent page waits for your review": "Agent 页面等你审阅",
+  "Agent page waits for your review": "Agent 页面等你审阅",
+  "{name} revised {item}: please review it again": "{name} 已修改{item}，请你复审",
+  "{name} revised this page: please review it again": "{name} 已修改这个页面，请你复审",
+  "{item} was revised: please review it again": "{item}已修改，请你复审",
+  "Revised page waits for your re-review": "页面已修改，等你复审",
+  "{name} requested changes to {item}": "{name} 要求修改{item}",
+  "{name} requested changes to your page": "{name} 要求修改你的页面",
+  "Changes were requested to {item}": "审阅人要求修改{item}",
+  "Changes were requested on your page": "审阅人要求修改你的页面",
+  "Your task {item}": "你的任务{item}",
+  "Your task": "你的任务",
+  "Task {item} is due soon": "任务{item}即将到期",
+  "This task is due soon": "任务即将到期",
+  "Task {item} is overdue": "任务{item}已逾期",
+  "This task is overdue": "任务已逾期",
+  "You were mentioned in {item}": "{item}中提到了你",
+  "You were mentioned on a page": "页面中提到了你",
+  "Your decision is requested in {item}": "{item}中请你做决定",
+  "Your decision is requested on a page": "页面中请你做决定",
+  "Decision {item} awaits your vote": "决策{item}等你投票",
+  "This decision awaits your vote": "决策等你投票",
+  "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
+  "Your draft decision has not started voting": "你的决策草稿还未开始投票",
+  "Decision {item} reached its deadline: close the vote": "决策{item}已到截止时间，请结束投票",
+  "Your decision reached its deadline: close the vote": "决策已到截止时间，请结束投票",
+  "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
+  "You were mentioned in a comment": "评论中提到了你",
+  // Context after the action, and the banner's assembly.
+  "Section {title}": "段落{title}",
+  "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
+  "Someone": "有人",
+  "{name} (Agent)": "{name}（Agent）",
+  "{count} new updates · {text}": "{count} 条新动态 · {text}",
+  "{text}: {excerpt}": "{text}：{excerpt}",
+  "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
+  "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
+  "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
+  "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
+  "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
+  "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
+  // Inbox: header, status line and attention banners.
+  "Orbit notifications": "Orbit 通知",
+  "Notifications": "通知",
+  "To-do": "待办",
+  "{count} unread": "{count} 条未读",
+  "Mark all as read": "全部标为已读",
+  "Notification settings": "通知设置",
+  "Open notification inbox": "打开通知收件箱",
+  "Mark all activity read": "将全部动态标为已读",
+  "Enable system notifications": "开启系统通知",
+  "Retry failed banners": "重试发送失败的横幅",
+  "Banners confirmed": "横幅正常",
+  "Banners not tested yet": "横幅尚未测试",
+  "Banner test sent": "测试通知已发送",
+  "Banners not appearing": "横幅没有弹出",
+  "Banners off": "横幅已关闭",
+  "Banners unavailable": "横幅不可用",
+  "System notifications off": "系统通知未开启",
+  "System notifications blocked": "系统通知已被阻止",
+  "No system notifications on this device": "本机不支持系统通知",
+  "Checking Git activity…": "正在检查 Git 动态…",
+  "Git activity up to date": "Git 动态已是最新",
+  "Git activity unavailable": "Git 动态不可用",
+  "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
+  "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
+  "System banners need your system to allow Obsidian to send notifications.": "系统横幅需要系统允许 Obsidian 发送通知。",
+  "Send a test banner once to check this device.": "发送一条测试通知，确认本机能看到横幅。",
+  "Send test banner": "发送测试通知",
+  "Open System Settings": "打开系统设置",
+  "Test banner sent. Did you see it?": "测试通知已发送。看到横幅了吗？",
+  "I saw it": "看到了",
+  "I did not": "没看到",
+  "Test again": "再测试一次",
+  "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style.": "请打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，并将提醒样式设为“横幅”。",
+  "Open Settings → System → Notifications and turn on notifications for Obsidian.": "请打开“设置 → 系统 → 通知”，开启 Obsidian 的通知。",
+  "Allow Obsidian in your system notification settings.": "请在系统的通知设置中允许 Obsidian 发送通知。",
+  "Focus modes hide banners while they are on.": "专注模式开启时，横幅不会弹出。",
+  "Do not disturb hides banners while it is on.": "勿扰模式开启时，横幅不会弹出。",
+  "This is a test banner from Orbit. If you can read it, banners work on this device.": "这是一条 Orbit 测试通知。能看到它，说明本机可以弹出横幅。",
+  "System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.": "系统通知尚未开启。开启后，有人提到你或回复你时会弹出横幅。",
+  "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
+  "{count} banners could not be sent. The notifications are still here.": "有 {count} 条横幅未能发送，通知仍保留在这里。",
+  "Retry": "重试",
+  "Git activity is unavailable. Reminders still arrive.": "Git 动态不可用，提醒仍会照常送达。",
+  "Not run yet.": "尚未运行。",
+  "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
+  "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
+  // Inbox: lists and rows.
+  "Today": "今天",
+  "Yesterday": "昨天",
+  "Earlier": "更早",
+  "No new activity: mentions, replies and edits to your text appear here.": "没有新动态。有人提到你、回复你或修改你写的内容时，会显示在这里。",
+  "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
+  "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
+  "Show {count} older": "显示更早的 {count} 条",
+  "Unread": "未读",
+  "Read": "已读",
+  "No unread activity.": "没有未读动态。",
+  "No unread to-dos. Read ones stay below until their work is done.": "没有未读待办。已读的待办会留在下方，直到相关工作完成。",
+  "Mark as read": "标为已读",
+  "Mark as unread": "标为未读",
+  "+{count} more": "另有 {count} 条",
+  "Content deleted": "内容已删除",
+  "Banner not delivered": "横幅未送达",
+  "Page no longer available": "页面已不可用",
+  "Task no longer available": "任务已不可用",
+  "Decision no longer available": "决策已不可用",
+  "Outcome: {option}": "结果：{option}",
+  // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
+  "Complete": "完成",
+  "Cast your vote": "去投票",
+  "Remind me later": "稍后提醒",
+  "Remind in 1 hour": "1 小时后提醒",
+  "Remind tomorrow": "明天提醒",
+  "Snoozed until {time}": "已推迟到 {time}",
+  // Settings.
+  "System banners": "系统横幅",
+  "Show system banners": "弹出系统横幅",
+  "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
+  "Banner test": "横幅测试",
+  "You confirmed that banners appear on this device.": "已确认本机能看到横幅。",
+  "System notification permission": "系统通知权限",
+  "System notifications: allowed": "已允许",
+  "System notifications: blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
+  "System notifications: not enabled yet": "尚未开启",
+  "System notifications are unavailable on this device.": "本机不支持系统通知。",
+  "Show previews in banners": "横幅显示内容预览",
+  "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.": "默认关闭。横幅总会写明对象和操作人；开启后还会以纯文本附上正文开头（评论，或提到你的那一行）。预览可能出现在锁屏上。",
+  "Notify me about": "通知我以下内容",
+  "Mentions and assignments": "提及与分配",
+  "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
+  "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
+  "Edits": "编辑",
+  "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
+  "Decision results": "决策结果",
+  "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
+  "Agent page reviews": "Agent 页面审阅",
+  "An agent page waits for your review or re-review, or a reviewer asks for changes to your page.": "Agent 页面等你审阅或复审，或审阅人要求修改你的页面。",
+  "Agent notices": "Agent 通知",
+  "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
+  "Grouping": "合并",
+  "Fold window (minutes)": "合并时间窗（分钟）",
+  "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
+  "Git activity": "Git 动态",
+  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
+  "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
+  // Errors and diagnostics shown in the inbox, the settings tab or a notice.
+  "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
+  "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
+  "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
+  "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
+  "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
+  "Identity changed before snoozing.": "推迟前身份已改变。",
+  "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
+  "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
+  "Snooze must be between one minute and 30 days.": "推迟时长须在 1 分钟到 30 天之间。",
+  "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",
+  "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
+  "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
+  "This page is no longer available.": "此页面已不可用。",
+  "This mention is no longer available.": "这条提及已不可用。",
+  "Enable Orbit Board to change this task.": "请启用 Orbit Board 以修改这项任务。",
+  "Enable Orbit Board to convert this mention.": "请启用 Orbit Board 以把这条提及转为任务。",
+  "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
+  "The right sidebar is unavailable.": "右侧边栏不可用。",
+  "Orbit notifications are unavailable.": "Orbit 通知不可用。",
+  "Notification receipts are unavailable.": "通知回执不可用。",
+  "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.": "无法加载通知状态。请保留 data.json；未重置任何回执，也不会发送横幅。",
+  "Notification state is unavailable. Preserve local data and review it before restarting.": "通知状态不可用。请保留本机数据并检查后再重启。",
+  "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限，然后运行“重试发送失败的横幅”。",
+  "Invalid notification state. Preserve data.json and repair it before enabling delivery.": "通知状态无效。请保留 data.json 并修复后再启用推送。",
+  "Invalid notification recipient state.": "通知接收者状态无效。",
+  "Invalid notification recipient receipts.": "通知接收者回执无效。",
+  "Invalid notification fold times.": "通知合并时间无效。",
+  "Invalid notification receipt.": "通知回执无效。",
+  "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请检查本机迁移方案；未删除任何回执。",
+  "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请把各 Orbit 插件更新到相互匹配的版本。",
+  "Invalid notification preferences.": "通知偏好设置无效。",
+  "Invalid notification IDs.": "通知标识无效。",
+  "Invalid activity batch.": "动态批次无效。",
+  "Activity rows need a SHA-256 id.": "动态条目需要 SHA-256 标识。",
+  "Notifications are disabled.": "通知已停用。",
+  "Git activity needs a desktop vault folder.": "Git 动态需要桌面端的本地仓库文件夹。",
+  "The vault is not a Git repository with commits.": "此仓库不是已有提交的 Git 仓库。",
+  "A commit is too large to analyze.": "有提交过大，无法分析。",
+  "Identity changed during Git analysis; the cursor was kept.": "分析 Git 期间身份已改变；已保留读取位置。",
+  "Git activity is unavailable.": "Git 动态不可用。",
+  "Git activity failed.": "Git 动态读取失败。",
+  // pi-notify's native adapter reports these messages.
+  "The host does not provide the public Web Notification API.": "当前环境不提供公开的 Web Notification API。",
+  "Notifications are denied; check the host app and OS notification settings.": "通知已被拒绝；请检查应用和操作系统的通知设置。",
+  "Notification permission has not been granted; request it from a user gesture.": "尚未授予通知权限；请通过点击操作请求权限。",
+  "The notifier has been disposed.": "通知器已停用。",
+  "Could not request notification permission.": "无法请求通知权限。",
+  "The notification click callback failed.": "通知点击处理失败。",
+  "The notification host reported an error; check app and OS notification settings.": "系统通知报告了错误；请检查应用和操作系统的通知设置。",
+  "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
+  "Could not close the host notification.": "无法关闭系统通知。",
+  "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
+};
 
-  function records(api) {
-    return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
-  }
-  function available(api) {
-    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
-    const target = api?.get(topicKind, topicId);
-    return Boolean(canEdit(target, api?.getActor()) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
-  }
-  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
-  // A draft is stale only when its captured identity/topic/parent revision no longer matches.
-  function staleState(api) {
-    if (!(draft.text || "").trim() || !api) return "";
-    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
-    let current;
-    try { current = topicRevision(api); } catch { return ""; }
-    if (!draft.topicRevision || JSON.stringify(draft.topicRevision) !== JSON.stringify(current)) return "topic";
-    const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
-    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
-  }
-  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
-  async function write(callback, row = "") {
-    if (busy || !alive) return false;
-    actionError = ""; rowError = null; busy = true; refresh();
-    try {
-      const api = provider(), actor = api?.getActor();
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
-      await api.refresh();
-      if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
-      await callback(api, actor);
-      commentsSignature = "";
-      notify();
-      return true;
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : "";
-      // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
-      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
-      if (row) rowError = { id: row, message: text }; else actionError = text;
-      return false;
-    } finally { busy = false; if (alive) refresh(); }
-  }
-  function submit() {
-    if (!alive) return;
-    updateComposer();
-    if (post.disabled) return;
-    void write(async api => {
-      const text = draft.text || "", parentId = draft.parentId || "";
-      if (!text.trim()) throw new Error("Enter a comment first.");
-      if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (parentId) {
-        const parentRecord = records(api).find(record => record.id === parentId);
-        if (!parentRecord || conflicted(parentRecord)) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
-      }
-      if (api.comments) {
-        const replyId = parentId || (topicKind === "document" ? topicId : "");
-        await api.comments.add({ topicKind, topicId, parentId: replyId, text, ...draft.topicRevision,
-          expectedParentHeads: draft.parentHeads || (topicKind === "document" ? draft.topicRevision?.expectedTopicHeads : undefined) });
-      } else await api.mutate("comment", newId(), {
-        taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
-        parentId, text, deleted: false,
-      });
-      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
-      if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
-      // The composer closes after a post; focus moves to the control that opens it again.
-      draft.compose = false; focusWanted = false;
-      if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
-    });
-  }
-  post.addEventListener("click", submit);
-  cancel.addEventListener("click", () => cancelCompose());
-  review.addEventListener("click", () => {
-    try {
-      const api = provider();
-      if (!available(api)) throw new Error();
-      const parentRecord = draft.parentId && records(api).find(record => record.id === draft.parentId);
-      if (draft.parentId && (!parentRecord || conflicted(parentRecord))) throw new Error();
-      draft.topicRevision = topicRevision(api); draft.actor = api.getActor();
-      draft.parentHeads = parentRecord ? [...parentRecord.heads] : undefined;
-      actionError = "";
-    } catch { actionError = t("This topic is unavailable, conflicted or read-only. Your draft is kept."); }
-    refresh();
-  });
-  function startReply(record) {
-    draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
-    expanded = true; draft.open = true; actionError = "";
-    refresh(); composer.layout(); composer.focus();
-  }
-  function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
-  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
-  function cancelCompose() {
-    if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
-    draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
-    refresh();
-    if (!start.hidden) start.focus?.({ preventScroll: true });
-  }
-  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
-  // The one composer moves under the comment being answered, or back to the thread's end.
-  function placeComposer() {
-    const target = (draft.parentId && rows.get(draft.parentId)) || slot;
-    if (editorBox.parentNode === target) return;
-    const focused = composer.hasFocus();
-    moveNode(target, editorBox);
-    if (focused && !composer.hasFocus()) composer.focus();
-  }
-  // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
-  // while the member works in it; wait until focus leaves that form.
-  function editingInThread() {
-    const active = doc.activeElement;
-    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
-    const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
-    return Boolean(replying || editing);
-  }
+},
+"orbit-collab-core/locales/reviews.js": (module, exports) => {
+"use strict";
 
-  function editComment(row, record, api) {
-    const form = editForm = node(row, "div", "orbit-discussion-edit");
-    release(editOwner); editOwner = new Component(); component.addChild(editOwner);
-    const conflictFields = Object.keys(record.conflicts || {});
-    const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
-    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
-    const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
-      const current = live.get("comment", record.id);
-      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
-      if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
-      if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
-      const saved = draft.editText;
-      if (!saved?.trim()) throw new Error("Enter comment text.");
-      if (draft.editActor && actor !== draft.editActor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      const editOptions = { ...draft.editContext, expectedHeads: current.heads, resolve: conflictFields.length > 0 };
-      if (live.comments) await live.comments.edit(current.id, { text: saved, deleted: false }, editOptions);
-      else await live.mutate("comment", current.id, { text: saved, deleted: false }, editOptions);
-      if (draft.editText === saved) { draft.editId = ""; draft.editText = ""; }
-    }); };
-    editEditor = createLiveEditor(app, form, {
-      owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
-      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
-    });
-    if (conflictFields.length) {
-      node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const candidate of record.conflicts.text || []) void markdown(candidate.value, node(form, "div", "orbit-discussion-version orbit-ui-markdown"), commentsOwner);
-      const label = node(form, "label", "orbit-discussion-note");
-      const confirm = node(label, "input", ""); confirm.type = "checkbox"; confirm.checked = Boolean(draft.resolve);
-      node(label, "span", "", "Resolve all comment conflicts with my text");
-      confirm.addEventListener("change", () => { draft.resolve = confirm.checked; });
-    }
-    const buttons = node(form, "div", "orbit-discussion-submit");
-    const cancelButton = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancelEdit);
-    const saveButton = node(buttons, "button", "orbit-ui-btn mod-primary mod-small", "Save comment"); saveButton.type = "button";
-    saveButton.disabled = busy || !available(api) || !supported || record.values.owner !== api.getActor();
-    saveButton.addEventListener("click", save);
-    editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
-  }
+// Review workflow: the Board's Reviews tab, review cards, the trajectory view and review steps.
+module.exports = {
+  // Tab, lanes and sorting
+  "Reviews": "审阅",
+  "Search reviews…": "搜索审阅…",
+  "Latest change": "最近变化",
+  "Open reviews": "打开审阅",
+  // States (chips and lanes) and steps (buttons). A step names what the reader does; the state names where the page is.
+  "Pending review": "待审阅",
+  "Changes requested": "需修改",
+  "Revised": "已修改",
+  "Revised · awaiting re-review": "已修改·待复审",
+  "Approved": "已通过",
+  "Approve": "通过",
+  "Request changes": "需修改",
+  "Mark revised": "已修改",
+  "Reopen review": "重新审阅",
+  "Round {n}": "第 {n} 轮",
+  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
+  "Drop here: {step}": "拖到这里：{step}",
+  // Cards
+  "Reviewers": "审阅人",
+  "Page review": "审阅",
+  "Review trajectory": "审阅轨迹",
+  "Open document": "打开文档",
+  "Open review decision": "打开审阅决策",
+  "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
+  // Empty lanes
+  "No pages are waiting for review.": "没有待审阅的页面。",
+  "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
+  "No pages need changes.": "没有需要修改的页面。",
+  "No revised pages wait for re-review.": "没有待复审的页面。",
+  "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
+  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
+  // Why a card cannot move to a lane, and review service errors
+  "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
+  "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
+  "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
+  "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
+  "You cannot edit this page.": "你没有这个页面的编辑权限。",
+  "This page is not available for review.": "这个页面不在审阅范围内。",
+  "This page is not under review.": "这个页面不在审阅中。",
+  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
+  "This review step is not available now.": "现在不能执行这个审阅步骤。",
+  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+  // Trajectory
+  "Loading review history…": "正在读取审阅记录…",
+  "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
+  "Commit": "提交",
+  "Agent commit": "Agent 提交",
+  "Status change": "状态变化",
+  "Current state": "当前状态",
+  "Not synced yet": "未同步",
+  "Withdrew the vote": "撤回了投票",
+  "Created the review decision": "创建了审阅决策",
+  "Closed the review decision": "结束了审阅决策",
+  "Reopened the review decision": "重新开放了审阅决策",
+  "Copy the commit SHA": "复制提交哈希",
+  "Open the comment": "打开评论",
+  // Review decisions in Decisions and on the Board
+  "Reviewed page": "审阅页面",
+  "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
+  "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+};
 
-  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one.
-  function reactions(main, tools, row, record, api, topicHeads) {
-    const summary = api.comments.reactions(record.id);
-    const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
-    const disabled = busy || !available(api) || conflicted(own);
-    const pills = node(main, "div", "orbit-discussion-reactions");
-    const react = value => () => { void write(async live => {
-      if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
-    }, record.id); };
-    for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
-      const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
-      quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
-      if (!summary[value]) continue;
-      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
-      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
-      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
-      pill.addEventListener("click", react(value));
-    }
-    if (!pills.children.length) pills.remove();
-    if (!conflicted(own)) return;
-    const conflict = node(row, "div", "orbit-discussion-note");
-    node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
-    for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
-    for (const value of ["like", "dislike", "neutral"]) {
-      const resolve = node(conflict, "button", "orbit-ui-btn mod-small", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
-      resolve.type = "button"; resolve.disabled = busy || !available(api);
-      resolve.addEventListener("click", () => { void write(async live => {
-        if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-        await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
-      }, record.id); });
-    }
-  }
+},
+"orbit-collab-core/locales/board-posts.js": (module, exports) => {
+"use strict";
 
-  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
-  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
-  function measure(text, more, id) {
-    if (!alive || !text.isConnected) return;
-    const open = (draft.unclamped || []).includes(id);
-    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
-    if (!open) {
-      let cap = NaN;
-      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
-      const height = text.clientHeight || 0;
-      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
-    }
-    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
-    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
-  }
-  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
-  // (hosts re-render by re-attaching sections) must be measured before it is shown.
-  function scheduleMeasure() {
-    if (measureFrame !== null || !alive) return;
-    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
-  }
-  const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
+// Board Discussions (Posts) tab. English templates are stable keys; user-authored Markdown is not translated.
+module.exports = {
+  "Documents": "文档",
+  "Discussion kind": "讨论类型",
+  "No discussions of this kind.": "没有这类讨论。",
+  "Open source document": "打开原文",
+  "Unavailable topic": "不可用的主题",
+};
 
-  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
-  function renderFold(folded, order, api, members) {
-    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
-    fold.setAttribute("aria-expanded", String(!folded));
-    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
-    setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
-    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
-    if (folded) {
-      const people = node(fold, "span", "orbit-discussion-people");
-      for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
-        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
-      }
-    }
-    node(fold, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
-    if (!folded) return;
-    // First words of the root (the first comment in reading order), then the time of the latest one.
-    node(fold, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
-    const last = createdAt(byTime.at(-1)?.record);
-    if (Number.isFinite(Date.parse(last))) {
-      const time = node(fold, "time", "orbit-discussion-time"); time.dateTime = last;
-      time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
-    }
-  }
+},
+"orbit-collab-core/locales/board-panels.js": (module, exports) => {
+"use strict";
 
-  function renderComments(api, list) {
-    let currentTopicRevision = {};
-    try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
-    const members = memberList(api), folded = isFolded();
-    const signature = JSON.stringify([list, renderPath(), api?.list("reaction"), api?.getActor(), available(api), currentTopicRevision, draft.editId, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
-    if (signature === commentsSignature) { placeComposer(); return; }
-    if (editingInThread()) { pendingRebuild = true; return; }
-    pendingRebuild = false; commentsSignature = signature;
-    if (thread.contains(editorBox)) moveNode(slot, editorBox);
-    if (lastEditor && lastEditor === editEditor) lastEditor = null;
-    release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
-    commentsOwner = new Component(); component.addChild(commentsOwner);
-    resizes?.disconnect();
-    thread.replaceChildren(); rows.clear(); times = []; clamps = [];
-    // Journal order follows event file names; a conversation reads in time order.
-    list = [...list].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const byId = new Map(list.map(record => [record.id, record])), children = new Map(), seen = new Set();
-    for (const record of list) {
-      const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(record);
-    }
-    const threadRoot = record => {
-      const visited = new Set();
-      while (record?.values.parentId && byId.has(record.values.parentId) && !visited.has(record.id)) { visited.add(record.id); record = byId.get(record.values.parentId); }
-      return record;
-    };
-    // Display order: depth-first, cycle-safe. Legacy tombstones (`deleted`) are never drawn; their live replies
-    // take their place at their depth, so a deleted root's replies read as top-level comments.
-    const order = [];
-    const walk = first => {
-      const pending = first.map(record => [record, 0, null]).reverse();
-      while (pending.length) {
-        const [record, depth, parentRecord] = pending.pop();
-        if (seen.has(record.id)) continue;
-        seen.add(record.id);
-        const next = children.get(record.id) || [];
-        if (record.values.deleted) { pending.push(...next.map(child => [child, depth, parentRecord]).reverse()); continue; }
-        order.push({ record, depth, parentRecord });
-        pending.push(...next.map(child => [child, depth + 1, record]).reverse());
-      }
-    };
-    walk(children.get("") || []);
-    for (const record of list) if (!seen.has(record.id)) walk([record]);
-    // Folded: only the latest `peek` comments (newest by time, later rows first on ties) stay visible. A comment
-    // being answered or edited is never hidden.
-    const pinned = new Set([draft.parentId, draft.editId].filter(Boolean));
-    const latest = new Set(order.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
-      .slice(0, peek).map(([entry]) => entry.record.id));
-    const foldable = foldStyle !== "none" && order.length > Math.max(peek, 1);
-    const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
-    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first and the latest stay.
-    const hiddenReplies = new Set(), moreAfter = new Map();
-    for (let i = 0; i < order.length;) {
-      let j = i + 1;
-      while (j < order.length && order[j].depth > 0) j++;
-      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1), rootId = order[i].record.id;
-      if (!foldedNow && replies.length > REPLY_PEEK && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
-        for (const entry of middle) hiddenReplies.add(entry.record.id);
-        moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
-      }
-      i = j;
-    }
-    fold.hidden = !foldable;
-    root.classList.toggle("is-folded", foldedNow);
-    if (foldable) renderFold(foldedNow, order, api, members);
-    const descendants = id => {
-      let total = 0; const stack = [...(children.get(id) || [])], visited = new Set([id]);
-      while (stack.length) { const item = stack.pop(); if (visited.has(item.id)) continue; visited.add(item.id); if (!item.values.deleted) total++; stack.push(...(children.get(item.id) || [])); }
-      return total;
-    };
-    const actor = api?.getActor(), writable = available(api);
-    for (const { record, depth, parentRecord } of order) {
-      const login = record.values.owner, own = Boolean(login) && login === actor;
-      const row = node(thread, "article", "orbit-discussion-comment");
-      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > 1);
-      row.classList.toggle("is-resolved", !record.values.parentId && Boolean(record.values.resolved));
-      row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
-      if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-      const hidden = foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
-      row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
-      const avatar = node(row, "div", "orbit-discussion-avatar");
-      try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
-      const main = node(row, "div", "orbit-discussion-main");
-      rows.set(record.id, main);
-      const meta = node(main, "div", "orbit-discussion-meta");
-      node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-      // Replies indent once; deeper answers (and replies shown alone while folded) name the comment they answer.
-      if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${labelOf(members, parentRecord.values.owner)}`;
-      const at = createdAt(record);
-      if (at && Number.isFinite(Date.parse(at))) {
-        const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
-        time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
-      }
-      if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
-      if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
-      const origin = threadRoot(record);
-      const tools = node(row, "div", "orbit-discussion-actions");
-      const editing = own && draft.editId === record.id;
-      if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
-      else if (!editing) {
-        const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
-        const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
-        more.addEventListener("click", () => {
-          const open = new Set(draft.unclamped || []);
-          if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
-          draft.unclamped = [...open]; measure(text, more, record.id);
-        });
-        clamps.push([text, more, record.id]);
-        void markdown(record.values.text, text, commentsOwner).then(() => {
-          try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
-          scheduleMeasure();
-        }, () => {});
-      }
-      if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
-      const reply = action(tools, "reply", "Reply", () => startReply(record));
-      reply.disabled = busy || !writable || conflicted(record) || Boolean(origin?.values.resolved);
-      if (own) {
-        const contextRevision = currentTopicRevision;
-        const edit = action(tools, "pencil", "Edit", () => {
-          draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
-          draft.editActor = api.getActor();
-          try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
-          commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
-        });
-        edit.disabled = busy || !writable;
-        if (!record.values.parentId) {
-          const resolved = Boolean(record.values.resolved);
-          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
-            const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
-            if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
-            else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
-          }, record.id); });
-          resolve.disabled = busy || !writable || conflicted(record);
-        }
-        // True deletion: the comment, its replies (a document root takes its whole thread) and their reactions.
-        const replies = topicKind === "document" && record.id === topicId ? order.length - 1 : descendants(record.id);
-        const armed = replies ? t(replies === 1 ? "Click again to delete. 1 reply will be deleted too." : "Click again to delete. {count} replies will be deleted too.", { count: replies }) : t("Click again to delete");
-        const remove = deleteButton(tools, armed, () => { void write(async (live, actor) => {
-          const current = live.get("comment", record.id);
-          if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
-          if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
-          if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
-          else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
-          else throw new Error("Update Orbit Identity to delete comments.");
-          const gone = id => id && !live.get("comment", id);
-          if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
-          if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
-        }, record.id).then(done => { if (done && alive && !start.hidden) start.focus?.({ preventScroll: true }); }); });
-        remove.disabled = busy || !writable;
-        if (editing) editComment(main, record, api);
-      }
-      if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
-      if (!foldedNow && moreAfter.has(record.id)) {
-        const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
-        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
-        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
-        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
-        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
-      }
-    }
-    placeComposer();
-    scheduleMeasure();
-  }
+// Board header, Mentions and Decisions panels. English templates are stable keys; user-authored Markdown is not translated.
+module.exports = {
+  "Dismiss": "关闭提示",
+  "Related to me": "与我相关",
+  "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
+  "Section": "章节",
+  "List": "列表",
+  "Paragraph": "段落",
+  "Quote": "引用",
+  "Document": "文档",
+  "Untitled document": "未命名文档",
+  "Converted to task": "已转为任务",
+  "Open the created task": "打开已创建的任务",
+  "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
+  "Contains {count} tasks": "含 {count} 个任务",
+  "Show this document's tasks": "查看此文档中的任务",
+  "Show full document": "展开全文",
+  // Decisions tab: archived group and archiving
+  "Archived · {count}": "已归档 · {count}",
+  "{name} archived {time}": "{name} · {time}",
+  "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
+  "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",
+  "Unarchived. The decision is back in its lane.": "已取消归档，决策已回到原来的列。",
+  // Settled (packed) history: "Show older" rows at the end of Decisions' Closed lane and of Posts, and linked decisions
+  "Show {count} older decisions": "显示更早的 {count} 项决策",
+  "Show older decisions": "显示更早的决策",
+  "Show {count} older discussions": "显示更早的 {count} 条讨论",
+  "Show older discussions": "显示更早的讨论",
+  "Loading…": "正在加载…",
+  "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
+  "Could not load this decision": "无法加载这项决策"
+};
 
-  function showError() {
-    const target = draft.editId && editError && thread.contains(editError) ? editError : editorBox.hidden ? status : error;
-    for (const el of [error, editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
-    if (target !== status) { target.textContent = actionError; target.hidden = !actionError; }
-    else if (actionError) { status.textContent = actionError; status.hidden = false; }
-  }
-  function updateComposer(api = provider(), writable) {
-    if (writable === undefined) { try { writable = available(api); } catch { writable = false; } }
-    const kind = writable ? staleState(api) : "";
-    stale.hidden = !kind;
-    staleText.textContent = kind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : kind ? t("This topic changed while you were writing.") : "";
-    review.disabled = busy || !writable;
-    const topicRoot = topicKind === "document" ? api?.get("comment", topicId) : null;
-    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind) || !(draft.text || "").trim();
-    post.setAttribute("aria-busy", String(busy));
-    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
-  }
-  function restoreFocus() {
-    // A host re-render may detach and re-attach this section; give the editor its focus back.
-    if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
-    const active = doc.activeElement;
-    if (active && active !== doc.body && active !== doc.documentElement) return;
-    try { lastEditor.focus(); } catch { /* The editor was replaced. */ }
-  }
-  function refresh() {
-    if (!alive) return;
-    const api = provider();
-    let list = [], writable = false;
-    try {
-      list = records(api); writable = available(api);
-      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
-    } catch { /* Retain unsent text when a provider is unavailable. */ }
-    const path = renderPath();
-    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
-    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
-    // Legacy tombstones are not comments any more: counts exclude them.
-    count = list.filter(record => !record.values.deleted).length;
-    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
-    body.hidden = !open; root.classList.toggle("is-open", open);
-    toggle.setAttribute("aria-expanded", String(open));
-    named(toggle, t("Discussion ({count})", { count }));
-    badge.textContent = count ? String(count) : ""; badge.hidden = !count;
-    let resolved = false;
-    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
-    const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
-    editorBox.hidden = !(composing || (hasDraft && !writable));
-    start.hidden = !editorBox.hidden || !writable || resolved;
-    startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
-    status.hidden = writable;
-    status.textContent = writable ? "" : t(hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
-    const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
-    context.hidden = !draft.parentId;
-    contextText.textContent = draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "";
-    updateComposer(api, writable);
-    try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
-    for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
-    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
-    if (open && clamps.length) scheduleMeasure();
-    showError(); restoreFocus();
-  }
-  function setOpen(next, { focus = false } = {}) {
-    const changed = expanded !== Boolean(next);
-    expanded = Boolean(next); draft.open = expanded;
-    if (!expanded) { focusWanted = false; watch(false); }
-    refresh();
-    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
-    // Hosts that frame the thread (margin notes) follow its open state.
-    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
-  }
-  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
-  function composeIfEmpty() {
-    let writable = false;
-    try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
-    if (!count && writable) draft.compose = true;
-  }
-  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
-    if (!alive) return;
-    if (onOpen) { onOpen(); return; }
-    const target = reply && records(provider()).find(record => record.id === reply);
-    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
-    if (focus) composeIfEmpty();
-    reveal(root); setOpen(true, { focus });
-    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
-  }
-  toggle.addEventListener("click", () => {
-    if (onOpen) { onOpen(); return; }
-    draft.toggled = true;
-    if (!expanded) composeIfEmpty();
-    setOpen(!expanded, { focus: true });
-  });
-  start.addEventListener("click", () => openComposer());
-  fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
+},
+"orbit-collab-core/locales/board-tasks.js": (module, exports) => {
+"use strict";
 
-  // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
-  // the member moved elsewhere (pointer or keyboard) in the meantime.
-  const outside = event => { if (!root.contains(event.target)) { focusWanted = false; watch(false); } };
-  function watch(on) {
-    if (on === watching) return; watching = on;
-    if (on) doc.addEventListener?.("pointerdown", outside, true); else doc.removeEventListener?.("pointerdown", outside, true);
-  }
-  root.addEventListener("focusin", event => {
-    const editor = [composer, editEditor].find(item => item?.el.contains(event.target));
-    if (editor) { focusWanted = true; lastEditor = editor; watch(true); }
-  });
-  root.addEventListener("focusout", event => {
-    if (event.relatedTarget && !root.contains(event.relatedTarget)) { focusWanted = false; watch(false); }
-    if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
-  });
-
-  const refs = [];
-  for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
-    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
-  }
-  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
-  const teardown = () => {
-    for (const ref of refs) app.workspace?.offref?.(ref);
-    watch(false); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
-    resizes?.disconnect();
-    if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
-    root.remove(); toggle.remove();
-  };
-  const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
-  // Component unload also removes subscriptions, including when the parent forgets cleanup.
-  component.register(() => { if (!alive) return; alive = false; teardown(); });
-  // DOM expando (no IDs in markup) lets openDiscussion find this section from any bundle.
-  root.orbitDiscussion = handle;
-  // Board may move `toggle` into its icon rail; this component still owns its handler and body.
-  Object.assign(cleanup, {
-    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
-    fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
-  });
-  Object.defineProperties(cleanup, {
-    isOpen: { get: () => expanded && !onOpen },
-    isFolded: { get: () => isFolded() },
-    count: { get: () => count },
-    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
-    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
-  });
-  refresh();
-  return cleanup;
-}
-
-function elementOf(anchor) {
-  try {
-    const value = typeof anchor === "function" ? anchor() : anchor;
-    return value?.ownerDocument && typeof value.appendChild === "function" && value.isConnected !== false ? value : null;
-  } catch { return null; }
-}
-function findDiscussion(key, anchor, docs) {
-  const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
-  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
-  const local = anchor ? within(anchor) : [];
-  if (local.length) return local[0];
-  const all = docs.flatMap(doc => within(doc.body));
-  return all.find(visible) || all[0] || null;
-}
-// Navigation (Posts, reminders, legacy modal hand-offs) opens the topic's inline discussion:
-// the one already rendered under its card when present, else an inline section inside the
-// given `container` or `anchor` element. Never a floating or centered panel.
-function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
-  const topicKind = TOPIC_KINDS[context.topicKind];
-  if (!topicKind) throw new Error("Invalid discussion context.");
-  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
-  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(doc => doc?.body))];
-  const found = findDiscussion(key, anchorEl, docs);
-  if (found) {
-    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
-    found.open({ focus, scroll: true });
-    // `root` lets a host that tracks results tell when the section is gone.
-    const collapse = () => found.close(); collapse.root = found.root;
-    return collapse;
-  }
-  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
-  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
-  owner.orbitDiscussion?.();
-  const slot = node(host, "div", "orbit-discussion-host"), sectionOwner = new Component(); owner.addChild(sectionOwner);
-  const cleanup = renderDiscussion(slot, { app, owner: sectionOwner, drafts, ...context, topicKind });
-  let disposed = false;
-  const release = () => { if (disposed) return; disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; };
-  const dispose = () => { if (disposed) return; owner.removeChild(sectionOwner); release(); };
-  owner.orbitDiscussion = dispose; sectionOwner.register(release);
-  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
-  cleanup.open({ focus, scroll: true });
-  dispose.root = cleanup.root;
-  return dispose;
-}
-module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
+// Board task lists, cards and task dialogs. English templates are stable keys; user-authored Markdown is not translated.
+module.exports = {
+  "Open in document": "在文档中打开",
+  "Add subtask": "添加子任务",
+  "New subtask": "新建子任务",
+  "Subtasks": "子任务",
+  "Open parent task": "打开父任务",
+  "Show {count} subtasks": "展开 {count} 个子任务",
+  "Hide {count} subtasks": "收起 {count} 个子任务",
+  "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
+  "Priority: {priority}": "优先级：{priority}",
+  "Change status": "更改状态",
+  "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
+  "This task has no source document.": "此任务没有对应的原文。",
+  "Advanced fields": "高级",
+  "Folder/Note.md": "文件夹/笔记.md",
+  "Saved in {path}": "保存在 {path}",
+  "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
+  // Due date in the editor and details.
+  "Set due date": "设置截止日期",
+  "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
+  // Converting a mention or request ("转为任务").
+  "Convert to task": "转为任务",
+  "Source:": "来源：",
+  "Source text": "原文",
+  "Created task “{title}”": "已创建任务「{title}」",
+  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
+  "Unsupported conversion field.": "转为任务时包含不支持的字段。",
+  // Linked documents in task details and on cards.
+  "Linked documents": "关联文档",
+  "Link document": "关联文档",
+  "No linked documents yet.": "还没有关联文档。",
+  "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
+  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
+  "Find a note to link…": "查找要关联的笔记…",
+  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
+  "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
+  "Invalid personal task links.": "个人任务的关联文档无效。",
+  // Lanes, list groups, card actions and drag and drop.
+  "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
+  "Drop here": "拖到这里",
+  "No tasks: {groups}": "没有任务：{groups}",
+  "Copy link": "复制链接",
+  "Link copied": "已复制链接",
+  "Copying is unavailable here.": "此处无法复制。",
+  "Archive": "归档",
+  "Unarchive": "取消归档",
+  "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
+  "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
+};
 
 },
 "orbit-collab-core/locales/store.js": (module, exports) => {
@@ -3008,7 +3389,6 @@ module.exports = {
   "Unsupported schema or invalid event ID.": "不支持的结构版本或无效的事件 ID。",
   "Invalid actor or event timestamp.": "操作者或事件时间无效。",
   "Empty events are not allowed.": "不允许空事件。",
-  "Record history limit reached (1000 events); export and plan a migration before further edits.": "记录历史已达上限（1000 个事件）；继续编辑前请导出并规划迁移。",
   "Missing or ambiguous record creation.": "记录的创建事件缺失或不明确。",
   "Creation owner must equal its actor and agree across devices.": "所有者必须与创建时的操作者一致，且在各设备上相同。",
   "Document topic identity must reference its root comment.": "文档主题的标识必须指向其首条评论。",
@@ -3032,12 +3412,28 @@ module.exports = {
   "Decision reference is too large.": "决策引用过大。",
   "Expected JSON containing only a UUID id.": "应为只包含 UUID id 的 JSON。",
   "Unexpected nested journal folder. Preserve it and inspect before writing.": "协作日志中出现了意外的嵌套文件夹。请保留并检查后再写入。",
-  "Journal limit reached (10000 events); plan a migration before further edits.": "协作日志已达上限（10000 个事件）；继续编辑前请规划迁移。",
   "Unexpected journal filename; keep conflicting files for review.": "协作日志的文件名异常；请保留冲突文件以便检查。",
   "Event is too large.": "事件过大。",
   "Event ID does not match filename.": "事件 ID 与文件名不一致。",
   "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
-  "Journal capacity exceeded across legacy and Agent events.": "旧版与 Agent 事件合计超出协作日志容量。",
+  "Event copies disagree; preserve both and review.": "同一事件的副本内容不一致；请保留两份并检查。",
+  // History packs and capacity (core.js storage tiers)
+  "A history pack is missing or unreadable; finish Git sync before writing.": "有历史记录包缺失或无法读取；请先完成 Git 同步再写入。",
+  "Invalid history pack.": "历史记录包无效。",
+  "History pack ID does not match filename.": "历史记录包的 ID 与文件名不一致。",
+  "History pack index does not match its body.": "历史记录包的索引与正文不一致。",
+  "History pack is too large.": "历史记录包过大。",
+  "History pack index is too large.": "历史记录包的索引过大。",
+  "Unexpected history pack filename; keep it for review.": "历史记录包的文件名不符合规范，请保留该文件以便检查。",
+  "Unexpected nested history pack folder. Preserve it and inspect before writing.": "历史记录包文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "The written history pack differs from its events; nothing was removed.": "写入的历史记录包与原事件不一致；未移除任何文件。",
+  "Invalid request for older history.": "加载更早历史记录的请求无效。",
+  "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
+  "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
+  "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
+  "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/history/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
   "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
@@ -3045,7 +3441,6 @@ module.exports = {
   "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "You can edit only your own record.": "你只能编辑自己的记录。",
   "This alias already belongs to another member.": "此别名已属于其他成员。",
-  "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.": "协作日志容量已满（10000 个事件），未写入任何事件；继续前请导出并规划迁移。",
   "You can write only your own ballot.": "你只能填写自己的选票。",
   "Decision missing or closed.": "决策不存在或已结束。",
   "A task cannot block itself.": "任务不能把自己设为前置任务。",
@@ -3101,7 +3496,73 @@ module.exports = {
   "Invalid deleted records.": "删除记录中的条目无效。",
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
-  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。"
+  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
+  // Restore and archive
+  "Invalid record flag.": "归档标记无效。",
+  "A flag must name exactly one record of a supported kind.": "归档标记必须只指向一条可归档的记录。",
+  "Unexpected nested flag folder. Preserve it and inspect before writing.": "归档标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected flag filename; keep it for review.": "归档标记的文件名不符合规范，请保留该文件以便检查。",
+  "Flag is too large.": "归档标记过大。",
+  "Flag ID does not match filename.": "归档标记的 ID 与文件名不一致。",
+  "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
+  "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
+  "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
+  "These items' events are no longer in the vault. Restore them from Git history.": "这些内容的记录文件已不在仓库中，请从 Git 历史恢复。",
+  "Identity changed before the restore.": "恢复前你的身份发生了变化，未执行恢复。",
+  "Only decisions can be archived.": "只有决策可以归档。",
+  "You can archive only your own decisions.": "你只能归档自己发起的决策。",
+  "This decision is already archived.": "该决策已经归档。",
+  "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
+  "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
+  "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
+  "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
+  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。"
+};
+
+},
+"orbit-collab-core/locales/discussion.js": (module, exports) => {
+"use strict";
+
+// Inline discussion threads and composers. English templates are stable keys; user-authored Markdown is not translated.
+module.exports = {
+  "Write a comment": "写评论",
+  "Continue your draft": "继续编辑草稿",
+  "Just now": "刚刚",
+  "Edited": "已编辑",
+  "Resolved": "已解决",
+  "Mark as resolved": "标记为已解决",
+  "Reopen": "重新打开",
+  "Show all {count} comments": "展开全部 {count} 条评论",
+  "Show {count} more replies": "展开其余 {count} 条回复",
+  "Send": "发送",
+  "Send ({shortcut})": "发送（{shortcut}）",
+  "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
+  // Deleting: a soft delete leaves "Deleted · Undo", then a placeholder while replies remain; a full deletion asks first.
+  "Deleted": "已删除",
+  "Restore": "恢复",
+  "This comment was deleted": "此评论已删除",
+  "Deleted comment": "已删除的评论",
+  "Delete permanently": "永久删除",
+  "Delete this comment?": "删除这条评论？",
+  "Delete this comment and its reply?": "删除这条评论及其 1 条回复？",
+  "Delete this comment and its {count} replies?": "删除这条评论及其 {count} 条回复？",
+  "No member will see it any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No member will see them any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它们。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No comments yet.": "还没有评论。",
+  "Decision archived. The discussion is read-only.": "决策已归档，讨论只读",
+  "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
+  "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
+  "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
+  "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
+  "Comments are read-only here.": "这里的评论为只读。",
+  "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
+  "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
+  "Post comment ({shortcut})": "发送评论（{shortcut}）",
+  "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
+  // Orbit Comments renders every thread; Board, Decisions and Identity show these while it is absent.
+  "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
+  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
+  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
 };
 
 },
@@ -3182,605 +3643,23 @@ module.exports = {
   "{count} replies": "{count} 条回复",
   "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
+  // Folding margin: the command (a toggle) and the folded count chip.
+  "Show comments in the margin": "展开或收起页边评论",
+  "Show comments ({count})": "展开评论（{count}）",
+  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
+  "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
+  "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
   "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Fold comments when not in use": "不用时自动收起评论",
+  "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter.": "在页边保留已解决的讨论。评论侧边栏仍可通过筛选查看它们。",
   "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。"
-};
-
-},
-"orbit-collab-core/locales/discussion.js": (module, exports) => {
-"use strict";
-
-// Inline discussion threads and composers. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Write a comment": "写评论",
-  "Continue your draft": "继续编辑草稿",
-  "Just now": "刚刚",
-  "Edited": "已编辑",
-  "Resolved": "已解决",
-  "Mark as resolved": "标记为已解决",
-  "Reopen": "重新打开",
-  "Show all {count} comments": "展开全部 {count} 条评论",
-  "Show {count} more replies": "展开其余 {count} 条回复",
-  "Send": "发送",
-  "Send ({shortcut})": "发送（{shortcut}）",
-  "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  "Click again to delete. 1 reply will be deleted too.": "再次点击确认删除，将同时删除 1 条回复",
-  "Click again to delete. {count} replies will be deleted too.": "再次点击确认删除，将同时删除 {count} 条回复",
-  "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
-  "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
-  "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
-  "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
-  "Comments are read-only here.": "这里的评论为只读。",
-  "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
-  "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
-  "Post comment ({shortcut})": "发送评论（{shortcut}）",
-  "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
-  // Orbit Comments renders every thread; Board, Decisions and Identity show these while it is absent.
-  "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
-  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
-  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
-};
-
-},
-"orbit-collab-core/locales/board.js": (module, exports) => {
-"use strict";
-
-// English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
-  "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
-  "Only the explicit owner can change document permissions.": "只有文档中登记的所有者才能修改文档权限。",
-  "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性作用于整篇原文。作者与所有者分开记录；只有登记的所有者才能修改权限。",
-  "Document discussion": "文档讨论",
-  "Review latest topic (keep draft)": "查看最新内容（保留草稿）",
-  "Open comment view": "打开评论视图",
-  "Resolved thread": "已解决的讨论",
-  "Resolve thread": "解决讨论",
-  "Reopen thread": "重新打开讨论",
-  "Orbit Board": "Orbit 看板",
-  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
-  "View options": "显示",
-  "Layout": "布局",
-  "Board": "看板",
-  "Filter": "筛选",
-  "Manual order": "手动排序",
-  "Recently updated": "最近更新",
-  "Latest activity": "最近动态",
-  "Show backlog and canceled": "显示待规划和已取消",
-  "Mentions as circles": "提及显示为头像",
-  "More actions": "更多操作",
-  "Export visible items to Canvas": "将可见条目导出为白板",
-  "Scan scope…": "扫描范围…",
-  "Apply shared view": "应用共享视图",
-  "Save current view…": "保存当前视图…",
-  "{field}: {value}": "{field}：{value}",
-  "Remove filter: {field}": "移除筛选：{field}",
-  "Workspace": "工作空间",
-  "Open Orbit Board": "打开 Orbit 看板",
-  "Open board": "打开看板",
-  "Open personal board": "打开个人看板",
-  "Refresh board": "刷新看板",
-  "Refresh shared tasks": "刷新共享任务",
-  "Refresh watched folders": "刷新扫描范围",
-  "Switch list / board layout": "切换列表／看板布局",
-  "Open task Bases": "打开任务 Bases",
-  "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
-  "Configure watched folders": "设置扫描范围",
-  "Workspace lists": "看板标签页",
-  "Search workspace items": "搜索看板条目",
-  "Search tasks…": "搜索任务…",
-  "Search mentions…": "搜索提及…",
-  "Search decisions…": "搜索决策…",
-  "Search discussions…": "搜索讨论…",
-  "Filter by member": "按成员筛选",
-  "Filters, grouping and saved views": "筛选、分组与已保存视图",
-  "Group by": "分组",
-  "Assignee": "负责人",
-  "Sort": "排序",
-  "Manual rank": "手动排序",
-  "Member": "成员",
-  "Label": "标签",
-  "Project": "项目",
-  "Cycle": "周期",
-  "Shared view": "共享视图",
-  "Unsaved view": "未保存的视图",
-  "Save view…": "保存视图…",
-  "Include archived": "包含已归档",
-  "Reset filters": "重置筛选",
-  "{done} / {count} complete": "已完成 {done} / {count}",
-  "All members": "全部成员",
-  "Me": "我",
-  "All statuses": "全部状态",
-  "All priorities": "全部优先级",
-  "All labels": "全部标签",
-  "All projects": "全部项目",
-  "All cycles": "全部周期",
-  "Unnamed view": "未命名视图",
-  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "与共享视图一致",
-  "Modified locally": "已在本机修改，尚未保存",
-  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
-  "Needs resolution": "待解决冲突",
-  "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
-  "Other assignments": "其他负责人",
-  "Add task to {label}": "在“{label}”中新建任务",
-  "No matching tasks": "没有匹配的任务",
-  "Open decisions": "未结束的决策",
-  "Closed decisions": "已结束的决策",
-  "No matching decisions": "没有匹配的决策",
-  "Unresolved decision": "未命名决策",
-  "{count} unregistered": "{count} 个未登记账号",
-  "Source references, not members: {members}": "原文中提到的账号，不是成员：{members}",
-  "Create personal task": "创建个人任务",
-  "No matching mentions or requests": "没有匹配的提及或请求",
-  "Task discussion": "任务讨论",
-  "Mention discussion": "提及讨论",
-  "Decision discussion": "决策讨论",
-  "Untitled topic": "未命名主题",
-  "No discussions match this member or search.": "没有与此成员或搜索条件匹配的讨论。",
-  "Toggle {title}": "切换“{title}”的完成状态",
-  "Toggle task": "切换任务完成状态",
-  "Task details": "任务详情",
-  "Due {date}": "截止 {date}",
-  "Assign members": "分配负责人",
-  "Edit task": "编辑任务",
-  "Move task": "移动任务",
-  "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
-  "Unavailable selection": "不可用的选项",
-  "Unavailable task": "不可用的任务",
-  "Unavailable decision": "不可用的决策",
-  "Not set": "未设置",
-  "Time unavailable": "时间不可用",
-  "Task needs resolution": "任务待解决冲突",
-  "Parent task": "父任务",
-  "Linked decision": "关联决策",
-  "Blocked by": "前置任务",
-  "Blocking": "后续任务",
-  "{field} · conflicting versions": "{field} · 冲突版本",
-  "Unresolved": "未解决",
-  "Resolve task conflicts": "解决任务冲突",
-  "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
-  "Replace inputs with latest": "用最新内容替换输入",
-  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
-  "No linked decision": "不关联决策",
-  "No parent task": "无父任务",
-  "Context and planning": "背景与计划",
-  "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
-  "Labels": "标签",
-  "Separate labels with commas.": "多个标签用逗号分隔",
-  "Relationships": "关联关系",
-  "Subtasks keep their own status and remain visible when their parent is elsewhere.": "子任务保留独立状态；父任务位于其他分组时，子任务仍然可见。",
-  "Linked note": "关联笔记",
-  "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记的路径（相对于仓库根目录），例如 Projects/Launch.md。打开时不会新建笔记。",
-  "Link an existing shared decision. This does not set its outcome.": "关联一项已有的决策，不会改变它的结果。",
-  "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "选择前置任务。按 Ctrl/Cmd 可选择或取消单项，也支持键盘操作。",
-  "Access and organization": "权限与组织",
-  "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
-  "Rank": "顺序值",
-  "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
-  "Hidden from the board unless Include archived is enabled.": "默认不在看板显示，开启“包含已归档”后可见。",
-  "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
-  "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
-  "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
-  "Choose a resolution…": "选择解决方式…",
-  "Use my edited value above": "使用我在上方编辑的值",
-  "Resolve and save": "解决冲突并保存",
-  "Save task": "保存任务",
-  "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "当前版本无法处理这些字段的冲突：{fields}。请更新插件，在此之前不能保存。",
-  "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "此任务已在其他地方修改。你的输入已保留；保存前请查看最新值。",
-  "Normal edits are blocked until all conflicts are explicitly resolved.": "解决全部冲突之前，不能进行其他修改。",
-  "Task unavailable": "任务不可用",
-  "Task unavailable. Your unsent comment is kept.": "任务不可用，未发送的评论已保留。",
-  "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务的字段被同时修改而产生冲突，暂不计入看板统计，也不能正常移动或编辑。",
-  "Resolve conflicts": "解决冲突",
-  "Open linked note": "打开关联笔记",
-  "View linked decision": "查看关联决策",
-  "Description has conflicting versions.": "说明存在冲突版本。",
-  "Due": "截止日期",
-  "Note": "关联笔记",
-  "Decision needs resolution": "决策待解决冲突",
-  "Enable Orbit Decisions for voters and voting controls.": "启用 Orbit Decisions 以查看投票者和投票控件。",
-  "Closes": "关闭时间",
-  "Eligible": "可参与者",
-  "All locally identified participants": "所有已在本地识别身份的参与者",
-  "Recorded outcome": "已记录结论",
-  "Not finalized": "尚未确定",
-  "Open voting controls": "前往投票",
-  "Open decision's linked task": "打开决策关联的任务",
-  "Save a shared view": "保存共享视图",
-  "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.": "共享打开此对话框时的筛选、分组和排序。“包含已归档”仅在本地生效，不会保存。@me 代表每位读者自己的身份。",
-  "View name": "视图名称",
-  "Update the selected view": "更新所选视图",
-  "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
-  "This view is not editable by you; save a new copy.": "你无法编辑此视图；请保存新副本。",
-  "Save view": "保存视图",
-  "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有成员可见，名称和筛选条件都是公开的。",
-  "Position": "位置",
-  "Watched folders": "扫描范围",
-  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
-  "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "只扫描这些文件夹。始终包含 Agent/collaboration/tasks，始终排除隐藏、私有和归档路径。每行填写一个仓库相对路径，不支持通配符。",
-  "Include folders": "包含文件夹",
-  "Exclude folders": "排除文件夹",
-  "Save scope and scan": "保存范围并扫描",
-  "Diagnostics · originals are never changed by the board": "诊断 · 看板不会修改原始记录",
-  "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新身份后，即可使用看板。",
-  "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity（API v1）不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
-  "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "协作日志有问题，已暂停所有写入。请修复导致问题的同步冲突或损坏文件（不要删除历史记录），然后刷新。详见下方诊断。",
-  "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：请为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，然后刷新看板。",
-  "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取协作日志。请刷新身份后重试。",
-  "Unable to render shared records. Refresh the board and review diagnostics.": "无法显示共享记录。请刷新看板并查看诊断。",
-  "The action could not be completed.": "无法完成此操作。",
-  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
-  "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
-  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
-  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
-  "This task is no longer available.": "此任务已不可用。",
-  "Rank must be a finite number.": "顺序值必须是数字。",
-  "Use a safe vault-relative Markdown path.": "请使用仓库内安全的 Markdown 相对路径。",
-  "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",
-  "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。你的输入已保留；请查看后载入最新任务。",
-  "This version cannot resolve all conflicting fields.": "当前版本无法处理全部冲突字段。",
-  "Choose a resolution for {field}.": "请为{field}选择解决方式。",
-  "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以发起决策。",
-  "The linked decision is not available in this journal.": "协作日志中找不到关联的决策。",
-  "Enable Orbit Decisions to vote or manage this decision.": "请启用 Orbit Decisions 以投票或管理此决策。",
-  "Enter a view name.": "请输入视图名称。",
-  "Choose a view to update first.": "请先选择需要更新的视图。",
-  "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
-  "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
-  "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
-  "The board filters, grouping or sort changed during the move. Retry in the current view.": "移动过程中看板筛选、分组或排序发生了变化。请在当前视图中重试。",
-  "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
-  "The task changed since it was displayed. Review its current column and retry the move.": "任务在显示后已发生变化。请检查其当前分组后重试移动。",
-  "Unknown status column.": "未知的状态分组。",
-  "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
-  "The target position changed or is filtered out. Retry the move.": "目标位置已变化或被筛选隐藏。请重试移动。",
-  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board 已停用。请重新启用后重试。",
-  "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
-  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit Board 被停用，未开始新的操作。",
-  "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",
-  "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先为此仓库配置 GitHub noreply Git 身份，并在 Orbit Identity 中刷新身份。",
-  "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "协作日志有错误，暂时不能写入。请先修复导致问题的同步冲突或损坏文件，然后刷新。",
-  "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
-  "Choose a canonical lowercase GitHub member login.": "请使用成员的小写 GitHub 用户名。",
-  "This source changed. Refresh and review it before creating a personal task.": "原文已变化。请刷新并查看后再创建个人任务。",
-  "Task not found in the current shared journal. Refresh and review the source.": "当前协作日志中找不到此任务。请刷新并检查原文。",
-  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
-  "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
-  "Discussion ({count})": "讨论（{count}）",
-  "Cancel reply": "取消回复",
-  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
-  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、有冲突或为只读。草稿已保留。",
-  "Identity or view changed. Your draft is kept; retry after review.": "身份或视图已变化。草稿已保留；请检查后重试。",
-  "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
-  "Enter a comment first.": "请先输入评论。",
-  "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
-  "Edit your comment": "编辑自己的评论",
-  "Delete your comment": "删除自己的评论",
-  "Review every version, then explicitly resolve with your text. History is retained.": "请查看每个版本，再用你的文字解决冲突。历史记录会保留。",
-  "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",
-  "Save comment": "保存评论",
-  "Only the comment owner can edit it.": "只有评论作者可以编辑这条评论。",
-  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
-  "Confirm every comment conflict before saving.": "保存前请确认所有评论冲突。",
-  "Enter comment text.": "请输入评论内容。",
-  "Comment deleted. Replies and history are retained.": "评论已删除，回复和历史记录仍保留。",
-  "Comment has conflicting versions.": "评论存在冲突版本。",
-  "Replying to {member}": "正在回复 {member}",
-  "Unavailable comment": "不可用的评论",
-  "Invalid discussion context.": "讨论上下文无效。",
-  "Source document properties": "文档属性",
-  "Update document properties": "更新文档属性",
-  "Open task": "打开任务",
-  "Orbit mentions & requests": "Orbit 提及与请求",
-  "Orbit tasks": "Orbit 任务",
-  // Bases view of legacy task notes
-  "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
-  "Open task note": "打开任务笔记",
-  "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
-};
-
-},
-"orbit-collab-core/i18n.js": (module, exports) => {
-"use strict";
-
-// The first catalog that has a key wins; each key lives in exactly one catalog.
-const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
-  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js")];
-let localeProvider = () => "zh-CN";
-function configureI18n(provider) { localeProvider = provider; }
-function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
-function t(source, values = {}) {
-  let result = source == null ? "" : String(source);
-  if (language() !== "en") {
-    for (const catalog of catalogs) if (Object.prototype.hasOwnProperty.call(catalog, result)) { result = catalog[result]; break; }
-  }
-  return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
-}
-module.exports = { t, language, configureI18n };
-
-},
-"orbit-collab-core/locales/notify.js": (module, exports) => {
-"use strict";
-
-// Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
-module.exports = {
-  // Banner and inbox reasons.
-  "{name} mentioned you": "{name} 提到了你",
-  "{name} mentioned everyone": "{name} 通知了所有人",
-  "{name} asked for your decision": "{name} 请你做决定",
-  "{name} assigned a page to you": "{name} 把页面分配给你",
-  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
-  "{name} mentioned everyone in a comment": "{name} 在评论中通知了所有人",
-  "{name} replied to you": "{name} 回复了你",
-  "{name} commented on your text": "{name} 评论了你写的内容",
-  "{name} commented on your page": "{name} 评论了你的页面",
-  "{name} commented on your task": "{name} 评论了你的任务",
-  "{name} commented on your decision": "{name} 评论了你的决策",
-  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
-  "{name} edited your text": "{name} 修改了你写的内容",
-  "{name} edited your page": "{name} 编辑了你的页面",
-  "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
-  "{name} has an update for you": "{name} 有一条与你相关的动态",
-  "A decision has an outcome": "有决策已得出结论",
-  "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
-  "An agent page waits for your review": "Agent 页面等待你审阅",
-  "Agent page waits for your review": "Agent 页面等待你审阅",
-  "Someone": "有人",
-  "{name} (Agent)": "{name}（Agent）",
-  "{count} new updates · {text}": "{count} 条新动态 · {text}",
-  "{text}: {title}": "{text}：{title}",
-  "{text} — {excerpt}": "{text}——{excerpt}",
-  "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
-  "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
-  "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
-  "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
-  "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
-  "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
-  // Inbox: header, status line and attention banners.
-  "Orbit notifications": "Orbit 通知",
-  "Notifications": "通知",
-  "To-do": "待办",
-  "{count} unread": "{count} 条未读",
-  "Mark all as read": "全部标为已读",
-  "Notification settings": "通知设置",
-  "Open notification inbox": "打开通知收件箱",
-  "Mark all activity read": "将全部动态标为已读",
-  "Enable system notifications": "开启系统通知",
-  "Retry failed banners": "重试发送失败的横幅",
-  "Banners confirmed": "横幅正常",
-  "Banners not tested yet": "横幅尚未测试",
-  "Banner test sent": "测试通知已发送",
-  "Banners not appearing": "横幅没有弹出",
-  "Banners off": "横幅已关闭",
-  "Banners unavailable": "横幅不可用",
-  "System notifications off": "系统通知未开启",
-  "System notifications blocked": "系统通知已被阻止",
-  "No system notifications on this device": "本机不支持系统通知",
-  "Checking Git activity…": "正在检查 Git 动态…",
-  "Git activity up to date": "Git 动态已是最新",
-  "Git activity unavailable": "Git 动态不可用",
-  "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
-  "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
-  "System banners need your system to allow Obsidian to send notifications.": "系统横幅需要系统允许 Obsidian 发送通知。",
-  "Send a test banner once to check this device.": "发送一条测试通知，确认本机能看到横幅。",
-  "Send test banner": "发送测试通知",
-  "Open System Settings": "打开系统设置",
-  "Test banner sent. Did you see it?": "测试通知已发送。看到横幅了吗？",
-  "I saw it": "看到了",
-  "I did not": "没看到",
-  "Test again": "再测试一次",
-  "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style.": "请打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，并将提醒样式设为“横幅”。",
-  "Open Settings → System → Notifications and turn on notifications for Obsidian.": "请打开“设置 → 系统 → 通知”，开启 Obsidian 的通知。",
-  "Allow Obsidian in your system notification settings.": "请在系统的通知设置中允许 Obsidian 发送通知。",
-  "Focus modes hide banners while they are on.": "专注模式开启时，横幅不会弹出。",
-  "Do not disturb hides banners while it is on.": "勿扰模式开启时，横幅不会弹出。",
-  "This is a test banner from Orbit. If you can read it, banners work on this device.": "这是一条 Orbit 测试通知。能看到它，说明本机可以弹出横幅。",
-  "System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.": "系统通知尚未开启。开启后，有人提到你或回复你时会弹出横幅。",
-  "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
-  "{count} banners could not be sent. The notifications are still here.": "有 {count} 条横幅未能发送，通知仍保留在这里。",
-  "Retry": "重试",
-  "Git activity is unavailable. Reminders still arrive.": "Git 动态不可用，提醒仍会照常送达。",
-  "Not run yet.": "尚未运行。",
-  "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
-  "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
-  // Inbox: lists and rows.
-  "Today": "今天",
-  "Yesterday": "昨天",
-  "Earlier": "更早",
-  "No new activity: mentions, replies and edits to your text appear here.": "没有新动态。有人提到你、回复你或修改你写的内容时，会显示在这里。",
-  "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
-  "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
-  "Show {count} older": "显示更早的 {count} 条",
-  "Unread": "未读",
-  "Mark as read": "标为已读",
-  "Mark as unread": "标为未读",
-  "+{count} more": "另有 {count} 条",
-  "Content deleted": "内容已删除",
-  "Banner not delivered": "横幅未送达",
-  "Page no longer available": "页面已不可用",
-  "Task no longer available": "任务已不可用",
-  "Decision no longer available": "决策已不可用",
-  "Unavailable page": "不可用的页面",
-  "Outcome: {option}": "结果：{option}",
-  "{name} mentioned you in {title}": "{name} 在《{title}》中提到了你",
-  "{name} mentioned everyone in {title}": "{name} 在《{title}》中提到了所有人",
-  "{name} asked for your decision in {title}": "{name} 在《{title}》中请你做决定",
-  "{name} assigned {title} to you": "{name} 把《{title}》分配给了你",
-  "{name} edited your text in {title}": "{name} 修改了你在《{title}》中写的内容",
-  "{name} edited your page {title}": "{name} 编辑了你的页面《{title}》",
-  "{name} commented on your text in {title}": "{name} 评论了你在《{title}》中写的内容",
-  "{name} commented on your page {title}": "{name} 评论了你的页面《{title}》",
-  "{name} announced a decision outcome": "{name} 公布了决策结果",
-  "Review": "待审阅",
-  "Remind me later": "稍后提醒",
-  "Remind in 1 hour": "1 小时后提醒",
-  "Remind tomorrow": "明天提醒",
-  "Snoozed until {time}": "已推迟到 {time}",
-  "Remove from To-do": "移出待办",
-  // Settings.
-  "System banners": "系统横幅",
-  "Show system banners": "弹出系统横幅",
-  "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
-  "Banner test": "横幅测试",
-  "You confirmed that banners appear on this device.": "已确认本机能看到横幅。",
-  "System notification permission": "系统通知权限",
-  "System notifications: allowed": "已允许",
-  "System notifications: blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
-  "System notifications: not enabled yet": "尚未开启",
-  "System notifications are unavailable on this device.": "本机不支持系统通知。",
-  "Show previews in banners": "横幅显示内容预览",
-  "Off by default. Adds the page or topic title and the start of the text, as plain text. Previews can appear on the lock screen.": "默认关闭。开启后，横幅会以纯文本显示页面或主题的标题和正文开头。预览可能出现在锁屏上。",
-  "Notify me about": "通知我以下内容",
-  "Mentions and assignments": "提及与分配",
-  "Someone mentions you or @all, asks for your decision, or assigns a page to you.": "有人提到你或 @所有人、请你做决定，或把页面分配给你。",
-  "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
-  "Edits": "编辑",
-  "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
-  "Decision results": "决策结果",
-  "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
-  "Agent pages waiting for review": "等待你审阅的 Agent 页面",
-  "A page written by an agent names you in orbit_reviewers.": "Agent 撰写的页面在 orbit_reviewers 中列出了你。",
-  "Agent notices": "Agent 通知",
-  "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
-  "Grouping": "合并",
-  "Fold window (minutes)": "合并时间窗（分钟）",
-  "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
-  "Git activity": "Git 动态",
-  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
-  "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
-  // Errors and diagnostics shown in the inbox, the settings tab or a notice.
-  "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
-  "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
-  "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
-  "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
-  "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
-  "Identity changed before snoozing.": "推迟前身份已改变。",
-  "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
-  "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
-  "Snooze must be between one minute and 30 days.": "推迟时长须在 1 分钟到 30 天之间。",
-  "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",
-  "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
-  "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
-  "This page is no longer available.": "此页面已不可用。",
-  "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
-  "The right sidebar is unavailable.": "右侧边栏不可用。",
-  "Orbit notifications are unavailable.": "Orbit 通知不可用。",
-  "Notification receipts are unavailable.": "通知回执不可用。",
-  "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.": "无法加载通知状态。请保留 data.json；未重置任何回执，也不会发送横幅。",
-  "Notification state is unavailable. Preserve local data and review it before restarting.": "通知状态不可用。请保留本机数据并检查后再重启。",
-  "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限，然后运行“重试发送失败的横幅”。",
-  "Invalid notification state. Preserve data.json and repair it before enabling delivery.": "通知状态无效。请保留 data.json 并修复后再启用推送。",
-  "Invalid notification recipient state.": "通知接收者状态无效。",
-  "Invalid notification recipient receipts.": "通知接收者回执无效。",
-  "Invalid notification fold times.": "通知合并时间无效。",
-  "Invalid notification receipt.": "通知回执无效。",
-  "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请检查本机迁移方案；未删除任何回执。",
-  "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请把各 Orbit 插件更新到相互匹配的版本。",
-  "Invalid notification preferences.": "通知偏好设置无效。",
-  "Invalid notification IDs.": "通知标识无效。",
-  "Invalid activity batch.": "动态批次无效。",
-  "Activity rows need a SHA-256 id.": "动态条目需要 SHA-256 标识。",
-  "Notifications are disabled.": "通知已停用。",
-  "Git activity needs a desktop vault folder.": "Git 动态需要桌面端的本地仓库文件夹。",
-  "The vault is not a Git repository with commits.": "此仓库不是已有提交的 Git 仓库。",
-  "A commit is too large to analyze.": "有提交过大，无法分析。",
-  "Identity changed during Git analysis; the cursor was kept.": "分析 Git 期间身份已改变；已保留读取位置。",
-  "Git activity is unavailable.": "Git 动态不可用。",
-  "Git activity failed.": "Git 动态读取失败。",
-  // pi-notify's native adapter reports these messages.
-  "The host does not provide the public Web Notification API.": "当前环境不提供公开的 Web Notification API。",
-  "Notifications are denied; check the host app and OS notification settings.": "通知已被拒绝；请检查应用和操作系统的通知设置。",
-  "Notification permission has not been granted; request it from a user gesture.": "尚未授予通知权限；请通过点击操作请求权限。",
-  "The notifier has been disposed.": "通知器已停用。",
-  "Could not request notification permission.": "无法请求通知权限。",
-  "The notification click callback failed.": "通知点击处理失败。",
-  "The notification host reported an error; check app and OS notification settings.": "系统通知报告了错误；请检查应用和操作系统的通知设置。",
-  "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
-  "Could not close the host notification.": "无法关闭系统通知。",
-  "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
-};
-
-},
-"orbit-collab-core/locales/board-posts.js": (module, exports) => {
-"use strict";
-
-// Board Discussions (Posts) tab. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Documents": "文档",
-  "Discussion kind": "讨论类型",
-  "No discussions of this kind.": "没有这类讨论。",
-  "Open source document": "打开原文",
-  "Unavailable topic": "不可用的主题",
-};
-
-},
-"orbit-collab-core/locales/board-panels.js": (module, exports) => {
-"use strict";
-
-// Board header, Mentions and Decisions panels. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Dismiss": "关闭提示",
-  "Related to me": "与我相关",
-  "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
-  "Section": "章节",
-  "List": "列表",
-  "Paragraph": "段落",
-  "Quote": "引用",
-  "Document": "文档",
-  "Untitled document": "未命名文档",
-  "Converted to task": "已转为任务",
-  "Open the created task": "打开已创建的任务",
-  "Convert to task without changing the source": "转为任务（不修改原文）",
-  "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
-  "Contains {count} tasks": "含 {count} 个任务",
-  "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文"
-};
-
-},
-"orbit-collab-core/locales/board-tasks.js": (module, exports) => {
-"use strict";
-
-// Board task lists, cards and task dialogs. English templates are stable keys; user-authored Markdown is not translated.
-module.exports = {
-  "Open in document": "在文档中打开",
-  "Add subtask": "添加子任务",
-  "New subtask": "新建子任务",
-  "Subtasks": "子任务",
-  "Open parent task": "打开父任务",
-  "Show {count} subtasks": "展开 {count} 个子任务",
-  "Hide {count} subtasks": "收起 {count} 个子任务",
-  "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
-  "Priority: {priority}": "优先级：{priority}",
-  "Change status": "更改状态",
-  "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
-  "This task has no source document.": "此任务没有对应的原文。",
-  "Advanced fields": "高级",
-  "Folder/Note.md": "文件夹/笔记.md",
-  "Saved in {path}": "保存在 {path}",
-  "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
-  // Lanes, list groups, card actions and drag and drop.
-  "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
-  "Drop here": "拖到这里",
-  "No tasks: {groups}": "没有任务：{groups}",
-  "Copy link": "复制链接",
-  "Link copied": "已复制链接",
-  "Copying is unavailable here.": "此处无法复制。",
-  "Archive": "归档",
-  "Unarchive": "取消归档",
-  "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
-  "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
 };
 
 },
@@ -3891,7 +3770,18 @@ module.exports = {
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
   "Outcome saved.": "结果已保存。",
   "Saved.": "已保存。",
-  "Click again to delete. {items} will be deleted too.": "再次点击确认删除，将同时删除 {items}",
+  // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
+  "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
+  "Click again to remove this decision from every view. You can restore it.": "再次点击确认删除：决策将从所有视图中移除，之后可以恢复。",
+  "Decision deleted.": "决策已删除。",
+  "Undo": "撤销",
+  "Decision restored.": "决策已恢复。",
+  // Archive: read-only, listed apart; only the owner archives or unarchives.
+  "Archived · {name} {time}": "已归档 · {name} {time}",
+  "This decision is archived. Unarchive it to vote again.": "该决策已归档。取消归档后才能投票。",
+  "Archived. Votes, results and the discussion stay readable.": "已归档。投票、结果和讨论仍可查看。",
+  "Unarchived. Voting and comments are available again.": "已取消归档，可以继续投票和评论。",
+  "The source line was not pinned, so editing its text later may unlink this decision: {message}": "原文这一行未能固定，之后修改这行文字可能会让决策失去关联：{message}",
   "1 ballot": "1 张选票",
   "{count} ballots": "{count} 张选票",
   "1 comment": "1 条评论",
@@ -4192,6 +4082,8 @@ module.exports = {
   "Mention of all members": "提及所有成员",
   "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
   "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
+  "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
+  "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
   // Shared dialog parts
   "Remove {name}": "移除 {name}",
   "You": "我",
@@ -4287,6 +4179,273 @@ module.exports = {
   // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
+  // Journal storage tiers (status issues)
+  "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
+  "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
+  "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
+  "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
+  "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
+};
+
+},
+"orbit-collab-core/locales/board.js": (module, exports) => {
+"use strict";
+
+// English templates are stable keys; user-authored Markdown is not translated.
+module.exports = {
+  "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
+  "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
+  "Only the explicit owner can change document permissions.": "只有文档中登记的所有者才能修改文档权限。",
+  "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性作用于整篇原文。作者与所有者分开记录；只有登记的所有者才能修改权限。",
+  "Document discussion": "文档讨论",
+  "Review latest topic (keep draft)": "查看最新内容（保留草稿）",
+  "Open comment view": "打开评论视图",
+  "Resolved thread": "已解决的讨论",
+  "Resolve thread": "解决讨论",
+  "Reopen thread": "重新打开讨论",
+  "Orbit Board": "Orbit 看板",
+  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
+  "View options": "显示",
+  "Layout": "布局",
+  "Board": "看板",
+  "Filter": "筛选",
+  "Manual order": "手动排序",
+  "Recently updated": "最近更新",
+  "Latest activity": "最近动态",
+  "Show backlog and canceled": "显示待规划和已取消",
+  "Mentions as circles": "提及显示为头像",
+  "More actions": "更多操作",
+  "Export visible items to Canvas": "将可见条目导出为白板",
+  "Scan scope…": "扫描范围…",
+  "Apply shared view": "应用共享视图",
+  "Save current view…": "保存当前视图…",
+  "{field}: {value}": "{field}：{value}",
+  "Remove filter: {field}": "移除筛选：{field}",
+  "Workspace": "工作空间",
+  "Open Orbit Board": "打开 Orbit 看板",
+  "Open board": "打开看板",
+  "Open personal board": "打开个人看板",
+  "Refresh board": "刷新看板",
+  "Refresh shared tasks": "刷新共享任务",
+  "Refresh watched folders": "刷新扫描范围",
+  "Switch list / board layout": "切换列表／看板布局",
+  "Open task Bases": "打开任务 Bases",
+  "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
+  "Configure watched folders": "设置扫描范围",
+  "Workspace lists": "看板标签页",
+  "Search workspace items": "搜索看板条目",
+  "Search tasks…": "搜索任务…",
+  "Search mentions…": "搜索提及…",
+  "Search decisions…": "搜索决策…",
+  "Search discussions…": "搜索讨论…",
+  "Filter by member": "按成员筛选",
+  "Filters, grouping and saved views": "筛选、分组与已保存视图",
+  "Group by": "分组",
+  "Assignee": "负责人",
+  "Sort": "排序",
+  "Manual rank": "手动排序",
+  "Member": "成员",
+  "Label": "标签",
+  "Project": "项目",
+  "Cycle": "周期",
+  "Shared view": "共享视图",
+  "Unsaved view": "未保存的视图",
+  "Save view…": "保存视图…",
+  "Include archived": "包含已归档",
+  "Reset filters": "重置筛选",
+  "{done} / {count} complete": "已完成 {done} / {count}",
+  "All members": "全部成员",
+  "Me": "我",
+  "All statuses": "全部状态",
+  "All priorities": "全部优先级",
+  "All labels": "全部标签",
+  "All projects": "全部项目",
+  "All cycles": "全部周期",
+  "Unnamed view": "未命名视图",
+  "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
+  "Shared": "与共享视图一致",
+  "Modified locally": "已在本机修改，尚未保存",
+  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
+  "Needs resolution": "待解决冲突",
+  "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
+  "Other assignments": "其他负责人",
+  "Add task to {label}": "在“{label}”中新建任务",
+  "No matching tasks": "没有匹配的任务",
+  "Open decisions": "未结束的决策",
+  "Closed decisions": "已结束的决策",
+  "No matching decisions": "没有匹配的决策",
+  "Unresolved decision": "未命名决策",
+  "{count} unregistered": "{count} 个未登记账号",
+  "Source references, not members: {members}": "原文中提到的账号，不是成员：{members}",
+  "Create personal task": "创建个人任务",
+  "No matching mentions or requests": "没有匹配的提及或请求",
+  "Task discussion": "任务讨论",
+  "Mention discussion": "提及讨论",
+  "Decision discussion": "决策讨论",
+  "Untitled topic": "未命名主题",
+  "No discussions match this member or search.": "没有与此成员或搜索条件匹配的讨论。",
+  "Toggle {title}": "切换“{title}”的完成状态",
+  "Toggle task": "切换任务完成状态",
+  "Task details": "任务详情",
+  "Due {date}": "截止 {date}",
+  "Assign members": "分配负责人",
+  "Edit task": "编辑任务",
+  "Move task": "移动任务",
+  "Propose decision": "发起决策",
+  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
+  "Unavailable selection": "不可用的选项",
+  "Unavailable task": "不可用的任务",
+  "Unavailable decision": "不可用的决策",
+  "Not set": "未设置",
+  "Time unavailable": "时间不可用",
+  "Task needs resolution": "任务待解决冲突",
+  "Parent task": "父任务",
+  "Linked decision": "关联决策",
+  "Blocked by": "前置任务",
+  "Blocking": "后续任务",
+  "{field} · conflicting versions": "{field} · 冲突版本",
+  "Unresolved": "未解决",
+  "Resolve task conflicts": "解决任务冲突",
+  "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
+  "Replace inputs with latest": "用最新内容替换输入",
+  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
+  "No linked decision": "不关联决策",
+  "No parent task": "无父任务",
+  "Context and planning": "背景与计划",
+  "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
+  "Labels": "标签",
+  "Separate labels with commas.": "多个标签用逗号分隔",
+  "Relationships": "关联关系",
+  "Subtasks keep their own status and remain visible when their parent is elsewhere.": "子任务保留独立状态；父任务位于其他分组时，子任务仍然可见。",
+  "Linked note": "关联笔记",
+  "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记的路径（相对于仓库根目录），例如 Projects/Launch.md。打开时不会新建笔记。",
+  "Link an existing shared decision. This does not set its outcome.": "关联一项已有的决策，不会改变它的结果。",
+  "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "选择前置任务。按 Ctrl/Cmd 可选择或取消单项，也支持键盘操作。",
+  "Access and organization": "权限与组织",
+  "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
+  "Rank": "顺序值",
+  "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
+  "Hidden from the board unless Include archived is enabled.": "默认不在看板显示，开启“包含已归档”后可见。",
+  "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
+  "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
+  "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
+  "Choose a resolution…": "选择解决方式…",
+  "Use my edited value above": "使用我在上方编辑的值",
+  "Resolve and save": "解决冲突并保存",
+  "Save task": "保存任务",
+  "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "当前版本无法处理这些字段的冲突：{fields}。请更新插件，在此之前不能保存。",
+  "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "此任务已在其他地方修改。你的输入已保留；保存前请查看最新值。",
+  "Normal edits are blocked until all conflicts are explicitly resolved.": "解决全部冲突之前，不能进行其他修改。",
+  "Task unavailable": "任务不可用",
+  "Task unavailable. Your unsent comment is kept.": "任务不可用，未发送的评论已保留。",
+  "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务的字段被同时修改而产生冲突，暂不计入看板统计，也不能正常移动或编辑。",
+  "Resolve conflicts": "解决冲突",
+  "Open linked note": "打开关联笔记",
+  "View linked decision": "查看关联决策",
+  "Description has conflicting versions.": "说明存在冲突版本。",
+  "Due": "截止日期",
+  "Note": "关联笔记",
+  "Decision needs resolution": "决策待解决冲突",
+  "Enable Orbit Decisions for voters and voting controls.": "启用 Orbit Decisions 以查看投票者和投票控件。",
+  "Closes": "关闭时间",
+  "Eligible": "可参与者",
+  "All locally identified participants": "所有已在本地识别身份的参与者",
+  "Recorded outcome": "已记录结论",
+  "Not finalized": "尚未确定",
+  "Open voting controls": "前往投票",
+  "Open decision's linked task": "打开决策关联的任务",
+  "Save a shared view": "保存共享视图",
+  "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.": "共享打开此对话框时的筛选、分组和排序。“包含已归档”仅在本地生效，不会保存。@me 代表每位读者自己的身份。",
+  "View name": "视图名称",
+  "Update the selected view": "更新所选视图",
+  "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
+  "This view is not editable by you; save a new copy.": "你无法编辑此视图；请保存新副本。",
+  "Save view": "保存视图",
+  "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有成员可见，名称和筛选条件都是公开的。",
+  "Position": "位置",
+  "Watched folders": "扫描范围",
+  "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
+  "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "只扫描这些文件夹。始终包含 Agent/collaboration/tasks，始终排除隐藏、私有和归档路径。每行填写一个仓库相对路径，不支持通配符。",
+  "Include folders": "包含文件夹",
+  "Exclude folders": "排除文件夹",
+  "Save scope and scan": "保存范围并扫描",
+  "Diagnostics · originals are never changed by the board": "诊断 · 看板不会修改原始记录",
+  "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新身份后，即可使用看板。",
+  "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity（API v1）不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
+  "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "协作日志有问题，已暂停所有写入。请修复导致问题的同步冲突或损坏文件（不要删除历史记录），然后刷新。详见下方诊断。",
+  "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：请为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，然后刷新看板。",
+  "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取协作日志。请刷新身份后重试。",
+  "Unable to render shared records. Refresh the board and review diagnostics.": "无法显示共享记录。请刷新看板并查看诊断。",
+  "The action could not be completed.": "无法完成此操作。",
+  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
+  "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
+  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
+  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
+  "This task is no longer available.": "此任务已不可用。",
+  "Rank must be a finite number.": "顺序值必须是数字。",
+  "Use a safe vault-relative Markdown path.": "请使用仓库内安全的 Markdown 相对路径。",
+  "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",
+  "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。你的输入已保留；请查看后载入最新任务。",
+  "This version cannot resolve all conflicting fields.": "当前版本无法处理全部冲突字段。",
+  "Choose a resolution for {field}.": "请为{field}选择解决方式。",
+  "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以发起决策。",
+  "The linked decision is not available in this journal.": "协作日志中找不到关联的决策。",
+  "Enable Orbit Decisions to vote or manage this decision.": "请启用 Orbit Decisions 以投票或管理此决策。",
+  "Enter a view name.": "请输入视图名称。",
+  "Choose a view to update first.": "请先选择需要更新的视图。",
+  "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
+  "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
+  "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
+  "The board filters, grouping or sort changed during the move. Retry in the current view.": "移动过程中看板筛选、分组或排序发生了变化。请在当前视图中重试。",
+  "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
+  "The task changed since it was displayed. Review its current column and retry the move.": "任务在显示后已发生变化。请检查其当前分组后重试移动。",
+  "Unknown status column.": "未知的状态分组。",
+  "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
+  "The target position changed or is filtered out. Retry the move.": "目标位置已变化或被筛选隐藏。请重试移动。",
+  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board 已停用。请重新启用后重试。",
+  "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
+  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit Board 被停用，未开始新的操作。",
+  "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",
+  "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先为此仓库配置 GitHub noreply Git 身份，并在 Orbit Identity 中刷新身份。",
+  "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "协作日志有错误，暂时不能写入。请先修复导致问题的同步冲突或损坏文件，然后刷新。",
+  "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
+  "Choose a canonical lowercase GitHub member login.": "请使用成员的小写 GitHub 用户名。",
+  "This source changed. Refresh and review it before creating a personal task.": "原文已变化。请刷新并查看后再创建个人任务。",
+  "Task not found in the current shared journal. Refresh and review the source.": "当前协作日志中找不到此任务。请刷新并检查原文。",
+  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
+  "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
+  "Discussion ({count})": "讨论（{count}）",
+  "Cancel reply": "取消回复",
+  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
+  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、有冲突或为只读。草稿已保留。",
+  "Identity or view changed. Your draft is kept; retry after review.": "身份或视图已变化。草稿已保留；请检查后重试。",
+  "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
+  "Enter a comment first.": "请先输入评论。",
+  "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
+  "Edit your comment": "编辑自己的评论",
+  "Delete your comment": "删除自己的评论",
+  "Review every version, then explicitly resolve with your text. History is retained.": "请查看每个版本，再用你的文字解决冲突。历史记录会保留。",
+  "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",
+  "Save comment": "保存评论",
+  "Only the comment owner can edit it.": "只有评论作者可以编辑这条评论。",
+  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
+  "Confirm every comment conflict before saving.": "保存前请确认所有评论冲突。",
+  "Enter comment text.": "请输入评论内容。",
+  "Comment deleted. Replies and history are retained.": "评论已删除，回复和历史记录仍保留。",
+  "Comment has conflicting versions.": "评论存在冲突版本。",
+  "Replying to {member}": "正在回复 {member}",
+  "Unavailable comment": "不可用的评论",
+  "Invalid discussion context.": "讨论上下文无效。",
+  "Source document properties": "文档属性",
+  "Update document properties": "更新文档属性",
+  "Open task": "打开任务",
+  "Orbit mentions & requests": "Orbit 提及与请求",
+  "Orbit tasks": "Orbit 任务",
+  // Bases view of legacy task notes
+  "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
+  "Open task note": "打开任务笔记",
+  "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
 };
 
 },
@@ -4362,6 +4521,33 @@ module.exports = {
   "The source document changed": "原文有变化",
   "Applied a decision outcome": "应用了决策结果",
   "Pinned the source block": "固定了原文段落",
+  // History rows of observed changes, worded passively: {fields} joins field names with "、", {name} in "Source moved
+  // to" is the note, and in the eye icon's label the member whose device recorded the change.
+  "{fields} changed": "{fields}有变化",
+  "The source text changed": "原文文字有变化",
+  "First recorded": "首次记录",
+  "Appeared in the source": "出现在原文中",
+  "Removed from the source": "已从原文中移除",
+  "Source moved to {name}": "原文移到了“{name}”",
+  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
+
+  // Date picker (orbit-collab-core/date-picker.js), shared by Board and Notify. "Today" and "Yesterday" live in notify.js.
+  "Choose a date": "选择日期",
+  "Type a date": "输入日期",
+  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
+  "Quick choices": "快捷选择",
+  "Tomorrow": "明天",
+  "This Friday": "本周五",
+  "Next Friday": "下周五",
+  "Next Monday": "下周一",
+  "In one week": "一周后",
+  "In two weeks": "两周后",
+  "Clear": "清除",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  "Press Enter to set": "按 Enter 确认",
+  "Unrecognized date": "无法识别该日期",
+  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
 
   // Task editor
   "Subtask of {title}": "父任务：{title}",
@@ -4394,6 +4580,986 @@ module.exports = {
   "Details": "详情",
   "Context": "背景",
 };
+
+},
+"orbit-collab-core/discussion.js": (module, exports) => {
+"use strict";
+
+const { Component, setIcon, Menu, Scope } = require("obsidian");
+const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
+const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
+const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
+const { recentDeletion } = __orbitUse("orbit-collab-core/comments.js");
+const { newId } = __orbitUse("orbit-collab-core/core.js");
+const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
+const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
+const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/common.js")];
+
+// Posts rows may pass mention/request topics: they are task discussions.
+const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
+// Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
+// replies beyond REPLY_PEEK fold behind one control; an armed delete (deleteButton) waits ARM_MS for the second click.
+const MAX_DEPTH = 2, REPLY_PEEK = 2, ARM_MS = 4000;
+const FOLD_STYLES = ["summary", "link", "none"];
+const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+const revision = record => JSON.stringify(record?.heads || []);
+const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
+const createdAt = record => String(record?.history?.[0]?.at || "");
+// There is no floating panel any more; the shim keeps former panel callers harmless.
+const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
+function node(parent, tag, className, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  el.className = className;
+  if (text !== undefined) el.textContent = t(text);
+  parent.appendChild(el);
+  return el;
+}
+// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
+function named(el, label) { el.setAttribute("aria-label", label); return el; }
+function action(parent, icon, label, callback, className = "") {
+  const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
+  el.type = "button"; named(el, t(label)); setIcon(el, icon);
+  if (callback) el.addEventListener("click", callback);
+  return el;
+}
+// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
+// within ARM_MS deletes. Blur, Escape or the timeout disarms it. Orbit Decisions deletes decisions with it.
+function deleteButton(parent, armedLabel, onConfirm) {
+  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
+  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
+  let timer = null;
+  const disarm = () => {
+    if (timer === null) return;
+    clearTimeout(timer); timer = null;
+    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation?.();
+    if (timer !== null) { disarm(); onConfirm(); return; }
+    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
+    timer = setTimeout(disarm, ARM_MS);
+  });
+  el.addEventListener("blur", disarm);
+  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
+  return el;
+}
+// Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
+function openMenu(button, entries) {
+  if (typeof Menu !== "function") return null;
+  const menu = new Menu();
+  for (const entry of entries) {
+    menu.addItem(item => {
+      item.setTitle(t(entry.title));
+      if (entry.icon) item.setIcon(entry.icon);
+      if (entry.warning) item.setWarning?.(true);
+      if (entry.disabled) item.setDisabled?.(true);
+      item.onClick(() => { if (!entry.disabled) entry.action(); });
+    });
+  }
+  const box = button.getBoundingClientRect?.();
+  if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, button.ownerDocument);
+  return menu;
+}
+// While focus is inside `el`, Escape reaches its own handler instead of closing a surrounding dialog (Obsidian
+// dispatches hotkeys on window keydown capture). Returns the release function.
+function escapeScope(app, el) {
+  const keymap = app?.keymap;
+  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  let scope, pushed = false;
+  try { scope = new Scope(app.scope); scope.register([], "Escape", () => true); } catch { return () => {}; }
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
+  return pop;
+}
+// Undo rows end at their deadline. One shared timer then asks every view (threads, the comments page, margins, the
+// Board) to refresh, so a deleted comment settles to its placeholder or disappears everywhere at once.
+let expiry = null;
+function settleAt(app, until) {
+  if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
+  if (expiry && expiry.app === app && expiry.until <= until) return;
+  if (expiry) clearTimeout(expiry.timer);
+  const timer = setTimeout(() => { if (expiry?.timer === timer) expiry = null; try { app.workspace.trigger("orbit-comments:changed"); } catch { /* Unloaded. */ } }, Math.max(0, until - Date.now()) + 80);
+  timer?.unref?.();
+  expiry = { app, until, timer };
+}
+function relativeTime(at, now = Date.now()) {
+  const time = Date.parse(at || "");
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
+  catch { return new Date(time).toLocaleString(); }
+}
+// One plain line from Markdown for summaries: no syntax, links reduced to their text.
+function excerpt(text, limit = 140) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
+// Aliases are user content: never pass them through t().
+const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+// The receipt hiding a comment ({ receipt, actor, at }), or null; Identity may be reloading.
+const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
+
+// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
+// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
+// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
+// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
+// Obsidian Component.
+//
+// Every row follows one grid: a fixed avatar column, then the name line, body, reactions and actions in the body
+// column. Each reply level indents by one avatar column. A deleted comment is a soft delete (`deleted: true`, text
+// kept in the journal): for about 8 s its row offers Deleted · Undo; afterwards it stays as a muted placeholder
+// while replies remain, else it disappears. Delete permanently (inline confirmation) hides the comment with its
+// replies behind a deletion receipt; its undo removes the receipt. An archived decision's thread is read-only.
+function renderDiscussion(parent, options = {}) {
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
+  const topicKind = TOPIC_KINDS[options.topicKind];
+  if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
+  configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
+  const foldedByDefault = options.collapsed !== false;
+  const key = `${topicKind}:${topicId}`;
+  if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
+  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
+  const component = new Component(); owner.addChild(component);
+  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
+  let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
+  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
+  // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
+  let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
+  const rows = new Map(), undoButtons = new Map(), moreButtons = new Map();
+  const provider = () => {
+    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
+    return api?.version === 1 ? api : null;
+  };
+  const root = node(parent, "section", "orbit-discussion");
+  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
+  setIcon(toggle, "message-square");
+  const badge = node(toggle, "span", "orbit-discussion-count");
+  const body = node(root, "div", "orbit-discussion-body");
+  const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
+  const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
+  const thread = node(body, "div", "orbit-discussion-thread");
+  const empty = node(body, "p", "orbit-discussion-empty", "No comments yet."); empty.hidden = true;
+  const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
+  setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
+  const startLabel = node(start, "span", "");
+  const slot = node(body, "div", "orbit-discussion-compose-slot");
+  // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
+  const editorBox = node(slot, "div", "orbit-discussion-editor");
+  const editorAvatar = node(editorBox, "div", "orbit-discussion-avatar");
+  const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
+  const context = node(editorMain, "div", "orbit-discussion-context");
+  const contextText = node(context, "span", "");
+  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
+  const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
+  const staleText = node(stale, "span", "");
+  const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+
+  function release(child) { if (child) component.removeChild(child); }
+  function renderPath() {
+    try {
+      const api = provider();
+      return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
+    } catch { return sourcePath; }
+  }
+  function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
+  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
+  const composer = createLiveEditor(app, editorMain, {
+    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
+    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+    onChange: text => {
+      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
+      draft.text = text; updateComposer();
+    },
+    onSubmit: () => submit(),
+    onEscape: () => cancelCompose(),
+  });
+  let previewPath = renderPath();
+  const footer = node(editorMain, "div", "orbit-discussion-submit");
+  node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
+  const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
+  const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
+  named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+  const error = node(editorMain, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
+
+  function records(api) {
+    return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
+  }
+  // An archived decision keeps its discussion readable, but nothing in it can change.
+  function isArchived(api) {
+    try { return topicKind === "decision" && Boolean(api?.get("decision", topicId)?.archived); } catch { return false; }
+  }
+  function available(api) {
+    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
+    const target = api?.get(topicKind, topicId);
+    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
+  }
+  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
+  // A draft is stale only when its captured identity/topic/parent revision no longer matches.
+  function staleState(api) {
+    if (!(draft.text || "").trim() || !api) return "";
+    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
+    let current;
+    try { current = topicRevision(api); } catch { return ""; }
+    if (!draft.topicRevision || JSON.stringify(draft.topicRevision) !== JSON.stringify(current)) return "topic";
+    const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
+    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
+  }
+  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
+  // Undoing a full deletion needs no writable topic (a document thread's root may be the hidden comment itself).
+  async function write(callback, row = "", { topic = true } = {}) {
+    if (busy || !alive) return false;
+    actionError = ""; rowError = null; busy = true; refresh();
+    try {
+      const api = provider(), actor = api?.getActor();
+      if (!api || (topic && !available(api))) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      await api.refresh();
+      if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      if (topic && !available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      await callback(api, actor);
+      commentsSignature = "";
+      notify();
+      return true;
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : "";
+      // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
+      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      if (row) rowError = { id: row, message: text }; else actionError = text;
+      return false;
+    } finally { busy = false; if (alive) refresh(); }
+  }
+  function submit() {
+    if (!alive) return;
+    updateComposer();
+    if (post.disabled) return;
+    void write(async api => {
+      const text = draft.text || "", parentId = draft.parentId || "";
+      if (!text.trim()) throw new Error("Enter a comment first.");
+      if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      if (parentId) {
+        const parentRecord = records(api).find(record => record.id === parentId);
+        if (!parentRecord || conflicted(parentRecord) || parentRecord.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
+      }
+      if (api.comments) {
+        const replyId = parentId || (topicKind === "document" ? topicId : "");
+        await api.comments.add({ topicKind, topicId, parentId: replyId, text, ...draft.topicRevision,
+          expectedParentHeads: draft.parentHeads || (topicKind === "document" ? draft.topicRevision?.expectedTopicHeads : undefined) });
+      } else await api.mutate("comment", newId(), {
+        taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
+        parentId, text, deleted: false,
+      });
+      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
+      if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
+      // The composer closes after a post; focus moves to the control that opens it again.
+      draft.compose = false; focusWanted = false;
+      if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
+    });
+  }
+  post.addEventListener("click", submit);
+  cancel.addEventListener("click", () => cancelCompose());
+  review.addEventListener("click", () => {
+    try {
+      const api = provider();
+      if (!available(api)) throw new Error();
+      const parentRecord = draft.parentId && records(api).find(record => record.id === draft.parentId);
+      if (draft.parentId && (!parentRecord || conflicted(parentRecord))) throw new Error();
+      draft.topicRevision = topicRevision(api); draft.actor = api.getActor();
+      draft.parentHeads = parentRecord ? [...parentRecord.heads] : undefined;
+      actionError = "";
+    } catch { actionError = t("This topic is unavailable, conflicted or read-only. Your draft is kept."); }
+    refresh();
+  });
+  function startReply(record) {
+    draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
+    expanded = true; draft.open = true; actionError = "";
+    refresh(); composer.layout(); composer.focus();
+  }
+  function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
+  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
+  function cancelCompose() {
+    if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
+    draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
+    refresh();
+    if (!start.hidden) start.focus?.({ preventScroll: true });
+  }
+  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
+  // The one composer moves under the comment being answered, or back to the thread's end.
+  function placeComposer() {
+    const target = (draft.parentId && rows.get(draft.parentId)) || slot;
+    if (editorBox.parentNode === target) return;
+    const focused = composer.hasFocus();
+    moveNode(target, editorBox);
+    if (focused && !composer.hasFocus()) composer.focus();
+  }
+  // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
+  // while the member works in it; wait until focus leaves that form or the delete confirmation.
+  function editingInThread() {
+    const active = doc.activeElement;
+    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
+    const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
+    const confirming = draft.confirm && confirmBox?.contains(active);
+    return Boolean(replying || editing || confirming);
+  }
+
+  function editComment(row, record, api) {
+    const form = editForm = node(row, "div", "orbit-discussion-edit");
+    release(editOwner); editOwner = new Component(); component.addChild(editOwner);
+    const conflictFields = Object.keys(record.conflicts || {});
+    const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
+    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
+    const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+      if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
+      if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
+      const saved = draft.editText;
+      if (!saved?.trim()) throw new Error("Enter comment text.");
+      if (draft.editActor && actor !== draft.editActor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      const editOptions = { ...draft.editContext, expectedHeads: current.heads, resolve: conflictFields.length > 0 };
+      if (live.comments) await live.comments.edit(current.id, { text: saved, deleted: false }, editOptions);
+      else await live.mutate("comment", current.id, { text: saved, deleted: false }, editOptions);
+      if (draft.editText === saved) { draft.editId = ""; draft.editText = ""; }
+    }); };
+    editEditor = createLiveEditor(app, form, {
+      owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
+    });
+    if (conflictFields.length) {
+      node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
+      for (const candidate of record.conflicts.text || []) void markdown(candidate.value, node(form, "div", "orbit-discussion-version orbit-ui-markdown"), commentsOwner);
+      const label = node(form, "label", "orbit-discussion-note");
+      const confirm = node(label, "input", ""); confirm.type = "checkbox"; confirm.checked = Boolean(draft.resolve);
+      node(label, "span", "", "Resolve all comment conflicts with my text");
+      confirm.addEventListener("change", () => { draft.resolve = confirm.checked; });
+    }
+    const buttons = node(form, "div", "orbit-discussion-submit");
+    const cancelButton = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancelEdit);
+    const saveButton = node(buttons, "button", "orbit-ui-btn mod-primary mod-small", "Save comment"); saveButton.type = "button";
+    saveButton.disabled = busy || !available(api) || !supported || record.values.owner !== api.getActor();
+    saveButton.addEventListener("click", save);
+    editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
+  }
+
+  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one. A read-only
+  // thread keeps the totals and has no hover bar (`tools` is null).
+  function reactions(main, tools, row, record, api, topicHeads) {
+    const summary = api.comments.reactions(record.id);
+    const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
+    const disabled = busy || !available(api) || conflicted(own);
+    const pills = node(main, "div", "orbit-discussion-reactions");
+    const react = value => () => { void write(async live => {
+      if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
+    }, record.id); };
+    for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
+      if (tools) {
+        const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
+        quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
+      }
+      if (!summary[value]) continue;
+      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
+      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
+      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
+      pill.addEventListener("click", react(value));
+    }
+    if (!pills.children.length) pills.remove();
+    if (!conflicted(own) || !tools) return;
+    const conflict = node(row, "div", "orbit-discussion-note");
+    node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
+    for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
+    for (const value of ["like", "dislike", "neutral"]) {
+      const resolve = node(conflict, "button", "orbit-ui-btn mod-small", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
+      resolve.type = "button"; resolve.disabled = busy || !available(api);
+      resolve.addEventListener("click", () => { void write(async live => {
+        if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+        await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
+      }, record.id); });
+    }
+  }
+
+  // Soft delete and its undo: the owner's `deleted` flag, written with the reviewed comment and topic revisions.
+  async function setDeleted(live, actor, id, deleted, topicHeads) {
+    const current = live.get("comment", id);
+    if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (current.values.owner !== actor) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    const options = { ...topicHeads, expectedHeads: current.heads };
+    if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
+    else await live.mutate("comment", id, { deleted }, options);
+  }
+  function softDelete(record, topicHeads) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (current && revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      await setDeleted(live, actor, record.id, true, topicHeads);
+      if (draft.parentId === record.id) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt.
+  function restoreComment(record, mode) {
+    void write(async (live, actor) => {
+      if (mode !== "receipt") {
+        let heads = {};
+        try { heads = topicRevision(live); } catch { /* The write reports the unavailable topic. */ }
+        return setDeleted(live, actor, record.id, false, heads);
+      }
+      const hidden = hiddenOf(live, record.id);
+      if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
+      else if (typeof live.restore === "function") await live.restore(hidden.receipt);
+      else throw new Error("Update Orbit Identity to delete comments.");
+    }, record.id, { topic: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
+  }
+  // Full deletion after the inline confirmation: a receipt hides the comment, its replies and their reactions.
+  function purgeComment(record) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
+      if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
+      else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
+      else throw new Error("Update Orbit Identity to delete comments.");
+      draft.confirm = null;
+      const gone = id => id && !live.get("comment", id);
+      if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // After a deletion, focus moves to the row's Undo, else to the control that starts a comment.
+  function settleFocus(id) { focusAfter = { kind: "undo", id }; if (alive) applyFocus(); }
+  function applyFocus() {
+    const target = focusAfter; focusAfter = null;
+    if (!target || !alive) return;
+    const el = target.kind === "undo" ? undoButtons.get(target.id) : target.kind === "confirm" ? confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel") : target.kind === "more" ? moreButtons.get(target.id) : null;
+    const fallback = !start.hidden && !body.hidden ? start : toggle;
+    try { (el && el.isConnected !== false ? el : fallback).focus?.({ preventScroll: true }); } catch { /* Detached. */ }
+  }
+  function openConfirm(record) { draft.confirm = { id: record.id }; rowError = null; commentsSignature = ""; focusAfter = { kind: "confirm" }; refresh(); applyFocus(); }
+  function closeConfirm(id) { draft.confirm = null; commentsSignature = ""; focusAfter = { kind: "more", id }; refresh(); applyFocus(); }
+  // The inline confirmation states what disappears; Cancel has the default focus and Escape cancels.
+  function confirmPanel(main, record, replies) {
+    const box = confirmBox = node(main, "div", "orbit-discussion-confirm");
+    box.setAttribute("role", "group");
+    const question = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
+    named(box, question);
+    node(box, "p", "orbit-discussion-confirm-title").textContent = question;
+    node(box, "p", "orbit-discussion-confirm-text", replies ? "No member will see them any more. The record stays in Git, and an agent can restore it." : "No member will see it any more. The record stays in Git, and an agent can restore it.");
+    const buttons = node(box, "div", "orbit-discussion-submit");
+    const keep = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-confirm-cancel", "Cancel"); keep.type = "button";
+    keep.addEventListener("click", () => closeConfirm(record.id));
+    const remove = node(buttons, "button", "orbit-ui-btn mod-danger mod-small orbit-discussion-confirm-delete", "Delete permanently"); remove.type = "button";
+    remove.disabled = busy; remove.setAttribute("aria-busy", String(busy));
+    remove.addEventListener("click", () => purgeComment(record));
+    box.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation?.(); closeConfirm(record.id); } });
+    releaseConfirm = escapeScope(app, box);
+  }
+
+  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
+  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
+  function measure(text, more, id) {
+    if (!alive || !text.isConnected) return;
+    const open = (draft.unclamped || []).includes(id);
+    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
+    if (!open) {
+      let cap = NaN;
+      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
+      const height = text.clientHeight || 0;
+      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
+    }
+    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
+    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
+  }
+  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
+  // (hosts re-render by re-attaching sections) must be measured before it is shown.
+  function scheduleMeasure() {
+    if (measureFrame !== null || !alive) return;
+    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
+  }
+  const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
+
+  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
+  // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
+  function renderFold(folded, order, api, members) {
+    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
+    fold.setAttribute("aria-expanded", String(!folded));
+    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
+    // The chevron sits in the avatar column; the summary starts where comment bodies start.
+    setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
+    const line = node(fold, "span", "orbit-discussion-fold-main");
+    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
+    if (folded) {
+      const people = node(line, "span", "orbit-discussion-people");
+      for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
+        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
+      }
+    }
+    node(line, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
+    if (!folded) return;
+    // First words of the root (the first comment in reading order), then the time of the latest one.
+    node(line, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
+    const last = createdAt(byTime.at(-1)?.record);
+    if (Number.isFinite(Date.parse(last))) {
+      const time = node(line, "time", "orbit-discussion-time"); time.dateTime = last;
+      time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
+    }
+  }
+
+  // Own deletions still undoable in place, keyed by comment ID: soft deletes from the records themselves; full
+  // deletions of comments shown last time, from their receipts. Only the topmost comment of one deletion gets a row.
+  function pendingUndo(api, list) {
+    const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(record => record.id)), ghosts = [];
+    for (const record of list) { const found = recentDeletion(record, null, actor, now); if (found) undo.set(record.id, found); }
+    for (const [id, previous] of lastShown) {
+      if (present.has(id)) continue;
+      const found = recentDeletion(null, hiddenOf(api, id), actor, now);
+      if (!found) continue;
+      const parent = lastShown.get(previous.values.parentId);
+      if (parent && !present.has(parent.id) && hiddenOf(api, parent.id)?.receipt === found.receipt) continue;
+      undo.set(id, found); ghosts.push(previous.purged ? previous : { ...previous, purged: true });
+    }
+    for (const found of undo.values()) settleAt(app, found.until);
+    return { undo, ghosts };
+  }
+
+  function renderComments(api, list) {
+    let currentTopicRevision = {};
+    try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
+    const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
+    const actor = api?.getActor(), writable = available(api), archived = isArchived(api);
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision,
+      draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
+    if (signature === commentsSignature) { placeComposer(); return; }
+    if (editingInThread()) { pendingRebuild = true; return; }
+    pendingRebuild = false; commentsSignature = signature;
+    if (thread.contains(editorBox)) moveNode(slot, editorBox);
+    if (lastEditor && lastEditor === editEditor) lastEditor = null;
+    release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
+    releaseConfirm(); releaseConfirm = () => {}; confirmBox = null;
+    commentsOwner = new Component(); component.addChild(commentsOwner);
+    resizes?.disconnect();
+    thread.replaceChildren(); rows.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
+    // A reply whose parent a deletion receipt hides (it synced after the deletion) keeps a placeholder parent.
+    const all = [...list, ...ghosts], byId = new Map(all.map(record => [record.id, record]));
+    for (const record of [...all]) {
+      const parentId = record.values.parentId;
+      if (!parentId || byId.has(parentId) || conflicted(record) || !hiddenOf(api, parentId)) continue;
+      const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
+      byId.set(parentId, stub); all.push(stub);
+    }
+    // Journal order follows event file names; a conversation reads in time order.
+    all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const children = new Map();
+    for (const record of all) {
+      const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(record);
+    }
+    const kindOf = record => undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
+    // A deleted comment stays as a placeholder only while something under it is still shown (post-order, cycle-safe).
+    const visible = new Set(), visited = new Set();
+    for (const first of all) {
+      const stack = [[first, false]];
+      while (stack.length) {
+        const [record, exit] = stack.pop();
+        if (exit) {
+          if (["live", "undo"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
+          continue;
+        }
+        if (visited.has(record.id)) continue;
+        visited.add(record.id); stack.push([record, true]);
+        for (const child of children.get(record.id) || []) if (!visited.has(child.id)) stack.push([child, false]);
+      }
+    }
+    // Display order: depth-first, cycle-safe; replies stay nested under a placeholder at their own depth.
+    const order = [], seen = new Set();
+    const walk = first => {
+      const pending = first.map(record => [record, 0, null]).reverse();
+      while (pending.length) {
+        const [record, depth, parentRecord] = pending.pop();
+        if (seen.has(record.id)) continue;
+        seen.add(record.id);
+        if (!visible.has(record.id)) continue;
+        order.push({ record, depth, parentRecord, kind: kindOf(record) });
+        pending.push(...(children.get(record.id) || []).map(child => [child, depth + 1, record]).reverse());
+      }
+    };
+    walk(children.get("") || []);
+    for (const record of all) if (!seen.has(record.id)) walk([record]);
+    // Folded: only the latest `peek` live comments (newest by time, later rows first on ties) stay visible, plus
+    // undo rows. A comment being answered, edited or confirmed for deletion is never hidden.
+    const live = order.filter(entry => entry.kind === "live");
+    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
+    const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
+      .slice(0, peek).map(([entry]) => entry.record.id));
+    const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
+    const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
+    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first, the latest and undo rows stay.
+    const hiddenReplies = new Set(), moreAfter = new Map();
+    for (let i = 0; i < order.length;) {
+      let j = i + 1;
+      while (j < order.length && order[j].depth > 0) j++;
+      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1).filter(entry => entry.kind !== "undo"), rootId = order[i].record.id;
+      if (!foldedNow && replies.length > REPLY_PEEK && middle.length && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
+        for (const entry of middle) hiddenReplies.add(entry.record.id);
+        moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
+      }
+      i = j;
+    }
+    fold.hidden = !foldable;
+    root.classList.toggle("is-folded", foldedNow);
+    if (foldable) renderFold(foldedNow, live, api, members);
+    // Live replies of a comment (a document root takes its whole thread): what a full deletion takes along.
+    const liveReplies = record => {
+      if (topicKind === "document" && record.id === topicId) return list.filter(item => item.id !== record.id && !item.values.deleted && !conflicted(item)).length;
+      let total = 0; const stack = [...(children.get(record.id) || [])], counted = new Set([record.id]);
+      while (stack.length) { const item = stack.pop(); if (counted.has(item.id)) continue; counted.add(item.id); if (kindOf(item) === "live") total++; stack.push(...(children.get(item.id) || [])); }
+      return total;
+    };
+    // Core refuses replies and edits below a comment that a deletion receipt hides.
+    const detached = record => {
+      const visited = new Set([record.id]);
+      for (let parentId = record.values.parentId; parentId; parentId = byId.get(parentId)?.values.parentId) {
+        const parent = byId.get(parentId), gone = Boolean(parent?.receiptHidden || parent?.purged);
+        if (!parent || gone || visited.has(parentId)) return gone;
+        visited.add(parentId);
+      }
+      return false;
+    };
+    const shown = new Map(), readOnly = archived;
+    for (const entry of order) {
+      const { record, depth, parentRecord, kind } = entry;
+      if (!record.receiptHidden) shown.set(record.id, record);
+      const login = record.values.owner, own = Boolean(login) && login === actor, placeholderRow = kind !== "live";
+      const row = node(thread, "article", "orbit-discussion-comment");
+      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
+      row.classList.toggle("is-placeholder", placeholderRow); row.classList.toggle("is-undo", kind === "undo");
+      row.classList.toggle("is-resolved", !placeholderRow && !record.values.parentId && Boolean(record.values.resolved));
+      row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
+      const hidden = kind === "undo" ? false : foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
+      row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
+      const avatar = node(row, "div", "orbit-discussion-avatar");
+      const main = node(row, "div", "orbit-discussion-main");
+      if (placeholderRow) {
+        // Deleted: a neutral avatar and one muted line; no name, body, reactions or reply.
+        node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
+        const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted");
+        if (kind === "undo") {
+          node(line, "span", "orbit-discussion-deleted-text", "Deleted");
+          node(line, "span", "orbit-discussion-separator").textContent = "·";
+          const restore = node(line, "button", "orbit-discussion-undo", "Undo"); restore.type = "button"; restore.disabled = busy;
+          restore.addEventListener("click", () => restoreComment(record, undo.get(record.id)?.mode));
+          undoButtons.set(record.id, restore);
+        } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
+        // The owner can restore a placeholder or delete it for good, with the replies it keeps.
+        if (kind === "deleted" && own && !readOnly) {
+          const tools = node(row, "div", "orbit-discussion-actions");
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
+            { title: "Restore", icon: "rotate-ccw", disabled: busy || !writable || conflicted(record), action: () => restoreComment(record, "soft") },
+            { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) },
+          ]));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+        }
+        if (draft.confirm?.id === record.id && own && !readOnly) confirmPanel(main, record, liveReplies(record));
+      } else {
+        if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+        try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
+        rows.set(record.id, main);
+        const meta = node(main, "div", "orbit-discussion-meta");
+        node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
+        // Deeper answers (and replies shown alone while folded) name the comment they answer.
+        if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
+        const at = createdAt(record);
+        if (at && Number.isFinite(Date.parse(at))) {
+          const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
+          time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
+        }
+        if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
+        if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
+        let origin = record;
+        for (const visitedIds = new Set(); origin?.values.parentId && byId.has(origin.values.parentId) && !visitedIds.has(origin.id);) { visitedIds.add(origin.id); origin = byId.get(origin.values.parentId); }
+        // A read-only (archived) thread has no hover actions at all.
+        const tools = readOnly ? null : node(row, "div", "orbit-discussion-actions");
+        const editing = own && !readOnly && draft.editId === record.id, cut = detached(record);
+        if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
+        else if (!editing) {
+          const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
+          const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
+          more.addEventListener("click", () => {
+            const open = new Set(draft.unclamped || []);
+            if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
+            draft.unclamped = [...open]; measure(text, more, record.id);
+          });
+          clamps.push([text, more, record.id]);
+          void markdown(record.values.text, text, commentsOwner).then(() => {
+            try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
+            scheduleMeasure();
+          }, () => {});
+        }
+        if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
+        if (tools) {
+          const reply = action(tools, "reply", "Reply", () => startReply(record));
+          reply.disabled = busy || !writable || conflicted(record) || cut || Boolean(origin?.values.resolved);
+        }
+        if (own && tools) {
+          const contextRevision = currentTopicRevision;
+          const edit = action(tools, "pencil", "Edit", () => {
+            draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
+            draft.editActor = api.getActor();
+            try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
+            commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
+          });
+          edit.disabled = busy || !writable || cut;
+          if (!record.values.parentId) {
+            const resolved = Boolean(record.values.resolved);
+            const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+              const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
+              if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
+              else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
+            }, record.id); });
+            resolve.disabled = busy || !writable || conflicted(record);
+          }
+          // ⋯: Delete (soft; replies stay under a placeholder) and, on thread roots, comments with replies or ones
+          // below a hidden comment, Delete permanently (inline confirmation; a receipt hides everything it takes).
+          const replies = liveReplies(record), entries = [];
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+          if (editing) editComment(main, record, api);
+          if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
+        }
+      }
+      if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
+      if (!foldedNow && moreAfter.has(record.id)) {
+        const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
+        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
+        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
+        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
+        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
+      }
+    }
+    lastShown = shown;
+    // A confirmation whose comment is gone (or became read-only) closes.
+    if (draft.confirm && !confirmBox) draft.confirm = null;
+    placeComposer();
+    scheduleMeasure();
+  }
+
+  function showError() {
+    const target = draft.editId && editError && thread.contains(editError) ? editError : editorBox.hidden ? status : error;
+    for (const el of [error, editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
+    if (target !== status) { target.textContent = actionError; target.hidden = !actionError; }
+    else if (actionError) { status.textContent = actionError; status.hidden = false; }
+  }
+  function updateComposer(api = provider(), writable) {
+    if (writable === undefined) { try { writable = available(api); } catch { writable = false; } }
+    const kind = writable ? staleState(api) : "";
+    stale.hidden = !kind;
+    staleText.textContent = kind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : kind ? t("This topic changed while you were writing.") : "";
+    review.disabled = busy || !writable;
+    const topicRoot = topicKind === "document" ? api?.get("comment", topicId) : null;
+    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind) || !(draft.text || "").trim();
+    post.setAttribute("aria-busy", String(busy));
+    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
+  }
+  // The composer row shows the writer's own avatar.
+  function renderWriter(api) {
+    let login = "";
+    try { login = api?.getActor?.() || ""; } catch { login = ""; }
+    if (editorAvatar.dataset.login === login) return;
+    editorAvatar.replaceChildren(); editorAvatar.dataset.login = login;
+    try { if (login) api?.renderPerson?.(editorAvatar, login, { members: memberList(api) }); } catch { /* Avatars are optional. */ }
+  }
+  function restoreFocus() {
+    // A host re-render may detach and re-attach this section; give the editor its focus back.
+    if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
+    const active = doc.activeElement;
+    if (active && active !== doc.body && active !== doc.documentElement) return;
+    try { lastEditor.focus(); } catch { /* The editor was replaced. */ }
+  }
+  function refresh() {
+    if (!alive) return;
+    const api = provider();
+    let list = [], writable = false, archived = false, gone = false;
+    try {
+      list = records(api); writable = available(api); archived = isArchived(api);
+      // A document thread whose root a deletion hid is not read-only, it is gone: only its Undo row remains.
+      gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
+      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
+    } catch { /* Retain unsent text when a provider is unavailable. */ }
+    const path = renderPath();
+    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
+    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
+    // Deleted comments and placeholders are not comments: counts leave them out.
+    count = list.filter(record => !record.values.deleted).length;
+    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
+    body.hidden = !open; root.classList.toggle("is-open", open);
+    root.classList.toggle("is-read-only", archived);
+    toggle.setAttribute("aria-expanded", String(open));
+    named(toggle, t("Discussion ({count})", { count }));
+    badge.textContent = count ? String(count) : ""; badge.hidden = !count;
+    let resolved = false;
+    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
+    const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
+    // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
+    editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
+    start.hidden = !editorBox.hidden || !writable || resolved;
+    startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
+    status.hidden = writable || (gone && !hasDraft);
+    status.textContent = writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
+    const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
+    context.hidden = !draft.parentId;
+    contextText.textContent = draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "";
+    renderWriter(api);
+    updateComposer(api, writable);
+    try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
+    // An open, writable thread with nothing to read says so above its "Write a comment" control.
+    empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
+    for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
+    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
+    if (open && clamps.length) scheduleMeasure();
+    showError(); restoreFocus();
+  }
+  function setOpen(next, { focus = false } = {}) {
+    const changed = expanded !== Boolean(next);
+    expanded = Boolean(next); draft.open = expanded;
+    if (!expanded) { focusWanted = false; watch(false); }
+    refresh();
+    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
+    // Hosts that frame the thread (margin notes) follow its open state.
+    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
+  }
+  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
+  function composeIfEmpty() {
+    let writable = false;
+    try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
+    if (!count && writable) draft.compose = true;
+  }
+  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
+    if (!alive) return;
+    if (onOpen) { onOpen(); return; }
+    const target = reply && records(provider()).find(record => record.id === reply && !record.values.deleted);
+    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
+    if (focus) composeIfEmpty();
+    reveal(root); setOpen(true, { focus });
+    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
+  }
+  toggle.addEventListener("click", () => {
+    if (onOpen) { onOpen(); return; }
+    draft.toggled = true;
+    if (!expanded) composeIfEmpty();
+    setOpen(!expanded, { focus: true });
+  });
+  start.addEventListener("click", () => openComposer());
+  fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
+
+  // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
+  // the member moved elsewhere (pointer or keyboard) in the meantime.
+  const outside = event => { if (!root.contains(event.target)) { focusWanted = false; watch(false); } };
+  function watch(on) {
+    if (on === watching) return; watching = on;
+    if (on) doc.addEventListener?.("pointerdown", outside, true); else doc.removeEventListener?.("pointerdown", outside, true);
+  }
+  root.addEventListener("focusin", event => {
+    const editor = [composer, editEditor].find(item => item?.el.contains(event.target));
+    if (editor) { focusWanted = true; lastEditor = editor; watch(true); }
+  });
+  root.addEventListener("focusout", event => {
+    if (event.relatedTarget && !root.contains(event.relatedTarget)) { focusWanted = false; watch(false); }
+    if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
+  });
+
+  const refs = [];
+  for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
+    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
+  }
+  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
+  const teardown = () => {
+    for (const ref of refs) app.workspace?.offref?.(ref);
+    watch(false); releaseConfirm(); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
+    resizes?.disconnect();
+    if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
+    root.remove(); toggle.remove();
+  };
+  const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
+  // Component unload also removes subscriptions, including when the parent forgets cleanup.
+  component.register(() => { if (!alive) return; alive = false; teardown(); });
+  // DOM expando (no IDs in markup) lets openDiscussion find this section from any bundle.
+  root.orbitDiscussion = handle;
+  // Board may move `toggle` into its icon rail; this component still owns its handler and body.
+  Object.assign(cleanup, {
+    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
+    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
+    fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
+  });
+  Object.defineProperties(cleanup, {
+    isOpen: { get: () => expanded && !onOpen },
+    isFolded: { get: () => isFolded() },
+    count: { get: () => count },
+    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
+    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
+  });
+  refresh();
+  return cleanup;
+}
+
+function elementOf(anchor) {
+  try {
+    const value = typeof anchor === "function" ? anchor() : anchor;
+    return value?.ownerDocument && typeof value.appendChild === "function" && value.isConnected !== false ? value : null;
+  } catch { return null; }
+}
+function findDiscussion(key, anchor, docs) {
+  const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
+  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
+  const local = anchor ? within(anchor) : [];
+  if (local.length) return local[0];
+  const all = docs.flatMap(doc => within(doc.body));
+  return all.find(visible) || all[0] || null;
+}
+// Navigation (Posts, reminders, legacy modal hand-offs) opens the topic's inline discussion:
+// the one already rendered under its card when present, else an inline section inside the
+// given `container` or `anchor` element. Never a floating or centered panel.
+function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
+  const topicKind = TOPIC_KINDS[context.topicKind];
+  if (!topicKind) throw new Error("Invalid discussion context.");
+  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
+  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(doc => doc?.body))];
+  const found = findDiscussion(key, anchorEl, docs);
+  if (found) {
+    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
+    found.open({ focus, scroll: true });
+    // `root` lets a host that tracks results tell when the section is gone.
+    const collapse = () => found.close(); collapse.root = found.root;
+    return collapse;
+  }
+  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
+  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
+  owner.orbitDiscussion?.();
+  const slot = node(host, "div", "orbit-discussion-host"), sectionOwner = new Component(); owner.addChild(sectionOwner);
+  const cleanup = renderDiscussion(slot, { app, owner: sectionOwner, drafts, ...context, topicKind });
+  let disposed = false;
+  const release = () => { if (disposed) return; disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; };
+  const dispose = () => { if (disposed) return; owner.removeChild(sectionOwner); release(); };
+  owner.orbitDiscussion = dispose; sectionOwner.register(release);
+  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
+  cleanup.open({ focus, scroll: true });
+  dispose.root = cleanup.root;
+  return dispose;
+}
+module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
 
 },
 "orbit-collab-core/person-style.js": (module, exports) => {
@@ -5004,6 +6170,9 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 // This module owns only delimited task blocks. Text outside those blocks is never regenerated.
 const { createHash } = require("node:crypto");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
@@ -5011,7 +6180,7 @@ const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Cancele
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
 // Generated lines are a shared data format: every member's device must write identical bytes, so these labels
 // and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", source: "来源", comments: "评论", deleted: "（已删除）" });
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 // The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
@@ -5029,6 +6198,8 @@ function metaLine(data, context = {}) {
   if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
   if (data.sourceId && data.note) {
     const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
     const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
@@ -5075,6 +6246,8 @@ function validateMetadata(data) {
   for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -5263,20 +6436,48 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, sta
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
 const ROOT = "Agent/collaboration/events";
 const LEGACY_ROOT = ".orbit-collab/events";
-// Deletion receipts: content-free files naming the records whose events were removed for good.
+// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
+// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
 const PURGED_ROOT = "Agent/collaboration/purged";
 const PURGEABLE = ["comment", "decision"];
+// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
+// predate flags never read this folder and show the record as before.
+const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGGABLE = Object.freeze({ archived: ["decision"] });
+// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
+// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
+// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
+const PACKS_ROOT = "Agent/collaboration/packs";
 const VERSION = 1;
-const MAX_EVENTS = 10000;
-const MAX_RECORD_EVENTS = 1000;
+// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
+// patches that let a topic settle stay allowed.
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
+// is left out on its own. Neither ever blocks the journal.
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
 const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// A UUID string; RegExp.test alone would accept a one-element array.
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
 const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const FIELDS = {
@@ -5420,12 +6621,18 @@ function envelope(event) {
 // late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
 function receiptEnvelope(receipt) {
   ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_EVENTS, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
   ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
 }
+function flagEnvelope(flag) {
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+}
 function project(kind, id, events) {
-  ensure(events.length <= MAX_RECORD_EVENTS, "Record history limit reached (1000 events); export and plan a migration before further edits.");
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
   const byId = new Map(events.map((event) => [event.id, event]));
   const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
   ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
@@ -5438,25 +6645,25 @@ function project(kind, id, events) {
     if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
     if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
   }
-  const visiting = new Set();
-  const ancestors = new Map();
-  function visit(event) {
-    if (ancestors.has(event.id)) return ancestors.get(event.id);
-    ensure(!visiting.has(event.id), "Cyclic event history.");
-    visiting.add(event.id);
-    const parents = new Set();
-    for (const parentId of event.parents) {
-      const parent = byId.get(parentId);
-      ensure(parent, `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      parents.add(parentId);
-      for (const ancestor of visit(parent)) parents.add(ancestor);
-    }
-    visiting.delete(event.id);
-    ancestors.set(event.id, parents);
-    return parents;
-  }
+  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
+  // safety limit project without per-event ancestor sets.
+  const children = new Map(), waiting = new Map();
   for (const event of events) {
-    visit(event);
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
     if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
@@ -5469,11 +6676,21 @@ function project(kind, id, events) {
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
   const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  // The fields written below each event (children first): a write is the latest for its field when no descendant
+  // writes that field again.
+  const below = new Map();
+  for (let index = order.length - 1; index >= 0; index--) {
+    const fields = new Set();
+    for (const child of children.get(order[index].id) || []) {
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(order[index].id, fields);
+  }
   const values = {};
   const conflicts = {};
   for (const field of ["owner", ...FIELDS[kind]]) {
-    const candidates = events.filter((event) => has(event.patch, field));
-    const latest = candidates.filter((candidate) => !candidates.some((other) => other.id !== candidate.id && ancestors.get(other.id).has(candidate.id)));
+    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
     const distinct = new Set(latest.map((event) => stable(event.patch[field])));
     if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
     else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
@@ -5534,18 +6751,171 @@ function parseDecisionBlock(source) {
   return value;
 }
 
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+// A review decision of an agent page, recognized by its own shape (as in reminders.js).
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+// The topics of a packed record: one name, or an array when it was packed under several.
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
+const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
+const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
+// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
+function packTopics(topics) {
+  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const records = new Map(), names = new Set();
+  for (const topic of topics) {
+    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
+    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
+    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
+    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
+    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
+    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
+    names.add(`${topic.kind}:${topic.id}`);
+    for (const item of topic.records) {
+      // A record belongs to exactly one topic of a pack.
+      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
+      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+    }
+  }
+  return records;
+}
+function packHeader(value, file, keys, suffix) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
+  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
+}
+function packIndex(index, file) {
+  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
+  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
+  packTopics(index.topics);
+  return index;
+}
+// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
+// it holds exactly once and nothing else. With its index, both must describe the same pack.
+function packBody(body, text, file, index = null) {
+  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
+  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
+  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const listed = packTopics(body.topics), held = new Set();
+  let previous = "";
+  for (const event of body.events) {
+    envelope(event);
+    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
+    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
+    previous = event.id; held.add(keyOf(event));
+  }
+  ensure(held.size === listed.size, INVALID_PACK);
+  if (index) {
+    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
+      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  }
+  return body;
+}
+// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
+// decision (also encoded in their IDs) and a task's decision.
+function references(event) {
+  const patch = event.patch, refs = [];
+  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
+  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
+  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
+  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
+  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
+  return refs;
+}
+// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
+function refKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
+// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
+function touchKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
+function settleTimes(active, limit) {
+  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
+  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+}
+// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
+// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+const retireOrder = (events) => causalOrder(events).reverse();
+// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
+// path, a repository or Git. Packing removes loose files only when its packs reach the team.
+function gitIgnores(base, paths) {
+  if (!base || !paths.length) return Promise.resolve(null);
+  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
+    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+}
+
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
     this.adapter = adapter;
     this.actor = actor;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
+    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
+    // adapter's stat decides, and a file with no stat at all is read again on every load.
+    this.fileStat = typeof fileStat === "function" ? fileStat : null;
+    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
+    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
+    const active = limits?.activeEvents;
+    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
     this.records = new Map();
     this.purged = new Set();
+    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
+    this.receipts = new Map();
+    this.hiddenBy = new Map();
+    this.hiddenRecords = new Map();
+    // "kind/id" → flag files naming it, earliest first.
+    this.flagged = new Map();
     this.diagnostics = [];
     this.signature = "";
     this.queue = Promise.resolve();
+    this.loading = Promise.resolve();
+    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
+    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
+    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
+    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
+    this.notes = []; this.passNotes = []; this.packFailures = new Map();
+    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
+    this.thawed = new Set(); this.thawRequests = new Map();
+    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
+    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
+    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
+    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
+    this.recordTopics = new Map(); this.warm = new Set();
+    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
   }
   serialize(action) {
     const pending = this.queue.then(action);
@@ -5553,80 +6923,534 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
+  notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
-  get(kind, id) { const record = this.records.get(`${kind}/${id}`); return record ? clone(record) : null; }
+  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
+  get(kind, id) {
+    const key = `${kind}/${id}`, record = this.records.get(key);
+    if (record) return clone(record);
+    if (this.isColdKey(key)) this.autoThaw(key);
+    return null;
+  }
+  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
+  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
+  autoThaw(key) {
+    const state = this.thawRequests.get(key);
+    if (this.diagnostics.length || state === true || state === this.packListing) return;
+    this.thawRequests.set(key, true);
+    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
+      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
+  }
+  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
+  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
+  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
+  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
+  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
+  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
+  // `batch` (any value the caller keeps for one feed batch).
+  async packedEvent(id, key, batch) {
+    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
+      this.packedBatch = batch;
+      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
+    }
+    const packs = new Set();
+    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
+    if (!packs.size) return null;
+    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
+    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
+    return null;
+  }
   refresh() { return this.serialize(() => this.load()); }
-  async load() {
-    const errors = [];
-    const records = new Map();
-    const events = [];
-    const purged = new Set();
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
+  load() {
+    const run = this.loading.then(() => this.loadOnce());
+    this.loading = run.catch(() => {});
+    return run;
+  }
+  async loadOnce() {
+    const errors = [], load = ++this.loads;
+    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    let loose = null, next = null;
     try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), PURGED_ROOT);
-      if (await this.adapter.exists(PURGED_ROOT)) {
-        const listing = await this.adapter.list(PURGED_ROOT);
-        ensure(!listing.folders.length, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.");
-        for (const path of listing.files.sort()) {
-          if ([`${PURGED_ROOT}/.DS_Store`, `${PURGED_ROOT}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(PURGED_ROOT.length + 1);
-            ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES * 8, "Deletion receipt is too large.");
-            const receipt = JSON.parse(await this.adapter.read(path));
-            receiptEnvelope(receipt);
-            ensure(file === `${receipt.id}.json`, "Deletion receipt ID does not match filename.");
-            for (const [entity, entityId] of receipt.entities) purged.add(`${entity}/${entityId}`);
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
+      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+      await this.readFlags(errors, load, flagged);
+      await this.readPacks(errors, load, packs, notes);
+      this.sweep(this.metaFiles, load, "meta");
+      loose = await this.readLoose(errors, load);
+      const snapshot = this.snapshot;
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
+        // Nothing changed on disk or in this session: the last complete projection stands.
+        this.diagnostics = [];
+        this.notes = [...notes, ...snapshot.notes];
+        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+        return;
       }
-      const eventIds = new Map();
-      for (const root of [LEGACY_ROOT, ROOT]) {
-        assertPhysicalPath(this.adapter.getBasePath?.(), root, { allowHiddenRoots: [".orbit-collab"] });
-        if (!await this.adapter.exists(root)) continue;
-        const listing = await this.adapter.list(root);
-        ensure(!listing.folders.length, "Unexpected nested journal folder. Preserve it and inspect before writing.");
-        ensure(listing.files.filter((path) => ![`${root}/.DS_Store`, `${root}/README.md`].includes(path)).length <= MAX_EVENTS, "Journal limit reached (10000 events); plan a migration before further edits.");
-        for (const path of listing.files.sort()) {
-          if ([`${root}/.DS_Store`, `${root}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(root.length + 1);
-            ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES, "Event is too large.");
-            const body = await this.adapter.read(path);
-            ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-            const event = JSON.parse(body);
-            envelope(event);
-            ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-            if (eventIds.has(event.id)) ensure(stable(eventIds.get(event.id)) === stable(event), "Legacy and Agent event copies disagree; preserve both and review.");
-            else { eventIds.set(event.id, event); events.push(event); }
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
-      }
-      ensure(events.length <= MAX_EVENTS, "Journal capacity exceeded across legacy and Agent events.");
-      const groups = new Map();
-      for (const event of events) {
-        const key = `${event.entity}/${event.entityId}`;
-        if (purged.has(key)) continue;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(event);
-      }
-      for (const [key, group] of groups) {
-        try { records.set(key, project(group[0].entity, group[0].entityId, group)); }
-        catch (error) { errors.push({ path: ROOT, message: `${key}: ${error.message}` }); }
-      }
+      next = await this.assemble({ purged, flagged, packs, loose }, errors);
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    const signature = stable([events, errors, [...purged].sort()]);
+    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
+    // warm topics, and a counter for an event file whose content changed in place.
+    const ids = next?.events || new Map();
+    let same = ids.size === this.lastIds.size;
+    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
+    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
+    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
     this.diagnostics = errors;
+    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length) { this.records = records; this.eventCount = events.length; this.purged = purged; }
+    if (!errors.length && next) {
+      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
+      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
+      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
+      this.warm = next.warm; this.stats = next.stats;
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
+    }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
+  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
+  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
+  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async readFile(path, limit, tooLarge, info) {
+    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    const body = await this.adapter.read(path);
+    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    return body;
+  }
+  async listing(root, nested, options) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root);
+    ensure(!listing.folders.length, nested);
+    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
+  }
+  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
+  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  async cachedMeta(path, load, limit, tooLarge, parse) {
+    const info = await this.statOf(path), hit = this.metaFiles.get(path);
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
+    const value = parse(await this.readFile(path, limit, tooLarge, info));
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    this.generations.meta++;
+    return value;
+  }
+  // A path that left its listing leaves the cache.
+  sweep(cache, load, generation) {
+    let gone = false;
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    if (gone) this.generations[generation]++;
+  }
+  async readReceipts(errors, load, receipts, purged, hiddenBy) {
+    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(PURGED_ROOT.length + 1);
+        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
+          const value = JSON.parse(text);
+          receiptEnvelope(value);
+          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+          return value;
+        });
+        receipts.set(receipt.id, receipt);
+        for (const [entity, entityId] of receipt.entities) {
+          const key = `${entity}/${entityId}`;
+          purged.add(key);
+          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+        }
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  async readFlags(errors, load, flagged) {
+    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(FLAGS_ROOT.length + 1);
+        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
+          const value = JSON.parse(text);
+          flagEnvelope(value);
+          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+          return value;
+        });
+        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
+  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
+  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
+  // (an unreadable index falls back to its body).
+  async readPacks(errors, load, packs, notes) {
+    const names = [];
+    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      names.push(file);
+      if (!packs.has(match[1])) packs.set(match[1], {});
+      const pack = packs.get(match[1]);
+      if (!match[2]) { pack.body = true; continue; }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
+    for (const [id, pack] of packs) {
+      if (!pack.body || pack.index) continue;
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
+          const body = packBody(JSON.parse(text), text, `${id}.json`);
+          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
+        });
+        pack.derived = true;
+      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+  }
+  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
+  // file is not parsed again on every poll.
+  async cachedPack(path, load, limit, tooLarge, parse) {
+    const failed = this.packFailures.get(path), info = await this.statOf(path);
+    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
+  }
+  async readLoose(errors, load) {
+    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    let files = 0, kept = 0;
+    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
+    // a listing and one lookup per file.
+    for (const root of [LEGACY_ROOT, ROOT]) {
+      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+      listed.push(paths);
+      for (const path of paths) {
+        files++;
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
+        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
+        catch (error) { failures.push({ path, message: error.message }); }
+      }
+    }
+    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
+    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
+    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    listed.forEach((paths, index) => {
+      for (const path of paths) {
+        const hit = this.looseFiles.get(path);
+        if (hit?.load !== load) continue;
+        const event = hit.event, copy = events.get(event.id);
+        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
+        if (!copy) events.set(event.id, event);
+        else if (copy !== event && this.verified.get(copy) !== event) {
+          if (stable(copy) === stable(event)) this.verified.set(copy, event);
+          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+        }
+      }
+    });
+    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
+    this.lastLoose = failures.length ? null : result;
+    return result;
+  }
+  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
+  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
+  async readEvent(root, path, hit, info, base, load) {
+    const file = path.slice(root.length + 1);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
+    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
+    envelope(event);
+    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+    // Event files are immutable; one changed in place re-projects its record and notifies views.
+    if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
+    this.generations.loose++;
+  }
+  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
+  // array for a record packed under several); rebuilt only when pack files change.
+  coldMaps(packs) {
+    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
+    const topics = new Map(), byRecord = new Map();
+    for (const id of [...packs.keys()].sort()) {
+      const index = packs.get(id).index;
+      if (!index) continue;
+      for (const entry of index.topics) {
+        const name = `${entry.kind}:${entry.id}`;
+        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
+        const info = topics.get(name);
+        // A topic packed more than once is described by its newest entry.
+        if (entry.last >= info.last) {
+          info.last = entry.last;
+          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
+          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
+        }
+        info.packs.add(id);
+        for (const [kind, recordId] of entry.records) {
+          const key = `${kind}/${recordId}`, current = byRecord.get(key);
+          info.records.add(key);
+          if (current === undefined) byRecord.set(key, name);
+          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
+        }
+      }
+    }
+    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
+  }
+  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
+  // are the same objects).
+  async assemble({ purged, flagged, packs, loose }, errors) {
+    const cold = this.coldMaps(packs), warm = new Set();
+    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
+    if (cold.byRecord.size) {
+      const looseKeys = new Set();
+      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
+      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
+      // Records with a loose event, and records a loose event refers to, need their packed history.
+      for (const key of looseKeys) warmRecord(key);
+      for (const event of loose.events.values()) references(event).forEach(warmRecord);
+      // Records on screen whose loose files another device packed stay warm until restart.
+      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
+        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
+        for (const name of namesOf(cold.byRecord.get(key))) {
+          warm.add(name);
+          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
+        }
+      }
+      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
+      // packed events and never projects from a part of its history.
+      const queue = [...warm];
+      while (queue.length) {
+        for (const key of cold.topics.get(queue.pop()).records) {
+          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
+        }
+      }
+    }
+    const needs = new Map();
+    for (const name of warm) {
+      const info = cold.topics.get(name);
+      for (const pack of info.packs) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { out, failures } = await this.packEvents(needs, packs);
+    for (const { path, message } of failures) errors.push({ path, message });
+    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
+    for (const [pack, entry] of out) {
+      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
+      for (const [key, list] of entry.events) {
+        if (!wanted.has(key)) continue;
+        for (const event of list) {
+          const copy = events.get(event.id);
+          if (!copy) events.set(event.id, event);
+          else if (copy !== event && this.verified.get(copy) !== event) {
+            if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+          }
+          if (!packed.has(event.id)) packed.set(event.id, event);
+          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
+          const name = listing.get(key), current = packedTopics.get(event.id);
+          if (name && current === undefined) packedTopics.set(event.id, name);
+          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
+        }
+      }
+    }
+    const groups = new Map();
+    for (const event of events.values()) {
+      const key = keyOf(event);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
+    }
+    const records = new Map(), hidden = new Map(), notes = [];
+    for (const [key, group] of groups) {
+      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
+      // left out on its own.
+      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
+      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
+      if (group.length > 1) group.sort(byId);
+      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
+      if (result.record) target.set(key, result.record);
+      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
+      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+    }
+    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    for (const [key, flags] of flagged) {
+      const record = records.get(key);
+      // Cached projections are shared across loads: per-load fields go on a shallow copy.
+      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
+    }
+    let active = 0, hiddenEvents = 0;
+    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
+    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  // "kind/id" → topic name in one pack index, kept per index object.
+  listingOf(index) {
+    if (!index) return new Map();
+    let listing = this.listings.get(index);
+    if (!listing) {
+      listing = new Map();
+      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
+      this.listings.set(index, listing);
+    }
+    return listing;
+  }
+  projection(key, group) {
+    const hit = this.projections.get(key);
+    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
+    const [kind, id] = splitKey(key);
+    let result;
+    try { result = { events: group, record: project(kind, id, group) }; }
+    catch (error) { result = { events: group, error: error.message }; }
+    this.projections.set(key, result);
+    return result;
+  }
+  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
+  // only for those records; a later need for more records of a pack reads it again.
+  async packEvents(needs, packs) {
+    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
+    for (const [id, keys] of needs) {
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        let info;
+        try { info = await this.statOf(path); } catch { info = undefined; }
+        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
+        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
+        let text, body;
+        try {
+          assertPhysicalPath(base, path);
+          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
+          body = JSON.parse(text);
+        } catch { throw new Error(PACK_MISSING); }
+        const pack = packs.get(id);
+        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
+        const keep = new Set(keys), events = new Map();
+        // The file is immutable: records kept before keep their event objects, so their projections are reused.
+        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
+        for (const event of body.events) {
+          const key = keyOf(event);
+          if (!keep.has(key) || (same && hit.events.has(key))) continue;
+          if (!events.has(key)) events.set(key, []);
+          events.get(key).push(event);
+        }
+        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
+        this.bodies.set(id, entry);
+        out.set(id, entry);
+      } catch (error) { failures.push({ id, path, message: error.message }); }
+    }
+    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
+    return { out, failures };
+  }
+  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
+  closure(names) {
+    const all = new Set(names), queue = [...names];
+    while (queue.length) {
+      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
+        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
+      }
+    }
+    return [...all];
+  }
+  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
+  // changes, then keeps the topics warm for this session; returns the topics added.
+  async warmTopics(names) {
+    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
+    for (const name of all) {
+      const info = this.coldTopicInfo.get(name);
+      for (const pack of info?.packs || []) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { failures } = await this.packEvents(needs, this.packFiles);
+    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
+    for (const name of all) this.thawed.add(name);
+    this.generations.thawed++;
+    return all;
+  }
+  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
+  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
+  async thawNames(names) {
+    const added = await this.warmTopics(names);
+    try { await this.load(); }
+    catch (error) {
+      for (const name of added) this.thawed.delete(name);
+      this.generations.thawed++;
+      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
+      throw Object.assign(error, { code: "ORBIT_PACK" });
+    }
+    return added;
+  }
+  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
+  async prepare(keysFor) {
+    await this.load();
+    for (let round = 0; round < 3; round++) {
+      const names = new Set();
+      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      if (!names.size) return;
+      await this.thawNames([...names]);
+    }
+  }
+  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
+  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
+  selectTopics(spec, required) {
+    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
+    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
+    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
+      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
+    const names = new Set();
+    if (keys !== undefined) {
+      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
+        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
+      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      return [...names];
+    }
+    for (const [name, info] of this.coldTopicInfo) {
+      if (this.warm.has(name)) continue;
+      let deleted = 0;
+      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
+      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
+      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
+        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
+          : true) names.add(name);
+    }
+    return [...names];
+  }
+  // Index facts (never content) of the cold topics a request names, newest first.
+  coldTopics(spec = {}) {
+    const topics = this.selectTopics(spec, false).map((name) => {
+      const info = this.coldTopicInfo.get(name);
+      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
+        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
+    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
+    return { count: topics.length, topics };
+  }
+  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
+  // the thaw and changes nothing.
+  thaw(spec) {
+    return this.serialize(async () => {
+      this.selectTopics(spec, true);
+      await this.load();
+      const names = this.selectTopics(spec, true);
+      if (!names.length) return 0;
+      await this.thawNames(names);
+      return names.filter((name) => this.warm.has(name)).length;
+    });
+  }
+  capacity() {
+    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
+    let coldTopics = 0;
+    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
+    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
+      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
+  }
   mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -5644,6 +7468,9 @@ class Journal {
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
+      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
+        "This decision is archived. Restore it before changing it, voting or commenting.");
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
         if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
@@ -5655,7 +7482,12 @@ class Journal {
           ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
         }
       }
-      ensure(this.eventCount < MAX_EVENTS, "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.");
+      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
+      // or soft-deleting a comment); deleting and packing free room.
+      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
+        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
+      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
+      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
       const at = new Date().toISOString();
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
@@ -5717,6 +7549,7 @@ class Journal {
         ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
         const comment = requireRecord("comment", values.commentId);
         ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
+        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
         assertCanEdit(topic, actor);
@@ -5729,12 +7562,7 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      for (const folder of ["Agent", "Agent/collaboration", ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.ensureFolder(ROOT);
       const path = `${ROOT}/${event.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -5744,6 +7572,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
+      await this.unpack(touchKeys(kind, id, values));
       await this.adapter.write(path, body);
       await this.load();
       return this.get(kind, id);
@@ -5771,11 +7600,133 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
-  // True deletion of the actor's own comment or decision: write a content-free receipt, then remove every event
-  // file of the affected records. Returns the deleted keys. Text stays only in Git history, never in the vault.
+  async ensureFolder(root) {
+    for (const folder of ["Agent", "Agent/collaboration", root]) {
+      if (!await this.adapter.exists(folder)) {
+        try { await this.adapter.mkdir(folder); }
+        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+      }
+    }
+  }
+  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
+  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
+  hidden(kind, id) {
+    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
+    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
+  }
+  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
+  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
+  // (receipts written before hiding replaced removal).
+  receiptList() {
+    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
+      const entities = receipt.entities.map(([kind, id]) => {
+        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
+        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
+      });
+      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
+    });
+  }
+  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
+  async writeBack(keys) {
+    const base = this.adapter.getBasePath?.();
+    let written = 0;
+    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
+      if (this.loose.has(event.id)) continue;
+      if (!written) await this.ensureFolder(ROOT);
+      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      assertPhysicalPath(base, path);
+      if (await this.adapter.exists(path)) continue;
+      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.adapter.write(path, body);
+      written++;
+    }
+    return written;
+  }
+  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
+  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
+  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
+  async unpack(keys) {
+    const records = new Set();
+    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
+    return records.size ? this.writeBack([...records]) : 0;
+  }
+  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
+  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
+  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
+  // the keys visible again.
+  restore(receiptId, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
+      await this.prepare(named);
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const receipt = this.receipts.get(receiptId);
+      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
+      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the restore.");
+      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
+      await this.unpack(named());
+      await this.adapter.remove(path);
+      await this.load();
+      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
+    });
+  }
+  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
+  // refuses every change, and is listed apart. `unarchive` removes the flag.
+  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      ensure(!record.archived, "This decision is already archived.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
+      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before archiving.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  unarchive(kind, id, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const record = this.get(kind, id);
+      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before restoring.");
+      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
+        if (flag.flag !== "archived") continue;
+        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        assertPhysicalPath(this.adapter.getBasePath?.(), path);
+        if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      }
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
+  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
@@ -5788,34 +7739,816 @@ class Journal {
       receiptEnvelope(receipt);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
-      for (const folder of ["Agent", "Agent/collaboration", PURGED_ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.unpack(keys);
+      await this.ensureFolder(PURGED_ROOT);
       const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      // The receipt goes first: if a removal fails, the receipt still hides every remaining event of these records.
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      for (const key of keys) {
-        for (const event of this.records.get(key)?.history || []) {
-          for (const root of [ROOT, LEGACY_ROOT]) {
-            const path = `${root}/${event.id}.json`;
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (await this.adapter.exists(path)) await this.adapter.remove(path);
-          }
-        }
-      }
       await this.load();
       return keys;
+    });
+  }
+  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
+  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
+  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
+  topicMap() {
+    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
+    const add = (name, key) => {
+      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
+      topics.get(name).keys.push(key);
+      topicOf.set(key, name);
+    };
+    for (const [key, record] of this.records) {
+      if (record.kind === "decision") add(`decision:${record.id}`, key);
+      if (record.kind !== "comment") continue;
+      comments.push(record);
+      const parent = record.values.parentId;
+      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+    }
+    for (const [key, record] of this.records) {
+      if (record.kind !== "ballot") continue;
+      const decision = record.values.decisionId || record.id.slice(0, 36);
+      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
+    }
+    for (const record of comments) {
+      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
+      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
+      else if (documentId) {
+        const root = this.records.get(`comment/${documentId}`);
+        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
+      } else if (!parentId && taskId) {
+        // A task thread: the root and every reply below it.
+        const queue = [record];
+        while (queue.length) {
+          const current = queue.shift();
+          add(`thread:${record.id}`, `comment/${current.id}`);
+          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
+        }
+      }
+    }
+    for (const [key, record] of this.records) {
+      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
+      if (name) add(name, key);
+    }
+    // Hidden records belong only to the receipt that hides them.
+    for (const key of this.hiddenRecords.keys()) {
+      const name = `hidden:${this.hiddenBy.get(key)}`;
+      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
+      topics.get(name).keys.push(key);
+    }
+    return topics;
+  }
+  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
+  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
+  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
+  settledTopics(now, settle) {
+    const result = [];
+    for (const [name, topic] of this.topicMap()) {
+      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
+      if (events.some((event) => this.legacyIds.has(event.id))) continue;
+      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      let owner, since = last, threshold = settle.topics, entry;
+      if (topic.kind === "hidden") {
+        const receipt = this.receipts.get(topic.id);
+        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
+        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
+        entry = { kind: "hidden", id: topic.id, last, records: [] };
+      } else {
+        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
+        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
+        // A task's threads never leave the loose files: every device projects them into member task documents.
+        if (topic.kind === "thread" && head.taskId) continue;
+        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
+        owner = head.owner;
+        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
+          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
+      }
+      if (!last || Date.parse(since) > now - threshold) continue;
+      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
+    }
+    return result;
+  }
+  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
+  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
+  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
+  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
+  retirement(now, settle, actor) {
+    const latest = new Map();
+    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+    const topics = this.settledTopics(now, settle)
+      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
+      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
+      .filter((topic) => topic.loose.length)
+      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
+    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
+    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    const packed = [], fresh = [];
+    for (const topic of topics) {
+      const own = new Map();
+      for (const event of topic.loose) {
+        const copy = this.packedEvents.get(event.id);
+        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
+          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
+          packed.push(copy);
+          continue;
+        }
+        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
+        own.get(keyOf(event)).push(event);
+      }
+      if (own.size) fresh.push({ ...topic, own });
+    }
+    // The packs that already hold the removal-only events, for the Git-ignore check.
+    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
+    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
+  }
+  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
+  // is larger than one.
+  planPacks(topics) {
+    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
+    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
+    let pack = null;
+    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
+    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
+      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
+    for (const topic of topics) {
+      const base = size(topic.entry);
+      for (const [key, events] of topic.own) {
+        const pair = splitKey(key), bytes = events.map(size);
+        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
+        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
+        let start = 0;
+        while (start < events.length) {
+          let end = start, used = 0;
+          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
+          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
+          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
+          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
+          pack.events.push(...events.slice(start, end));
+          pack.eventBytes += used;
+          start = end;
+        }
+      }
+    }
+    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
+  }
+  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
+  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
+  async writePack({ topics, events }, actor) {
+    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
+    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
+    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
+    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
+    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
+    await this.ensureFolder(PACKS_ROOT);
+    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+    }
+    ensure(this.actor() === actor, "Identity changed before the journal append.");
+    if (typeof this.adapter.rename === "function") {
+      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
+      await this.adapter.write(`${indexPath}.tmp`, indexText);
+      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
+      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
+    } else {
+      await this.adapter.write(bodyPath, bodyText);
+      await this.adapter.write(indexPath, indexText);
+    }
+    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
+    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
+    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
+    return { id, events: body.events, files: [bodyPath, indexPath] };
+  }
+  // Pack files that an interrupted pass left under temporary names, older than a day.
+  async removeTemporary(now) {
+    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    const base = this.adapter.getBasePath?.();
+    let removed = 0;
+    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+      const info = await this.statOf(path);
+      if (!info || !(now - info.mtime > DAY)) continue;
+      assertPhysicalPath(base, path);
+      await this.adapter.remove(path);
+      removed++;
+    }
+    return removed;
+  }
+  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
+  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
+  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
+  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
+  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
+  // triggers it, so a pass never writes back what it then packs again.
+  async heal() {
+    const keys = new Set();
+    for (const key of this.records.keys()) {
+      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
+      if (!loose.length || loose.length === events.length) continue;
+      const ids = new Set(loose.map((event) => event.id));
+      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
+    }
+    for (const topic of this.topicMap().values()) {
+      if (topic.kind === "hidden") continue;
+      let fresh = false, packedOnly = false;
+      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
+        if (!this.loose.has(event.id)) packedOnly = true;
+        else if (!this.packedEvents.has(event.id)) fresh = true;
+      }
+      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
+    }
+    const written = keys.size ? await this.unpack([...keys]) : 0;
+    if (written) await this.load();
+    return written;
+  }
+  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
+  // another device already removed is skipped; a differing copy stops the pass.
+  async removeLoose(events, summary) {
+    const base = this.adapter.getBasePath?.();
+    for (const event of retireOrder(events)) {
+      const path = `${ROOT}/${event.id}.json`;
+      assertPhysicalPath(base, path);
+      if (!await this.adapter.exists(path)) continue;
+      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
+      await this.adapter.remove(path);
+      summary.removed++;
+    }
+  }
+  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
+  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
+  // ones are packed again under their own topic by the same pass, so the repair never repeats.
+  async repair() {
+    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
+    if (!restored.length) return 0;
+    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
+    // (with the topics sharing their records) are warmed.
+    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
+    for (const [, info] of restored) for (const key of info.records) {
+      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
+    }
+    if (!keys.size) return 0;
+    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
+    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
+    const written = await this.writeBack([...keys]);
+    if (written) await this.load();
+    return written;
+  }
+  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
+  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
+  compact({ now = Date.now() } = {}) {
+    return this.serialize(async () => {
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
+      const actor = this.actor();
+      if (!validLogin(actor)) return { ...summary, reason: "identity" };
+      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      try {
+        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
+        summary.temporary = await this.removeTemporary(now);
+        summary.healed = await this.heal();
+        summary.repaired = await this.repair();
+        const plan = this.retirement(now, settle, actor);
+        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
+        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
+        // duplicates are fine, gaps are not.
+        const written = [];
+        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
+        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        // Removing loose files only makes sense when Git shares the packs.
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        let ignored = false;
+        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
+        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        if (ignored) return { ...summary, reason: "ignored" };
+        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        summary.topics = plan.topics;
+        return summary;
+      } finally {
+        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
     });
   }
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
+
+},
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
+const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
+const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent 撰写";
+// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const BANNERS = Object.freeze({
+  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
+  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
+// edit the page reports a revision.
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+
+// Review state of one page from its front matter, or null when the page is not an agent page under review.
+// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
+// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+function reviewState(frontmatter) {
+  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
+  const reviewers = loginList(frontmatter.orbit_reviewers);
+  if (!reviewers.length) return null;
+  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+  const open = frontmatter.status === "review";
+  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
+  if (!state) return null;
+  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
+  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+}
+function bannerLine(state, reviewers, actor = "") {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
+  return `${MARKER} · ${BANNERS[state](who)}`;
+}
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+function withBanner(raw, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+
+},
+"orbit-collab-core/comments.js": (module, exports) => {
+"use strict";
+
+const { newId, validateFields } = __orbitUse("orbit-collab-core/core.js");
+const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const clone = value => JSON.parse(JSON.stringify(value));
+const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
+const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+// How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
+const UNDO_MS = 8000;
+// The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
+// keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
+// journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
+function recentDeletion(record, hidden, actor, now = Date.now()) {
+  if (!actor) return null;
+  if (record) {
+    if (!record.values?.deleted || record.values.owner !== actor) return null;
+    const event = [...(record.history || [])].reverse().find(item => Object.hasOwn(item?.patch || {}, "deleted"));
+    const at = Date.parse(event?.at || "");
+    return event?.patch.deleted === true && event.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+  }
+  const at = Date.parse(hidden?.at || "");
+  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
+}
+
+// One journal; this service owns only disposable source bindings/resolution caches.
+// A document topic UUID is its first comment ID, never a path-derived ID.
+class CommentsService {
+  constructor(plugin) {
+    this.version = 1; this.plugin = plugin; this.app = plugin.app;
+    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
+  }
+  get workspace() { return this.plugin.workspaceService; }
+  get journal() { return this.plugin.journal; }
+  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
+  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    for (const ref of this.refs) this.plugin.registerEvent(ref);
+    this.schedule();
+  }
+  schedule() {
+    if (this.disposed) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
+  }
+  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
+  locate(id, anchor) {
+    if (!this.healthy() || !anchor) return { status: "detached" };
+    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
+    const docs = [...this.workspace.documents.values()];
+    if (anchor.documentKey) {
+      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      if (matches.length > 1) return { status: "ambiguous" };
+      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
+        const doc = matches[0];
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+      }
+    } else if (binding?.signature === signature) {
+      const doc = docs.find(doc => doc.file === binding.file);
+      if (doc && this.validDocument(doc)) return { status: "located", doc };
+      // Do not transfer identity to a replacement, even when the path is reused.
+      return { status: "detached" };
+    } else {
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
+      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
+      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
+      const doc = this.workspace.documents.get(anchor.path);
+      if (doc && this.validDocument(doc)) {
+        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+      }
+    }
+    return { status: "detached" };
+  }
+  validDocument(doc) {
+    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
+  }
+  sourceFor(values, id) {
+    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
+    if (!root || conflict(root)) return null;
+    return this.locate(root.id, root.values.anchor).doc || null;
+  }
+  location(id) {
+    const root = this.journal.get("comment", id);
+    const found = this.locate(id, root?.values.anchor);
+    if (!found.doc) return { status: found.status };
+    const cached = this.locations.get(id);
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    const { anchor, ...result } = cached; return clone(result);
+  }
+  async refresh({ scan = false } = {}) {
+    if (scan) await this.workspace.scan();
+    if (this.running) { this.pending = true; return this.running; }
+    this.running = (async () => {
+      do {
+        this.pending = false;
+        const next = new Map();
+        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
+          if (this.disposed) return;
+          const found = this.locate(root.id, root.values.anchor);
+          if (!found.doc) continue;
+          const doc = found.doc;
+          const raw = await this.app.vault.read(doc.file);
+          if (!this.healthy() || !this.validDocument(doc) || digest(raw) !== doc.source.documentHash) continue;
+          next.set(root.id, { ...resolveAnchor(root.values.anchor, raw), path: doc.source.path, documentHash: digest(raw), anchor: JSON.stringify(root.values.anchor) });
+        }
+        const changed = !equal([...next], [...this.locations]); this.locations = next;
+        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+      } while (this.pending && !this.disposed);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+  documents() {
+    if (!this.healthy()) return [];
+    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
+  }
+  query(filters = {}) {
+    const api = this.plugin.api;
+    if (!api || this.disposed) return [];
+    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
+  }
+  // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
+  // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
+  archived(kind, id) {
+    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind !== "document") return false;
+    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
+    const bound = this.bindings.get(id)?.file;
+    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+  }
+  revision(kind, id) {
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
+    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
+    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
+  }
+  canWrite(kind, id) {
+    if (!this.healthy()) return false;
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
+  }
+  async capture({ path, expectedHash, from = 0, to = 0 }) {
+    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
+    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
+    await this.verify(doc, actor, expectedHash);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
+    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
+  }
+  async verify(doc, actor, expectedHash) {
+    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+    return raw;
+  }
+  async mutate(id, patch, options = {}) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
+    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
+    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
+    const values = { ...previous?.values, ...clone(patch) };
+    const doc = this.sourceFor(values, id);
+    if (!doc) throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    const raw = await this.verify(doc, actor, options.expectedSourceHash);
+    if (patch.anchor) {
+      validateAnchor(patch.anchor);
+      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
+      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
+    }
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
+      if (values.parentId) {
+        const root = this.journal.get("comment", values.documentId);
+        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
+        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
+        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
+      }
+      await this.verify(doc, actor, options.expectedSourceHash);
+      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+    this.schedule(); return result;
+  }
+  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
+    validateFields("comment", { text, parentId });
+    options = reviewedOptions(options);
+    const id = newId();
+    if (topicKind === "document") {
+      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
+      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
+      const root = topicId ? this.journal.get("comment", topicId) : null;
+      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
+      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
+    }
+    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
+    const api = this.plugin.api, actor = api.getActor();
+    let topic = api.get(topicKind, topicId);
+    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+    if (topic.source) {
+      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+      await this.workspace.verifyCandidate(topic, actor);
+      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
+    }
+    const beforeWrite = async () => {
+      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topicKind, topicId);
+      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
+  }
+  async edit(id, patch, options) {
+    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    return this.update(id, patch, options);
+  }
+  async update(id, patch, options) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
+    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
+    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
+    const beforeWrite = async () => {
+      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topic.kind, topic.id);
+      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (target?.source) {
+        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+        await this.workspace.verifyCandidate(target, actor);
+      }
+      await options.beforeWrite?.();
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
+  }
+  async resolve(id, resolved, options) {
+    const record = this.journal.get("comment", id);
+    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    return this.update(id, { resolved }, options);
+  }
+  // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
+  // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
+  // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
+  // margins and underlines update without waiting for the next refresh.
+  async remove(id, options = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
+    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
+    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
+    let moved = false;
+    for (const key of Array.isArray(keys) ? keys : []) {
+      if (!String(key).startsWith("comment/")) continue;
+      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
+      this.bindings.delete(removed); moved ||= located;
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
+    return keys;
+  }
+  // The newest of the actor's deletions among `ids` that is still undoable in place ({ id, mode, until, receipt? }),
+  // or null. Views that list threads keep a vanished thread on screen while it returns a value.
+  pendingUndo(ids, now = Date.now()) {
+    if (this.disposed) return null;
+    const actor = this.plugin.getActor();
+    let best = null;
+    for (const id of ids || []) {
+      const record = this.journal.get("comment", id);
+      let hidden = null;
+      if (!record) { try { hidden = this.journal.hidden?.("comment", id) || null; } catch { hidden = null; } }
+      const found = recentDeletion(record, hidden, actor, now);
+      if (found && (!best || found.until > best.until)) best = { id, ...found };
+    }
+    return best;
+  }
+  // Undoes the actor's own deletion of comment `id`: removes the deletion receipt that hides it (its events return),
+  // or clears the soft delete with the reviewed comment and topic revisions.
+  async undo(id) {
+    const record = this.journal.get("comment", id), actor = this.plugin.getActor();
+    if (!record) {
+      const hidden = this.journal.hidden?.("comment", id);
+      if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
+      const keys = await this.plugin.restore(hidden.receipt);
+      this.schedule(); return keys;
+    }
+    if (record.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (!record.values.deleted) return record;
+    const topic = commentTopic(record.values);
+    return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
+  }
+  async reattach(id, anchor, options) {
+    const root = this.journal.get("comment", id);
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    return this.mutate(id, { anchor }, options);
+  }
+  reactions(id) {
+    const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
+    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
+  }
+  async react(id, value, options = {}) {
+    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
+    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
+    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
+    const check = async () => {
+      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = this.journal.get("comment", id);
+      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
+      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
+      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
+      if (topic.kind === "document") {
+        const doc = this.sourceFor(current.values, id);
+        if (!doc) throw new Error("Document identity is unavailable.");
+        await this.verify(doc, actor, options.expectedSourceHash);
+      } else {
+        assertCanEdit(target, actor);
+        if (target.source) {
+          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
+          await this.workspace.verifyCandidate(target, actor);
+        }
+      }
+    };
+    await check();
+    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
+      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
+    }));
+  }
+  async open(id, { source = false, anchor = null } = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("Comment is unavailable.");
+    const topic = commentTopic(record.values);
+    if (topic.kind !== "document") {
+      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
+      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
+      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      return consumer.openDiscussion(topic.id, { anchor });
+    }
+    if (!source) {
+      const api = this.app.plugins.plugins["orbit-comments"]?.api;
+      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open the comment sidebar.");
+      return api.open({ topicId: topic.id, anchor });
+    }
+    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
+    const doc = this.sourceFor(root?.values || {}, topic.id);
+    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
+    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
+    // Detached/ambiguous ranges open only the proven document, never a guessed range.
+    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
+    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : 0 } });
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; clearTimeout(this.timer);
+    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
+    this.bindings.clear(); this.locations.clear();
+  }
+}
+
+// Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
+const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
+  .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
+const createdAt = record => record?.history?.[0]?.at || "";
+const touchedAt = record => record?.history?.at(-1)?.at || "";
+
+// Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
+// comment topic (task | decision | document) that renderDiscussion and drafts use.
+// `archived(topicKind, id)` hides threads whose source moved into an archive.
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), who = member === "@me" ? actor : member;
+  for (const comment of comments) {
+    const topic = commentTopic(comment.values); if (!topic.id) continue;
+    const key = `${topic.kind}:${topic.id}`;
+    if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
+    groups.get(key).comments.push(comment);
+  }
+  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
+  const query = text.trim().toLocaleLowerCase();
+  return [...groups.values()].map(group => {
+    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
+    const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
+    const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
+    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
+      : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
+    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
+    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
+    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
+    if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
+    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
+    const target = who && who !== "@unassigned" ? who : actor;
+    const relevance = !target ? [] : [
+      authors.includes(target) && "author", record?.values.owner === target && "owner",
+      group.kind !== "decision" && participants.includes(target) && "assignee", group.kind === "decision" && participants.includes(target) && "eligible",
+      mentioned.has(target) && "mentioned",
+    ].filter(Boolean);
+    const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
+    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
+      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", resolved: Boolean(record?.values.resolved) };
+  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
+    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
+    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
+}
+module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS };
+
+},
+"orbit-collab-core/comment-reactions.js": (module, exports) => {
+"use strict";
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+// A member has exactly one actor-owned record per comment, not a counter on it.
+function reactionSummary(records, commentId, actor) {
+  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
+  const groups = new Map();
+  for (const record of records) {
+    if (record.values?.commentId !== commentId) continue;
+    const owner = record.values.owner;
+    if (!validLogin(owner) || record.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
+    if (!groups.has(owner)) groups.set(owner, new Map());
+    groups.get(owner).set(JSON.stringify([record.heads, record.values, record.conflicts]), record);
+  }
+  for (const [owner, versions] of groups) {
+    const record = [...versions.values()][0], value = record.values.value;
+    if (versions.size !== 1 || Object.keys(record.conflicts || {}).length || !["like", "dislike", "neutral"].includes(value)) { result.excluded++; continue; }
+    if (value !== "neutral") result[value]++;
+    if (owner === actor) result.own = value;
+  }
+  return result;
+}
+module.exports = { reactionSummary };
 
 },
 "orbit-collab-core/comment-panel.js": (module, exports) => {

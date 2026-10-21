@@ -58,7 +58,10 @@ class ActivityFeed {
   }
   async analyze(actor, api, git, analyzeBatch, base, head) {
     const batch = (from, to, limits) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
-      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind) }, locate: id => api.comments?.location?.(id) ?? null, limits });
+      // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
+      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
+        packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) },
+      locate: id => api.comments?.location?.(id) ?? null, limits });
     const whole = await batch(base, head, LIMITS);
     if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, cursor: { head, at: this.clock() } });
     // Each part ends at a commit that descends from the previous end, so every part is a true net change and the

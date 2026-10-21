@@ -73,7 +73,7 @@ test("snooze survives restart, expires once, and does not resurrect acknowledged
 test("disabled banners retain pending work; preview is explicit", async () => {
   const f = fixture(); await f.delivery.refresh("bob", []); await f.delivery.settings({ enabled: false, previews: true });
   await f.delivery.refresh("bob", [row("new")]); assert.equal(f.notices.length, 0);
-  await f.delivery.settings({ enabled: true }); await f.delivery.refresh("bob", [row("new")]); assert.match(f.notices[0].body, /Confidential project/);
+  await f.delivery.settings({ enabled: true }); await f.delivery.refresh("bob", [row("new")]); assert.match(f.notices[0].title, /Confidential project/);
 });
 test("corrupt state, unsupported inputs and invalid snoozes fail closed", async () => {
   for (const state of [null, {}, { ...initialState(), actors: { "bad/login": {} } }, { ...initialState(), actors: { bob: { bad: { status: "submitted", at: 1, until: 0 } } } }]) assert.throws(() => validateState(state));

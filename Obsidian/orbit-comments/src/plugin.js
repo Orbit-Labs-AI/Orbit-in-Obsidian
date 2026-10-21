@@ -41,7 +41,7 @@ const ordered = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]
 // the file chip) and renders the thread expanded. Drafts live in this view until it closes.
 class CommentsView extends ItemView {
   constructor(leaf, plugin) {
-    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = "";
+    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = ""; this.thawing = false;
     this.drafts = new Map(); this.threads = new Map(); this.lines = new Map(); this.alive = false;
     const settings = plugin?.settings || {};
     this.filter = LIST_FILTERS.includes(settings.listFilter) ? settings.listFilter : "open";
@@ -81,8 +81,21 @@ class CommentsView extends ItemView {
     this.post.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status");
     this.list = node(this.contentEl, "div", "orbit-comments-threads");
+    // With Resolved or All, a quiet last row loads this note's packed (settled) resolved threads on request.
+    this.older = node(this.list, "div", "orbit-comments-older"); this.older.hidden = true;
+    this.olderButton = button(this.older, undefined, () => { void this.showOlder(); }, "orbit-ui-btn mod-quiet mod-small mod-flush");
+    setIcon(node(this.olderButton, "span", "orbit-comments-older-icon"), "history"); this.olderLabel = node(this.olderButton, "span", "");
     for (const event of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.refresh()));
     this.refresh();
+  }
+  // Loads the packed threads for this session; Identity reloads and announces orbit-collab:changed, which renders them.
+  // A failure stays in the page's status line.
+  async showOlder() {
+    if (this.thawing || !this.path) return;
+    this.thawing = true; this.failure = ""; this.refresh();
+    try { await this.plugin.thawThreads(this.path); }
+    catch (error) { if (this.alive) this.failure = t(error?.message || "The action failed. Refresh and try again."); }
+    finally { this.thawing = false; if (this.alive) this.refresh(); }
   }
   stage(anchor, api, actor, geometry = null) {
     this.capture = { anchor, api, actor, geometry }; this.failure = "";
@@ -160,10 +173,15 @@ class CommentsView extends ItemView {
     let topics = [];
     try { topics = this.path ? api?.comments.query({ path: this.path }) || [] : []; }
     catch { this.banner.hidden = false; this.banner.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
-    // A thread with nothing left to read (only legacy deleted markers) is not listed.
-    topics = topics.filter(topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted));
+    // A thread with nothing left to read (all of it deleted) is not listed, except right after the member deleted it:
+    // then its card stays in place, also when a deletion receipt hid the whole thread, and its row offers Undo.
+    const pending = topic => { try { return Array.isArray(topic.comments) && api?.comments?.pendingUndo?.(topic.comments.map(comment => comment.id)) || null; } catch { return null; } };
+    const live = topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted);
+    topics = topics.filter(topic => live(topic) || pending(topic)).map(topic => live(topic) ? topic : { ...topic, ghost: true });
+    const keys = new Set(topics.map(topic => this.keyOf(topic)));
+    for (const [key, entry] of this.threads) if (!keys.has(key) && entry.topic && pending(entry.topic)) topics.push({ ...entry.topic, ghost: true });
     for (const topic of topics) if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
-    const open = topics.filter(topic => !topic.resolved).length;
+    const open = topics.filter(topic => !topic.resolved && !topic.ghost).length;
     this.countEl.textContent = String(open); this.countEl.hidden = !open;
     const shown = topics.filter(topic => this.filter === "all" || (this.filter === "resolved") === Boolean(topic.resolved));
     const sorted = this.sort === "recent" ? [...shown].sort((a, b) => String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")))
@@ -172,22 +190,30 @@ class CommentsView extends ItemView {
     for (const entry of this.threads.values()) entry.used = false;
     this.empty?.remove(); this.empty = null;
     sorted.forEach((topic, index) => {
-      const topicKind = topic.topicKind || topic.kind, key = topicKind === "document" ? topic.id : `${topicKind}:${topic.id}`;
+      const topicKind = topic.topicKind || topic.kind, key = this.keyOf(topic);
       let entry = this.threads.get(key);
       const sourcePath = topic.source?.path || "";
       if (entry && entry.sourcePath !== sourcePath) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); entry = null; }
       if (!entry) { entry = this.thread(topic, topicKind, sourcePath); this.threads.set(key, entry); }
-      entry.used = true;
+      entry.used = true; entry.topic = topic.ghost ? entry.topic || topic : topic;
+      entry.card.classList.toggle("is-ghost", Boolean(topic.ghost));
       // Move a card only when the order changed: a moved element would lose the focus of a reply being written.
       if (this.list.children[index] !== entry.card) moveNode(this.list, entry.card, this.list.children[index] || null);
       try { this.describe(entry, topic, topicKind, api); } catch { /* The thread below still renders. */ }
       entry.cleanup.refresh();
     });
     for (const [key, entry] of this.threads) if (!entry.used) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); }
-    if (!sorted.length) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
+    // Older resolved threads packed away for this note's path (a renamed note's older threads keep their old path).
+    const older = this.filter !== "open" && this.path ? this.plugin.coldThreads?.(this.path) || 0 : 0;
+    if (!sorted.length && !older && !this.thawing) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
       : !topics.length ? "No comments in this document yet. Select some text and click “Comment” to start." : this.filter === "resolved" ? "No resolved comments." : "No unresolved comments.");
+    this.older.hidden = !older && !this.thawing;
+    this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: older });
+    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
+    if (!this.older.hidden && this.list.lastElementChild !== this.older) this.list.appendChild(this.older);
     if (active && this.contentEl.contains(active) && this.contentEl.ownerDocument.activeElement !== active) active.focus?.({ preventScroll: true });
   }
+  keyOf(topic) { const kind = topic.topicKind || topic.kind; return kind === "document" ? topic.id : `${kind}:${topic.id}`; }
   // One card per thread: the passage (or file, or item) on top, then the expanded thread.
   thread(topic, topicKind, sourcePath) {
     const card = node(this.list, "article", "orbit-ui-card orbit-comments-sticky"), entry = { card, sourcePath };
@@ -282,6 +308,11 @@ class OrbitCommentsPlugin extends Plugin {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
       if (toolbar?.snapshot) toolbar.activate(); else void this.run(() => this.captureActive(true));
     } });
+    // Opens the margin and moves focus into it, or folds it again from inside; narrow panes open the sidebar.
+    this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
+      const view = this.activeMarkdown(), rail = view && this.railOf(view);
+      if (rail) rail.toggle(); else void this.run(() => this.open({ path: view?.file?.path || "" }));
+    } });
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
       if (archivedPath(view?.file?.path, this.app)) return; // Archived notes take no new comments.
       menu.addItem(item => item.setTitle(t("Comment on selected source text")).setIcon("message-square-plus").onClick(() => { void this.run(() => this.captureEditor(editor, view)); }));
@@ -311,7 +342,7 @@ class OrbitCommentsPlugin extends Plugin {
       renderDiscussion: (parent, options) => this.renderDiscussion(parent, options), openDiscussion: options => this.openDiscussion(options),
       capture: request => comments().capture(request), add: request => comments().add(request),
       edit: (id, patch, options) => comments().edit(id, patch, options),
-      // True deletion of your own comment with its replies and reactions (no placeholder remains).
+      // Deletes your own comment with its replies and reactions from every view; restorable (see Identity's restore).
       remove: (id, options) => comments().remove(id, options),
       // Opens the document at a thread's passage and briefly flashes it.
       reveal: topicId => this.reveal(topicId),
@@ -562,12 +593,26 @@ class OrbitCommentsPlugin extends Plugin {
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
-  // With a visible margin its header replaces the floating bubble; compact or no margin keeps the bubble.
-  railShown(view) {
-    const kind = view.getMode?.() === "preview" ? "reading" : "editor";
-    for (const rail of this.rails || []) if (rail.shown && rail.adapter.kind === kind && rail.adapter.source() === view) return true;
-    return false;
+  // Packed (settled) resolved threads whose root is anchored at `path`, from Identity's storage tiers (index facts
+  // only, nothing loaded): 0 without them. A renamed note's older threads keep their old path and are not counted.
+  coldThreads(path) {
+    try { const api = this.provider(); return path && typeof api?.coldTopics === "function" ? Number(api.coldTopics({ kind: "thread", path })?.count) || 0 : 0; }
+    catch { return 0; }
   }
+  // Loads them for this session (until restart); resolves with how many loaded, and rejects with the pack problem.
+  async thawThreads(path) {
+    const api = this.requireProvider();
+    return path && typeof api.thaw === "function" ? api.thaw({ kind: "thread", path }) : 0;
+  }
+  // The margin of a Markdown view in its current mode, if it has one.
+  railOf(view) {
+    const kind = view?.getMode?.() === "preview" ? "reading" : "editor";
+    for (const rail of this.rails || []) if (rail.alive && rail.adapter.kind === kind && rail.adapter.source() === view) return rail;
+    return null;
+  }
+  // With a visible margin its header (or, folded, its count chip) replaces the floating bubble; compact or no margin
+  // keeps the bubble.
+  railShown(view) { return Boolean(this.railOf(view)?.shown); }
   syncBubbles() { if (this.active) for (const [view, entry] of this.bubbles) entry.button.hidden = this.railShown(view); }
   async updateSettings(patch) {
     this.settings = settingsFrom({ ...this.settings, ...patch });

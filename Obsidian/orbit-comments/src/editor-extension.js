@@ -1,7 +1,7 @@
 "use strict";
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { stackedRanges, documentAnchors, threadOwners, underlineStyle } = require("../../orbit-collab-core/comment-ranges");
-const { editorRail } = require("./margin");
+const { editorRail, pickThread } = require("./margin");
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
   const { ViewPlugin, Decoration } = require("@codemirror/view");
@@ -130,6 +130,21 @@ function createCommentsExtension(plugin) {
       this.send(refresh.of(null));
     }
     hover(id) { if (this.hovered !== id) this.send(hover.of(id)); }
+    // Underlined threads at the cursor (ends included) or meeting the selection; a folding margin opens the one
+    // pickThread chooses. Resolved threads have no underline and never count.
+    threadsAt(from, to) {
+      const found = [];
+      for (const [id, range] of this.anchors) {
+        if (!(this.owners.get(id) || []).length) continue;
+        if (from === to ? range.from <= from && from <= range.to : range.from < to && from < range.to) found.push({ id, from: range.from, to: range.to, created: this.rail?.cards.get(id)?.created });
+      }
+      return found;
+    }
+    trackCursor() {
+      if (!this.rail?.foldable) return;
+      const { from, to } = this.view.state.selection.main;
+      this.rail.cursorAt(pickThread(this.threadsAt(from, to)));
+    }
     selection() {
       const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
@@ -173,6 +188,8 @@ function createCommentsExtension(plugin) {
       }
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
+      // The cursor entering, leaving or switching underlined text; typing inside one range keeps the same thread.
+      if (refreshed || update.selectionSet || update.docChanged) this.trackCursor();
     }
     destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
@@ -185,8 +202,12 @@ function createCommentsExtension(plugin) {
     mouseleave() { this.rail?.highlight([]); return false; },
     click(event) {
       const mark = event.target.closest?.(".orbit-comment-underline");
-      if (!mark || !this.view.state.selection.main.empty) return false;
-      const topicId = mark.getAttribute("data-orbit-topics")?.split(" ")[0];
+      if (!this.view.state.selection.main.empty) return false;
+      // A plain click in the text outside any underline folds a folding margin that is not in use.
+      if (!mark) { this.rail?.textClick(); return false; }
+      const topics = mark.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || [];
+      // Overlapping threads: a folding margin takes the innermost, then the earliest (as the cursor does).
+      const topicId = this.rail?.foldable ? pickThread(topics.map(id => ({ id, ...this.anchors.get(id), created: this.rail.cards.get(id)?.created }))) || topics[0] : topics[0];
       // A visible margin expands the note in place; otherwise the sidebar opens the thread. The caret stays in the note.
       if (topicId && !this.rail?.activate(topicId)) void plugin.run(() => plugin.open({ topicId, focus: false }));
       return false;

@@ -1,19 +1,30 @@
 "use strict";
 const { parseYaml, stringifyYaml, TFile } = require("obsidian");
-const { newId, validLogin, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT } = require("./core");
+const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT } = require("./core");
 const { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
 const { appendTask, updatePersonalTask, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
+const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = require("./history-store");
 const clone = value => JSON.parse(JSON.stringify(value));
+// History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
+// scan; packing runs once per session, a few minutes after start.
+const FLUSH_DELAY_MS = 60000, FLUSH_MAX_MS = 600000, PACK_DELAY_MS = 180000;
+const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
 const BASE = `filters:\n  and:\n    - 'file.inFolder("${STORE}/tasks")'\n    - 'orbit_kind == "task"'\nproperties:\n  note.orbit_title:\n    displayName: Task\n  note.orbit_assignees:\n    displayName: Assigned to\n  note.orbit_status:\n    displayName: Status\nviews:\n  - type: table\n    name: Tasks\n    order:\n      - orbit_title\n      - orbit_assignees\n      - orbit_status\n      - orbit_priority\n      - orbit_due\n      - orbit_project\n      - orbit_decision\n      - file.name\n  - type: orbit-board\n    name: Board\n`;
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+// Fields a conversion (promote) may set; source tracking and the stable task ID stay with the workspace.
+const PROMOTE_FIELDS = ["title", "description", "assignees", "priority", "due", "labels", "project", "cycle", "status"];
+// Markers Orbit adds to a pinned source block; a converted task's copy of the block leaves them out.
+const stripMarkers = text => String(text).replace(/[ \t]*<!--\s*orbit-[\s\S]*?-->/g, "").replace(/[ \t]+\^orbit-[\w-]+(?=\s|$)/g, "");
 function validateTaskPatch(patch) {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note"].includes(k))) throw new Error("Unsupported native task field.");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links"].includes(k))) throw new Error("Unsupported native task field.");
+  // Linked documents (member task notes only): up to 20 distinct vault-relative Markdown paths.
+  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw new Error("Link up to 20 distinct Markdown notes outside private and archive folders.");
   for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw new Error(`Invalid ${key}.`);
   if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw new Error("Enter a title of 1–300 characters on one line.");
   if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error("Unknown status.");
@@ -87,6 +98,9 @@ class WorkspaceService {
     this.scopeError = ""; this.diagnostics = []; this.running = null; this.pending = false; this.disposed = false; this.persisted = null; this.queue = Promise.resolve(); this.personalPaths = new Set();
     // Record IDs seen moving into an archive (kept in this observer's index) and old paths of moves seen this session.
     this.archivedIds = new Set(); this.archivedMoves = new Set(); this.movedPaths = null;
+    // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
+    this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
+    this.packTimer = null; this.packStarted = false; this.packResult = null;
   }
   get actor() { return this.plugin.getActor(); }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
@@ -129,6 +143,7 @@ class WorkspaceService {
     if (this.actor) { await this.ensureStore(); await this.mirrorLegacy(); }
     await this.loadArchived();
     await this.scan();
+    this.schedulePacking();
   }
   // Removes every record, signature and document under oldPath without waiting for the debounced scan.
   // A destination in Archive or Excluded files marks the IDs as archived for Posts, Comments and history.
@@ -354,55 +369,141 @@ class WorkspaceService {
     }
     this.app.workspace.trigger("orbit-workspace:changed");
   }
+  // The index snapshot is this device's baseline. A scan that differs from it only outside observedItem writes nothing;
+  // a meaningful change schedules one flush. The first index and a move into an archive are written at once, pending
+  // changes first, because writing the snapshot moves the baseline.
   async persistIndex() {
     const actor = this.actor, generation = this.scopeLoad || 0;
-    const check = () => { this.assertActor(actor); if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence."); };
-    await this.ensureStore(); check();
+    if (this.flushing) await this.flushing.catch(() => {}); // Never compare against a baseline a flush is moving.
+    this.assertActor(actor); if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
+    let baseline = this.persisted?.observer === actor ? this.persisted : null;
+    if (!baseline) baseline = this.persisted = await this.storedIndex(actor);
+    const items = this.list(), plan = baseline && this.observation(baseline, items);
+    if (!plan || plan.archived.length) { this.cancelFlush(); return this.commitHistory({ actor, generation, items }); }
+    if (!plan.changed.length) { this.cancelFlush(); return; } // A change and its reversal leave nothing to record.
+    this.scheduleFlush(actor, generation, plan.signature);
+  }
+  async storedIndex(actor) {
     const path = `${STORE}/index/${actor}.json`; assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
-    let previous = this.persisted?.observer === actor ? this.persisted : null;
-    if (!previous && await this.app.vault.adapter.exists(path)) {
-      previous = JSON.parse(await this.app.vault.adapter.read(path));
-      if (previous.schema !== 1 || !Array.isArray(previous.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
-    }
-    const items = this.list(); const content = JSON.stringify(items);
-    if (previous && JSON.stringify(previous.items) === content) return;
-    const oldItems = new Map((previous?.items || []).map(item => [item.id, item]));
-    const newItems = new Map(items.map(item => [item.id, item]));
-    const changed = new Set([...oldItems.keys(), ...newItems.keys()].filter(id => JSON.stringify(oldItems.get(id)) !== JSON.stringify(newItems.get(id))));
-    // Records whose source moved into an archive get one compact observation of their IDs, not full snapshots.
-    for (const id of Array.isArray(previous?.archived) ? previous.archived : []) if (typeof id === "string") this.archivedIds.add(id);
+    if (!await this.app.vault.adapter.exists(path)) return null;
+    const stored = JSON.parse(await this.app.vault.adapter.read(path));
+    if (stored?.schema !== 1 || !Array.isArray(stored.items)) throw new Error("Invalid prior index; preserve it and repair before replacement.");
+    return stored;
+  }
+  // Baseline against current items by observedItem: meaningful changes, and removed records whose source moved into
+  // an archive (one compact observation of their IDs, never full snapshots).
+  observation(baseline, items) {
+    if (this.baselineView?.snapshot !== baseline) this.baselineView = { snapshot: baseline, items: new Map(baseline.items.map(item => [item.id, item])),
+      projected: new Map(baseline.items.map(item => [item.id, stable(observedItem(item))])) };
+    const { items: oldItems, projected } = this.baselineView, newItems = new Map(items.map(item => [item.id, item]));
+    const current = new Map(items.map(item => [item.id, stable(observedItem(item))]));
+    const changed = [...new Set([...projected.keys(), ...current.keys()])].filter(id => projected.get(id) !== current.get(id));
+    for (const id of Array.isArray(baseline.archived) ? baseline.archived : []) if (typeof id === "string") this.archivedIds.add(id);
     for (const id of newItems.keys()) this.archivedIds.delete(id); // A restored source is live again.
-    const archived = [...changed].filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
-    for (const id of archived) { this.archivedIds.add(id); changed.delete(id); }
-    if (archived.length) { check(); await this.audit({ action: "moved-to-archive", actor: null, ids: archived, note: "Observed sources moving into an archive; their records left the live index." }); }
-    if (changed.size || !archived.length) {
-      check(); await this.audit({ action: previous ? "source-observation" : "initial-index", actor: null,
-        before: [...changed].map(id => oldItems.get(id)).filter(Boolean), after: [...changed].map(id => newItems.get(id)).filter(Boolean),
-        note: "Observed source state, not proof that the observing member authored external changes." });
-    }
+    const archived = changed.filter(id => !newItems.has(id) && (this.archivedIds.has(id) || this.movedToArchive(oldItems.get(id)?.source?.path)));
+    for (const id of archived) this.archivedIds.add(id);
+    const rest = changed.filter(id => !archived.includes(id));
+    return { oldItems, newItems, archived, changed: rest, signature: stable(rest.map(id => [id, current.get(id) ?? null])) };
+  }
+  // Writes, for one view of the items, the observation against the baseline, then a move into an archive, then the
+  // snapshot that moves the baseline. While unloading Identity has already cleared the actor, so the flush keeps the
+  // captured one; a lost final flush is recorded against the older baseline at the next start.
+  async commitHistory({ actor, generation, items, final = false }) {
+    const unloading = () => final || this.disposed || this.plugin.disposed;
+    const check = () => {
+      if (!unloading()) this.assertActor(actor);
+      else if (this.plugin.settingsTrusted === false || this.scopeError || !validLogin(actor) || this.plugin.journal.errors().length) throw new Error("Collaboration data is not writable; the history flush stopped.");
+      if (generation !== (this.scopeLoad || 0)) throw new Error("Scope changed before index persistence.");
+    };
+    check(); if (unloading()) await this.ensureFolder(`${STORE}/index`); else await this.ensureStore();
+    const path = `${STORE}/index/${actor}.json`, stored = await this.storedIndex(actor); check();
+    // A plugin reload on this device may have written a newer snapshot than the one in memory.
+    const memory = this.persisted?.observer === actor ? this.persisted : null;
+    const baseline = !memory || (stored && String(stored.observedAt) > String(memory.observedAt)) ? stored : memory;
+    const plan = baseline ? this.observation(baseline, items) : { oldItems: new Map(), newItems: new Map(items.map(item => [item.id, item])), archived: [], changed: items.map(item => item.id) };
+    if (baseline && !plan.changed.length && !plan.archived.length) { this.persisted = baseline; return; }
+    // An item without a stable identity gets a new ID when it is edited, so its appearance or removal would read as an
+    // edit of another item: it is recorded only while its ID holds.
+    const sameId = id => plan.oldItems.has(id) && plan.newItems.has(id), stableItem = id => (plan.oldItems.get(id) || plan.newItems.get(id))?.source?.stable !== false;
+    const kept = plan.changed.filter(id => (sameId(id) || stableItem(id)) && !this.explained.has(id) && involved(plan.oldItems.get(id), plan.newItems.get(id), actor)), records = [];
+    if (kept.length) records.push({ action: baseline ? "source-observation" : "initial-index", actor: null, before: kept.filter(id => plan.oldItems.has(id)).map(id => observedItem(plan.oldItems.get(id))),
+      after: kept.filter(id => plan.newItems.has(id)).map(id => observedItem(plan.newItems.get(id))), note: OBSERVED });
+    if (plan.archived.length) records.push({ action: "moved-to-archive", actor: null, ids: plan.archived, note: "Observed sources moving into an archive; their records left the live index." });
+    for (const record of records) { check(); await this.appendHistory(actor, record, check); }
     const snapshot = { schema: 1, observer: actor, observedAt: new Date().toISOString(), scope: this.scope, items, ...(this.archivedIds.size ? { archived: [...this.archivedIds].slice(-10000) } : {}) };
     if (await this.app.vault.adapter.exists(path)) JSON.parse(await this.app.vault.adapter.read(path));
     check(); await this.app.vault.adapter.write(path, `${JSON.stringify(snapshot, null, 2)}\n`); this.persisted = snapshot;
+    // An explanation is spent on the flush that sees its task change, or dropped after one more flush.
+    const changed = new Set(plan.changed);
+    for (const [id, flush] of this.explained) if (changed.has(id) || flush < this.flushes) this.explained.delete(id);
+    this.flushes++;
+  }
+  scheduleFlush(actor, generation, signature) {
+    const pending = this.flushPlan, same = pending?.actor === actor && pending.generation === generation;
+    if (same && pending.signature === signature) return; // Nothing new since the last scan.
+    const now = Date.now(), first = same ? pending.first : now;
+    clearTimeout(pending?.timer);
+    const timer = setTimeout(() => { void this.flushHistory().catch(error => this.historyFailed(error)); }, Math.max(0, Math.min(FLUSH_DELAY_MS, first + FLUSH_MAX_MS - now)));
+    timer?.unref?.(); // A pending flush never keeps a Node process alive.
+    this.flushPlan = { actor, generation, signature, first, timer };
+  }
+  cancelFlush() { clearTimeout(this.flushPlan?.timer); this.flushPlan = null; }
+  async flushHistory({ final = false } = {}) {
+    const plan = this.flushPlan; if (!plan) return;
+    while (this.running || this.flushing) await (this.running || this.flushing).catch(() => {});
+    if (this.flushPlan !== plan) return; // A later scan rescheduled it.
+    this.cancelFlush();
+    // A scope or identity change cancels the flush; the baseline stays, so the next scan schedules the changes again.
+    if (plan.generation !== (this.scopeLoad || 0) || (!final && !this.disposed && this.actor !== plan.actor)) return;
+    this.flushing = this.commitHistory({ actor: plan.actor, generation: plan.generation, items: this.list(), final }).finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+  historyFailed(error) {
+    if (this.disposed) return;
+    this.diagnostics = [...this.diagnostics, `Agent index/history: ${error.message}`]; this.app.workspace.trigger("orbit-workspace:changed");
   }
   async audit(data) {
-    this.assertWrite(); const observer = this.actor; await this.ensureFolder(`${STORE}/history`);
-    const id = newId(); const record = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
-    if (await this.app.vault.adapter.exists(`${STORE}/history/${id}.json`)) throw new Error("History UUID collision; nothing was overwritten.");
-    this.assertActor(observer);
-    await this.app.vault.adapter.write(`${STORE}/history/${id}.json`, `${JSON.stringify(record, null, 2)}\n`);
+    this.assertWrite(); const observer = this.actor;
+    const id = await this.appendHistory(observer, data, () => this.assertActor(observer));
+    // The completed record says what happened, so the next flush leaves this task out of its observation.
+    if (typeof data.taskId === "string" && /-completed$/.test(data.action || "")) this.explained.set(data.taskId, this.flushes);
     return id;
   }
+  // A record is written under a temporary name that no reader lists, then renamed, so a crash never leaves a record
+  // cut short (older builds would fail to read it). Packing removes temporary files left for more than a day.
+  async appendHistory(observer, data, check) {
+    await this.ensureFolder(HISTORY_ROOT);
+    const adapter = this.app.vault.adapter, id = newId(), record = { schema: 1, id, observedBy: observer, at: new Date().toISOString(), ...data };
+    const path = `${HISTORY_ROOT}/${id}.json`, temporary = `${path}.tmp`, text = `${JSON.stringify(record, null, 2)}\n`;
+    if (await adapter.exists(path) || await adapter.exists(temporary)) throw new Error("History UUID collision; nothing was overwritten.");
+    check();
+    if (typeof adapter.rename !== "function") { await adapter.write(path, text); return id; } // In-memory test adapters only.
+    await adapter.write(temporary, text);
+    await adapter.rename(temporary, path);
+    return id;
+  }
+  // Newest first, from loose records and packs; no capacity limit.
   async history(id, limit = 50) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("History limit must be 1–500.");
-    const path = `${STORE}/history`; if (!await this.app.vault.adapter.exists(path)) return [];
-    const listing = await this.app.vault.adapter.list(path); const result = [];
-    if (listing.files.length > 10001) throw new Error("History exceeds the bounded reader capacity; retain all files and plan a migration.");
-    for (const file of listing.files.filter(p => /\/[0-9a-f-]{36}\.json$/.test(p)).slice(-10000)) {
-      assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), file);
-      const data = JSON.parse(await this.app.vault.adapter.read(file));
-      if (!id || data.taskId === id || (data.before || []).some?.(item => item.id === id) || (data.after || []).some?.(item => item.id === id) || (Array.isArray(data.ids) && data.ids.includes(id))) result.push(data);
-    }
-    return result.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+    return this.historyStore.query(id, limit);
+  }
+  // Packs this device's settled history once per session, a few minutes after start; it yields to every scan.
+  schedulePacking() {
+    if (this.packTimer || this.packStarted || this.disposed) return;
+    this.packTimer = setTimeout(() => { this.packTimer = null; void this.packHistory().catch(error => { this.packResult = { error: error.message }; }); }, PACK_DELAY_MS);
+    this.packTimer?.unref?.();
+  }
+  async packHistory({ now = Date.now() } = {}) {
+    if (this.packStarted || this.disposed) return null;
+    this.packStarted = true;
+    const actor = this.actor, idle = async () => { while (this.running || this.flushing) await (this.running || this.flushing).catch(() => {}); this.assertActor(actor); };
+    await idle();
+    this.packResult = await this.historyStore.pack(actor, { now, check: idle, prepare: () => this.ensurePackFolder() });
+    return this.packResult;
+  }
+  async ensurePackFolder() {
+    await this.ensureFolder(PACK_ROOT); const path = `${PACK_ROOT}/README.md`;
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\nAuthor: []\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -421,8 +522,9 @@ class WorkspaceService {
       if (!parent || Object.keys(parent.conflicts || {}).length || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Task parent is missing, conflicted, or not a formal task.");
       parentId = parent.source && !parent.source.managed && !parent.source.documentTask ? "" : parent.values.parentId || "";
     }
-    // A link to a deleted decision is inert; it never blocks edits of the task.
-    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`)) {
+    // A link to a deleted decision is inert; it never blocks edits of the task. A packed decision is settled and
+    // conflict-free (packing requires both), so the link stays valid while it waits in its pack.
+    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`) && !this.plugin.journal.isCold?.("decision", values.decisionId)) {
       const decision = this.plugin.journal.get("decision", values.decisionId);
       if (!decision || Object.keys(decision.conflicts).length) throw new Error("The linked decision is missing or conflicted.");
     }
@@ -509,7 +611,8 @@ class WorkspaceService {
         data.sourceId = source.id; data.sourceBlock = source.source.blockId || ""; data.note = source.source.path;
         if (source.source.headingLink && source.source.headingLink.length <= 1024) data.sourceHeading = source.source.headingLink; // Link target for the readable source link.
       }
-      const content = source ? source.source.text : values.description || "";
+      // A converted mention keeps a copy of its block (without Orbit's pin markers) after the dialog's description.
+      const content = source ? [values.description, stripMarkers(source.source.text)].filter(text => text?.trim()).join("\n\n") : values.description || "";
       const intent = await this.audit({ action: source ? "accept-candidate-intent" : "create-task-intent", actor, taskId: id, path, after: data });
       if (source) await this.verifyCandidate(source, actor);
       const check = () => {
@@ -585,6 +688,7 @@ class WorkspaceService {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
     options.beforeWrite?.();
     const record = this.get(id); if (!record) throw new Error("Native task not found; refresh the watched folders.");
+    if (patch.links !== undefined && !record.source.personal) throw new Error("Only tasks in member task notes can link several documents.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before source edits.");
     this.assertSourceEditor(record); assertCanEdit(record, actor, patch);
     if (options.expectedHeads && JSON.stringify(options.expectedHeads) !== JSON.stringify(record.heads)) throw new Error("Task changed after display; review before saving.");
@@ -689,13 +793,24 @@ class WorkspaceService {
     if (!pinned || pinned.source.documentHash !== pinnedHash) throw new Error("Source changed after pinning. Review it before linking.");
     return pinned;
   }
-  async promote(id) {
-    this.assertWrite(); const record = this.get(id);
-    const tracked = this.list().find(item => item.source.managed && item.values.sourceId === id);
-    if (tracked) return tracked;
+  // Accepts a mention or request as a member task. `values` (the conversion dialog's choices) may set PROMOTE_FIELDS;
+  // the source link and the stable task ID stay. An unpinned source is pinned first, so later edits of the mention
+  // text keep this candidate ID (the task's sourceId). A source that cannot be pinned still converts; the reason is
+  // pushed to `notes` for the caller.
+  async promote(id, values, { notes } = {}) {
+    values ??= {};
+    if (typeof values !== "object" || Array.isArray(values) || Object.keys(values).some(key => !PROMOTE_FIELDS.includes(key))) throw new Error("Unsupported conversion field.");
+    this.assertWrite(); let record = this.get(id);
+    const tracked = () => this.list().find(item => item.source.managed && item.values.sourceId === id);
+    if (tracked()) return tracked();
     if (!record || !["mention", "request"].includes(record.nativeKind)) throw new Error("Select a mention or decision-request candidate.");
     if (this.diagnostics.length) throw new Error("Resolve workspace diagnostics before accepting a candidate.");
-    return this.createTask({ title: record.values.title, assignees: record.assignees, priority: record.values.priority, status: "todo", note: record.source.path },
+    if (!record.source.stable) {
+      try { record = await this.pinTask(id, { expectedHeads: record.heads }); }
+      catch (error) { notes?.push?.(error instanceof Error ? error.message : String(error)); record = this.get(id) || record; }
+      if (tracked()) return tracked();
+    }
+    return this.createTask({ title: record.values.title, assignees: record.assignees, priority: record.values.priority, status: "todo", note: record.source.path, ...clone(values) },
       stableId(`accepted\0${record.source.path}\0${record.id}`), { sourceRecord: record });
   }
   // Every journal refresh (local post, edit or deletion, or a synced arrival) re-projects only tasks whose comments or
@@ -841,6 +956,9 @@ class WorkspaceService {
     catch (error) { throw new Error(`Canvas ${path} was created, but history logging failed: ${error.message}. Do not retry without checking the existing file.`); }
     return { path: file.path, count: records.length, snapshot: true };
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); }
+  dispose() {
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer);
+    void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
+  }
 }
 module.exports = { WorkspaceService, BASE, MAP, localDate, validateTaskPatch };

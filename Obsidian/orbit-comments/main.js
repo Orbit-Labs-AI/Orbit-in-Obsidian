@@ -68,7 +68,7 @@ const ordered = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]
 // the file chip) and renders the thread expanded. Drafts live in this view until it closes.
 class CommentsView extends ItemView {
   constructor(leaf, plugin) {
-    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = "";
+    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = ""; this.thawing = false;
     this.drafts = new Map(); this.threads = new Map(); this.lines = new Map(); this.alive = false;
     const settings = plugin?.settings || {};
     this.filter = LIST_FILTERS.includes(settings.listFilter) ? settings.listFilter : "open";
@@ -108,8 +108,21 @@ class CommentsView extends ItemView {
     this.post.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status");
     this.list = node(this.contentEl, "div", "orbit-comments-threads");
+    // With Resolved or All, a quiet last row loads this note's packed (settled) resolved threads on request.
+    this.older = node(this.list, "div", "orbit-comments-older"); this.older.hidden = true;
+    this.olderButton = button(this.older, undefined, () => { void this.showOlder(); }, "orbit-ui-btn mod-quiet mod-small mod-flush");
+    setIcon(node(this.olderButton, "span", "orbit-comments-older-icon"), "history"); this.olderLabel = node(this.olderButton, "span", "");
     for (const event of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.refresh()));
     this.refresh();
+  }
+  // Loads the packed threads for this session; Identity reloads and announces orbit-collab:changed, which renders them.
+  // A failure stays in the page's status line.
+  async showOlder() {
+    if (this.thawing || !this.path) return;
+    this.thawing = true; this.failure = ""; this.refresh();
+    try { await this.plugin.thawThreads(this.path); }
+    catch (error) { if (this.alive) this.failure = t(error?.message || "The action failed. Refresh and try again."); }
+    finally { this.thawing = false; if (this.alive) this.refresh(); }
   }
   stage(anchor, api, actor, geometry = null) {
     this.capture = { anchor, api, actor, geometry }; this.failure = "";
@@ -187,10 +200,15 @@ class CommentsView extends ItemView {
     let topics = [];
     try { topics = this.path ? api?.comments.query({ path: this.path }) || [] : []; }
     catch { this.banner.hidden = false; this.banner.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
-    // A thread with nothing left to read (only legacy deleted markers) is not listed.
-    topics = topics.filter(topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted));
+    // A thread with nothing left to read (all of it deleted) is not listed, except right after the member deleted it:
+    // then its card stays in place, also when a deletion receipt hid the whole thread, and its row offers Undo.
+    const pending = topic => { try { return Array.isArray(topic.comments) && api?.comments?.pendingUndo?.(topic.comments.map(comment => comment.id)) || null; } catch { return null; } };
+    const live = topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted);
+    topics = topics.filter(topic => live(topic) || pending(topic)).map(topic => live(topic) ? topic : { ...topic, ghost: true });
+    const keys = new Set(topics.map(topic => this.keyOf(topic)));
+    for (const [key, entry] of this.threads) if (!keys.has(key) && entry.topic && pending(entry.topic)) topics.push({ ...entry.topic, ghost: true });
     for (const topic of topics) if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
-    const open = topics.filter(topic => !topic.resolved).length;
+    const open = topics.filter(topic => !topic.resolved && !topic.ghost).length;
     this.countEl.textContent = String(open); this.countEl.hidden = !open;
     const shown = topics.filter(topic => this.filter === "all" || (this.filter === "resolved") === Boolean(topic.resolved));
     const sorted = this.sort === "recent" ? [...shown].sort((a, b) => String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")))
@@ -199,22 +217,30 @@ class CommentsView extends ItemView {
     for (const entry of this.threads.values()) entry.used = false;
     this.empty?.remove(); this.empty = null;
     sorted.forEach((topic, index) => {
-      const topicKind = topic.topicKind || topic.kind, key = topicKind === "document" ? topic.id : `${topicKind}:${topic.id}`;
+      const topicKind = topic.topicKind || topic.kind, key = this.keyOf(topic);
       let entry = this.threads.get(key);
       const sourcePath = topic.source?.path || "";
       if (entry && entry.sourcePath !== sourcePath) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); entry = null; }
       if (!entry) { entry = this.thread(topic, topicKind, sourcePath); this.threads.set(key, entry); }
-      entry.used = true;
+      entry.used = true; entry.topic = topic.ghost ? entry.topic || topic : topic;
+      entry.card.classList.toggle("is-ghost", Boolean(topic.ghost));
       // Move a card only when the order changed: a moved element would lose the focus of a reply being written.
       if (this.list.children[index] !== entry.card) moveNode(this.list, entry.card, this.list.children[index] || null);
       try { this.describe(entry, topic, topicKind, api); } catch { /* The thread below still renders. */ }
       entry.cleanup.refresh();
     });
     for (const [key, entry] of this.threads) if (!entry.used) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); }
-    if (!sorted.length) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
+    // Older resolved threads packed away for this note's path (a renamed note's older threads keep their old path).
+    const older = this.filter !== "open" && this.path ? this.plugin.coldThreads?.(this.path) || 0 : 0;
+    if (!sorted.length && !older && !this.thawing) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
       : !topics.length ? "No comments in this document yet. Select some text and click “Comment” to start." : this.filter === "resolved" ? "No resolved comments." : "No unresolved comments.");
+    this.older.hidden = !older && !this.thawing;
+    this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: older });
+    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
+    if (!this.older.hidden && this.list.lastElementChild !== this.older) this.list.appendChild(this.older);
     if (active && this.contentEl.contains(active) && this.contentEl.ownerDocument.activeElement !== active) active.focus?.({ preventScroll: true });
   }
+  keyOf(topic) { const kind = topic.topicKind || topic.kind; return kind === "document" ? topic.id : `${kind}:${topic.id}`; }
   // One card per thread: the passage (or file, or item) on top, then the expanded thread.
   thread(topic, topicKind, sourcePath) {
     const card = node(this.list, "article", "orbit-ui-card orbit-comments-sticky"), entry = { card, sourcePath };
@@ -309,6 +335,11 @@ class OrbitCommentsPlugin extends Plugin {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
       if (toolbar?.snapshot) toolbar.activate(); else void this.run(() => this.captureActive(true));
     } });
+    // Opens the margin and moves focus into it, or folds it again from inside; narrow panes open the sidebar.
+    this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
+      const view = this.activeMarkdown(), rail = view && this.railOf(view);
+      if (rail) rail.toggle(); else void this.run(() => this.open({ path: view?.file?.path || "" }));
+    } });
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, view) => {
       if (archivedPath(view?.file?.path, this.app)) return; // Archived notes take no new comments.
       menu.addItem(item => item.setTitle(t("Comment on selected source text")).setIcon("message-square-plus").onClick(() => { void this.run(() => this.captureEditor(editor, view)); }));
@@ -338,7 +369,7 @@ class OrbitCommentsPlugin extends Plugin {
       renderDiscussion: (parent, options) => this.renderDiscussion(parent, options), openDiscussion: options => this.openDiscussion(options),
       capture: request => comments().capture(request), add: request => comments().add(request),
       edit: (id, patch, options) => comments().edit(id, patch, options),
-      // True deletion of your own comment with its replies and reactions (no placeholder remains).
+      // Deletes your own comment with its replies and reactions from every view; restorable (see Identity's restore).
       remove: (id, options) => comments().remove(id, options),
       // Opens the document at a thread's passage and briefly flashes it.
       reveal: topicId => this.reveal(topicId),
@@ -589,12 +620,26 @@ class OrbitCommentsPlugin extends Plugin {
     }
     for (const [view, rail] of this.readingRails) if (!wanted.has(view)) { rail.destroy(); this.readingRails.delete(view); }
   }
-  // With a visible margin its header replaces the floating bubble; compact or no margin keeps the bubble.
-  railShown(view) {
-    const kind = view.getMode?.() === "preview" ? "reading" : "editor";
-    for (const rail of this.rails || []) if (rail.shown && rail.adapter.kind === kind && rail.adapter.source() === view) return true;
-    return false;
+  // Packed (settled) resolved threads whose root is anchored at `path`, from Identity's storage tiers (index facts
+  // only, nothing loaded): 0 without them. A renamed note's older threads keep their old path and are not counted.
+  coldThreads(path) {
+    try { const api = this.provider(); return path && typeof api?.coldTopics === "function" ? Number(api.coldTopics({ kind: "thread", path })?.count) || 0 : 0; }
+    catch { return 0; }
   }
+  // Loads them for this session (until restart); resolves with how many loaded, and rejects with the pack problem.
+  async thawThreads(path) {
+    const api = this.requireProvider();
+    return path && typeof api.thaw === "function" ? api.thaw({ kind: "thread", path }) : 0;
+  }
+  // The margin of a Markdown view in its current mode, if it has one.
+  railOf(view) {
+    const kind = view?.getMode?.() === "preview" ? "reading" : "editor";
+    for (const rail of this.rails || []) if (rail.alive && rail.adapter.kind === kind && rail.adapter.source() === view) return rail;
+    return null;
+  }
+  // With a visible margin its header (or, folded, its count chip) replaces the floating bubble; compact or no margin
+  // keeps the bubble.
+  railShown(view) { return Boolean(this.railOf(view)?.shown); }
   syncBubbles() { if (this.active) for (const [view, entry] of this.bubbles) entry.button.hidden = this.railShown(view); }
   async updateSettings(patch) {
     this.settings = settingsFrom({ ...this.settings, ...patch });
@@ -677,7 +722,7 @@ module.exports = OrbitCommentsPlugin;
 
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
-  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"),
+  __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
   __orbitUse("orbit-collab-core/locales/notify.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
@@ -697,32 +742,88 @@ module.exports = { t, language, configureI18n };
 
 // Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
 module.exports = {
-  // Banner and inbox reasons.
+  // Every notification names who did what to which item. Each sentence has an inbox form, with the quoted item as {item},
+  // and a banner form, whose banner title names the item. Activity from Git and the journal:
+  "“{title}”": "「{title}」",
+  "{name} mentioned you in {item}": "{name} 在{item}提到了你",
   "{name} mentioned you": "{name} 提到了你",
-  "{name} mentioned everyone": "{name} 通知了所有人",
+  "{name} mentioned everyone in {item}": "{name} 在{item}提到了所有人",
+  "{name} mentioned everyone": "{name} 提到了所有人",
+  "{name} asked for your decision in {item}": "{name} 在{item}请你做决定",
   "{name} asked for your decision": "{name} 请你做决定",
-  "{name} assigned a page to you": "{name} 把页面分配给你",
-  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
-  "{name} mentioned everyone in a comment": "{name} 在评论中通知了所有人",
-  "{name} replied to you": "{name} 回复了你",
-  "{name} commented on your text": "{name} 评论了你写的内容",
-  "{name} commented on your page": "{name} 评论了你的页面",
-  "{name} commented on your task": "{name} 评论了你的任务",
-  "{name} commented on your decision": "{name} 评论了你的决策",
-  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "{name} assigned the page {item} to you": "{name} 把页面{item}分配给了你",
+  "{name} assigned this page to you": "{name} 把这个页面分配给了你",
+  "{name} assigned you the task {item}": "{name} 给你分配了任务{item}",
+  "{name} assigned you this task": "{name} 给你分配了任务",
+  "{name} edited your text in {item}": "{name} 修改了你在{item}写的内容",
   "{name} edited your text": "{name} 修改了你写的内容",
-  "{name} edited your page": "{name} 编辑了你的页面",
+  "{name} edited your page {item}": "{name} 修改了你的页面{item}",
+  "{name} edited your page": "{name} 修改了你的页面",
+  "{name} changed {count} pages, including {item}": "{name} 修改了 {count} 个页面，包括{item}",
   "{name} changed {count} pages, including yours": "{name} 修改了 {count} 个页面，包括你的",
-  "{name} has an update for you": "{name} 有一条与你相关的动态",
-  "A decision has an outcome": "有决策已得出结论",
+  "{name} mentioned you in a comment on {item}": "{name} 在{item}的评论中提到了你",
+  "{name} mentioned you in a comment": "{name} 在评论中提到了你",
+  "{name} mentioned everyone in a comment on {item}": "{name} 在{item}的评论中提到了所有人",
+  "{name} mentioned everyone in a comment": "{name} 在评论中提到了所有人",
+  "{name} replied to your comment on {item}": "{name} 回复了你在{item}的评论",
+  "{name} replied to your comment": "{name} 回复了你的评论",
+  "{name} commented on your text in {item}": "{name} 评论了你在{item}写的内容",
+  "{name} commented on your text": "{name} 评论了你写的内容",
+  "{name} commented on your page {item}": "{name} 评论了你的页面{item}",
+  "{name} commented on your page": "{name} 评论了你的页面",
+  "{name} commented on your task {item}": "{name} 评论了你的任务{item}",
+  "{name} commented on your task": "{name} 评论了你的任务",
+  "{name} commented on your decision {item}": "{name} 评论了你的决策{item}",
+  "{name} commented on your decision": "{name} 评论了你的决策",
+  "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
+  "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
+  "Decision closed: {outcome}": "决策已结束：{outcome}",
+  "Decision {item} closed": "决策{item}已结束",
+  "Decision closed": "决策已结束",
+  "Your agent asks you to review {item}": "你的 Agent 请你审阅{item}",
   "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
-  "An agent page waits for your review": "Agent 页面等待你审阅",
-  "Agent page waits for your review": "Agent 页面等待你审阅",
+  "{name} updated {item}": "{name} 更新了{item}",
+  "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
+  // Reminders (to-dos): with the person behind them, then without one.
+  "{name} asked you to review {item}": "{name} 请你审阅{item}",
+  "{name} asked you to review this page": "{name} 请你审阅这个页面",
+  "{item} waits for your review": "{item}等你审阅",
+  "An agent page waits for your review": "Agent 页面等你审阅",
+  "Agent page waits for your review": "Agent 页面等你审阅",
+  "{name} revised {item}: please review it again": "{name} 已修改{item}，请你复审",
+  "{name} revised this page: please review it again": "{name} 已修改这个页面，请你复审",
+  "{item} was revised: please review it again": "{item}已修改，请你复审",
+  "Revised page waits for your re-review": "页面已修改，等你复审",
+  "{name} requested changes to {item}": "{name} 要求修改{item}",
+  "{name} requested changes to your page": "{name} 要求修改你的页面",
+  "Changes were requested to {item}": "审阅人要求修改{item}",
+  "Changes were requested on your page": "审阅人要求修改你的页面",
+  "Your task {item}": "你的任务{item}",
+  "Your task": "你的任务",
+  "Task {item} is due soon": "任务{item}即将到期",
+  "This task is due soon": "任务即将到期",
+  "Task {item} is overdue": "任务{item}已逾期",
+  "This task is overdue": "任务已逾期",
+  "You were mentioned in {item}": "{item}中提到了你",
+  "You were mentioned on a page": "页面中提到了你",
+  "Your decision is requested in {item}": "{item}中请你做决定",
+  "Your decision is requested on a page": "页面中请你做决定",
+  "Decision {item} awaits your vote": "决策{item}等你投票",
+  "This decision awaits your vote": "决策等你投票",
+  "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
+  "Your draft decision has not started voting": "你的决策草稿还未开始投票",
+  "Decision {item} reached its deadline: close the vote": "决策{item}已到截止时间，请结束投票",
+  "Your decision reached its deadline: close the vote": "决策已到截止时间，请结束投票",
+  "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
+  "You were mentioned in a comment": "评论中提到了你",
+  // Context after the action, and the banner's assembly.
+  "Section {title}": "段落{title}",
+  "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
   "Someone": "有人",
   "{name} (Agent)": "{name}（Agent）",
   "{count} new updates · {text}": "{count} 条新动态 · {text}",
-  "{text}: {title}": "{text}：{title}",
-  "{text} — {excerpt}": "{text}——{excerpt}",
+  "{text}: {excerpt}": "{text}：{excerpt}",
   "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
   "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
   "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
@@ -785,6 +886,9 @@ module.exports = {
   "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
   "Show {count} older": "显示更早的 {count} 条",
   "Unread": "未读",
+  "Read": "已读",
+  "No unread activity.": "没有未读动态。",
+  "No unread to-dos. Read ones stay below until their work is done.": "没有未读待办。已读的待办会留在下方，直到相关工作完成。",
   "Mark as read": "标为已读",
   "Mark as unread": "标为未读",
   "+{count} more": "另有 {count} 条",
@@ -793,23 +897,14 @@ module.exports = {
   "Page no longer available": "页面已不可用",
   "Task no longer available": "任务已不可用",
   "Decision no longer available": "决策已不可用",
-  "Unavailable page": "不可用的页面",
   "Outcome: {option}": "结果：{option}",
-  "{name} mentioned you in {title}": "{name} 在《{title}》中提到了你",
-  "{name} mentioned everyone in {title}": "{name} 在《{title}》中提到了所有人",
-  "{name} asked for your decision in {title}": "{name} 在《{title}》中请你做决定",
-  "{name} assigned {title} to you": "{name} 把《{title}》分配给了你",
-  "{name} edited your text in {title}": "{name} 修改了你在《{title}》中写的内容",
-  "{name} edited your page {title}": "{name} 编辑了你的页面《{title}》",
-  "{name} commented on your text in {title}": "{name} 评论了你在《{title}》中写的内容",
-  "{name} commented on your page {title}": "{name} 评论了你的页面《{title}》",
-  "{name} announced a decision outcome": "{name} 公布了决策结果",
-  "Review": "待审阅",
+  // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
+  "Complete": "完成",
+  "Cast your vote": "去投票",
   "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
   "Snoozed until {time}": "已推迟到 {time}",
-  "Remove from To-do": "移出待办",
   // Settings.
   "System banners": "系统横幅",
   "Show system banners": "弹出系统横幅",
@@ -822,17 +917,17 @@ module.exports = {
   "System notifications: not enabled yet": "尚未开启",
   "System notifications are unavailable on this device.": "本机不支持系统通知。",
   "Show previews in banners": "横幅显示内容预览",
-  "Off by default. Adds the page or topic title and the start of the text, as plain text. Previews can appear on the lock screen.": "默认关闭。开启后，横幅会以纯文本显示页面或主题的标题和正文开头。预览可能出现在锁屏上。",
+  "Off by default. Banners always name the item and who acted; this adds the start of the text (a comment, the line that mentions you) as plain text. Previews can appear on the lock screen.": "默认关闭。横幅总会写明对象和操作人；开启后还会以纯文本附上正文开头（评论，或提到你的那一行）。预览可能出现在锁屏上。",
   "Notify me about": "通知我以下内容",
   "Mentions and assignments": "提及与分配",
-  "Someone mentions you or @all, asks for your decision, or assigns a page to you.": "有人提到你或 @所有人、请你做决定，或把页面分配给你。",
+  "Someone mentions you or @all, asks for your decision, or assigns a page or task to you.": "有人提到你或 @所有人、请你做决定，或把页面或任务分配给你。",
   "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
   "Edits": "编辑",
   "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
   "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
-  "Agent pages waiting for review": "等待你审阅的 Agent 页面",
-  "A page written by an agent names you in orbit_reviewers.": "Agent 撰写的页面在 orbit_reviewers 中列出了你。",
+  "Agent page reviews": "Agent 页面审阅",
+  "An agent page waits for your review or re-review, or a reviewer asks for changes to your page.": "Agent 页面等你审阅或复审，或审阅人要求修改你的页面。",
   "Agent notices": "Agent 通知",
   "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
   "Grouping": "合并",
@@ -855,6 +950,9 @@ module.exports = {
   "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
   "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
   "This page is no longer available.": "此页面已不可用。",
+  "This mention is no longer available.": "这条提及已不可用。",
+  "Enable Orbit Board to change this task.": "请启用 Orbit Board 以修改这项任务。",
+  "Enable Orbit Board to convert this mention.": "请启用 Orbit Board 以把这条提及转为任务。",
   "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
   "The right sidebar is unavailable.": "右侧边栏不可用。",
   "Orbit notifications are unavailable.": "Orbit 通知不可用。",
@@ -894,6 +992,76 @@ module.exports = {
 };
 
 },
+"orbit-collab-core/locales/reviews.js": (module, exports) => {
+"use strict";
+
+// Review workflow: the Board's Reviews tab, review cards, the trajectory view and review steps.
+module.exports = {
+  // Tab, lanes and sorting
+  "Reviews": "审阅",
+  "Search reviews…": "搜索审阅…",
+  "Latest change": "最近变化",
+  "Open reviews": "打开审阅",
+  // States (chips and lanes) and steps (buttons). A step names what the reader does; the state names where the page is.
+  "Pending review": "待审阅",
+  "Changes requested": "需修改",
+  "Revised": "已修改",
+  "Revised · awaiting re-review": "已修改·待复审",
+  "Approved": "已通过",
+  "Approve": "通过",
+  "Request changes": "需修改",
+  "Mark revised": "已修改",
+  "Reopen review": "重新审阅",
+  "Round {n}": "第 {n} 轮",
+  "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
+  "Drop here: {step}": "拖到这里：{step}",
+  // Cards
+  "Reviewers": "审阅人",
+  "Page review": "审阅",
+  "Review trajectory": "审阅轨迹",
+  "Open document": "打开文档",
+  "Open review decision": "打开审阅决策",
+  "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
+  // Empty lanes
+  "No pages are waiting for review.": "没有待审阅的页面。",
+  "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
+  "No pages need changes.": "没有需要修改的页面。",
+  "No revised pages wait for re-review.": "没有待复审的页面。",
+  "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
+  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
+  // Why a card cannot move to a lane, and review service errors
+  "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
+  "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
+  "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
+  "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
+  "You cannot edit this page.": "你没有这个页面的编辑权限。",
+  "This page is not available for review.": "这个页面不在审阅范围内。",
+  "This page is not under review.": "这个页面不在审阅中。",
+  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
+  "This review step is not available now.": "现在不能执行这个审阅步骤。",
+  "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
+  // Trajectory
+  "Loading review history…": "正在读取审阅记录…",
+  "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
+  "Commit": "提交",
+  "Agent commit": "Agent 提交",
+  "Status change": "状态变化",
+  "Current state": "当前状态",
+  "Not synced yet": "未同步",
+  "Withdrew the vote": "撤回了投票",
+  "Created the review decision": "创建了审阅决策",
+  "Closed the review decision": "结束了审阅决策",
+  "Reopened the review decision": "重新开放了审阅决策",
+  "Copy the commit SHA": "复制提交哈希",
+  "Open the comment": "打开评论",
+  // Review decisions in Decisions and on the Board
+  "Reviewed page": "审阅页面",
+  "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
+  "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+};
+
+},
 "orbit-collab-core/locales/board-posts.js": (module, exports) => {
 "use strict";
 
@@ -923,11 +1091,24 @@ module.exports = {
   "Untitled document": "未命名文档",
   "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
-  "Convert to task without changing the source": "转为任务（不修改原文）",
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
   "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文"
+  "Show full document": "展开全文",
+  // Decisions tab: archived group and archiving
+  "Archived · {count}": "已归档 · {count}",
+  "{name} archived {time}": "{name} · {time}",
+  "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
+  "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",
+  "Unarchived. The decision is back in its lane.": "已取消归档，决策已回到原来的列。",
+  // Settled (packed) history: "Show older" rows at the end of Decisions' Closed lane and of Posts, and linked decisions
+  "Show {count} older decisions": "显示更早的 {count} 项决策",
+  "Show older decisions": "显示更早的决策",
+  "Show {count} older discussions": "显示更早的 {count} 条讨论",
+  "Show older discussions": "显示更早的讨论",
+  "Loading…": "正在加载…",
+  "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
+  "Could not load this decision": "无法加载这项决策"
 };
 
 },
@@ -952,6 +1133,26 @@ module.exports = {
   "Folder/Note.md": "文件夹/笔记.md",
   "Saved in {path}": "保存在 {path}",
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
+  // Due date in the editor and details.
+  "Set due date": "设置截止日期",
+  "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
+  // Converting a mention or request ("转为任务").
+  "Convert to task": "转为任务",
+  "Source:": "来源：",
+  "Source text": "原文",
+  "Created task “{title}”": "已创建任务「{title}」",
+  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
+  "Unsupported conversion field.": "转为任务时包含不支持的字段。",
+  // Linked documents in task details and on cards.
+  "Linked documents": "关联文档",
+  "Link document": "关联文档",
+  "No linked documents yet.": "还没有关联文档。",
+  "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
+  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
+  "Find a note to link…": "查找要关联的笔记…",
+  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
+  "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
+  "Invalid personal task links.": "个人任务的关联文档无效。",
   // Lanes, list groups, card actions and drag and drop.
   "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
   "Drop here": "拖到这里",
@@ -1163,7 +1364,6 @@ module.exports = {
   "Unsupported schema or invalid event ID.": "不支持的结构版本或无效的事件 ID。",
   "Invalid actor or event timestamp.": "操作者或事件时间无效。",
   "Empty events are not allowed.": "不允许空事件。",
-  "Record history limit reached (1000 events); export and plan a migration before further edits.": "记录历史已达上限（1000 个事件）；继续编辑前请导出并规划迁移。",
   "Missing or ambiguous record creation.": "记录的创建事件缺失或不明确。",
   "Creation owner must equal its actor and agree across devices.": "所有者必须与创建时的操作者一致，且在各设备上相同。",
   "Document topic identity must reference its root comment.": "文档主题的标识必须指向其首条评论。",
@@ -1187,12 +1387,28 @@ module.exports = {
   "Decision reference is too large.": "决策引用过大。",
   "Expected JSON containing only a UUID id.": "应为只包含 UUID id 的 JSON。",
   "Unexpected nested journal folder. Preserve it and inspect before writing.": "协作日志中出现了意外的嵌套文件夹。请保留并检查后再写入。",
-  "Journal limit reached (10000 events); plan a migration before further edits.": "协作日志已达上限（10000 个事件）；继续编辑前请规划迁移。",
   "Unexpected journal filename; keep conflicting files for review.": "协作日志的文件名异常；请保留冲突文件以便检查。",
   "Event is too large.": "事件过大。",
   "Event ID does not match filename.": "事件 ID 与文件名不一致。",
   "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
-  "Journal capacity exceeded across legacy and Agent events.": "旧版与 Agent 事件合计超出协作日志容量。",
+  "Event copies disagree; preserve both and review.": "同一事件的副本内容不一致；请保留两份并检查。",
+  // History packs and capacity (core.js storage tiers)
+  "A history pack is missing or unreadable; finish Git sync before writing.": "有历史记录包缺失或无法读取；请先完成 Git 同步再写入。",
+  "Invalid history pack.": "历史记录包无效。",
+  "History pack ID does not match filename.": "历史记录包的 ID 与文件名不一致。",
+  "History pack index does not match its body.": "历史记录包的索引与正文不一致。",
+  "History pack is too large.": "历史记录包过大。",
+  "History pack index is too large.": "历史记录包的索引过大。",
+  "Unexpected history pack filename; keep it for review.": "历史记录包的文件名不符合规范，请保留该文件以便检查。",
+  "Unexpected nested history pack folder. Preserve it and inspect before writing.": "历史记录包文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "The written history pack differs from its events; nothing was removed.": "写入的历史记录包与原事件不一致；未移除任何文件。",
+  "Invalid request for older history.": "加载更早历史记录的请求无效。",
+  "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.": "协作日志的活跃条目已达 50,000 条。请将已结束的讨论串标记为已解决，结束旧决策，或删除不再需要的内容；Orbit 随后会把已完结的历史记录移入历史记录包。如果反复出现这种情况，请检查是否有工具在循环写入。",
+  "An item has more than 5,000 changes and was left out; its files stay in the vault for review.": "有一项内容的修改超过 5,000 次，已被略过；相关文件仍保留在仓库中，便于检查。",
+  "A history pack file could not be read and was skipped; it stays in the vault for review.": "有一个历史记录包文件无法读取，已跳过；它仍保留在仓库中，便于检查。",
+  "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "Git ignores Agent/collaboration/history/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了 Agent/collaboration/history/packs/，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
+  "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.": "该内容已修改 1,000 次，现为只读。请复制为新内容后继续编辑。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
   "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
@@ -1200,7 +1416,6 @@ module.exports = {
   "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "You can edit only your own record.": "你只能编辑自己的记录。",
   "This alias already belongs to another member.": "此别名已属于其他成员。",
-  "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.": "协作日志容量已满（10000 个事件），未写入任何事件；继续前请导出并规划迁移。",
   "You can write only your own ballot.": "你只能填写自己的选票。",
   "Decision missing or closed.": "决策不存在或已结束。",
   "A task cannot block itself.": "任务不能把自己设为前置任务。",
@@ -1256,7 +1471,27 @@ module.exports = {
   "Invalid deleted records.": "删除记录中的条目无效。",
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
-  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。"
+  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
+  // Restore and archive
+  "Invalid record flag.": "归档标记无效。",
+  "A flag must name exactly one record of a supported kind.": "归档标记必须只指向一条可归档的记录。",
+  "Unexpected nested flag folder. Preserve it and inspect before writing.": "归档标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected flag filename; keep it for review.": "归档标记的文件名不符合规范，请保留该文件以便检查。",
+  "Flag is too large.": "归档标记过大。",
+  "Flag ID does not match filename.": "归档标记的 ID 与文件名不一致。",
+  "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
+  "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
+  "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
+  "These items' events are no longer in the vault. Restore them from Git history.": "这些内容的记录文件已不在仓库中，请从 Git 历史恢复。",
+  "Identity changed before the restore.": "恢复前你的身份发生了变化，未执行恢复。",
+  "Only decisions can be archived.": "只有决策可以归档。",
+  "You can archive only your own decisions.": "你只能归档自己发起的决策。",
+  "This decision is already archived.": "该决策已经归档。",
+  "This item changed during your action. Review it before archiving.": "该内容在你操作期间发生了变化。请查看后再归档。",
+  "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
+  "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
+  "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
+  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。"
 };
 
 },
@@ -1277,8 +1512,19 @@ module.exports = {
   "Send": "发送",
   "Send ({shortcut})": "发送（{shortcut}）",
   "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  "Click again to delete. 1 reply will be deleted too.": "再次点击确认删除，将同时删除 1 条回复",
-  "Click again to delete. {count} replies will be deleted too.": "再次点击确认删除，将同时删除 {count} 条回复",
+  // Deleting: a soft delete leaves "Deleted · Undo", then a placeholder while replies remain; a full deletion asks first.
+  "Deleted": "已删除",
+  "Restore": "恢复",
+  "This comment was deleted": "此评论已删除",
+  "Deleted comment": "已删除的评论",
+  "Delete permanently": "永久删除",
+  "Delete this comment?": "删除这条评论？",
+  "Delete this comment and its reply?": "删除这条评论及其 1 条回复？",
+  "Delete this comment and its {count} replies?": "删除这条评论及其 {count} 条回复？",
+  "No member will see it any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No member will see them any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它们。记录仍保留在 Git 中，可由 Agent 恢复。",
+  "No comments yet.": "还没有评论。",
+  "Decision archived. The discussion is read-only.": "决策已归档，讨论只读",
   "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
   "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
   "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
@@ -1372,9 +1618,17 @@ module.exports = {
   "{count} replies": "{count} 条回复",
   "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
+  // Folding margin: the command (a toggle) and the folded count chip.
+  "Show comments in the margin": "展开或收起页边评论",
+  "Show comments ({count})": "展开评论（{count}）",
+  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
+  "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
+  "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
   "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Fold comments when not in use": "不用时自动收起评论",
+  "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
@@ -1491,7 +1745,18 @@ module.exports = {
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
   "Outcome saved.": "结果已保存。",
   "Saved.": "已保存。",
-  "Click again to delete. {items} will be deleted too.": "再次点击确认删除，将同时删除 {items}",
+  // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
+  "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
+  "Click again to remove this decision from every view. You can restore it.": "再次点击确认删除：决策将从所有视图中移除，之后可以恢复。",
+  "Decision deleted.": "决策已删除。",
+  "Undo": "撤销",
+  "Decision restored.": "决策已恢复。",
+  // Archive: read-only, listed apart; only the owner archives or unarchives.
+  "Archived · {name} {time}": "已归档 · {name} {time}",
+  "This decision is archived. Unarchive it to vote again.": "该决策已归档。取消归档后才能投票。",
+  "Archived. Votes, results and the discussion stay readable.": "已归档。投票、结果和讨论仍可查看。",
+  "Unarchived. Voting and comments are available again.": "已取消归档，可以继续投票和评论。",
+  "The source line was not pinned, so editing its text later may unlink this decision: {message}": "原文这一行未能固定，之后修改这行文字可能会让决策失去关联：{message}",
   "1 ballot": "1 张选票",
   "{count} ballots": "{count} 张选票",
   "1 comment": "1 条评论",
@@ -1792,6 +2057,8 @@ module.exports = {
   "Mention of all members": "提及所有成员",
   "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
   "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
+  "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
+  "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
   // Shared dialog parts
   "Remove {name}": "移除 {name}",
   "You": "我",
@@ -1887,6 +2154,12 @@ module.exports = {
   // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
+  // Journal storage tiers (status issues)
+  "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
+  "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
+  "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
+  "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
+  "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
 };
 
 },
@@ -2223,6 +2496,33 @@ module.exports = {
   "The source document changed": "原文有变化",
   "Applied a decision outcome": "应用了决策结果",
   "Pinned the source block": "固定了原文段落",
+  // History rows of observed changes, worded passively: {fields} joins field names with "、", {name} in "Source moved
+  // to" is the note, and in the eye icon's label the member whose device recorded the change.
+  "{fields} changed": "{fields}有变化",
+  "The source text changed": "原文文字有变化",
+  "First recorded": "首次记录",
+  "Appeared in the source": "出现在原文中",
+  "Removed from the source": "已从原文中移除",
+  "Source moved to {name}": "原文移到了“{name}”",
+  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
+
+  // Date picker (orbit-collab-core/date-picker.js), shared by Board and Notify. "Today" and "Yesterday" live in notify.js.
+  "Choose a date": "选择日期",
+  "Type a date": "输入日期",
+  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
+  "Quick choices": "快捷选择",
+  "Tomorrow": "明天",
+  "This Friday": "本周五",
+  "Next Friday": "下周五",
+  "Next Monday": "下周一",
+  "In one week": "一周后",
+  "In two weeks": "两周后",
+  "Clear": "清除",
+  "Previous month": "上个月",
+  "Next month": "下个月",
+  "Press Enter to set": "按 Enter 确认",
+  "Unrecognized date": "无法识别该日期",
+  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
 
   // Task editor
   "Subtask of {title}": "父任务：{title}",
@@ -2262,14 +2562,16 @@ module.exports = {
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Device-local preferences in this plugin's data.json; never shared and never written to the journal.
 // listFilter/listSort are the comments page's state filter and order; the margin's 未解决/全部 toggle is showResolved.
+// marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
 const LIST_FILTERS = Object.freeze(["open", "resolved", "all"]), LIST_SORTS = Object.freeze(["position", "recent"]);
-const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
+const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginAutoFold: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
 // Each missing or invalid value falls back to its default; unknown keys are dropped.
 function settingsFrom(data) {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {}, width = source.marginWidth;
   return {
     margin: typeof source.margin === "boolean" ? source.margin : DEFAULT_SETTINGS.margin,
+    marginAutoFold: typeof source.marginAutoFold === "boolean" ? source.marginAutoFold : DEFAULT_SETTINGS.marginAutoFold,
     marginWidth: Number.isInteger(width) && width >= MARGIN_WIDTH.min && width <= MARGIN_WIDTH.max ? width : DEFAULT_SETTINGS.marginWidth,
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
     listFilter: LIST_FILTERS.includes(source.listFilter) ? source.listFilter : DEFAULT_SETTINGS.listFilter,
@@ -2287,6 +2589,9 @@ function addSettingsTab(plugin) {
       new Setting(el).setName(t("Comments in the margin"))
         .setDesc(t("Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain."))
         .addToggle(toggle => toggle.setValue(settings.margin).onChange(value => save({ margin: value })));
+      new Setting(el).setName(t("Fold comments when not in use"))
+        .setDesc(t("Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment."))
+        .addToggle(toggle => toggle.setValue(settings.marginAutoFold).onChange(value => save({ marginAutoFold: value })));
       new Setting(el).setName(t("Margin width"))
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
         .addSlider(slider => slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value })));
@@ -2308,15 +2613,29 @@ module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, set
 // Word/PDF-style sticky notes beside the text. One rail per main Markdown editor (the last child of
 // its scrollDOM) or Reading view (inside .markdown-preview-view). Notes are absolutely positioned in
 // that scroll container, so they scroll with the text and need no scroll handlers.
+// With the device setting marginAutoFold (default) the rail folds to markers at the right edge while it is not in
+// use, so the text keeps its centered column. It opens when the pointer rests near that edge, the cursor enters
+// underlined text, a marker or the count chip is used, a comment starts, a note gets keyboard focus or the toggle
+// command runs, and folds again once the pointer stays away (see holds() for what keeps it open). Where the open
+// rail needs room (reserve mode), the text column glides aside and back while the reader's line stays in place.
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
 const { renderDiscussion, relativeTime, excerpt } = __orbitUse("orbit-collab-core/discussion.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { readingThreadsAt } = __orbitUse("orbit-comments/src/reading-selection.js");
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, QUOTE = 160, DRAFT = "orbit-comments-draft";
+// Folding: the hot zone along the pane's right edge and how long the pointer rests there before the rail opens, how
+// long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long the text
+// column glides (the CSS transition of --orbit-comments-glide; the place is kept a little longer).
+const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600, GLIDE_MS = 220;
+const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
+// What is still in use inside an expanded note's thread: a reply or edit composer, a delete confirmation, an armed
+// delete button or an undo row.
+const IN_USE = ".orbit-discussion-editor:not([hidden]), .orbit-discussion-edit, .orbit-discussion-confirm, .orbit-discussion-undo, .is-armed";
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 const createdAt = record => String(record?.history?.[0]?.at || "");
@@ -2357,6 +2676,13 @@ function layoutNotes(items, { activeId = "", gap = GAP, top = 0 } = {}) {
   flow(notes.slice(index + 1), active.top + active.height);
   return notes;
 }
+// The thread that a cursor or selection inside underlined text means when ranges overlap: the innermost (shortest)
+// range, then the earliest one by start and then by creation time. Candidates are {id, from, to, created?}.
+function pickThread(candidates) {
+  const ranked = (candidates || []).filter(item => item?.id && Number.isFinite(item.from) && Number.isFinite(item.to));
+  ranked.sort((a, b) => (a.to - a.from) - (b.to - b.from) || a.from - b.from || String(a.created || "").localeCompare(String(b.created || "")) || String(a.id).localeCompare(String(b.id)));
+  return ranked[0]?.id || "";
+}
 
 class NoteCard {
   constructor(rail, id) {
@@ -2364,7 +2690,7 @@ class NoteCard {
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note");
     el.tabIndex = 0; el.setAttribute("aria-expanded", "false");
-    // Compact mode shows only this marker: comment count in the author's color.
+    // Compact and folded rails show only this marker: comment count in the author's color.
     this.marker = node(el, "span", "orbit-comments-note-marker"); this.marker.setAttribute("aria-hidden", "true");
     // Collapsed: author and time, two lines of the first comment, then replies, reactions and state.
     const head = node(el, "div", "orbit-comments-note-head");
@@ -2378,43 +2704,64 @@ class NoteCard {
     this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
     this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
+    // A thread the member deleted a moment ago: while collapsed, the note is one line, Deleted · Undo.
+    this.undoLine = node(el, "div", "orbit-comments-note-undo"); this.undoLine.setAttribute("role", "status");
+    this.undoText = node(this.undoLine, "span", "");
+    node(this.undoLine, "span", "orbit-discussion-separator").textContent = "·";
+    this.undoButton = node(this.undoLine, "button", "orbit-discussion-undo"); this.undoButton.type = "button";
+    this.undoButton.addEventListener("click", event => { event.stopPropagation?.(); rail.undo(this); });
+    this.undoError = node(this.undoLine, "span", "orbit-discussion-error"); this.undoError.setAttribute("role", "alert");
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
+      if (this.ghost && !this.expanded) { rail.unfold(); return; }
       if (rail.mode === "compact") { rail.openSidebar(id); return; }
       if (!this.expanded && !event.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
     });
     el.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.expanded) { event.preventDefault(); rail.collapse(id, { focus: true }); return; }
-      if (event.target !== el || this.expanded || (event.key !== "Enter" && event.key !== " ")) return;
+      if (event.target !== el || this.expanded || this.ghost || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       if (rail.mode === "compact") rail.openSidebar(id); else rail.activate(id, { focus: true });
     });
+    // Keyboard focus on a folded marker opens the rail; a pointer opens it by click, so the click still lands here.
+    el.addEventListener("focus", () => rail.noteFocused(el));
     el.addEventListener("mouseenter", () => rail.hover(id, true));
     el.addEventListener("mouseleave", () => rail.hover(id, false));
     rail.observe(el);
   }
   // Rerenders only what changed; the Markdown body renders again only when the headline text changes. The headline
-  // is the thread's first comment; when an older build left that root as a deleted marker, its first live reply.
-  update(topic, api, members) {
+  // is the thread's first comment; a deleted first comment that keeps replies heads the note as a muted placeholder.
+  // `undo` is the member's own deletion that just emptied the thread ({ id, mode, gone }): the note offers Undo.
+  update(topic, api, members, undo = null) {
     const root = topic.record, live = (topic.comments || []).filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const headline = root && !root.values.deleted ? root : live[0] || root, values = headline?.values || {}, login = values.owner || "";
+    const headline = root || live[0], deleted = Boolean(headline?.values.deleted), values = deleted ? {} : headline?.values || {}, login = values.owner || "";
     const replies = live.filter(record => record.id !== headline?.id).length;
     let reactions = { like: 0, dislike: 0 };
-    try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { /* Counts are optional on a card. */ }
-    const label = labelOf(members, login), at = createdAt(headline), state = conflicted(headline) ? "conflict" : "";
+    if (!deleted) { try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { /* Counts are optional on a card. */ } }
+    const label = deleted ? t("This comment was deleted") : labelOf(members, login), at = deleted ? "" : createdAt(headline), state = conflicted(headline) ? "conflict" : "";
     this.document = root?.values.anchor?.kind === "document"; this.created = createdAt(root) || at;
     this.el.classList.toggle("is-resolved", Boolean(topic.resolved)); this.el.classList.toggle("is-document", this.document);
+    this.topic = topic; this.pending = undo; this.ghost = Boolean(undo?.gone);
+    this.el.classList.toggle("is-ghost", this.ghost);
+    this.undoText.textContent = t("Deleted"); this.undoButton.textContent = t("Undo"); this.undoButton.disabled = Boolean(this.busy);
+    this.undoError.textContent = this.failure || ""; this.undoError.hidden = !this.failure;
     if (this.login !== login || this.label !== label) {
       this.login = login; this.label = label; this.author.replaceChildren();
-      try { api.renderPerson?.(this.author, login, { members }); } catch { /* Avatars are optional. */ }
-      node(this.author, "span", "orbit-comments-note-name").textContent = label;
-      this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+      if (deleted) {
+        node(this.author, "span", "orbit-comments-note-ghost").setAttribute("aria-hidden", "true");
+        node(this.author, "span", "orbit-comments-note-name is-deleted").textContent = label;
+        this.el.style.removeProperty?.("--orbit-person-hue");
+      } else {
+        try { api.renderPerson?.(this.author, login, { members }); } catch { /* Avatars are optional. */ }
+        node(this.author, "span", "orbit-comments-note-name").textContent = label;
+        this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+      }
     }
-    if (this.text !== values.text || this.state !== state) {
-      this.text = values.text; this.state = state;
-      this.status.hidden = !state; this.body.hidden = Boolean(state);
+    if (this.text !== values.text || this.state !== state || this.deleted !== deleted) {
+      this.text = values.text; this.state = state; this.deleted = deleted;
+      this.status.hidden = !state; this.body.hidden = Boolean(state) || deleted;
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
-      if (!state) void this.preview.update(values.text || "");
+      if (!state && !deleted) void this.preview.update(values.text || "");
     }
     const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
     if (foot !== this.footSignature) {
@@ -2500,6 +2847,13 @@ class MarginRail {
     this.plugin = plugin; this.app = plugin.app; this.adapter = adapter; this.alive = true;
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
     this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
+    // Folding state: opened in place, the thread under the text cursor, timers, the last pointer position (client
+    // coordinates, from pointer events) and the geometry and note boxes of the last layout, so pointer checks read no layout.
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null }; this.pointerFrame = null; this.listeners = [];
+    this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null; this.placed = [];
+    // A glide of the text column: requested by a fold change (applied in the next write, after the reader's place was
+    // measured), then running with that place until the transition ends.
+    this.pendingGlide = null; this.glide = null; this.glideFrame = null; this.afterGlide = null;
     const scroller = adapter.scroller; this.doc = scroller.ownerDocument; this.win = this.doc.defaultView;
     this.owner = new Component();
     if (typeof plugin.addChild === "function") plugin.addChild(this.owner); else this.owner.load();
@@ -2507,6 +2861,8 @@ class MarginRail {
     el.setAttribute("role", "complementary"); el.setAttribute("aria-label", t("Comments"));
     // The outer editor never sees pointer or key input aimed at notes: its caret and selection stay put.
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
+    // Escape that no note, composer or confirmation used folds the rail and returns to the text.
+    el.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && this.fold({ focusText: true })) event.preventDefault(); });
     // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and the comments page.
     const header = this.header = node(el, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
@@ -2522,16 +2878,42 @@ class MarginRail {
     this.sidebar = iconButton(tools, "panel-right-open", "Open comments in the sidebar", () => this.openSidebar(""));
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
     this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.openSidebar(""));
+    // Folded: a count chip at the top of the marker strip; resting the pointer on it or clicking it opens the rail.
+    this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
+    setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
+    this.chip.addEventListener("click", event => { if (this.unfold() && event.detail === 0) this.focusInside(); });
     this.list = node(el, "div", "orbit-comments-margin-notes");
+    // With All: this note's packed (settled) resolved threads load on request, from a row below the open rail's last
+    // note; a failure stays under it.
+    this.coldCount = 0; this.thawing = false;
+    this.older = node(el, "div", "orbit-comments-margin-older"); this.older.hidden = true;
+    // A quiet button, like the comments page's row: the rail sits beside the text, never over it.
+    this.olderButton = node(this.older, "button", "orbit-ui-btn mod-quiet mod-small"); this.olderButton.type = "button";
+    setIcon(node(this.olderButton, "span", "orbit-comments-older-icon"), "history"); this.olderLabel = node(this.olderButton, "span", "");
+    this.olderButton.addEventListener("click", () => this.showOlder());
+    this.olderError = node(this.older, "p", "orbit-discussion-error"); this.olderError.setAttribute("role", "alert"); this.olderError.hidden = true;
     this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
+    // Pointer tracking for folding: at most one check per frame, from cached geometry.
+    this.listen(scroller, "pointermove", event => this.pointerMoved(event), { passive: true });
+    this.listen(scroller, "pointerleave", () => { this.pointer.inside = false; this.track(); }, { passive: true });
+    this.listen(scroller, "pointerdown", () => this.clear("hot"), { capture: true, passive: true });
+    this.listen(scroller, "scroll", () => this.scrolled(), { passive: true });
     adapter.init?.(this);
     plugin.rails?.add(this);
   }
   get shown() { return this.alive && (this.mode === "wide" || this.mode === "reserve"); }
+  get foldable() { return this.plugin.settings?.marginAutoFold !== false; }
+  get isFolded() { return this.foldable && !this.unfolded; }
+  // Markers instead of notes: a narrow (compact) pane, or a folded rail.
+  get markersShown() { return this.mode === "compact" || this.isFolded; }
+  get hasContent() { return Boolean(this.draft) || this.topics.length > 0 || this.openCount > 0 || this.coldCount > 0; }
   contains(el) { return Boolean(el) && this.adapter.scroller.contains(el); }
   observe(el) { try { this.observer?.observe(el); } catch { /* Old hosts have no observer. */ } }
   unobserve(el) { try { this.observer?.unobserve(el); } catch { /* Disconnected. */ } }
+  listen(target, type, callback, options) { target?.addEventListener?.(type, callback, options); this.listeners.push(() => target?.removeEventListener?.(type, callback, options)); }
   defer(callback) { this.win?.setTimeout(() => { if (this.alive) callback(); }, 0); }
+  later(ms, callback) { return this.win?.setTimeout ? this.win.setTimeout(() => { if (this.alive) callback(); }, ms) : null; }
+  clear(name) { if (this.timers[name] != null) this.win?.clearTimeout?.(this.timers[name]); this.timers[name] = null; }
   schedule() { if (this.alive) this.adapter.request(this); }
   // Comment, workspace and identity events: coalesce to one data refresh per frame.
   requestSync() {
@@ -2545,15 +2927,31 @@ class MarginRail {
     // The leaf switched files: an open draft belongs to the old note (its text stays kept).
     if (this.draft && this.draft.capture.anchor.path !== path) this.cancelDraft(false);
     let topics = [];
-    // A thread with nothing left to read (only legacy deleted markers) gets no note.
-    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document" && (topic.comments || []).some(record => !record.values.deleted)) : []; } catch { topics = []; }
-    const open = topics.filter(topic => !topic.resolved), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
+    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document") : []; } catch { topics = []; }
+    // A thread with nothing left to read (all of it deleted) gets no note, except right after the member deleted it:
+    // then its note stays in place, also when a deletion receipt hid the whole thread, and offers Undo.
+    const pending = topic => { try { return api?.comments?.pendingUndo?.((topic.comments || []).map(record => record.id)) || null; } catch { return null; } };
+    const live = topic => (topic.comments || []).some(record => !record.values.deleted);
+    const undo = new Map(), listed = new Set(topics.map(topic => topic.id));
+    topics = topics.filter(topic => { if (live(topic)) return true; const found = pending(topic); if (found) undo.set(topic.id, { ...found, gone: true }); return Boolean(found); });
+    for (const [id, card] of this.cards) {
+      const found = !listed.has(id) && card.topic ? pending(card.topic) : null;
+      if (found) { undo.set(id, { ...found, gone: true }); topics.push(card.topic); }
+    }
+    const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
     this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
     this.attention.hidden = !attention; this.attention.textContent = t("{count} need attention", { count: attention });
     for (const [value, label, segment] of this.segments) { segment.textContent = t(label); segment.setAttribute("aria-pressed", String(showResolved === value)); }
     this.filter.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
     relabel(this.add, "Comment on the selection or the whole document"); relabel(this.sidebar, "Open comments in the sidebar");
     this.el.setAttribute("aria-label", t("Comments"));
+    // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
+    this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
+    this.chip.dataset.tone = attention ? "orange" : "accent"; this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: open.length }));
+    this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
+    if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
+    this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
+    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
     // Detached and ambiguous threads get no note; the header counts them and opens the sidebar list.
     this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending"].includes(topic.source?.status));
     const members = memberList(api), keep = new Set();
@@ -2561,11 +2959,12 @@ class MarginRail {
       keep.add(topic.id);
       let card = this.cards.get(topic.id);
       if (!card) { card = new NoteCard(this, topic.id); this.cards.set(topic.id, card); }
-      card.update(topic, api, members);
+      card.update(topic, api, members, undo.get(topic.id) || null);
       if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
     }
     for (const [id, card] of this.cards) if (!keep.has(id)) { card.destroy(); this.cards.delete(id); if (this.activeId === id) this.activeId = ""; }
     if (this.topics.some(topic => topic.record?.values.anchor?.kind === "range")) this.adapter.revive?.(this);
+    this.applyState();
     if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) return; }
     this.place();
   }
@@ -2579,8 +2978,10 @@ class MarginRail {
     for (const topic of this.topics) {
       const card = this.cards.get(topic.id); if (!card) continue;
       const ref = card.document ? null : this.adapter.ref(topic, this);
-      if (!card.document && ref == null) { card.el.hidden = true; continue; }
-      items.push({ id: topic.id, el: card.el, document: card.document, created: card.created, ref });
+      // A thread hidden a moment ago has no anchor any more; its note keeps the last place it had.
+      const fixed = ref == null && card.ghost && Number.isFinite(card.lastTop) ? card.lastTop : null;
+      if (!card.document && ref == null && fixed === null) { card.el.hidden = true; continue; }
+      items.push({ id: topic.id, el: card.el, document: card.document, created: card.created, ref, fixed });
     }
     if (this.draft) items.push({ id: DRAFT, el: this.draft.el, document: this.draft.document, created: "", ref: this.draft.document ? null : this.adapter.draftRef() });
     this.items = items; this.schedule();
@@ -2591,37 +2992,66 @@ class MarginRail {
     if (!this.alive || !this.el.isConnected) return null;
     const { scroller } = this.adapter, box = scroller.getBoundingClientRect();
     if (!box.width || !scroller.clientWidth) return { hidden: true };
-    const [sx, sy] = this.adapter.scale();
+    const [sx, sy] = this.adapter.scale(), inset = this.inset(scroller);
     const toY = y => (y - box.top) / sy + scroller.scrollTop, toX = x => (x - box.left) / sx + scroller.scrollLeft;
     const content = this.adapter.content()?.getBoundingClientRect(), extent = this.adapter.extent()?.getBoundingClientRect();
-    return { width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
+    const tops = this.adapter.anchors(this.items, toY);
+    for (const item of this.items) if (item.fixed != null && !tops.has(item.id)) tops.set(item.id, item.fixed);
+    // The reader's place: before a glide, the line to keep; during it, how far that line moved on screen.
+    const mark = this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null;
+    const drift = !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0;
+    return { mark, drift, width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
       // The sticky header rests below the scroller's top padding; notes start under it, never beneath it.
-      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + this.inset(scroller),
-      tops: this.adapter.anchors(this.items, toY), heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
+      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + inset,
+      headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
+      // The visible text area in client coordinates (without a scrollbar) for pointer checks between layouts.
+      box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx },
+      tops, heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
   write(m) {
     if (!m || m.hidden || !this.alive) return false;
-    const width = this.plugin.settings?.marginWidth || 280, key = `${m.width}|${width}|${m.readable}`;
-    // Reserve mode keeps its text column until the pane, width or line length changes; then measure the
+    const width = this.plugin.settings?.marginWidth || 280, fold = this.foldable, key = `${m.width}|${width}|${m.readable}|${fold}`;
+    // Reserve mode keeps its text column until the pane, width, line length or folding changes; then measure the
     // natural layout again, so the two modes never oscillate.
     if (this.mode === "reserve" && key !== this.modeKey) { this.reserve(false); this.mode = ""; return true; }
     if (this.mode !== "reserve") {
-      const mode = m.width - m.contentRight >= width + 2 * GUTTER ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
+      const room = m.width - m.contentRight >= width + 2 * GUTTER;
+      const mode = room ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
       if (mode !== this.mode) { this.setMode(mode, key, width); if (mode === "reserve") return true; }
     }
-    const compact = this.mode === "compact";
-    const left = compact ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
-    this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${compact ? MARKER : width}px`;
-    const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (compact ? MARKER : ESTIMATE), document: item.document, created: item.created })),
-      { activeId: compact ? "" : this.draft ? DRAFT : this.activeId, gap: compact ? 2 : GAP, top: compact ? 0 : m.header + GAP });
+    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : 0;
+    const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
+    // A fold change in reserve mode starts the glide now that the reader's place is known. Opening notes start just
+    // right of the still centered text and slide in with it. During the glide the place is kept by scrolling back by
+    // how far it moved; notes settle with their anchors each frame.
+    if (this.pendingGlide) {
+      const glide = this.pendingGlide; this.pendingGlide = null;
+      if (this.mode === "reserve") this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0);
+    } else if (Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
+    if (this.glide?.last) this.endGlide();
+    this.el.style.left = `${Math.max(0, Math.round(left))}px`; this.el.style.width = `${markers ? MARKER : width}px`;
+    // The folded chip sits where the text starts; markers stack below it.
+    this.chip.style.top = `${Math.round(m.inset)}px`;
+    const placed = layoutNotes(this.items.filter(item => m.tops.has(item.id)).map(item => ({ id: item.id, anchor: m.tops.get(item.id), height: m.heights.get(item.id) || (markers ? MARKER : ESTIMATE), document: item.document, created: item.created })),
+      { activeId: markers ? "" : this.draft ? DRAFT : this.activeId, gap: markers ? 2 : GAP, top: markers ? (chip ? m.inset + chip + 6 : 0) : m.header + GAP });
     const tops = new Map(placed.map(note => [note.id, note]));
     let bottom = m.bottom;
     for (const item of this.items) {
       const note = tops.get(item.id); item.el.hidden = !note;
       if (note) { item.el.style.top = `${Math.round(note.top)}px`; bottom = Math.max(bottom, note.top + note.height + GAP); }
+      const card = this.cards.get(item.id);
+      if (card && m.tops.has(item.id)) card.lastTop = m.tops.get(item.id);
+    }
+    // The older-threads row follows the last note of an open rail (never on markers).
+    this.older.hidden = markers || !(this.coldCount > 0 || this.thawing);
+    if (!this.older.hidden) {
+      const top = placed.reduce((end, note) => Math.max(end, note.top + note.height + GAP), m.header + GAP);
+      this.older.style.top = `${Math.round(top)}px`; bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
     this.el.style.height = `${Math.ceil(Math.max(0, bottom))}px`;
+    this.placed = placed.map(note => ({ top: note.top, height: note.height })); this.scrollTop = m.scrollTop;
+    this.geometry = { ...m.box, railLeft: Math.max(0, Math.round(left)), railWidth: markers ? MARKER : width, scrollLeft: m.scrollLeft, inset: m.inset, headerHeight: m.headerHeight };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const draft = this.draft; draft.wantsFocus = false; this.defer(() => { if (this.draft === draft) draft.editor.focus(); }); }
     return false;
   }
@@ -2631,25 +3061,223 @@ class MarginRail {
     this.el.classList.toggle("is-compact", mode === "compact");
     if (mode === "compact") {
       for (const card of this.cards.values()) card.expand(false);
-      this.activeId = "";
+      this.activeId = ""; this.unfolded = false;
       if (this.draft) this.defer(() => this.draftToSidebar());
     }
+    this.applyState();
     if (shown !== this.shown) this.defer(() => this.plugin.syncBubbles?.());
   }
-  // The text column makes room: a class on the editor or preview root sets margin-inline-end on its sizer.
+  // The text column makes room: a class on the editor or preview root sets margin-inline-end on its sizer. A folding
+  // rail uses `orbit-comments-glide` instead: --orbit-comments-glide (0 folded, 1 open) moves the sizer between its
+  // centered place and that same reserve place; layout changes apply at once, only opening and folding glide.
   reserve(on, width = 0) {
     const root = this.adapter.root; if (!root) return;
-    root.classList.toggle("orbit-comments-reserve", on);
+    const glide = on && this.foldable;
+    root.classList.toggle("orbit-comments-reserve", on && !glide);
+    root.classList.toggle("orbit-comments-glide", glide);
     if (on) root.style.setProperty("--orbit-comments-reserve", `${width + 2 * GUTTER}px`); else root.style.removeProperty("--orbit-comments-reserve");
+    if (glide) this.glideTo(this.unfolded ? 1 : 0, { instant: true });
+    else { root.style.removeProperty("--orbit-comments-glide"); root.classList.remove("orbit-comments-glide-instant"); }
   }
-  activate(id, { focus = false } = {}) {
+  glideTo(value, { instant = false } = {}) {
+    const root = this.adapter.root; if (!root) return;
+    root.classList.toggle("orbit-comments-glide-instant", instant);
+    root.style.setProperty("--orbit-comments-glide", String(value));
+    // The value applies without a transition this frame; transitions apply again from the next one.
+    const token = this.instantToken = {};
+    if (instant) this.win?.requestAnimationFrame?.(() => { if (this.instantToken === token) root.classList.remove("orbit-comments-glide-instant"); });
+  }
+  // Opening or folding in reserve mode: the text column glides (CSS) and, frame by frame, the rail measures how far
+  // the reader's line moved and scrolls it back. Automatic folding and opening wait until the glide ends.
+  startGlide(open, mark, slide = 0) {
+    this.glideTo(open ? 1 : 0);
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    if (!this.glide) this.plugin.pauseMarks = (this.plugin.pauseMarks || 0) + 1;
+    this.glide = { mark, until: now() + GLIDE_MS + 60, last: false };
+    // Notes ride the same animated value as the text (CSS), starting `slide` px to the right; meanwhile they follow
+    // their anchors frame by frame (`is-gliding` turns off their own top transition, which would trail the text).
+    this.el.classList.add("is-gliding");
+    this.el.classList.toggle("is-sliding", open && slide > 0); this.el.style.setProperty("--orbit-comments-slide", `${Math.round(slide)}px`);
+    if (mark) this.adapter.holdAnchor?.(true);
+    // One measure per frame; the last one ends the glide in write(), or the next frame does when that measure ended early.
+    const tick = () => {
+      this.glideFrame = null;
+      if (!this.alive || !this.glide) return;
+      if (this.glide.last) { this.endGlide(); return; }
+      if (now() >= this.glide.until) this.glide.last = true;
+      this.glideFrame = this.win.requestAnimationFrame(tick);
+      this.schedule();
+    };
+    if (this.win?.requestAnimationFrame) this.glideFrame = this.win.requestAnimationFrame(tick); else this.endGlide();
+  }
+  endGlide() {
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    const after = this.afterGlide; this.afterGlide = null;
+    this.glideFrame = null; this.glide = null; this.adapter.holdAnchor?.(false); this.el.classList.remove("is-sliding", "is-gliding");
+    // Reading underlines were paused while the text moved (they follow client rectangles): draw them once now.
+    this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1);
+    if (!this.plugin.pauseMarks) for (const redraw of this.plugin.readingRefresh || []) redraw();
+    // The thread an opening activated expands now (its discussion is heavy to build while the text moves); the pointer
+    // may have moved meanwhile: open, fold or show the header.
+    this.defer(() => { after?.(); this.track(); });
+  }
+  // The line to keep while the text rewraps: the activated thread's anchor when it is on screen, else the adapter's
+  // caret line or top line (an editor keeps its top line itself). Screen offsets are relative to the scroller's top.
+  markPlace(keep, tops, scroller) {
+    if (keep?.topic && tops.has(keep.topic)) {
+      const y = tops.get(keep.topic) - scroller.scrollTop;
+      if (y >= 0 && y <= scroller.clientHeight) return { topic: keep.topic, y };
+    }
+    return this.adapter.mark?.(keep === "caret" ? "caret" : "top") || null;
+  }
+  driftOf(mark, tops, scroller) {
+    if (mark.topic) return tops.has(mark.topic) ? tops.get(mark.topic) - scroller.scrollTop - mark.y : 0;
+    return this.adapter.drift?.(mark) || 0;
+  }
+  // Classes, roles and the chip for the current mode and fold state; cheap, so every sync and change runs it.
+  applyState() {
+    if (!this.alive) return;
+    if (!this.foldable) { this.cursorTopic = ""; this.clear("hot"); this.clear("fold"); }
+    const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
+    this.el.classList.toggle("is-foldable", foldable); this.el.classList.toggle("is-folded", folded);
+    if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
+    if (!foldable || folded) this.el.classList.remove("is-header-shown");
+    this.chip.hidden = !folded || !this.hasContent;
+    // While folding is on, markers are buttons that name their thread.
+    const buttons = this.foldable && this.markersShown;
+    for (const card of this.cards.values()) { if (buttons) card.el.setAttribute("role", "button"); else card.el.removeAttribute("role"); }
+  }
+  // Opens (unfolds) or folds the rail in place. Folding collapses the expanded note; drafts stay in their maps. `keep`
+  // names the line the reader looks at while a reserve-mode text column glides: "caret", {topic} or "top".
+  setOpen(open, { keep = "top" } = {}) {
+    open = Boolean(open);
+    if (!this.foldable || open === this.unfolded) { this.applyState(); return; }
+    this.unfolded = open; this.clear("hot"); this.clear("fold");
+    // The rail's column moves with the fold state: until the next layout the pointer is over neither column.
+    if (this.geometry) this.geometry = { ...this.geometry, railWidth: 0 };
+    if (!open) { for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); } this.activeId = ""; }
+    if (this.mode === "reserve" && this.adapter.root) this.pendingGlide = { open, keep };
+    this.applyState(); this.place();
+    // Opened by the cursor, a command or the keyboard: the fold timer starts at once if the pointer is elsewhere.
+    if (open) this.track();
+  }
+  unfold() { if (!this.alive || !this.shown || !this.foldable) return false; this.setOpen(true); return true; }
+  // Escape and the toggle command fold at once unless something is still in use; focus inside returns to the text.
+  fold({ focusText = false } = {}) {
+    if (!this.alive || !this.shown || !this.foldable || !this.unfolded || this.holds({ keyboard: true })) return false;
+    const inside = this.el.contains(this.doc.activeElement);
+    this.setOpen(false, { keep: "caret" });
+    if (focusText && inside) { this.adapter.focus?.(); if (this.el.contains(this.doc.activeElement)) this.doc.activeElement.blur?.(); }
+    return true;
+  }
+  // The toggle command: open the rail and move focus into it; with focus already inside, fold it (with folding off,
+  // return to the text). Narrow panes open the comments sidebar instead.
+  toggle() {
+    if (!this.alive) return;
+    if (!this.shown) { this.openSidebar(this.cursorTopic || ""); return; }
+    if (this.el.contains(this.doc.activeElement)) { if (!this.fold({ focusText: true }) && !this.foldable) this.adapter.focus?.(); return; }
+    this.unfold(); this.focusInside();
+  }
+  // Keyboard entry: the expanded note's collapse button, else the note at the cursor or the first one in view, else
+  // the header's new comment button (focus shows the header).
+  focusInside() {
+    const g = this.geometry, top = this.scrollTop || 0, bottom = top + (g ? g.bottom - g.top : Infinity);
+    const visible = card => Boolean(card) && !card.el.hidden && card.el.isConnected, active = this.cards.get(this.activeId), cursor = this.cards.get(this.cursorTopic);
+    const inView = [...this.cards.values()].filter(visible).map(card => [card, parseFloat(card.el.style.top) || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
+    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.sidebar : this.add);
+    target.focus?.({ preventScroll: true });
+  }
+  noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }
+  // What keeps an open rail from folding: a draft note, an open composer, edit form, menu or delete confirmation, a
+  // pending undo, and (unless the member pressed Escape or ran the command) keyboard focus or the pointer on a note.
+  holds({ keyboard = false } = {}) {
+    if (this.draft || this.thawing) return true;
+    for (const card of this.cards.values()) if (card.pending || (card.expanded && card.thread.querySelector(IN_USE))) return true;
+    if (this.doc.body?.querySelector?.(":scope > .menu")) return true;
+    if (keyboard) return false;
+    const active = this.doc.activeElement;
+    if (active && this.el.contains(active) && (active.matches?.(":focus-visible") || active.closest?.(".orbit-live-editor"))) return true;
+    return Boolean(this.list.matches?.(":hover"));
+  }
+  // The text cursor (or a Reading selection) entered underlined text, moved to another thread's text or left it.
+  // Typing inside the same range never triggers again. The thread opens without taking focus from the text.
+  cursorAt(id) {
+    id = this.alive && this.foldable ? String(id || "") : "";
+    if (id === this.cursorTopic) return;
+    this.cursorTopic = id;
+    if (!id) { this.scheduleFold(); return; }
+    // Narrow panes: an underline click opens the sidebar; the cursor alone never does.
+    if (this.shown) this.defer(() => { if (this.cursorTopic === id && this.cards.has(id)) this.activate(id, { keep: "caret" }); });
+  }
+  // A click in the text outside any underline folds an open rail that is not in use (not while the text glides).
+  textClick() { if (this.foldable && this.shown && this.unfolded && !this.glide && !this.holds()) this.setOpen(false, { keep: "caret" }); }
+  pointerMoved(event) {
+    const p = this.pointer;
+    if (event.clientX !== p.x || event.clientY !== p.y) p.moved = true;
+    p.x = event.clientX; p.y = event.clientY; p.buttons = event.buttons || 0; p.inside = true;
+    if (!this.foldable || this.pointerFrame !== null) return;
+    if (!this.win?.requestAnimationFrame) { this.track(); return; }
+    this.pointerFrame = this.win.requestAnimationFrame(() => { this.pointerFrame = null; this.track(); });
+  }
+  // Where the pointer is: in the hot zone along the right edge of the text area, or over the open rail's column.
+  near() {
+    const g = this.geometry, p = this.pointer;
+    if (!g || !p.inside || p.x < g.left || p.x > g.right || p.y < g.top || p.y > g.bottom) return { hot: false, over: false };
+    const left = g.left + (g.railLeft - g.scrollLeft) * (g.sx || 1);
+    return { hot: p.x >= g.right - HOT_ZONE, over: !this.markersShown && p.x >= left && p.x <= left + g.railWidth * (g.sx || 1) };
+  }
+  // One pointer check per frame: a folded rail opens after the pointer rests in the hot zone with no button held (a
+  // text selection drag never opens it); an open rail schedules folding once the pointer is away and shows its header.
+  track() {
+    if (!this.alive) return;
+    // While the text glides nothing opens or folds again (the pointer may sit where the text moves); endGlide() checks.
+    if (!this.foldable || !this.shown || this.glide) { this.clear("hot"); return; }
+    const near = this.near();
+    if (!this.unfolded) {
+      if (!near.hot || this.pointer.buttons || !this.hasContent) { this.clear("hot"); return; }
+      if (this.timers.hot == null) this.timers.hot = this.later(HOT_DELAY, () => { this.timers.hot = null; if (!this.unfolded && !this.glide && this.near().hot && !this.pointer.buttons) this.setOpen(true); });
+      return;
+    }
+    if (near.hot || near.over) this.clear("fold"); else this.scheduleFold();
+    this.updateHeader(near);
+  }
+  scheduleFold(delay = FOLD_DELAY) {
+    if (!this.alive || !this.foldable || !this.unfolded || this.timers.fold != null) return;
+    this.timers.fold = this.later(delay, () => { this.timers.fold = null; this.tryFold(); });
+  }
+  // Folds unless the pointer came back (tracking starts the timer again once it leaves) or something is in use (check
+  // again later).
+  tryFold() {
+    if (!this.alive || !this.foldable || !this.unfolded || !this.shown) return;
+    const near = this.near();
+    if (near.hot || near.over) return;
+    if (this.glide || this.cursorTopic || this.holds()) { this.scheduleFold(); return; }
+    this.setOpen(false);
+  }
+  // The open rail's header shows while the pointer moves over the rail, the text has not scrolled for a moment and no
+  // note lies under the header; keyboard focus on one of its controls shows it too (CSS).
+  updateHeader(near = this.near()) {
+    const g = this.geometry;
+    let show = Boolean(g) && this.foldable && this.shown && this.unfolded && near.over && this.pointer.moved && Date.now() - this.scrolledAt >= SCROLL_QUIET;
+    if (show) { const top = this.scrollTop + g.inset, bottom = top + g.headerHeight + GAP / 2; show = !this.placed.some(note => note.top < bottom && note.top + note.height > top); }
+    this.el.classList.toggle("is-header-shown", show);
+  }
+  // Any scroll hides the header; it returns once the text rests and the pointer moves again.
+  scrolled() {
+    this.scrolledAt = Date.now(); this.pointer.moved = false;
+    try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { /* Detached. */ }
+    if (this.unfolded) this.el.classList.remove("is-header-shown");
+  }
+  activate(id, { focus = false, keep = null } = {}) {
     const card = this.cards.get(id);
     if (!this.shown || !card || card.el.hidden && !this.items.some(item => item.id === id)) return false;
+    if (this.isFolded) this.setOpen(true, { keep: keep || { topic: id } });
     for (const [other, entry] of this.cards) if (other !== id) entry.expand(false);
     this.activeId = id;
     for (const entry of this.cards.values()) entry.el.classList.toggle("is-active", entry.id === id);
-    card.expand(true, { focus });
-    this.place();
+    // While the text column glides, the thread expands once it has arrived (building a discussion mid-glide stalls it).
+    const expand = () => { if (this.alive && this.activeId === id && this.cards.get(id) === card) { card.expand(true, { focus }); this.place(); } };
+    if (this.pendingGlide || this.glide) { this.afterGlide = expand; this.place(); } else expand();
     return true;
   }
   collapse(id, { focus = false } = {}) {
@@ -2669,6 +3297,7 @@ class MarginRail {
   }
   compose(capture, ref) {
     if (!this.shown) return false;
+    if (this.isFolded) this.setOpen(true, { keep: "caret" });
     this.cancelDraft(false);
     for (const card of this.cards.values()) { card.expand(false); card.el.classList.remove("is-active"); }
     this.activeId = ""; this.adapter.setDraft(ref);
@@ -2700,11 +3329,47 @@ class MarginRail {
     });
   }
   openSidebar(topicId) { void this.plugin.run(() => this.plugin.open(topicId ? { topicId, focus: false } : { path: this.path })); }
+  // Loads this note's packed threads for the session; Identity's reload (orbit-collab:changed) renders them here.
+  showOlder() {
+    if (this.thawing || !this.path || !this.alive) return;
+    this.thawing = true; this.olderError.hidden = true; this.requestSync();
+    void (async () => {
+      let failure = "";
+      try { await this.plugin.thawThreads(this.path); } catch (error) { failure = t(error?.message || "The action failed. Refresh and try again."); }
+      finally {
+        this.thawing = false;
+        if (this.alive) { this.olderError.textContent = failure; this.olderError.hidden = !failure; this.requestSync(); }
+      }
+    })();
+  }
+  // Undo on a note whose whole thread the member deleted a moment ago; a failure stays on that note.
+  undo(card) {
+    const entry = card.pending;
+    if (!entry || card.busy || !this.alive) return;
+    card.busy = true; card.failure = ""; card.undoButton.disabled = true;
+    void (async () => {
+      try {
+        const api = this.plugin.provider();
+        if (typeof api?.comments?.undo !== "function") throw new Error();
+        await api.comments.undo(entry.id);
+      } catch { card.failure = t("The action failed. Refresh and try again."); }
+      finally {
+        card.busy = false;
+        if (this.alive) { card.undoButton.disabled = false; card.undoError.textContent = card.failure; card.undoError.hidden = !card.failure; this.requestSync(); }
+      }
+    })();
+  }
   destroy() {
     if (!this.alive) return;
     this.alive = false;
     if (this.syncFrame !== null) this.win?.cancelAnimationFrame?.(this.syncFrame);
     if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
+    if (this.pointerFrame !== null) this.win?.cancelAnimationFrame?.(this.pointerFrame);
+    if (this.glideFrame !== null) this.win?.cancelAnimationFrame?.(this.glideFrame);
+    if (this.glide) { this.glide = null; this.adapter.holdAnchor?.(false); this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1); }
+    this.afterGlide = null;
+    for (const name of Object.keys(this.timers)) this.clear(name);
+    for (const off of this.listeners.splice(0)) off();
     this.observer?.disconnect();
     this.draft?.destroy(); this.draft = null;
     for (const card of this.cards.values()) card.destroy();
@@ -2744,6 +3409,17 @@ function editorRail(plugin, cm) {
     },
     highlight: id => cm.hover(id),
     provisional: (id, anchor) => cm.provisional(id, anchor),
+    // The reader's place while the text glides (read phase): the caret's visual line when it is on screen. The top
+    // line needs nothing: CodeMirror keeps its top line in place itself when line heights change.
+    mark(kind) {
+      if (kind !== "caret") return null;
+      const head = view.state.selection.main.head, at = view.coordsAtPos(head), box = view.scrollDOM.getBoundingClientRect();
+      return at && at.top >= box.top && at.bottom <= box.bottom ? { pos: head, y: at.top - box.top } : null;
+    },
+    drift(mark) {
+      const at = view.coordsAtPos(Math.min(mark.pos, view.state.doc.length));
+      return at ? at.top - view.scrollDOM.getBoundingClientRect().top - mark.y : 0;
+    },
     focus: () => { try { view.focus(); } catch { /* Destroyed editor. */ } },
     // The header's new comment takes the editor's selection, or the whole document when nothing is selected.
     captureNew: () => {
@@ -2763,10 +3439,33 @@ function readingRail(plugin, markdownView, scroller) {
   // Notes scroll with the text only when the scroller is their containing block.
   try { positioned = scroller.ownerDocument.defaultView?.getComputedStyle?.(scroller).position !== "static"; } catch { /* Keep the host layout. */ }
   if (!positioned) scroller.classList.add("orbit-comments-margin-host");
+  // Threads under a Reading selection or caret (exactly mapped sections only, like the underlines).
+  const threadsAt = (rail, range) => readingThreadsAt(plugin, markdownView.file?.path || "", range).map(item => ({ ...item, created: rail.cards.get(item.id)?.created }));
   return new MarginRail(plugin, {
     kind: "reading", scroller, root: scroller,
     // Reading view has no editor geometry events: pane resizes and section renders re-layout through these.
-    init: rail => { rail.observe(scroller); if (sizer() !== scroller) rail.observe(sizer()); },
+    init: rail => {
+      rail.observe(scroller); if (sizer() !== scroller) rail.observe(sizer());
+      // A caret or selection in underlined text opens its thread (one check per frame); a click in the text outside
+      // any underline folds the rail.
+      const doc = scroller.ownerDocument, win = doc.defaultView;
+      let frame = null;
+      const caret = () => {
+        frame = null;
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        if (!rail.alive || !range || !scroller.contains(range.startContainer) || rail.el.contains(range.startContainer)) return;
+        rail.cursorAt(pickThread(threadsAt(rail, range)));
+      };
+      rail.listen(doc, "selectionchange", () => { if (frame === null && win?.requestAnimationFrame) frame = win.requestAnimationFrame(caret); });
+      rail.listen(scroller, "click", event => {
+        if (event.target?.closest?.("a, button, input, textarea, select, label, .orbit-comments-margin")) return;
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        if (range && !range.collapsed) return;
+        if (range && scroller.contains(range.startContainer) && threadsAt(rail, range).length) return;
+        rail.textClick();
+      });
+      rail.listeners.push(() => { if (frame !== null) win?.cancelAnimationFrame?.(frame); });
+    },
     // A view rendered before its document became commentable registered no sections: render it once more.
     revive: rail => {
       if (rail.revived || plugin.readingSections?.get(markdownView.file?.path)?.size) return;
@@ -2806,11 +3505,220 @@ function readingRail(plugin, markdownView, scroller) {
       const snapshot = plugin.sourceSnapshots?.get(anchor.path);
       if (anchor.kind === "range" && snapshot) rail.lines.set(id, snapshot.text.slice(0, anchor.from).split("\n").length - 1);
     },
+    // Folding returns focus to the Reading view when it can take it.
+    focus: () => { try { scroller.focus?.({ preventScroll: true }); } catch { /* Not focusable. */ } },
+    // The reader's place while the text glides (read phase): the selection's line when it is on screen, else the first
+    // block that reaches into view. The browser's own scroll anchoring pauses meanwhile, so only this keeps the place.
+    mark(kind) {
+      const box = scroller.getBoundingClientRect(), doc = scroller.ownerDocument, inView = rect => rect && rect.height > 0 && rect.top >= box.top && rect.top <= box.bottom;
+      if (kind === "caret") {
+        const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+        const rect = range && scroller.contains(range.startContainer) ? range.getClientRects?.()[0] || range.getBoundingClientRect() : null;
+        if (inView(rect)) return { range, y: rect.top - box.top };
+      }
+      for (const block of sizer().children) { const rect = block.getBoundingClientRect(); if (rect.height > 0 && rect.bottom > box.top + 1) return { el: block, y: rect.top - box.top }; }
+      return null;
+    },
+    drift(mark) {
+      const rect = mark.range ? mark.range.getClientRects?.()[0] || mark.range.getBoundingClientRect() : mark.el?.isConnected ? mark.el.getBoundingClientRect() : null;
+      return rect && rect.height > 0 ? rect.top - scroller.getBoundingClientRect().top - mark.y : 0;
+    },
+    holdAnchor: on => { scroller.style.overflowAnchor = on ? "none" : ""; },
     // Reading view has no source selection to capture here: the header comments on the whole document.
     captureNew: () => plugin.captureDocument(markdownView),
   });
 }
-module.exports = { layoutNotes, MarginRail, editorRail, readingRail, DRAFT };
+module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail, DRAFT };
+
+},
+"orbit-comments/src/reading-selection.js": (module, exports) => {
+"use strict";
+const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { exactSectionMap, stackedRanges, attachedRanges, documentAnchors } = __orbitUse("orbit-collab-core/comment-ranges.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+function textNodes(container) {
+  const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
+  let node;
+  while ((node = walker.nextNode())) if (!node.parentElement?.closest("button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks")) nodes.push(node);
+  return nodes;
+}
+function offsetOf(nodes, node, offset) {
+  let n = 0;
+  for (const text of nodes) { if (text === node && offset >= 0 && offset <= text.textContent.length) return n + offset; n += text.textContent.length; }
+  return null;
+}
+function domRange(doc, nodes, from, to) {
+  const range = doc.createRange(); let n = 0, start = false, end = false;
+  for (const node of nodes) {
+    const size = node.textContent.length;
+    if (!start && from >= n && from < n + size) { range.setStart(node, from - n); start = true; }
+    if (to > n && to <= n + size) { range.setEnd(node, to - n); end = true; break; }
+    n += size;
+  }
+  return start && end ? range : null;
+}
+function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
+  const doc = container.ownerDocument, win = doc.defaultView, toolbar = plugin.toolbar(doc), source = {};
+  const overlay = doc.createElement("div"); overlay.className = "orbit-comment-reading-marks"; overlay.setAttribute("aria-hidden", "true"); doc.body.appendChild(overlay);
+  let alive = true, frame = null;
+  function context() {
+    const api = plugin.provider(), snapshot = plugin.sourceSnapshots.get(path);
+    if (!alive || !container.isConnected || !snapshot || (expectedFile && snapshot.file !== expectedFile) || !api?.comments.documents().some(d => d.path === path && d.documentHash === snapshot.hash)) return null;
+    const nodes = textNodes(container), rendered = nodes.map(n => n.textContent).join("");
+    const mapping = exactSectionMap(snapshot.text, { ...info, text: normalized(info.text) }, rendered);
+    return { api, snapshot, nodes, mapping };
+  }
+  function select() {
+    const selection = doc.getSelection?.();
+    if (!selection?.rangeCount || selection.isCollapsed || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) {
+      if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source);
+      return;
+    }
+    const range = selection.getRangeAt(0).cloneRange(), ctx = context();
+    if (!ctx) { toolbar.hide(source); return; }
+    const from = offsetOf(ctx.nodes, range.startContainer, range.startOffset), to = offsetOf(ctx.nodes, range.endContainer, range.endOffset);
+    const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
+    const anchor = () => alive && container.isConnected ? range.getBoundingClientRect() : null;
+    anchor.ownerDocument = doc;
+    toolbar.show({ source, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
+      if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
+      const current = context();
+      if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
+      await plugin.captureReading(path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, container);
+    }); } });
+  }
+  function draw() {
+    // While a margin glides the text column, the bars hide (they follow client rectangles); the margin redraws them.
+    frame = null; overlay.hidden = Boolean(plugin.pauseMarks); if (overlay.hidden) return;
+    overlay.replaceChildren(); const ctx = context(); if (!ctx?.mapping) return;
+    const segments = stackedRanges(attachedRanges(ctx.api, path, ctx.snapshot.hash), ctx.snapshot.text.length), occupied = [];
+    for (const segment of segments) {
+      const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
+      if (to <= from) continue;
+      const range = domRange(doc, ctx.nodes, from, to); if (!range) continue;
+      for (const rect of range.getClientRects()) for (const mark of segment.marks) {
+        if (!rect.width || rect.bottom < 0 || rect.top > win.innerHeight) continue;
+        let top = rect.bottom + mark.lane * 3;
+        // Wrapping can bring disjoint source segments to one visual row. Never
+        // paint over an existing author's bar even in that case.
+        while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
+        occupied.push({ left: rect.left, right: rect.right, top });
+        const line = doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = mark.topicId;
+        // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
+        if (plugin.flashing?.id === mark.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
+        Object.assign(line.style, { left: `${rect.left}px`, top: `${top}px`, width: `${rect.width}px`, backgroundColor: `hsl(${mark.hue} 65% 50%)` }); overlay.appendChild(line);
+      }
+    }
+  }
+  function redraw() { if (frame === null && alive) frame = win.requestAnimationFrame(draw); }
+  const refs = [], listeners = [];
+  const listen = (target, event, callback, capture) => { target.addEventListener(event, callback, capture); listeners.push(() => target.removeEventListener(event, callback, capture)); };
+  for (const event of ["selectionchange", "pointerup", "mouseup", "keyup"]) listen(doc, event, select);
+  listen(doc, "scroll", redraw, true); listen(win, "resize", redraw);
+  for (const event of ["orbit-comments:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed"]) refs.push(plugin.app.workspace.on(event, () => { select(); redraw(); }));
+  plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(redraw);
+  const resize = win.ResizeObserver ? new win.ResizeObserver(redraw) : null; resize?.observe(container); redraw();
+  owner.register(() => { alive = false; plugin.readingRefresh.delete(redraw); if (frame !== null) win.cancelAnimationFrame(frame); resize?.disconnect(); for (const off of listeners) off(); for (const ref of refs) plugin.app.workspace.offref(ref); overlay.remove(); toolbar.hide(source); });
+}
+// Underlined threads under a Reading caret, or meeting a selection, as [{id, from, to}] in source offsets. Uses the
+// same exact section mapping as the underlines: a section whose rendered text differs from its source never answers.
+function readingThreadsAt(plugin, path, range) {
+  const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
+  const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;
+  if (!entry) return [];
+  const nodes = textNodes(entry.el), mapping = exactSectionMap(snapshot.text, { ...entry.info, text: normalized(entry.info.text) }, nodes.map(text => text.textContent).join(""));
+  const start = mapping ? offsetOf(nodes, range.startContainer, range.startOffset) : null;
+  if (start === null) return [];
+  const inside = !range.collapsed && entry.el.contains(range.endContainer) ? offsetOf(nodes, range.endContainer, range.endOffset) : null;
+  const end = range.collapsed ? start : inside ?? mapping.length;
+  const from = mapping.from + start, to = mapping.from + Math.max(start, end);
+  return documentAnchors(api, path, snapshot.hash)
+    .filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.owners.length && (from === to ? anchor.from <= from && from <= anchor.to : anchor.from < to && from < anchor.to))
+    .map(anchor => ({ id: anchor.topicId, from: anchor.from, to: anchor.to }));
+}
+const lineCache = new WeakMap();
+function lineStarts(snapshot) {
+  let starts = lineCache.get(snapshot);
+  if (!starts) { starts = [0]; for (let at = snapshot.text.indexOf("\n"); at !== -1; at = snapshot.text.indexOf("\n", at + 1)) starts.push(at + 1); lineCache.set(snapshot, starts); }
+  return starts;
+}
+// Client top of source offset `from` inside a rendered section, or null unless the section's whole rendered
+// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search.
+function sectionTop(container, info, snapshot, from) {
+  const starts = lineStarts(snapshot);
+  if (!Number.isInteger(from) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd) || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= starts.length) return null;
+  const start = starts[info.lineStart], end = info.lineEnd + 1 < starts.length ? starts[info.lineEnd + 1] - 1 : snapshot.text.length;
+  if (from < start || from >= end) return null;
+  const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
+  if (rendered.length !== end - start || snapshot.text.slice(start, end) !== rendered) return null;
+  const rect = domRange(container.ownerDocument, nodes, from - start, from - start + 1)?.getClientRects?.()[0];
+  return rect && Number.isFinite(rect.top) ? rect.top : null;
+}
+module.exports = { trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
+
+},
+"orbit-collab-core/comment-ranges.js": (module, exports) => {
+"use strict";
+const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
+// Partition at every endpoint. One decoration per segment carries every author's
+// distinct lane, so nested CM marks never overwrite an earlier underline.
+function stackedRanges(ranges, length) {
+  const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
+  const points = [...new Set(valid.flatMap(r => [r.from, r.to]))].sort((a, b) => a - b), result = [];
+  const lanes = new Map(), ends = [], hues = new Map();
+  // Same member color as avatars and mention pills (roster slot, hash fallback).
+  const hue = owner => { if (!hues.has(owner)) hues.set(owner, personColor(owner)); return hues.get(owner); };
+  for (const range of [...valid].sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id))) {
+    const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
+    ends[index] = range.to; lanes.set(range.id, index);
+  }
+  for (let i = 0; i < points.length - 1; i++) {
+    const from = points[i], to = points[i + 1];
+    const marks = valid.filter(r => r.from <= from && r.to >= to).map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
+    if (marks.length) result.push({ from, to, marks });
+  }
+  return result;
+}
+function underlineStyle(marks) {
+  const depth = Math.max(...marks.map(mark => mark.lane)) + 1;
+  return `background-image:${marks.map(m => `linear-gradient(hsl(${m.hue} 65% 50%),hsl(${m.hue} 65% 50%))`).join(",")};background-size:${marks.map(() => "100% 2px").join(",")};background-position:${marks.map(m => `left bottom ${m.lane * 3}px`).join(",")};background-repeat:no-repeat;padding-bottom:${depth * 3}px;line-height:calc(1.5em + ${depth * 3}px)`;
+}
+const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+// Distinct live authors of every conflict-free document thread: one underline lane each. Resolved
+// threads keep an entry without owners, so a margin card can still show them.
+function threadOwners(api) {
+  const comments = api?.list?.("comment") || [], result = new Map();
+  for (const root of comments) if (root.values.documentId === root.id && !root.values.parentId && !conflicted(root)) result.set(root.id, { resolved: Boolean(root.values.resolved), owners: new Set() });
+  for (const record of comments) { const entry = result.get(record.values.documentId); if (entry && !entry.resolved && !record.values.deleted && !conflicted(record)) entry.owners.add(record.values.owner); }
+  return new Map([...result].map(([id, entry]) => [id, { resolved: entry.resolved, owners: [...entry.owners] }]));
+}
+// Display anchors of the threads on `path` at `rawHash`: proven `attached` offsets (BOM-stripped, LF), or
+// `pending` while the service rechecks a changed source. Pending entries carry no offsets; a caller may keep
+// its previously proven range for display only. Capture and writes never use these values.
+function documentAnchors(api, path, rawHash) {
+  if (!api?.comments?.documents().some(doc => doc.path === path && doc.documentHash === rawHash)) return [];
+  return [...threadOwners(api)].flatMap(([topicId, { resolved, owners }]) => {
+    const location = api.comments.location(topicId);
+    if (location.status === "attached" && location.path === path && location.documentHash === rawHash && location.to > location.from) return [{ topicId, status: "attached", from: location.from, to: location.to, resolved, owners }];
+    return location.status === "pending" && location.path === path ? [{ topicId, status: "pending", from: null, to: null, resolved, owners }] : [];
+  });
+}
+function attachedRanges(api, path, rawHash) {
+  return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved)
+    .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
+}
+// Strict mapping: a rendered section's complete text must equal its source.
+// Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
+// selection; we never search for the selected phrase elsewhere in the document.
+function exactSectionMap(source, info, rendered) {
+  if (source !== info.text || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
+  const lines = source.split("\n");
+  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) return null;
+  const section = lines.slice(info.lineStart, info.lineEnd + 1).join("\n");
+  if (section !== rendered) return null;
+  return { from: lines.slice(0, info.lineStart).reduce((n, line) => n + line.length + 1, 0), length: rendered.length };
+}
+module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap };
 
 },
 "orbit-collab-core/person-style.js": (module, exports) => {
@@ -2836,750 +3744,6 @@ function personColor(login, members) {
   return slot === undefined ? personHue(id) : PERSON_HUES[slot % PERSON_HUES.length];
 }
 module.exports = { personHue, personColor, PERSON_HUES };
-
-},
-"orbit-collab-core/discussion.js": (module, exports) => {
-"use strict";
-
-const { Component, setIcon } = require("obsidian");
-const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
-const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
-const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
-const { newId } = __orbitUse("orbit-collab-core/core.js");
-const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
-const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
-// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
-const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js")];
-
-// Posts rows may pass mention/request topics: they are task discussions.
-const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-// --discussion-depth is capped for the style variable; replies indent once and deeper answers name their parent.
-// A root's replies beyond REPLY_PEEK fold behind one control; an armed delete waits ARM_MS for the second click.
-const MAX_DEPTH = 4, REPLY_PEEK = 2, ARM_MS = 4000;
-const FOLD_STYLES = ["summary", "link", "none"];
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-const revision = record => JSON.stringify(record?.heads || []);
-const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
-const createdAt = record => String(record?.history?.[0]?.at || "");
-// There is no floating panel any more; the shim keeps former panel callers harmless.
-const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
-function node(parent, tag, className, text) {
-  const el = parent.ownerDocument.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = t(text);
-  parent.appendChild(el);
-  return el;
-}
-// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
-function named(el, label) { el.setAttribute("aria-label", label); return el; }
-function action(parent, icon, label, callback, className = "") {
-  const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
-  el.type = "button"; named(el, t(label)); setIcon(el, icon);
-  if (callback) el.addEventListener("click", callback);
-  return el;
-}
-// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
-// within ARM_MS deletes. Blur, Escape or the timeout disarms it.
-function deleteButton(parent, armedLabel, onConfirm) {
-  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
-  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
-  let timer = null;
-  const disarm = () => {
-    if (timer === null) return;
-    clearTimeout(timer); timer = null;
-    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
-  };
-  el.addEventListener("click", event => {
-    event.stopPropagation?.();
-    if (timer !== null) { disarm(); onConfirm(); return; }
-    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
-    timer = setTimeout(disarm, ARM_MS);
-  });
-  el.addEventListener("blur", disarm);
-  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
-  return el;
-}
-function relativeTime(at, now = Date.now()) {
-  const time = Date.parse(at || "");
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(time).toLocaleString(); }
-}
-// One plain line from Markdown for summaries: no syntax, links reduced to their text.
-function excerpt(text, limit = 140) {
-  return String(text || "")
-    .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
-}
-const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
-// Aliases are user content: never pass them through t().
-const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-
-// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
-// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
-// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
-// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
-// Obsidian Component.
-function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
-  const topicKind = TOPIC_KINDS[options.topicKind];
-  if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
-  configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
-  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
-  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
-  const foldedByDefault = options.collapsed !== false;
-  const key = `${topicKind}:${topicId}`;
-  if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
-  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
-  const component = new Component(); owner.addChild(component);
-  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
-  let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
-  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
-  const rows = new Map();
-  const provider = () => {
-    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
-    return api?.version === 1 ? api : null;
-  };
-  const root = node(parent, "section", "orbit-discussion");
-  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
-  setIcon(toggle, "message-square");
-  const badge = node(toggle, "span", "orbit-discussion-count");
-  const body = node(root, "div", "orbit-discussion-body");
-  const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
-  const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
-  const thread = node(body, "div", "orbit-discussion-thread");
-  const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
-  setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
-  const startLabel = node(start, "span", "");
-  const slot = node(body, "div", "orbit-discussion-compose-slot");
-  const editorBox = node(slot, "div", "orbit-discussion-editor");
-  const context = node(editorBox, "div", "orbit-discussion-context");
-  const contextText = node(context, "span", "");
-  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
-  const stale = node(editorBox, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
-  const staleText = node(stale, "span", "");
-  const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
-
-  function release(child) { if (child) component.removeChild(child); }
-  function renderPath() {
-    try {
-      const api = provider();
-      return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
-    } catch { return sourcePath; }
-  }
-  function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
-  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
-  const composer = createLiveEditor(app, editorBox, {
-    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
-    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-    onChange: text => {
-      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
-      draft.text = text; updateComposer();
-    },
-    onSubmit: () => submit(),
-    onEscape: () => cancelCompose(),
-  });
-  let previewPath = renderPath();
-  const footer = node(editorBox, "div", "orbit-discussion-submit");
-  node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-  const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
-  const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
-  named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
-  const error = node(editorBox, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
-
-  function records(api) {
-    return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
-  }
-  function available(api) {
-    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
-    const target = api?.get(topicKind, topicId);
-    return Boolean(canEdit(target, api?.getActor()) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
-  }
-  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
-  // A draft is stale only when its captured identity/topic/parent revision no longer matches.
-  function staleState(api) {
-    if (!(draft.text || "").trim() || !api) return "";
-    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
-    let current;
-    try { current = topicRevision(api); } catch { return ""; }
-    if (!draft.topicRevision || JSON.stringify(draft.topicRevision) !== JSON.stringify(current)) return "topic";
-    const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
-    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
-  }
-  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
-  async function write(callback, row = "") {
-    if (busy || !alive) return false;
-    actionError = ""; rowError = null; busy = true; refresh();
-    try {
-      const api = provider(), actor = api?.getActor();
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
-      await api.refresh();
-      if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
-      await callback(api, actor);
-      commentsSignature = "";
-      notify();
-      return true;
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : "";
-      // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
-      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
-      if (row) rowError = { id: row, message: text }; else actionError = text;
-      return false;
-    } finally { busy = false; if (alive) refresh(); }
-  }
-  function submit() {
-    if (!alive) return;
-    updateComposer();
-    if (post.disabled) return;
-    void write(async api => {
-      const text = draft.text || "", parentId = draft.parentId || "";
-      if (!text.trim()) throw new Error("Enter a comment first.");
-      if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      if (parentId) {
-        const parentRecord = records(api).find(record => record.id === parentId);
-        if (!parentRecord || conflicted(parentRecord)) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
-      }
-      if (api.comments) {
-        const replyId = parentId || (topicKind === "document" ? topicId : "");
-        await api.comments.add({ topicKind, topicId, parentId: replyId, text, ...draft.topicRevision,
-          expectedParentHeads: draft.parentHeads || (topicKind === "document" ? draft.topicRevision?.expectedTopicHeads : undefined) });
-      } else await api.mutate("comment", newId(), {
-        taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
-        parentId, text, deleted: false,
-      });
-      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
-      if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
-      // The composer closes after a post; focus moves to the control that opens it again.
-      draft.compose = false; focusWanted = false;
-      if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
-    });
-  }
-  post.addEventListener("click", submit);
-  cancel.addEventListener("click", () => cancelCompose());
-  review.addEventListener("click", () => {
-    try {
-      const api = provider();
-      if (!available(api)) throw new Error();
-      const parentRecord = draft.parentId && records(api).find(record => record.id === draft.parentId);
-      if (draft.parentId && (!parentRecord || conflicted(parentRecord))) throw new Error();
-      draft.topicRevision = topicRevision(api); draft.actor = api.getActor();
-      draft.parentHeads = parentRecord ? [...parentRecord.heads] : undefined;
-      actionError = "";
-    } catch { actionError = t("This topic is unavailable, conflicted or read-only. Your draft is kept."); }
-    refresh();
-  });
-  function startReply(record) {
-    draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
-    expanded = true; draft.open = true; actionError = "";
-    refresh(); composer.layout(); composer.focus();
-  }
-  function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
-  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
-  function cancelCompose() {
-    if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
-    draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
-    refresh();
-    if (!start.hidden) start.focus?.({ preventScroll: true });
-  }
-  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
-  // The one composer moves under the comment being answered, or back to the thread's end.
-  function placeComposer() {
-    const target = (draft.parentId && rows.get(draft.parentId)) || slot;
-    if (editorBox.parentNode === target) return;
-    const focused = composer.hasFocus();
-    moveNode(target, editorBox);
-    if (focused && !composer.hasFocus()) composer.focus();
-  }
-  // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
-  // while the member works in it; wait until focus leaves that form.
-  function editingInThread() {
-    const active = doc.activeElement;
-    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
-    const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
-    return Boolean(replying || editing);
-  }
-
-  function editComment(row, record, api) {
-    const form = editForm = node(row, "div", "orbit-discussion-edit");
-    release(editOwner); editOwner = new Component(); component.addChild(editOwner);
-    const conflictFields = Object.keys(record.conflicts || {});
-    const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
-    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
-    const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
-      const current = live.get("comment", record.id);
-      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
-      if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
-      if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
-      const saved = draft.editText;
-      if (!saved?.trim()) throw new Error("Enter comment text.");
-      if (draft.editActor && actor !== draft.editActor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      const editOptions = { ...draft.editContext, expectedHeads: current.heads, resolve: conflictFields.length > 0 };
-      if (live.comments) await live.comments.edit(current.id, { text: saved, deleted: false }, editOptions);
-      else await live.mutate("comment", current.id, { text: saved, deleted: false }, editOptions);
-      if (draft.editText === saved) { draft.editId = ""; draft.editText = ""; }
-    }); };
-    editEditor = createLiveEditor(app, form, {
-      owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
-      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
-    });
-    if (conflictFields.length) {
-      node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const candidate of record.conflicts.text || []) void markdown(candidate.value, node(form, "div", "orbit-discussion-version orbit-ui-markdown"), commentsOwner);
-      const label = node(form, "label", "orbit-discussion-note");
-      const confirm = node(label, "input", ""); confirm.type = "checkbox"; confirm.checked = Boolean(draft.resolve);
-      node(label, "span", "", "Resolve all comment conflicts with my text");
-      confirm.addEventListener("change", () => { draft.resolve = confirm.checked; });
-    }
-    const buttons = node(form, "div", "orbit-discussion-submit");
-    const cancelButton = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancelEdit);
-    const saveButton = node(buttons, "button", "orbit-ui-btn mod-primary mod-small", "Save comment"); saveButton.type = "button";
-    saveButton.disabled = busy || !available(api) || !supported || record.values.owner !== api.getActor();
-    saveButton.addEventListener("click", save);
-    editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
-  }
-
-  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one.
-  function reactions(main, tools, row, record, api, topicHeads) {
-    const summary = api.comments.reactions(record.id);
-    const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
-    const disabled = busy || !available(api) || conflicted(own);
-    const pills = node(main, "div", "orbit-discussion-reactions");
-    const react = value => () => { void write(async live => {
-      if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-      await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
-    }, record.id); };
-    for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
-      const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
-      quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
-      if (!summary[value]) continue;
-      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
-      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
-      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
-      pill.addEventListener("click", react(value));
-    }
-    if (!pills.children.length) pills.remove();
-    if (!conflicted(own)) return;
-    const conflict = node(row, "div", "orbit-discussion-note");
-    node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
-    for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
-    for (const value of ["like", "dislike", "neutral"]) {
-      const resolve = node(conflict, "button", "orbit-ui-btn mod-small", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
-      resolve.type = "button"; resolve.disabled = busy || !available(api);
-      resolve.addEventListener("click", () => { void write(async live => {
-        if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-        await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
-      }, record.id); });
-    }
-  }
-
-  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
-  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
-  function measure(text, more, id) {
-    if (!alive || !text.isConnected) return;
-    const open = (draft.unclamped || []).includes(id);
-    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
-    if (!open) {
-      let cap = NaN;
-      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
-      const height = text.clientHeight || 0;
-      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
-    }
-    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
-    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
-  }
-  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
-  // (hosts re-render by re-attaching sections) must be measured before it is shown.
-  function scheduleMeasure() {
-    if (measureFrame !== null || !alive) return;
-    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
-  }
-  const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
-
-  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
-  function renderFold(folded, order, api, members) {
-    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
-    fold.setAttribute("aria-expanded", String(!folded));
-    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
-    setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
-    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
-    if (folded) {
-      const people = node(fold, "span", "orbit-discussion-people");
-      for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
-        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
-      }
-    }
-    node(fold, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
-    if (!folded) return;
-    // First words of the root (the first comment in reading order), then the time of the latest one.
-    node(fold, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
-    const last = createdAt(byTime.at(-1)?.record);
-    if (Number.isFinite(Date.parse(last))) {
-      const time = node(fold, "time", "orbit-discussion-time"); time.dateTime = last;
-      time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
-    }
-  }
-
-  function renderComments(api, list) {
-    let currentTopicRevision = {};
-    try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
-    const members = memberList(api), folded = isFolded();
-    const signature = JSON.stringify([list, renderPath(), api?.list("reaction"), api?.getActor(), available(api), currentTopicRevision, draft.editId, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
-    if (signature === commentsSignature) { placeComposer(); return; }
-    if (editingInThread()) { pendingRebuild = true; return; }
-    pendingRebuild = false; commentsSignature = signature;
-    if (thread.contains(editorBox)) moveNode(slot, editorBox);
-    if (lastEditor && lastEditor === editEditor) lastEditor = null;
-    release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
-    commentsOwner = new Component(); component.addChild(commentsOwner);
-    resizes?.disconnect();
-    thread.replaceChildren(); rows.clear(); times = []; clamps = [];
-    // Journal order follows event file names; a conversation reads in time order.
-    list = [...list].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const byId = new Map(list.map(record => [record.id, record])), children = new Map(), seen = new Set();
-    for (const record of list) {
-      const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(record);
-    }
-    const threadRoot = record => {
-      const visited = new Set();
-      while (record?.values.parentId && byId.has(record.values.parentId) && !visited.has(record.id)) { visited.add(record.id); record = byId.get(record.values.parentId); }
-      return record;
-    };
-    // Display order: depth-first, cycle-safe. Legacy tombstones (`deleted`) are never drawn; their live replies
-    // take their place at their depth, so a deleted root's replies read as top-level comments.
-    const order = [];
-    const walk = first => {
-      const pending = first.map(record => [record, 0, null]).reverse();
-      while (pending.length) {
-        const [record, depth, parentRecord] = pending.pop();
-        if (seen.has(record.id)) continue;
-        seen.add(record.id);
-        const next = children.get(record.id) || [];
-        if (record.values.deleted) { pending.push(...next.map(child => [child, depth, parentRecord]).reverse()); continue; }
-        order.push({ record, depth, parentRecord });
-        pending.push(...next.map(child => [child, depth + 1, record]).reverse());
-      }
-    };
-    walk(children.get("") || []);
-    for (const record of list) if (!seen.has(record.id)) walk([record]);
-    // Folded: only the latest `peek` comments (newest by time, later rows first on ties) stay visible. A comment
-    // being answered or edited is never hidden.
-    const pinned = new Set([draft.parentId, draft.editId].filter(Boolean));
-    const latest = new Set(order.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
-      .slice(0, peek).map(([entry]) => entry.record.id));
-    const foldable = foldStyle !== "none" && order.length > Math.max(peek, 1);
-    const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
-    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first and the latest stay.
-    const hiddenReplies = new Set(), moreAfter = new Map();
-    for (let i = 0; i < order.length;) {
-      let j = i + 1;
-      while (j < order.length && order[j].depth > 0) j++;
-      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1), rootId = order[i].record.id;
-      if (!foldedNow && replies.length > REPLY_PEEK && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
-        for (const entry of middle) hiddenReplies.add(entry.record.id);
-        moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
-      }
-      i = j;
-    }
-    fold.hidden = !foldable;
-    root.classList.toggle("is-folded", foldedNow);
-    if (foldable) renderFold(foldedNow, order, api, members);
-    const descendants = id => {
-      let total = 0; const stack = [...(children.get(id) || [])], visited = new Set([id]);
-      while (stack.length) { const item = stack.pop(); if (visited.has(item.id)) continue; visited.add(item.id); if (!item.values.deleted) total++; stack.push(...(children.get(item.id) || [])); }
-      return total;
-    };
-    const actor = api?.getActor(), writable = available(api);
-    for (const { record, depth, parentRecord } of order) {
-      const login = record.values.owner, own = Boolean(login) && login === actor;
-      const row = node(thread, "article", "orbit-discussion-comment");
-      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > 1);
-      row.classList.toggle("is-resolved", !record.values.parentId && Boolean(record.values.resolved));
-      row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
-      if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-      const hidden = foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
-      row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
-      const avatar = node(row, "div", "orbit-discussion-avatar");
-      try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
-      const main = node(row, "div", "orbit-discussion-main");
-      rows.set(record.id, main);
-      const meta = node(main, "div", "orbit-discussion-meta");
-      node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-      // Replies indent once; deeper answers (and replies shown alone while folded) name the comment they answer.
-      if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${labelOf(members, parentRecord.values.owner)}`;
-      const at = createdAt(record);
-      if (at && Number.isFinite(Date.parse(at))) {
-        const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
-        time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
-      }
-      if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
-      if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
-      const origin = threadRoot(record);
-      const tools = node(row, "div", "orbit-discussion-actions");
-      const editing = own && draft.editId === record.id;
-      if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
-      else if (!editing) {
-        const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
-        const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
-        more.addEventListener("click", () => {
-          const open = new Set(draft.unclamped || []);
-          if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
-          draft.unclamped = [...open]; measure(text, more, record.id);
-        });
-        clamps.push([text, more, record.id]);
-        void markdown(record.values.text, text, commentsOwner).then(() => {
-          try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
-          scheduleMeasure();
-        }, () => {});
-      }
-      if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
-      const reply = action(tools, "reply", "Reply", () => startReply(record));
-      reply.disabled = busy || !writable || conflicted(record) || Boolean(origin?.values.resolved);
-      if (own) {
-        const contextRevision = currentTopicRevision;
-        const edit = action(tools, "pencil", "Edit", () => {
-          draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
-          draft.editActor = api.getActor();
-          try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
-          commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
-        });
-        edit.disabled = busy || !writable;
-        if (!record.values.parentId) {
-          const resolved = Boolean(record.values.resolved);
-          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
-            const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
-            if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
-            else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
-          }, record.id); });
-          resolve.disabled = busy || !writable || conflicted(record);
-        }
-        // True deletion: the comment, its replies (a document root takes its whole thread) and their reactions.
-        const replies = topicKind === "document" && record.id === topicId ? order.length - 1 : descendants(record.id);
-        const armed = replies ? t(replies === 1 ? "Click again to delete. 1 reply will be deleted too." : "Click again to delete. {count} replies will be deleted too.", { count: replies }) : t("Click again to delete");
-        const remove = deleteButton(tools, armed, () => { void write(async (live, actor) => {
-          const current = live.get("comment", record.id);
-          if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
-          if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
-          if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
-          else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
-          else throw new Error("Update Orbit Identity to delete comments.");
-          const gone = id => id && !live.get("comment", id);
-          if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
-          if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
-        }, record.id).then(done => { if (done && alive && !start.hidden) start.focus?.({ preventScroll: true }); }); });
-        remove.disabled = busy || !writable;
-        if (editing) editComment(main, record, api);
-      }
-      if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
-      if (!foldedNow && moreAfter.has(record.id)) {
-        const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
-        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
-        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
-        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
-        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
-      }
-    }
-    placeComposer();
-    scheduleMeasure();
-  }
-
-  function showError() {
-    const target = draft.editId && editError && thread.contains(editError) ? editError : editorBox.hidden ? status : error;
-    for (const el of [error, editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
-    if (target !== status) { target.textContent = actionError; target.hidden = !actionError; }
-    else if (actionError) { status.textContent = actionError; status.hidden = false; }
-  }
-  function updateComposer(api = provider(), writable) {
-    if (writable === undefined) { try { writable = available(api); } catch { writable = false; } }
-    const kind = writable ? staleState(api) : "";
-    stale.hidden = !kind;
-    staleText.textContent = kind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : kind ? t("This topic changed while you were writing.") : "";
-    review.disabled = busy || !writable;
-    const topicRoot = topicKind === "document" ? api?.get("comment", topicId) : null;
-    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind) || !(draft.text || "").trim();
-    post.setAttribute("aria-busy", String(busy));
-    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
-  }
-  function restoreFocus() {
-    // A host re-render may detach and re-attach this section; give the editor its focus back.
-    if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
-    const active = doc.activeElement;
-    if (active && active !== doc.body && active !== doc.documentElement) return;
-    try { lastEditor.focus(); } catch { /* The editor was replaced. */ }
-  }
-  function refresh() {
-    if (!alive) return;
-    const api = provider();
-    let list = [], writable = false;
-    try {
-      list = records(api); writable = available(api);
-      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
-    } catch { /* Retain unsent text when a provider is unavailable. */ }
-    const path = renderPath();
-    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
-    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
-    // Legacy tombstones are not comments any more: counts exclude them.
-    count = list.filter(record => !record.values.deleted).length;
-    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
-    body.hidden = !open; root.classList.toggle("is-open", open);
-    toggle.setAttribute("aria-expanded", String(open));
-    named(toggle, t("Discussion ({count})", { count }));
-    badge.textContent = count ? String(count) : ""; badge.hidden = !count;
-    let resolved = false;
-    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
-    const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
-    editorBox.hidden = !(composing || (hasDraft && !writable));
-    start.hidden = !editorBox.hidden || !writable || resolved;
-    startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
-    status.hidden = writable;
-    status.textContent = writable ? "" : t(hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
-    const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
-    context.hidden = !draft.parentId;
-    contextText.textContent = draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "";
-    updateComposer(api, writable);
-    try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
-    for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
-    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
-    if (open && clamps.length) scheduleMeasure();
-    showError(); restoreFocus();
-  }
-  function setOpen(next, { focus = false } = {}) {
-    const changed = expanded !== Boolean(next);
-    expanded = Boolean(next); draft.open = expanded;
-    if (!expanded) { focusWanted = false; watch(false); }
-    refresh();
-    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
-    // Hosts that frame the thread (margin notes) follow its open state.
-    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
-  }
-  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
-  function composeIfEmpty() {
-    let writable = false;
-    try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
-    if (!count && writable) draft.compose = true;
-  }
-  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
-    if (!alive) return;
-    if (onOpen) { onOpen(); return; }
-    const target = reply && records(provider()).find(record => record.id === reply);
-    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
-    if (focus) composeIfEmpty();
-    reveal(root); setOpen(true, { focus });
-    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
-  }
-  toggle.addEventListener("click", () => {
-    if (onOpen) { onOpen(); return; }
-    draft.toggled = true;
-    if (!expanded) composeIfEmpty();
-    setOpen(!expanded, { focus: true });
-  });
-  start.addEventListener("click", () => openComposer());
-  fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
-
-  // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
-  // the member moved elsewhere (pointer or keyboard) in the meantime.
-  const outside = event => { if (!root.contains(event.target)) { focusWanted = false; watch(false); } };
-  function watch(on) {
-    if (on === watching) return; watching = on;
-    if (on) doc.addEventListener?.("pointerdown", outside, true); else doc.removeEventListener?.("pointerdown", outside, true);
-  }
-  root.addEventListener("focusin", event => {
-    const editor = [composer, editEditor].find(item => item?.el.contains(event.target));
-    if (editor) { focusWanted = true; lastEditor = editor; watch(true); }
-  });
-  root.addEventListener("focusout", event => {
-    if (event.relatedTarget && !root.contains(event.relatedTarget)) { focusWanted = false; watch(false); }
-    if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
-  });
-
-  const refs = [];
-  for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
-    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
-  }
-  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
-  const teardown = () => {
-    for (const ref of refs) app.workspace?.offref?.(ref);
-    watch(false); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
-    resizes?.disconnect();
-    if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
-    root.remove(); toggle.remove();
-  };
-  const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
-  // Component unload also removes subscriptions, including when the parent forgets cleanup.
-  component.register(() => { if (!alive) return; alive = false; teardown(); });
-  // DOM expando (no IDs in markup) lets openDiscussion find this section from any bundle.
-  root.orbitDiscussion = handle;
-  // Board may move `toggle` into its icon rail; this component still owns its handler and body.
-  Object.assign(cleanup, {
-    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
-    fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
-  });
-  Object.defineProperties(cleanup, {
-    isOpen: { get: () => expanded && !onOpen },
-    isFolded: { get: () => isFolded() },
-    count: { get: () => count },
-    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
-    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
-  });
-  refresh();
-  return cleanup;
-}
-
-function elementOf(anchor) {
-  try {
-    const value = typeof anchor === "function" ? anchor() : anchor;
-    return value?.ownerDocument && typeof value.appendChild === "function" && value.isConnected !== false ? value : null;
-  } catch { return null; }
-}
-function findDiscussion(key, anchor, docs) {
-  const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
-  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
-  const local = anchor ? within(anchor) : [];
-  if (local.length) return local[0];
-  const all = docs.flatMap(doc => within(doc.body));
-  return all.find(visible) || all[0] || null;
-}
-// Navigation (Posts, reminders, legacy modal hand-offs) opens the topic's inline discussion:
-// the one already rendered under its card when present, else an inline section inside the
-// given `container` or `anchor` element. Never a floating or centered panel.
-function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
-  const topicKind = TOPIC_KINDS[context.topicKind];
-  if (!topicKind) throw new Error("Invalid discussion context.");
-  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
-  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(doc => doc?.body))];
-  const found = findDiscussion(key, anchorEl, docs);
-  if (found) {
-    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
-    found.open({ focus, scroll: true });
-    // `root` lets a host that tracks results tell when the section is gone.
-    const collapse = () => found.close(); collapse.root = found.root;
-    return collapse;
-  }
-  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
-  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
-  owner.orbitDiscussion?.();
-  const slot = node(host, "div", "orbit-discussion-host"), sectionOwner = new Component(); owner.addChild(sectionOwner);
-  const cleanup = renderDiscussion(slot, { app, owner: sectionOwner, drafts, ...context, topicKind });
-  let disposed = false;
-  const release = () => { if (disposed) return; disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; };
-  const dispose = () => { if (disposed) return; owner.removeChild(sectionOwner); release(); };
-  owner.orbitDiscussion = dispose; sectionOwner.register(release);
-  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
-  cleanup.open({ focus, scroll: true });
-  dispose.root = cleanup.root;
-  return dispose;
-}
-module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
 
 },
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
@@ -4165,6 +4329,9 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 // This module owns only delimited task blocks. Text outside those blocks is never regenerated.
 const { createHash } = require("node:crypto");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
@@ -4172,7 +4339,7 @@ const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Cancele
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
 // Generated lines are a shared data format: every member's device must write identical bytes, so these labels
 // and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", source: "来源", comments: "评论", deleted: "（已删除）" });
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
 // The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
@@ -4190,6 +4357,8 @@ function metaLine(data, context = {}) {
   if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
   if (data.sourceId && data.note) {
     const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
     const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
@@ -4236,6 +4405,8 @@ function validateMetadata(data) {
   for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
 }
@@ -4424,20 +4595,48 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, sta
 
 const { randomUUID } = require("node:crypto");
 const { execFile } = require("node:child_process");
-const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 
 const ROOT = "Agent/collaboration/events";
 const LEGACY_ROOT = ".orbit-collab/events";
-// Deletion receipts: content-free files naming the records whose events were removed for good.
+// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
+// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
 const PURGED_ROOT = "Agent/collaboration/purged";
 const PURGEABLE = ["comment", "decision"];
+// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
+// predate flags never read this folder and show the record as before.
+const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGGABLE = Object.freeze({ archived: ["decision"] });
+// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
+// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
+// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
+const PACKS_ROOT = "Agent/collaboration/packs";
 const VERSION = 1;
-const MAX_EVENTS = 10000;
-const MAX_RECORD_EVENTS = 1000;
+// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
+// patches that let a topic settle stay allowed.
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
+// is left out on its own. Neither ever blocks the journal.
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
 const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// A UUID string; RegExp.test alone would accept a one-element array.
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
 const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const FIELDS = {
@@ -4581,12 +4780,18 @@ function envelope(event) {
 // late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
 function receiptEnvelope(receipt) {
   ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_EVENTS, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
   ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
 }
+function flagEnvelope(flag) {
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+}
 function project(kind, id, events) {
-  ensure(events.length <= MAX_RECORD_EVENTS, "Record history limit reached (1000 events); export and plan a migration before further edits.");
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
   const byId = new Map(events.map((event) => [event.id, event]));
   const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
   ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
@@ -4599,25 +4804,25 @@ function project(kind, id, events) {
     if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
     if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
   }
-  const visiting = new Set();
-  const ancestors = new Map();
-  function visit(event) {
-    if (ancestors.has(event.id)) return ancestors.get(event.id);
-    ensure(!visiting.has(event.id), "Cyclic event history.");
-    visiting.add(event.id);
-    const parents = new Set();
-    for (const parentId of event.parents) {
-      const parent = byId.get(parentId);
-      ensure(parent, `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      parents.add(parentId);
-      for (const ancestor of visit(parent)) parents.add(ancestor);
-    }
-    visiting.delete(event.id);
-    ancestors.set(event.id, parents);
-    return parents;
-  }
+  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
+  // safety limit project without per-event ancestor sets.
+  const children = new Map(), waiting = new Map();
   for (const event of events) {
-    visit(event);
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
     if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
     if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
     if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
@@ -4630,11 +4835,21 @@ function project(kind, id, events) {
   }
   const allParents = new Set(events.flatMap((event) => event.parents));
   const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  // The fields written below each event (children first): a write is the latest for its field when no descendant
+  // writes that field again.
+  const below = new Map();
+  for (let index = order.length - 1; index >= 0; index--) {
+    const fields = new Set();
+    for (const child of children.get(order[index].id) || []) {
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(order[index].id, fields);
+  }
   const values = {};
   const conflicts = {};
   for (const field of ["owner", ...FIELDS[kind]]) {
-    const candidates = events.filter((event) => has(event.patch, field));
-    const latest = candidates.filter((candidate) => !candidates.some((other) => other.id !== candidate.id && ancestors.get(other.id).has(candidate.id)));
+    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
     const distinct = new Set(latest.map((event) => stable(event.patch[field])));
     if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
     else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
@@ -4695,18 +4910,171 @@ function parseDecisionBlock(source) {
   return value;
 }
 
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+// A review decision of an agent page, recognized by its own shape (as in reminders.js).
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+// The topics of a packed record: one name, or an array when it was packed under several.
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
+const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
+const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
+// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
+function packTopics(topics) {
+  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const records = new Map(), names = new Set();
+  for (const topic of topics) {
+    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
+    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
+    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
+    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
+    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
+    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
+    names.add(`${topic.kind}:${topic.id}`);
+    for (const item of topic.records) {
+      // A record belongs to exactly one topic of a pack.
+      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
+      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+    }
+  }
+  return records;
+}
+function packHeader(value, file, keys, suffix) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
+  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
+}
+function packIndex(index, file) {
+  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
+  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
+  packTopics(index.topics);
+  return index;
+}
+// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
+// it holds exactly once and nothing else. With its index, both must describe the same pack.
+function packBody(body, text, file, index = null) {
+  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
+  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
+  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const listed = packTopics(body.topics), held = new Set();
+  let previous = "";
+  for (const event of body.events) {
+    envelope(event);
+    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
+    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
+    previous = event.id; held.add(keyOf(event));
+  }
+  ensure(held.size === listed.size, INVALID_PACK);
+  if (index) {
+    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
+      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  }
+  return body;
+}
+// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
+// decision (also encoded in their IDs) and a task's decision.
+function references(event) {
+  const patch = event.patch, refs = [];
+  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
+  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
+  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
+  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
+  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
+  return refs;
+}
+// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
+function refKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
+// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
+function touchKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
+function settleTimes(active, limit) {
+  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
+  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+}
+// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
+// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+const retireOrder = (events) => causalOrder(events).reverse();
+// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
+// path, a repository or Git. Packing removes loose files only when its packs reach the team.
+function gitIgnores(base, paths) {
+  if (!base || !paths.length) return Promise.resolve(null);
+  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
+    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+}
+
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
     this.adapter = adapter;
     this.actor = actor;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
+    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
+    // adapter's stat decides, and a file with no stat at all is read again on every load.
+    this.fileStat = typeof fileStat === "function" ? fileStat : null;
+    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
+    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
+    const active = limits?.activeEvents;
+    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
     this.records = new Map();
     this.purged = new Set();
+    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
+    this.receipts = new Map();
+    this.hiddenBy = new Map();
+    this.hiddenRecords = new Map();
+    // "kind/id" → flag files naming it, earliest first.
+    this.flagged = new Map();
     this.diagnostics = [];
     this.signature = "";
     this.queue = Promise.resolve();
+    this.loading = Promise.resolve();
+    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
+    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
+    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
+    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
+    this.notes = []; this.passNotes = []; this.packFailures = new Map();
+    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
+    this.thawed = new Set(); this.thawRequests = new Map();
+    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
+    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
+    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
+    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
+    this.recordTopics = new Map(); this.warm = new Set();
+    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
   }
   serialize(action) {
     const pending = this.queue.then(action);
@@ -4714,80 +5082,534 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
+  notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
-  get(kind, id) { const record = this.records.get(`${kind}/${id}`); return record ? clone(record) : null; }
+  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
+  get(kind, id) {
+    const key = `${kind}/${id}`, record = this.records.get(key);
+    if (record) return clone(record);
+    if (this.isColdKey(key)) this.autoThaw(key);
+    return null;
+  }
+  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
+  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
+  autoThaw(key) {
+    const state = this.thawRequests.get(key);
+    if (this.diagnostics.length || state === true || state === this.packListing) return;
+    this.thawRequests.set(key, true);
+    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
+      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
+  }
+  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
+  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
+  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
+  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
+  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
+  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
+  // `batch` (any value the caller keeps for one feed batch).
+  async packedEvent(id, key, batch) {
+    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
+      this.packedBatch = batch;
+      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
+    }
+    const packs = new Set();
+    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
+    if (!packs.size) return null;
+    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
+    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
+    return null;
+  }
   refresh() { return this.serialize(() => this.load()); }
-  async load() {
-    const errors = [];
-    const records = new Map();
-    const events = [];
-    const purged = new Set();
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
+  load() {
+    const run = this.loading.then(() => this.loadOnce());
+    this.loading = run.catch(() => {});
+    return run;
+  }
+  async loadOnce() {
+    const errors = [], load = ++this.loads;
+    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    let loose = null, next = null;
     try {
-      assertPhysicalPath(this.adapter.getBasePath?.(), PURGED_ROOT);
-      if (await this.adapter.exists(PURGED_ROOT)) {
-        const listing = await this.adapter.list(PURGED_ROOT);
-        ensure(!listing.folders.length, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.");
-        for (const path of listing.files.sort()) {
-          if ([`${PURGED_ROOT}/.DS_Store`, `${PURGED_ROOT}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(PURGED_ROOT.length + 1);
-            ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES * 8, "Deletion receipt is too large.");
-            const receipt = JSON.parse(await this.adapter.read(path));
-            receiptEnvelope(receipt);
-            ensure(file === `${receipt.id}.json`, "Deletion receipt ID does not match filename.");
-            for (const [entity, entityId] of receipt.entities) purged.add(`${entity}/${entityId}`);
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
+      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+      await this.readFlags(errors, load, flagged);
+      await this.readPacks(errors, load, packs, notes);
+      this.sweep(this.metaFiles, load, "meta");
+      loose = await this.readLoose(errors, load);
+      const snapshot = this.snapshot;
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
+        // Nothing changed on disk or in this session: the last complete projection stands.
+        this.diagnostics = [];
+        this.notes = [...notes, ...snapshot.notes];
+        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+        return;
       }
-      const eventIds = new Map();
-      for (const root of [LEGACY_ROOT, ROOT]) {
-        assertPhysicalPath(this.adapter.getBasePath?.(), root, { allowHiddenRoots: [".orbit-collab"] });
-        if (!await this.adapter.exists(root)) continue;
-        const listing = await this.adapter.list(root);
-        ensure(!listing.folders.length, "Unexpected nested journal folder. Preserve it and inspect before writing.");
-        ensure(listing.files.filter((path) => ![`${root}/.DS_Store`, `${root}/README.md`].includes(path)).length <= MAX_EVENTS, "Journal limit reached (10000 events); plan a migration before further edits.");
-        for (const path of listing.files.sort()) {
-          if ([`${root}/.DS_Store`, `${root}/README.md`].includes(path)) continue;
-          try {
-            const file = path.slice(root.length + 1);
-            ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES, "Event is too large.");
-            const body = await this.adapter.read(path);
-            ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-            const event = JSON.parse(body);
-            envelope(event);
-            ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-            if (eventIds.has(event.id)) ensure(stable(eventIds.get(event.id)) === stable(event), "Legacy and Agent event copies disagree; preserve both and review.");
-            else { eventIds.set(event.id, event); events.push(event); }
-          } catch (error) { errors.push({ path, message: error.message }); }
-        }
-      }
-      ensure(events.length <= MAX_EVENTS, "Journal capacity exceeded across legacy and Agent events.");
-      const groups = new Map();
-      for (const event of events) {
-        const key = `${event.entity}/${event.entityId}`;
-        if (purged.has(key)) continue;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(event);
-      }
-      for (const [key, group] of groups) {
-        try { records.set(key, project(group[0].entity, group[0].entityId, group)); }
-        catch (error) { errors.push({ path: ROOT, message: `${key}: ${error.message}` }); }
-      }
+      next = await this.assemble({ purged, flagged, packs, loose }, errors);
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    const signature = stable([events, errors, [...purged].sort()]);
+    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
+    // warm topics, and a counter for an event file whose content changed in place.
+    const ids = next?.events || new Map();
+    let same = ids.size === this.lastIds.size;
+    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
+    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
+    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
     this.diagnostics = errors;
+    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length) { this.records = records; this.eventCount = events.length; this.purged = purged; }
+    if (!errors.length && next) {
+      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
+      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
+      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
+      this.warm = next.warm; this.stats = next.stats;
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
+    }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
+  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
+  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
+  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async readFile(path, limit, tooLarge, info) {
+    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    const body = await this.adapter.read(path);
+    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    return body;
+  }
+  async listing(root, nested, options) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root);
+    ensure(!listing.folders.length, nested);
+    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
+  }
+  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
+  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  async cachedMeta(path, load, limit, tooLarge, parse) {
+    const info = await this.statOf(path), hit = this.metaFiles.get(path);
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
+    const value = parse(await this.readFile(path, limit, tooLarge, info));
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    this.generations.meta++;
+    return value;
+  }
+  // A path that left its listing leaves the cache.
+  sweep(cache, load, generation) {
+    let gone = false;
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    if (gone) this.generations[generation]++;
+  }
+  async readReceipts(errors, load, receipts, purged, hiddenBy) {
+    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(PURGED_ROOT.length + 1);
+        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
+          const value = JSON.parse(text);
+          receiptEnvelope(value);
+          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+          return value;
+        });
+        receipts.set(receipt.id, receipt);
+        for (const [entity, entityId] of receipt.entities) {
+          const key = `${entity}/${entityId}`;
+          purged.add(key);
+          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+        }
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  async readFlags(errors, load, flagged) {
+    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(FLAGS_ROOT.length + 1);
+        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
+          const value = JSON.parse(text);
+          flagEnvelope(value);
+          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+          return value;
+        });
+        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
+  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
+  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
+  // (an unreadable index falls back to its body).
+  async readPacks(errors, load, packs, notes) {
+    const names = [];
+    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      names.push(file);
+      if (!packs.has(match[1])) packs.set(match[1], {});
+      const pack = packs.get(match[1]);
+      if (!match[2]) { pack.body = true; continue; }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
+    for (const [id, pack] of packs) {
+      if (!pack.body || pack.index) continue;
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
+          const body = packBody(JSON.parse(text), text, `${id}.json`);
+          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
+        });
+        pack.derived = true;
+      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+  }
+  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
+  // file is not parsed again on every poll.
+  async cachedPack(path, load, limit, tooLarge, parse) {
+    const failed = this.packFailures.get(path), info = await this.statOf(path);
+    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
+  }
+  async readLoose(errors, load) {
+    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    let files = 0, kept = 0;
+    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
+    // a listing and one lookup per file.
+    for (const root of [LEGACY_ROOT, ROOT]) {
+      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+      listed.push(paths);
+      for (const path of paths) {
+        files++;
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
+        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
+        catch (error) { failures.push({ path, message: error.message }); }
+      }
+    }
+    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
+    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
+    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    listed.forEach((paths, index) => {
+      for (const path of paths) {
+        const hit = this.looseFiles.get(path);
+        if (hit?.load !== load) continue;
+        const event = hit.event, copy = events.get(event.id);
+        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
+        if (!copy) events.set(event.id, event);
+        else if (copy !== event && this.verified.get(copy) !== event) {
+          if (stable(copy) === stable(event)) this.verified.set(copy, event);
+          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+        }
+      }
+    });
+    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
+    this.lastLoose = failures.length ? null : result;
+    return result;
+  }
+  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
+  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
+  async readEvent(root, path, hit, info, base, load) {
+    const file = path.slice(root.length + 1);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
+    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
+    envelope(event);
+    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+    // Event files are immutable; one changed in place re-projects its record and notifies views.
+    if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
+    this.generations.loose++;
+  }
+  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
+  // array for a record packed under several); rebuilt only when pack files change.
+  coldMaps(packs) {
+    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
+    const topics = new Map(), byRecord = new Map();
+    for (const id of [...packs.keys()].sort()) {
+      const index = packs.get(id).index;
+      if (!index) continue;
+      for (const entry of index.topics) {
+        const name = `${entry.kind}:${entry.id}`;
+        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
+        const info = topics.get(name);
+        // A topic packed more than once is described by its newest entry.
+        if (entry.last >= info.last) {
+          info.last = entry.last;
+          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
+          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
+        }
+        info.packs.add(id);
+        for (const [kind, recordId] of entry.records) {
+          const key = `${kind}/${recordId}`, current = byRecord.get(key);
+          info.records.add(key);
+          if (current === undefined) byRecord.set(key, name);
+          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
+        }
+      }
+    }
+    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
+  }
+  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
+  // are the same objects).
+  async assemble({ purged, flagged, packs, loose }, errors) {
+    const cold = this.coldMaps(packs), warm = new Set();
+    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
+    if (cold.byRecord.size) {
+      const looseKeys = new Set();
+      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
+      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
+      // Records with a loose event, and records a loose event refers to, need their packed history.
+      for (const key of looseKeys) warmRecord(key);
+      for (const event of loose.events.values()) references(event).forEach(warmRecord);
+      // Records on screen whose loose files another device packed stay warm until restart.
+      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
+        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
+        for (const name of namesOf(cold.byRecord.get(key))) {
+          warm.add(name);
+          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
+        }
+      }
+      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
+      // packed events and never projects from a part of its history.
+      const queue = [...warm];
+      while (queue.length) {
+        for (const key of cold.topics.get(queue.pop()).records) {
+          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
+        }
+      }
+    }
+    const needs = new Map();
+    for (const name of warm) {
+      const info = cold.topics.get(name);
+      for (const pack of info.packs) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { out, failures } = await this.packEvents(needs, packs);
+    for (const { path, message } of failures) errors.push({ path, message });
+    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
+    for (const [pack, entry] of out) {
+      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
+      for (const [key, list] of entry.events) {
+        if (!wanted.has(key)) continue;
+        for (const event of list) {
+          const copy = events.get(event.id);
+          if (!copy) events.set(event.id, event);
+          else if (copy !== event && this.verified.get(copy) !== event) {
+            if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+          }
+          if (!packed.has(event.id)) packed.set(event.id, event);
+          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
+          const name = listing.get(key), current = packedTopics.get(event.id);
+          if (name && current === undefined) packedTopics.set(event.id, name);
+          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
+        }
+      }
+    }
+    const groups = new Map();
+    for (const event of events.values()) {
+      const key = keyOf(event);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
+    }
+    const records = new Map(), hidden = new Map(), notes = [];
+    for (const [key, group] of groups) {
+      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
+      // left out on its own.
+      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
+      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
+      if (group.length > 1) group.sort(byId);
+      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
+      if (result.record) target.set(key, result.record);
+      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
+      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+    }
+    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    for (const [key, flags] of flagged) {
+      const record = records.get(key);
+      // Cached projections are shared across loads: per-load fields go on a shallow copy.
+      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
+    }
+    let active = 0, hiddenEvents = 0;
+    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
+    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  // "kind/id" → topic name in one pack index, kept per index object.
+  listingOf(index) {
+    if (!index) return new Map();
+    let listing = this.listings.get(index);
+    if (!listing) {
+      listing = new Map();
+      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
+      this.listings.set(index, listing);
+    }
+    return listing;
+  }
+  projection(key, group) {
+    const hit = this.projections.get(key);
+    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
+    const [kind, id] = splitKey(key);
+    let result;
+    try { result = { events: group, record: project(kind, id, group) }; }
+    catch (error) { result = { events: group, error: error.message }; }
+    this.projections.set(key, result);
+    return result;
+  }
+  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
+  // only for those records; a later need for more records of a pack reads it again.
+  async packEvents(needs, packs) {
+    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
+    for (const [id, keys] of needs) {
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        let info;
+        try { info = await this.statOf(path); } catch { info = undefined; }
+        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
+        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
+        let text, body;
+        try {
+          assertPhysicalPath(base, path);
+          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
+          body = JSON.parse(text);
+        } catch { throw new Error(PACK_MISSING); }
+        const pack = packs.get(id);
+        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
+        const keep = new Set(keys), events = new Map();
+        // The file is immutable: records kept before keep their event objects, so their projections are reused.
+        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
+        for (const event of body.events) {
+          const key = keyOf(event);
+          if (!keep.has(key) || (same && hit.events.has(key))) continue;
+          if (!events.has(key)) events.set(key, []);
+          events.get(key).push(event);
+        }
+        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
+        this.bodies.set(id, entry);
+        out.set(id, entry);
+      } catch (error) { failures.push({ id, path, message: error.message }); }
+    }
+    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
+    return { out, failures };
+  }
+  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
+  closure(names) {
+    const all = new Set(names), queue = [...names];
+    while (queue.length) {
+      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
+        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
+      }
+    }
+    return [...all];
+  }
+  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
+  // changes, then keeps the topics warm for this session; returns the topics added.
+  async warmTopics(names) {
+    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
+    for (const name of all) {
+      const info = this.coldTopicInfo.get(name);
+      for (const pack of info?.packs || []) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { failures } = await this.packEvents(needs, this.packFiles);
+    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
+    for (const name of all) this.thawed.add(name);
+    this.generations.thawed++;
+    return all;
+  }
+  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
+  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
+  async thawNames(names) {
+    const added = await this.warmTopics(names);
+    try { await this.load(); }
+    catch (error) {
+      for (const name of added) this.thawed.delete(name);
+      this.generations.thawed++;
+      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
+      throw Object.assign(error, { code: "ORBIT_PACK" });
+    }
+    return added;
+  }
+  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
+  async prepare(keysFor) {
+    await this.load();
+    for (let round = 0; round < 3; round++) {
+      const names = new Set();
+      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      if (!names.size) return;
+      await this.thawNames([...names]);
+    }
+  }
+  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
+  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
+  selectTopics(spec, required) {
+    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
+    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
+    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
+      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
+    const names = new Set();
+    if (keys !== undefined) {
+      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
+        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
+      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      return [...names];
+    }
+    for (const [name, info] of this.coldTopicInfo) {
+      if (this.warm.has(name)) continue;
+      let deleted = 0;
+      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
+      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
+      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
+        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
+          : true) names.add(name);
+    }
+    return [...names];
+  }
+  // Index facts (never content) of the cold topics a request names, newest first.
+  coldTopics(spec = {}) {
+    const topics = this.selectTopics(spec, false).map((name) => {
+      const info = this.coldTopicInfo.get(name);
+      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
+        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
+    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
+    return { count: topics.length, topics };
+  }
+  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
+  // the thaw and changes nothing.
+  thaw(spec) {
+    return this.serialize(async () => {
+      this.selectTopics(spec, true);
+      await this.load();
+      const names = this.selectTopics(spec, true);
+      if (!names.length) return 0;
+      await this.thawNames(names);
+      return names.filter((name) => this.warm.has(name)).length;
+    });
+  }
+  capacity() {
+    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
+    let coldTopics = 0;
+    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
+    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
+      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
+  }
   mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -4805,6 +5627,9 @@ class Journal {
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
+      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
+        "This decision is archived. Restore it before changing it, voting or commenting.");
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
         if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
@@ -4816,7 +5641,12 @@ class Journal {
           ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
         }
       }
-      ensure(this.eventCount < MAX_EVENTS, "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.");
+      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
+      // or soft-deleting a comment); deleting and packing free room.
+      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
+        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
+      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
+      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
       const at = new Date().toISOString();
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
@@ -4878,6 +5708,7 @@ class Journal {
         ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
         const comment = requireRecord("comment", values.commentId);
         ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
+        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
         const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
           : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
         assertCanEdit(topic, actor);
@@ -4890,12 +5721,7 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       // Validate the proposed history before creating the immutable event.
       project(kind, id, [...(previous?.history || []), event]);
-      for (const folder of ["Agent", "Agent/collaboration", ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.ensureFolder(ROOT);
       const path = `${ROOT}/${event.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
@@ -4905,6 +5731,7 @@ class Journal {
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the journal append.");
       checkComment(); checkReaction();
+      await this.unpack(touchKeys(kind, id, values));
       await this.adapter.write(path, body);
       await this.load();
       return this.get(kind, id);
@@ -4932,11 +5759,133 @@ class Journal {
     for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
     return [...keys];
   }
-  // True deletion of the actor's own comment or decision: write a content-free receipt, then remove every event
-  // file of the affected records. Returns the deleted keys. Text stays only in Git history, never in the vault.
+  async ensureFolder(root) {
+    for (const folder of ["Agent", "Agent/collaboration", root]) {
+      if (!await this.adapter.exists(folder)) {
+        try { await this.adapter.mkdir(folder); }
+        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+      }
+    }
+  }
+  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
+  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
+  hidden(kind, id) {
+    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
+    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
+  }
+  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
+  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
+  // (receipts written before hiding replaced removal).
+  receiptList() {
+    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
+      const entities = receipt.entities.map(([kind, id]) => {
+        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
+        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
+      });
+      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
+    });
+  }
+  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
+  async writeBack(keys) {
+    const base = this.adapter.getBasePath?.();
+    let written = 0;
+    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
+      if (this.loose.has(event.id)) continue;
+      if (!written) await this.ensureFolder(ROOT);
+      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      assertPhysicalPath(base, path);
+      if (await this.adapter.exists(path)) continue;
+      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.adapter.write(path, body);
+      written++;
+    }
+    return written;
+  }
+  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
+  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
+  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
+  async unpack(keys) {
+    const records = new Set();
+    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
+    return records.size ? this.writeBack([...records]) : 0;
+  }
+  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
+  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
+  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
+  // the keys visible again.
+  restore(receiptId, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
+      await this.prepare(named);
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const receipt = this.receipts.get(receiptId);
+      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
+      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the restore.");
+      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
+      await this.unpack(named());
+      await this.adapter.remove(path);
+      await this.load();
+      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
+    });
+  }
+  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
+  // refuses every change, and is listed apart. `unarchive` removes the flag.
+  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      ensure(!record.archived, "This decision is already archived.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
+      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before archiving.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  unarchive(kind, id, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const record = this.get(kind, id);
+      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before restoring.");
+      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
+        if (flag.flag !== "archived") continue;
+        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        assertPhysicalPath(this.adapter.getBasePath?.(), path);
+        if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      }
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
+  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
-      await this.load();
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
@@ -4949,34 +5898,1796 @@ class Journal {
       receiptEnvelope(receipt);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
-      for (const folder of ["Agent", "Agent/collaboration", PURGED_ROOT]) {
-        if (!await this.adapter.exists(folder)) {
-          try { await this.adapter.mkdir(folder); }
-          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-        }
-      }
+      await this.unpack(keys);
+      await this.ensureFolder(PURGED_ROOT);
       const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      // The receipt goes first: if a removal fails, the receipt still hides every remaining event of these records.
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      for (const key of keys) {
-        for (const event of this.records.get(key)?.history || []) {
-          for (const root of [ROOT, LEGACY_ROOT]) {
-            const path = `${root}/${event.id}.json`;
-            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
-            if (await this.adapter.exists(path)) await this.adapter.remove(path);
-          }
-        }
-      }
       await this.load();
       return keys;
+    });
+  }
+  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
+  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
+  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
+  topicMap() {
+    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
+    const add = (name, key) => {
+      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
+      topics.get(name).keys.push(key);
+      topicOf.set(key, name);
+    };
+    for (const [key, record] of this.records) {
+      if (record.kind === "decision") add(`decision:${record.id}`, key);
+      if (record.kind !== "comment") continue;
+      comments.push(record);
+      const parent = record.values.parentId;
+      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+    }
+    for (const [key, record] of this.records) {
+      if (record.kind !== "ballot") continue;
+      const decision = record.values.decisionId || record.id.slice(0, 36);
+      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
+    }
+    for (const record of comments) {
+      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
+      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
+      else if (documentId) {
+        const root = this.records.get(`comment/${documentId}`);
+        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
+      } else if (!parentId && taskId) {
+        // A task thread: the root and every reply below it.
+        const queue = [record];
+        while (queue.length) {
+          const current = queue.shift();
+          add(`thread:${record.id}`, `comment/${current.id}`);
+          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
+        }
+      }
+    }
+    for (const [key, record] of this.records) {
+      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
+      if (name) add(name, key);
+    }
+    // Hidden records belong only to the receipt that hides them.
+    for (const key of this.hiddenRecords.keys()) {
+      const name = `hidden:${this.hiddenBy.get(key)}`;
+      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
+      topics.get(name).keys.push(key);
+    }
+    return topics;
+  }
+  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
+  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
+  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
+  settledTopics(now, settle) {
+    const result = [];
+    for (const [name, topic] of this.topicMap()) {
+      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
+      if (events.some((event) => this.legacyIds.has(event.id))) continue;
+      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      let owner, since = last, threshold = settle.topics, entry;
+      if (topic.kind === "hidden") {
+        const receipt = this.receipts.get(topic.id);
+        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
+        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
+        entry = { kind: "hidden", id: topic.id, last, records: [] };
+      } else {
+        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
+        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
+        // A task's threads never leave the loose files: every device projects them into member task documents.
+        if (topic.kind === "thread" && head.taskId) continue;
+        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
+        owner = head.owner;
+        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
+          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
+      }
+      if (!last || Date.parse(since) > now - threshold) continue;
+      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
+    }
+    return result;
+  }
+  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
+  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
+  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
+  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
+  retirement(now, settle, actor) {
+    const latest = new Map();
+    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+    const topics = this.settledTopics(now, settle)
+      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
+      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
+      .filter((topic) => topic.loose.length)
+      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
+    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
+    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    const packed = [], fresh = [];
+    for (const topic of topics) {
+      const own = new Map();
+      for (const event of topic.loose) {
+        const copy = this.packedEvents.get(event.id);
+        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
+          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
+          packed.push(copy);
+          continue;
+        }
+        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
+        own.get(keyOf(event)).push(event);
+      }
+      if (own.size) fresh.push({ ...topic, own });
+    }
+    // The packs that already hold the removal-only events, for the Git-ignore check.
+    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
+    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
+  }
+  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
+  // is larger than one.
+  planPacks(topics) {
+    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
+    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
+    let pack = null;
+    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
+    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
+      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
+    for (const topic of topics) {
+      const base = size(topic.entry);
+      for (const [key, events] of topic.own) {
+        const pair = splitKey(key), bytes = events.map(size);
+        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
+        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
+        let start = 0;
+        while (start < events.length) {
+          let end = start, used = 0;
+          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
+          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
+          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
+          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
+          pack.events.push(...events.slice(start, end));
+          pack.eventBytes += used;
+          start = end;
+        }
+      }
+    }
+    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
+  }
+  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
+  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
+  async writePack({ topics, events }, actor) {
+    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
+    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
+    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
+    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
+    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
+    await this.ensureFolder(PACKS_ROOT);
+    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+    }
+    ensure(this.actor() === actor, "Identity changed before the journal append.");
+    if (typeof this.adapter.rename === "function") {
+      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
+      await this.adapter.write(`${indexPath}.tmp`, indexText);
+      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
+      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
+    } else {
+      await this.adapter.write(bodyPath, bodyText);
+      await this.adapter.write(indexPath, indexText);
+    }
+    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
+    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
+    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
+    return { id, events: body.events, files: [bodyPath, indexPath] };
+  }
+  // Pack files that an interrupted pass left under temporary names, older than a day.
+  async removeTemporary(now) {
+    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    const base = this.adapter.getBasePath?.();
+    let removed = 0;
+    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+      const info = await this.statOf(path);
+      if (!info || !(now - info.mtime > DAY)) continue;
+      assertPhysicalPath(base, path);
+      await this.adapter.remove(path);
+      removed++;
+    }
+    return removed;
+  }
+  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
+  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
+  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
+  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
+  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
+  // triggers it, so a pass never writes back what it then packs again.
+  async heal() {
+    const keys = new Set();
+    for (const key of this.records.keys()) {
+      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
+      if (!loose.length || loose.length === events.length) continue;
+      const ids = new Set(loose.map((event) => event.id));
+      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
+    }
+    for (const topic of this.topicMap().values()) {
+      if (topic.kind === "hidden") continue;
+      let fresh = false, packedOnly = false;
+      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
+        if (!this.loose.has(event.id)) packedOnly = true;
+        else if (!this.packedEvents.has(event.id)) fresh = true;
+      }
+      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
+    }
+    const written = keys.size ? await this.unpack([...keys]) : 0;
+    if (written) await this.load();
+    return written;
+  }
+  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
+  // another device already removed is skipped; a differing copy stops the pass.
+  async removeLoose(events, summary) {
+    const base = this.adapter.getBasePath?.();
+    for (const event of retireOrder(events)) {
+      const path = `${ROOT}/${event.id}.json`;
+      assertPhysicalPath(base, path);
+      if (!await this.adapter.exists(path)) continue;
+      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
+      await this.adapter.remove(path);
+      summary.removed++;
+    }
+  }
+  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
+  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
+  // ones are packed again under their own topic by the same pass, so the repair never repeats.
+  async repair() {
+    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
+    if (!restored.length) return 0;
+    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
+    // (with the topics sharing their records) are warmed.
+    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
+    for (const [, info] of restored) for (const key of info.records) {
+      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
+    }
+    if (!keys.size) return 0;
+    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
+    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
+    const written = await this.writeBack([...keys]);
+    if (written) await this.load();
+    return written;
+  }
+  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
+  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
+  compact({ now = Date.now() } = {}) {
+    return this.serialize(async () => {
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
+      const actor = this.actor();
+      if (!validLogin(actor)) return { ...summary, reason: "identity" };
+      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      try {
+        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
+        summary.temporary = await this.removeTemporary(now);
+        summary.healed = await this.heal();
+        summary.repaired = await this.repair();
+        const plan = this.retirement(now, settle, actor);
+        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
+        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
+        // duplicates are fine, gaps are not.
+        const written = [];
+        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
+        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        // Removing loose files only makes sense when Git shares the packs.
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        let ignored = false;
+        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
+        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        if (ignored) return { ...summary, reason: "ignored" };
+        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        summary.topics = plan.topics;
+        return summary;
+      } finally {
+        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
     });
   }
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
+
+},
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
+const { loginList } = __orbitUse("orbit-collab-core/markdown.js");
+const { documentAuthors } = __orbitUse("orbit-collab-core/document-metadata.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent 撰写";
+// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const BANNERS = Object.freeze({
+  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
+  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
+// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
+// edit the page reports a revision.
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+
+// Review state of one page from its front matter, or null when the page is not an agent page under review.
+// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
+// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
+function reviewState(frontmatter) {
+  if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
+  const reviewers = loginList(frontmatter.orbit_reviewers);
+  if (!reviewers.length) return null;
+  const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+  const open = frontmatter.status === "review";
+  const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
+  if (!state) return null;
+  const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
+  const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+  return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+}
+function bannerLine(state, reviewers, actor = "") {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
+  return `${MARKER} · ${BANNERS[state](who)}`;
+}
+// Replaces the first body line when it is the agent banner, else inserts the banner there. Everything else is kept.
+function withBanner(raw, line) {
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const front = /^(?:﻿)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw), start = front ? front[0].length : 0;
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (first.startsWith(MARKER)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  return `${raw.slice(0, start)}${lead || eol}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
+
+},
+"orbit-collab-core/discussion.js": (module, exports) => {
+"use strict";
+
+const { Component, setIcon, Menu, Scope } = require("obsidian");
+const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
+const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
+const { moveNode, reveal } = __orbitUse("orbit-collab-core/comment-panel.js");
+const { recentDeletion } = __orbitUse("orbit-collab-core/comments.js");
+const { newId } = __orbitUse("orbit-collab-core/core.js");
+const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
+const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
+const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/common.js")];
+
+// Posts rows may pass mention/request topics: they are task discussions.
+const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
+// Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
+// replies beyond REPLY_PEEK fold behind one control; an armed delete (deleteButton) waits ARM_MS for the second click.
+const MAX_DEPTH = 2, REPLY_PEEK = 2, ARM_MS = 4000;
+const FOLD_STYLES = ["summary", "link", "none"];
+const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
+const revision = record => JSON.stringify(record?.heads || []);
+const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
+const createdAt = record => String(record?.history?.[0]?.at || "");
+// There is no floating panel any more; the shim keeps former panel callers harmless.
+const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
+function node(parent, tag, className, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  el.className = className;
+  if (text !== undefined) el.textContent = t(text);
+  parent.appendChild(el);
+  return el;
+}
+// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
+function named(el, label) { el.setAttribute("aria-label", label); return el; }
+function action(parent, icon, label, callback, className = "") {
+  const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
+  el.type = "button"; named(el, t(label)); setIcon(el, icon);
+  if (callback) el.addEventListener("click", callback);
+  return el;
+}
+// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
+// within ARM_MS deletes. Blur, Escape or the timeout disarms it. Orbit Decisions deletes decisions with it.
+function deleteButton(parent, armedLabel, onConfirm) {
+  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
+  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
+  let timer = null;
+  const disarm = () => {
+    if (timer === null) return;
+    clearTimeout(timer); timer = null;
+    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation?.();
+    if (timer !== null) { disarm(); onConfirm(); return; }
+    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
+    timer = setTimeout(disarm, ARM_MS);
+  });
+  el.addEventListener("blur", disarm);
+  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
+  return el;
+}
+// Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
+function openMenu(button, entries) {
+  if (typeof Menu !== "function") return null;
+  const menu = new Menu();
+  for (const entry of entries) {
+    menu.addItem(item => {
+      item.setTitle(t(entry.title));
+      if (entry.icon) item.setIcon(entry.icon);
+      if (entry.warning) item.setWarning?.(true);
+      if (entry.disabled) item.setDisabled?.(true);
+      item.onClick(() => { if (!entry.disabled) entry.action(); });
+    });
+  }
+  const box = button.getBoundingClientRect?.();
+  if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, button.ownerDocument);
+  return menu;
+}
+// While focus is inside `el`, Escape reaches its own handler instead of closing a surrounding dialog (Obsidian
+// dispatches hotkeys on window keydown capture). Returns the release function.
+function escapeScope(app, el) {
+  const keymap = app?.keymap;
+  if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
+  let scope, pushed = false;
+  try { scope = new Scope(app.scope); scope.register([], "Escape", () => true); } catch { return () => {}; }
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
+  return pop;
+}
+// Undo rows end at their deadline. One shared timer then asks every view (threads, the comments page, margins, the
+// Board) to refresh, so a deleted comment settles to its placeholder or disappears everywhere at once.
+let expiry = null;
+function settleAt(app, until) {
+  if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
+  if (expiry && expiry.app === app && expiry.until <= until) return;
+  if (expiry) clearTimeout(expiry.timer);
+  const timer = setTimeout(() => { if (expiry?.timer === timer) expiry = null; try { app.workspace.trigger("orbit-comments:changed"); } catch { /* Unloaded. */ } }, Math.max(0, until - Date.now()) + 80);
+  timer?.unref?.();
+  expiry = { app, until, timer };
+}
+function relativeTime(at, now = Date.now()) {
+  const time = Date.parse(at || "");
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.round((time - now) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, span]) => size >= span) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
+  catch { return new Date(time).toLocaleString(); }
+}
+// One plain line from Markdown for summaries: no syntax, links reduced to their text.
+function excerpt(text, limit = 140) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
+// Aliases are user content: never pass them through t().
+const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
+// The receipt hiding a comment ({ receipt, actor, at }), or null; Identity may be reloading.
+const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
+
+// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
+// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
+// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
+// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
+// Obsidian Component.
+//
+// Every row follows one grid: a fixed avatar column, then the name line, body, reactions and actions in the body
+// column. Each reply level indents by one avatar column. A deleted comment is a soft delete (`deleted: true`, text
+// kept in the journal): for about 8 s its row offers Deleted · Undo; afterwards it stays as a muted placeholder
+// while replies remain, else it disappears. Delete permanently (inline confirmation) hides the comment with its
+// replies behind a deletion receipt; its undo removes the receipt. An archived decision's thread is read-only.
+function renderDiscussion(parent, options = {}) {
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
+  const topicKind = TOPIC_KINDS[options.topicKind];
+  if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
+  configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
+  const foldedByDefault = options.collapsed !== false;
+  const key = `${topicKind}:${topicId}`;
+  if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
+  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
+  const component = new Component(); owner.addChild(component);
+  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
+  let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
+  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
+  // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
+  let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
+  const rows = new Map(), undoButtons = new Map(), moreButtons = new Map();
+  const provider = () => {
+    const api = app.plugins?.plugins?.["orbit-identity"]?.api;
+    return api?.version === 1 ? api : null;
+  };
+  const root = node(parent, "section", "orbit-discussion");
+  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
+  setIcon(toggle, "message-square");
+  const badge = node(toggle, "span", "orbit-discussion-count");
+  const body = node(root, "div", "orbit-discussion-body");
+  const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
+  const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
+  const thread = node(body, "div", "orbit-discussion-thread");
+  const empty = node(body, "p", "orbit-discussion-empty", "No comments yet."); empty.hidden = true;
+  const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
+  setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
+  const startLabel = node(start, "span", "");
+  const slot = node(body, "div", "orbit-discussion-compose-slot");
+  // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
+  const editorBox = node(slot, "div", "orbit-discussion-editor");
+  const editorAvatar = node(editorBox, "div", "orbit-discussion-avatar");
+  const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
+  const context = node(editorMain, "div", "orbit-discussion-context");
+  const contextText = node(context, "span", "");
+  action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
+  const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
+  const staleText = node(stale, "span", "");
+  const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+
+  function release(child) { if (child) component.removeChild(child); }
+  function renderPath() {
+    try {
+      const api = provider();
+      return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
+    } catch { return sourcePath; }
+  }
+  function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
+  const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
+  const composer = createLiveEditor(app, editorMain, {
+    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
+    className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+    onChange: text => {
+      if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
+      draft.text = text; updateComposer();
+    },
+    onSubmit: () => submit(),
+    onEscape: () => cancelCompose(),
+  });
+  let previewPath = renderPath();
+  const footer = node(editorMain, "div", "orbit-discussion-submit");
+  node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
+  const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
+  const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
+  named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+  const error = node(editorMain, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
+
+  function records(api) {
+    return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
+  }
+  // An archived decision keeps its discussion readable, but nothing in it can change.
+  function isArchived(api) {
+    try { return topicKind === "decision" && Boolean(api?.get("decision", topicId)?.archived); } catch { return false; }
+  }
+  function available(api) {
+    if (topicKind === "document") return Boolean(api?.comments?.canWrite(topicKind, topicId));
+    const target = api?.get(topicKind, topicId);
+    return Boolean(canEdit(target, api?.getActor()) && !target?.archived && !api.errors().length && !(api.workspace?.diagnostics || []).length);
+  }
+  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
+  // A draft is stale only when its captured identity/topic/parent revision no longer matches.
+  function staleState(api) {
+    if (!(draft.text || "").trim() || !api) return "";
+    if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
+    let current;
+    try { current = topicRevision(api); } catch { return ""; }
+    if (!draft.topicRevision || JSON.stringify(draft.topicRevision) !== JSON.stringify(current)) return "topic";
+    const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
+    return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
+  }
+  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
+  // Undoing a full deletion needs no writable topic (a document thread's root may be the hidden comment itself).
+  async function write(callback, row = "", { topic = true } = {}) {
+    if (busy || !alive) return false;
+    actionError = ""; rowError = null; busy = true; refresh();
+    try {
+      const api = provider(), actor = api?.getActor();
+      if (!api || (topic && !available(api))) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      await api.refresh();
+      if (!alive || provider() !== api || api.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      if (topic && !available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
+      await callback(api, actor);
+      commentsSignature = "";
+      notify();
+      return true;
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : "";
+      // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
+      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      if (row) rowError = { id: row, message: text }; else actionError = text;
+      return false;
+    } finally { busy = false; if (alive) refresh(); }
+  }
+  function submit() {
+    if (!alive) return;
+    updateComposer();
+    if (post.disabled) return;
+    void write(async api => {
+      const text = draft.text || "", parentId = draft.parentId || "";
+      if (!text.trim()) throw new Error("Enter a comment first.");
+      if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      if (parentId) {
+        const parentRecord = records(api).find(record => record.id === parentId);
+        if (!parentRecord || conflicted(parentRecord) || parentRecord.values.deleted) throw new Error("The reply target is unavailable or conflicted. Your draft is kept.");
+      }
+      if (api.comments) {
+        const replyId = parentId || (topicKind === "document" ? topicId : "");
+        await api.comments.add({ topicKind, topicId, parentId: replyId, text, ...draft.topicRevision,
+          expectedParentHeads: draft.parentHeads || (topicKind === "document" ? draft.topicRevision?.expectedTopicHeads : undefined) });
+      } else await api.mutate("comment", newId(), {
+        taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "",
+        parentId, text, deleted: false,
+      });
+      if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
+      if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
+      // The composer closes after a post; focus moves to the control that opens it again.
+      draft.compose = false; focusWanted = false;
+      if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
+    });
+  }
+  post.addEventListener("click", submit);
+  cancel.addEventListener("click", () => cancelCompose());
+  review.addEventListener("click", () => {
+    try {
+      const api = provider();
+      if (!available(api)) throw new Error();
+      const parentRecord = draft.parentId && records(api).find(record => record.id === draft.parentId);
+      if (draft.parentId && (!parentRecord || conflicted(parentRecord))) throw new Error();
+      draft.topicRevision = topicRevision(api); draft.actor = api.getActor();
+      draft.parentHeads = parentRecord ? [...parentRecord.heads] : undefined;
+      actionError = "";
+    } catch { actionError = t("This topic is unavailable, conflicted or read-only. Your draft is kept."); }
+    refresh();
+  });
+  function startReply(record) {
+    draft.parentId = record.id; draft.parentHeads = record.heads ? [...record.heads] : undefined;
+    expanded = true; draft.open = true; actionError = "";
+    refresh(); composer.layout(); composer.focus();
+  }
+  function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
+  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
+  function cancelCompose() {
+    if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
+    draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
+    refresh();
+    if (!start.hidden) start.focus?.({ preventScroll: true });
+  }
+  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
+  // The one composer moves under the comment being answered, or back to the thread's end.
+  function placeComposer() {
+    const target = (draft.parentId && rows.get(draft.parentId)) || slot;
+    if (editorBox.parentNode === target) return;
+    const focused = composer.hasFocus();
+    moveNode(target, editorBox);
+    if (focused && !composer.hasFocus()) composer.focus();
+  }
+  // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
+  // while the member works in it; wait until focus leaves that form or the delete confirmation.
+  function editingInThread() {
+    const active = doc.activeElement;
+    const replying = draft.parentId && thread.contains(editorBox) && (editorBox.contains(active) || composer.hasFocus() || composer.composing);
+    const editing = draft.editId && editEditor && (editForm?.contains(active) || editEditor.hasFocus() || editEditor.composing);
+    const confirming = draft.confirm && confirmBox?.contains(active);
+    return Boolean(replying || editing || confirming);
+  }
+
+  function editComment(row, record, api) {
+    const form = editForm = node(row, "div", "orbit-discussion-edit");
+    release(editOwner); editOwner = new Component(); component.addChild(editOwner);
+    const conflictFields = Object.keys(record.conflicts || {});
+    const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
+    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
+    const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+      if (revision(current) !== draft.editHeads) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
+      if (!supported || (conflictFields.length && !draft.resolve)) throw new Error("Confirm every comment conflict before saving.");
+      const saved = draft.editText;
+      if (!saved?.trim()) throw new Error("Enter comment text.");
+      if (draft.editActor && actor !== draft.editActor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      const editOptions = { ...draft.editContext, expectedHeads: current.heads, resolve: conflictFields.length > 0 };
+      if (live.comments) await live.comments.edit(current.id, { text: saved, deleted: false }, editOptions);
+      else await live.mutate("comment", current.id, { text: saved, deleted: false }, editOptions);
+      if (draft.editText === saved) { draft.editId = ""; draft.editText = ""; }
+    }); };
+    editEditor = createLiveEditor(app, form, {
+      owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
+      className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
+      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
+    });
+    if (conflictFields.length) {
+      node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
+      for (const candidate of record.conflicts.text || []) void markdown(candidate.value, node(form, "div", "orbit-discussion-version orbit-ui-markdown"), commentsOwner);
+      const label = node(form, "label", "orbit-discussion-note");
+      const confirm = node(label, "input", ""); confirm.type = "checkbox"; confirm.checked = Boolean(draft.resolve);
+      node(label, "span", "", "Resolve all comment conflicts with my text");
+      confirm.addEventListener("change", () => { draft.resolve = confirm.checked; });
+    }
+    const buttons = node(form, "div", "orbit-discussion-submit");
+    const cancelButton = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancelEdit);
+    const saveButton = node(buttons, "button", "orbit-ui-btn mod-primary mod-small", "Save comment"); saveButton.type = "button";
+    saveButton.disabled = busy || !available(api) || !supported || record.values.owner !== api.getActor();
+    saveButton.addEventListener("click", save);
+    editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
+  }
+
+  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one. A read-only
+  // thread keeps the totals and has no hover bar (`tools` is null).
+  function reactions(main, tools, row, record, api, topicHeads) {
+    const summary = api.comments.reactions(record.id);
+    const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
+    const disabled = busy || !available(api) || conflicted(own);
+    const pills = node(main, "div", "orbit-discussion-reactions");
+    const react = value => () => { void write(async live => {
+      if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
+    }, record.id); };
+    for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
+      if (tools) {
+        const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
+        quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
+      }
+      if (!summary[value]) continue;
+      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
+      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
+      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
+      pill.addEventListener("click", react(value));
+    }
+    if (!pills.children.length) pills.remove();
+    if (!conflicted(own) || !tools) return;
+    const conflict = node(row, "div", "orbit-discussion-note");
+    node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
+    for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
+    for (const value of ["like", "dislike", "neutral"]) {
+      const resolve = node(conflict, "button", "orbit-ui-btn mod-small", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
+      resolve.type = "button"; resolve.disabled = busy || !available(api);
+      resolve.addEventListener("click", () => { void write(async live => {
+        if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+        await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
+      }, record.id); });
+    }
+  }
+
+  // Soft delete and its undo: the owner's `deleted` flag, written with the reviewed comment and topic revisions.
+  async function setDeleted(live, actor, id, deleted, topicHeads) {
+    const current = live.get("comment", id);
+    if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (current.values.owner !== actor) throw new Error(deleted ? "Only the comment owner can delete it." : "Only the comment owner can edit it.");
+    const options = { ...topicHeads, expectedHeads: current.heads };
+    if (live.comments?.edit) await live.comments.edit(id, { deleted }, options);
+    else await live.mutate("comment", id, { deleted }, options);
+  }
+  function softDelete(record, topicHeads) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (current && revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      await setDeleted(live, actor, record.id, true, topicHeads);
+      if (draft.parentId === record.id) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt.
+  function restoreComment(record, mode) {
+    void write(async (live, actor) => {
+      if (mode !== "receipt") {
+        let heads = {};
+        try { heads = topicRevision(live); } catch { /* The write reports the unavailable topic. */ }
+        return setDeleted(live, actor, record.id, false, heads);
+      }
+      const hidden = hiddenOf(live, record.id);
+      if (!hidden) throw new Error("This deletion no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof live.comments?.undo === "function") await live.comments.undo(record.id);
+      else if (typeof live.restore === "function") await live.restore(hidden.receipt);
+      else throw new Error("Update Orbit Identity to delete comments.");
+    }, record.id, { topic: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
+  }
+  // Full deletion after the inline confirmation: a receipt hides the comment, its replies and their reactions.
+  function purgeComment(record) {
+    void write(async (live, actor) => {
+      const current = live.get("comment", record.id);
+      if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
+      if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+      if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
+      else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
+      else throw new Error("Update Orbit Identity to delete comments.");
+      draft.confirm = null;
+      const gone = id => id && !live.get("comment", id);
+      if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
+      if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
+    }, record.id).then(done => { if (done) settleFocus(record.id); });
+  }
+  // After a deletion, focus moves to the row's Undo, else to the control that starts a comment.
+  function settleFocus(id) { focusAfter = { kind: "undo", id }; if (alive) applyFocus(); }
+  function applyFocus() {
+    const target = focusAfter; focusAfter = null;
+    if (!target || !alive) return;
+    const el = target.kind === "undo" ? undoButtons.get(target.id) : target.kind === "confirm" ? confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel") : target.kind === "more" ? moreButtons.get(target.id) : null;
+    const fallback = !start.hidden && !body.hidden ? start : toggle;
+    try { (el && el.isConnected !== false ? el : fallback).focus?.({ preventScroll: true }); } catch { /* Detached. */ }
+  }
+  function openConfirm(record) { draft.confirm = { id: record.id }; rowError = null; commentsSignature = ""; focusAfter = { kind: "confirm" }; refresh(); applyFocus(); }
+  function closeConfirm(id) { draft.confirm = null; commentsSignature = ""; focusAfter = { kind: "more", id }; refresh(); applyFocus(); }
+  // The inline confirmation states what disappears; Cancel has the default focus and Escape cancels.
+  function confirmPanel(main, record, replies) {
+    const box = confirmBox = node(main, "div", "orbit-discussion-confirm");
+    box.setAttribute("role", "group");
+    const question = replies ? t(replies === 1 ? "Delete this comment and its reply?" : "Delete this comment and its {count} replies?", { count: replies }) : t("Delete this comment?");
+    named(box, question);
+    node(box, "p", "orbit-discussion-confirm-title").textContent = question;
+    node(box, "p", "orbit-discussion-confirm-text", replies ? "No member will see them any more. The record stays in Git, and an agent can restore it." : "No member will see it any more. The record stays in Git, and an agent can restore it.");
+    const buttons = node(box, "div", "orbit-discussion-submit");
+    const keep = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-confirm-cancel", "Cancel"); keep.type = "button";
+    keep.addEventListener("click", () => closeConfirm(record.id));
+    const remove = node(buttons, "button", "orbit-ui-btn mod-danger mod-small orbit-discussion-confirm-delete", "Delete permanently"); remove.type = "button";
+    remove.disabled = busy; remove.setAttribute("aria-busy", String(busy));
+    remove.addEventListener("click", () => purgeComment(record));
+    box.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation?.(); closeConfirm(record.id); } });
+    releaseConfirm = escapeScope(app, box);
+  }
+
+  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
+  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
+  function measure(text, more, id) {
+    if (!alive || !text.isConnected) return;
+    const open = (draft.unclamped || []).includes(id);
+    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
+    if (!open) {
+      let cap = NaN;
+      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
+      const height = text.clientHeight || 0;
+      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
+    }
+    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
+    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
+  }
+  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
+  // (hosts re-render by re-attaching sections) must be measured before it is shown.
+  function scheduleMeasure() {
+    if (measureFrame !== null || !alive) return;
+    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
+  }
+  const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
+
+  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
+  // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
+  function renderFold(folded, order, api, members) {
+    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
+    fold.setAttribute("aria-expanded", String(!folded));
+    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
+    // The chevron sits in the avatar column; the summary starts where comment bodies start.
+    setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
+    const line = node(fold, "span", "orbit-discussion-fold-main");
+    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
+    if (folded) {
+      const people = node(line, "span", "orbit-discussion-people");
+      for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
+        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
+      }
+    }
+    node(line, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
+    if (!folded) return;
+    // First words of the root (the first comment in reading order), then the time of the latest one.
+    node(line, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
+    const last = createdAt(byTime.at(-1)?.record);
+    if (Number.isFinite(Date.parse(last))) {
+      const time = node(line, "time", "orbit-discussion-time"); time.dateTime = last;
+      time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
+    }
+  }
+
+  // Own deletions still undoable in place, keyed by comment ID: soft deletes from the records themselves; full
+  // deletions of comments shown last time, from their receipts. Only the topmost comment of one deletion gets a row.
+  function pendingUndo(api, list) {
+    const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(record => record.id)), ghosts = [];
+    for (const record of list) { const found = recentDeletion(record, null, actor, now); if (found) undo.set(record.id, found); }
+    for (const [id, previous] of lastShown) {
+      if (present.has(id)) continue;
+      const found = recentDeletion(null, hiddenOf(api, id), actor, now);
+      if (!found) continue;
+      const parent = lastShown.get(previous.values.parentId);
+      if (parent && !present.has(parent.id) && hiddenOf(api, parent.id)?.receipt === found.receipt) continue;
+      undo.set(id, found); ghosts.push(previous.purged ? previous : { ...previous, purged: true });
+    }
+    for (const found of undo.values()) settleAt(app, found.until);
+    return { undo, ghosts };
+  }
+
+  function renderComments(api, list) {
+    let currentTopicRevision = {};
+    try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
+    const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
+    const actor = api?.getActor(), writable = available(api), archived = isArchived(api);
+    const signature = JSON.stringify([list, ghosts.map(record => record.id), [...undo.keys()], renderPath(), api?.list("reaction"), actor, writable, archived, currentTopicRevision,
+      draft.editId, draft.confirm, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
+    if (signature === commentsSignature) { placeComposer(); return; }
+    if (editingInThread()) { pendingRebuild = true; return; }
+    pendingRebuild = false; commentsSignature = signature;
+    if (thread.contains(editorBox)) moveNode(slot, editorBox);
+    if (lastEditor && lastEditor === editEditor) lastEditor = null;
+    release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
+    releaseConfirm(); releaseConfirm = () => {}; confirmBox = null;
+    commentsOwner = new Component(); component.addChild(commentsOwner);
+    resizes?.disconnect();
+    thread.replaceChildren(); rows.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
+    // A reply whose parent a deletion receipt hides (it synced after the deletion) keeps a placeholder parent.
+    const all = [...list, ...ghosts], byId = new Map(all.map(record => [record.id, record]));
+    for (const record of [...all]) {
+      const parentId = record.values.parentId;
+      if (!parentId || byId.has(parentId) || conflicted(record) || !hiddenOf(api, parentId)) continue;
+      const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
+      byId.set(parentId, stub); all.push(stub);
+    }
+    // Journal order follows event file names; a conversation reads in time order.
+    all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const children = new Map();
+    for (const record of all) {
+      const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(record);
+    }
+    const kindOf = record => undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
+    // A deleted comment stays as a placeholder only while something under it is still shown (post-order, cycle-safe).
+    const visible = new Set(), visited = new Set();
+    for (const first of all) {
+      const stack = [[first, false]];
+      while (stack.length) {
+        const [record, exit] = stack.pop();
+        if (exit) {
+          if (["live", "undo"].includes(kindOf(record)) || (children.get(record.id) || []).some(child => visible.has(child.id))) visible.add(record.id);
+          continue;
+        }
+        if (visited.has(record.id)) continue;
+        visited.add(record.id); stack.push([record, true]);
+        for (const child of children.get(record.id) || []) if (!visited.has(child.id)) stack.push([child, false]);
+      }
+    }
+    // Display order: depth-first, cycle-safe; replies stay nested under a placeholder at their own depth.
+    const order = [], seen = new Set();
+    const walk = first => {
+      const pending = first.map(record => [record, 0, null]).reverse();
+      while (pending.length) {
+        const [record, depth, parentRecord] = pending.pop();
+        if (seen.has(record.id)) continue;
+        seen.add(record.id);
+        if (!visible.has(record.id)) continue;
+        order.push({ record, depth, parentRecord, kind: kindOf(record) });
+        pending.push(...(children.get(record.id) || []).map(child => [child, depth + 1, record]).reverse());
+      }
+    };
+    walk(children.get("") || []);
+    for (const record of all) if (!seen.has(record.id)) walk([record]);
+    // Folded: only the latest `peek` live comments (newest by time, later rows first on ties) stay visible, plus
+    // undo rows. A comment being answered, edited or confirmed for deletion is never hidden.
+    const live = order.filter(entry => entry.kind === "live");
+    const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
+    const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
+      .slice(0, peek).map(([entry]) => entry.record.id));
+    const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
+    const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
+    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first, the latest and undo rows stay.
+    const hiddenReplies = new Set(), moreAfter = new Map();
+    for (let i = 0; i < order.length;) {
+      let j = i + 1;
+      while (j < order.length && order[j].depth > 0) j++;
+      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1).filter(entry => entry.kind !== "undo"), rootId = order[i].record.id;
+      if (!foldedNow && replies.length > REPLY_PEEK && middle.length && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
+        for (const entry of middle) hiddenReplies.add(entry.record.id);
+        moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
+      }
+      i = j;
+    }
+    fold.hidden = !foldable;
+    root.classList.toggle("is-folded", foldedNow);
+    if (foldable) renderFold(foldedNow, live, api, members);
+    // Live replies of a comment (a document root takes its whole thread): what a full deletion takes along.
+    const liveReplies = record => {
+      if (topicKind === "document" && record.id === topicId) return list.filter(item => item.id !== record.id && !item.values.deleted && !conflicted(item)).length;
+      let total = 0; const stack = [...(children.get(record.id) || [])], counted = new Set([record.id]);
+      while (stack.length) { const item = stack.pop(); if (counted.has(item.id)) continue; counted.add(item.id); if (kindOf(item) === "live") total++; stack.push(...(children.get(item.id) || [])); }
+      return total;
+    };
+    // Core refuses replies and edits below a comment that a deletion receipt hides.
+    const detached = record => {
+      const visited = new Set([record.id]);
+      for (let parentId = record.values.parentId; parentId; parentId = byId.get(parentId)?.values.parentId) {
+        const parent = byId.get(parentId), gone = Boolean(parent?.receiptHidden || parent?.purged);
+        if (!parent || gone || visited.has(parentId)) return gone;
+        visited.add(parentId);
+      }
+      return false;
+    };
+    const shown = new Map(), readOnly = archived;
+    for (const entry of order) {
+      const { record, depth, parentRecord, kind } = entry;
+      if (!record.receiptHidden) shown.set(record.id, record);
+      const login = record.values.owner, own = Boolean(login) && login === actor, placeholderRow = kind !== "live";
+      const row = node(thread, "article", "orbit-discussion-comment");
+      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
+      row.classList.toggle("is-placeholder", placeholderRow); row.classList.toggle("is-undo", kind === "undo");
+      row.classList.toggle("is-resolved", !placeholderRow && !record.values.parentId && Boolean(record.values.resolved));
+      row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
+      const hidden = kind === "undo" ? false : foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
+      row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
+      const avatar = node(row, "div", "orbit-discussion-avatar");
+      const main = node(row, "div", "orbit-discussion-main");
+      if (placeholderRow) {
+        // Deleted: a neutral avatar and one muted line; no name, body, reactions or reply.
+        node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
+        const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted");
+        if (kind === "undo") {
+          node(line, "span", "orbit-discussion-deleted-text", "Deleted");
+          node(line, "span", "orbit-discussion-separator").textContent = "·";
+          const restore = node(line, "button", "orbit-discussion-undo", "Undo"); restore.type = "button"; restore.disabled = busy;
+          restore.addEventListener("click", () => restoreComment(record, undo.get(record.id)?.mode));
+          undoButtons.set(record.id, restore);
+        } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
+        // The owner can restore a placeholder or delete it for good, with the replies it keeps.
+        if (kind === "deleted" && own && !readOnly) {
+          const tools = node(row, "div", "orbit-discussion-actions");
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
+            { title: "Restore", icon: "rotate-ccw", disabled: busy || !writable || conflicted(record), action: () => restoreComment(record, "soft") },
+            { title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) },
+          ]));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+        }
+        if (draft.confirm?.id === record.id && own && !readOnly) confirmPanel(main, record, liveReplies(record));
+      } else {
+        if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
+        try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
+        rows.set(record.id, main);
+        const meta = node(main, "div", "orbit-discussion-meta");
+        node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
+        // Deeper answers (and replies shown alone while folded) name the comment they answer.
+        if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
+        const at = createdAt(record);
+        if (at && Number.isFinite(Date.parse(at))) {
+          const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
+          time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
+        }
+        if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
+        if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
+        let origin = record;
+        for (const visitedIds = new Set(); origin?.values.parentId && byId.has(origin.values.parentId) && !visitedIds.has(origin.id);) { visitedIds.add(origin.id); origin = byId.get(origin.values.parentId); }
+        // A read-only (archived) thread has no hover actions at all.
+        const tools = readOnly ? null : node(row, "div", "orbit-discussion-actions");
+        const editing = own && !readOnly && draft.editId === record.id, cut = detached(record);
+        if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
+        else if (!editing) {
+          const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
+          const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
+          more.addEventListener("click", () => {
+            const open = new Set(draft.unclamped || []);
+            if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
+            draft.unclamped = [...open]; measure(text, more, record.id);
+          });
+          clamps.push([text, more, record.id]);
+          void markdown(record.values.text, text, commentsOwner).then(() => {
+            try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
+            scheduleMeasure();
+          }, () => {});
+        }
+        if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
+        if (tools) {
+          const reply = action(tools, "reply", "Reply", () => startReply(record));
+          reply.disabled = busy || !writable || conflicted(record) || cut || Boolean(origin?.values.resolved);
+        }
+        if (own && tools) {
+          const contextRevision = currentTopicRevision;
+          const edit = action(tools, "pencil", "Edit", () => {
+            draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
+            draft.editActor = api.getActor();
+            try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
+            commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
+          });
+          edit.disabled = busy || !writable || cut;
+          if (!record.values.parentId) {
+            const resolved = Boolean(record.values.resolved);
+            const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
+              const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
+              if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
+              else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
+            }, record.id); });
+            resolve.disabled = busy || !writable || conflicted(record);
+          }
+          // ⋯: Delete (soft; replies stay under a placeholder) and, on thread roots, comments with replies or ones
+          // below a hidden comment, Delete permanently (inline confirmation; a receipt hides everything it takes).
+          const replies = liveReplies(record), entries = [];
+          if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !writable || conflicted(record), action: () => softDelete(record, contextRevision) });
+          if (!record.values.parentId || replies || cut) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !writable, action: () => openConfirm(record) });
+          const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, entries));
+          more.setAttribute("aria-haspopup", "menu"); moreButtons.set(record.id, more);
+          if (editing) editComment(main, record, api);
+          if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
+        }
+      }
+      if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
+      if (!foldedNow && moreAfter.has(record.id)) {
+        const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
+        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
+        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
+        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
+        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
+      }
+    }
+    lastShown = shown;
+    // A confirmation whose comment is gone (or became read-only) closes.
+    if (draft.confirm && !confirmBox) draft.confirm = null;
+    placeComposer();
+    scheduleMeasure();
+  }
+
+  function showError() {
+    const target = draft.editId && editError && thread.contains(editError) ? editError : editorBox.hidden ? status : error;
+    for (const el of [error, editError]) if (el && el !== target) { el.textContent = ""; el.hidden = true; }
+    if (target !== status) { target.textContent = actionError; target.hidden = !actionError; }
+    else if (actionError) { status.textContent = actionError; status.hidden = false; }
+  }
+  function updateComposer(api = provider(), writable) {
+    if (writable === undefined) { try { writable = available(api); } catch { writable = false; } }
+    const kind = writable ? staleState(api) : "";
+    stale.hidden = !kind;
+    staleText.textContent = kind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : kind ? t("This topic changed while you were writing.") : "";
+    review.disabled = busy || !writable;
+    const topicRoot = topicKind === "document" ? api?.get("comment", topicId) : null;
+    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind) || !(draft.text || "").trim();
+    post.setAttribute("aria-busy", String(busy));
+    toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
+  }
+  // The composer row shows the writer's own avatar.
+  function renderWriter(api) {
+    let login = "";
+    try { login = api?.getActor?.() || ""; } catch { login = ""; }
+    if (editorAvatar.dataset.login === login) return;
+    editorAvatar.replaceChildren(); editorAvatar.dataset.login = login;
+    try { if (login) api?.renderPerson?.(editorAvatar, login, { members: memberList(api) }); } catch { /* Avatars are optional. */ }
+  }
+  function restoreFocus() {
+    // A host re-render may detach and re-attach this section; give the editor its focus back.
+    if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
+    const active = doc.activeElement;
+    if (active && active !== doc.body && active !== doc.documentElement) return;
+    try { lastEditor.focus(); } catch { /* The editor was replaced. */ }
+  }
+  function refresh() {
+    if (!alive) return;
+    const api = provider();
+    let list = [], writable = false, archived = false, gone = false;
+    try {
+      list = records(api); writable = available(api); archived = isArchived(api);
+      // A document thread whose root a deletion hid is not read-only, it is gone: only its Undo row remains.
+      gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
+      if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
+    } catch { /* Retain unsent text when a provider is unavailable. */ }
+    const path = renderPath();
+    if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
+    if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
+    // Deleted comments and placeholders are not comments: counts leave them out.
+    count = list.filter(record => !record.values.deleted).length;
+    const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
+    body.hidden = !open; root.classList.toggle("is-open", open);
+    root.classList.toggle("is-read-only", archived);
+    toggle.setAttribute("aria-expanded", String(open));
+    named(toggle, t("Discussion ({count})", { count }));
+    badge.textContent = count ? String(count) : ""; badge.hidden = !count;
+    let resolved = false;
+    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
+    const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
+    // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
+    editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
+    start.hidden = !editorBox.hidden || !writable || resolved;
+    startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
+    status.hidden = writable || (gone && !hasDraft);
+    status.textContent = writable ? "" : t(archived ? "Decision archived. The discussion is read-only." : hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
+    const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
+    context.hidden = !draft.parentId;
+    contextText.textContent = draft.parentId ? t("Replying to {member}", { member: replyRecord ? labelOf(members, replyRecord.values.owner) : t("Unavailable comment") }) : "";
+    renderWriter(api);
+    updateComposer(api, writable);
+    try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
+    // An open, writable thread with nothing to read says so above its "Write a comment" control.
+    empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
+    for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
+    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
+    if (open && clamps.length) scheduleMeasure();
+    showError(); restoreFocus();
+  }
+  function setOpen(next, { focus = false } = {}) {
+    const changed = expanded !== Boolean(next);
+    expanded = Boolean(next); draft.open = expanded;
+    if (!expanded) { focusWanted = false; watch(false); }
+    refresh();
+    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
+    // Hosts that frame the thread (margin notes) follow its open state.
+    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
+  }
+  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
+  function composeIfEmpty() {
+    let writable = false;
+    try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
+    if (!count && writable) draft.compose = true;
+  }
+  function openInline({ focus = true, scroll = false, reply = "" } = {}) {
+    if (!alive) return;
+    if (onOpen) { onOpen(); return; }
+    const target = reply && records(provider()).find(record => record.id === reply && !record.values.deleted);
+    if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
+    if (focus) composeIfEmpty();
+    reveal(root); setOpen(true, { focus });
+    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
+  }
+  toggle.addEventListener("click", () => {
+    if (onOpen) { onOpen(); return; }
+    draft.toggled = true;
+    if (!expanded) composeIfEmpty();
+    setOpen(!expanded, { focus: true });
+  });
+  start.addEventListener("click", () => openComposer());
+  fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
+
+  // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
+  // the member moved elsewhere (pointer or keyboard) in the meantime.
+  const outside = event => { if (!root.contains(event.target)) { focusWanted = false; watch(false); } };
+  function watch(on) {
+    if (on === watching) return; watching = on;
+    if (on) doc.addEventListener?.("pointerdown", outside, true); else doc.removeEventListener?.("pointerdown", outside, true);
+  }
+  root.addEventListener("focusin", event => {
+    const editor = [composer, editEditor].find(item => item?.el.contains(event.target));
+    if (editor) { focusWanted = true; lastEditor = editor; watch(true); }
+  });
+  root.addEventListener("focusout", event => {
+    if (event.relatedTarget && !root.contains(event.relatedTarget)) { focusWanted = false; watch(false); }
+    if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
+  });
+
+  const refs = [];
+  for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
+    if (app.workspace?.on) refs.push(app.workspace.on(event, () => refresh()));
+  }
+  const handle = { key, root, handoff: Boolean(onOpen), get alive() { return alive; }, open: openInline, close: () => setOpen(false) };
+  const teardown = () => {
+    for (const ref of refs) app.workspace?.offref?.(ref);
+    watch(false); releaseConfirm(); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
+    resizes?.disconnect();
+    if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
+    root.remove(); toggle.remove();
+  };
+  const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
+  // Component unload also removes subscriptions, including when the parent forgets cleanup.
+  component.register(() => { if (!alive) return; alive = false; teardown(); });
+  // DOM expando (no IDs in markup) lets openDiscussion find this section from any bundle.
+  root.orbitDiscussion = handle;
+  // Board may move `toggle` into its icon rail; this component still owns its handler and body.
+  Object.assign(cleanup, {
+    refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
+    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
+    fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
+  });
+  Object.defineProperties(cleanup, {
+    isOpen: { get: () => expanded && !onOpen },
+    isFolded: { get: () => isFolded() },
+    count: { get: () => count },
+    editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
+    composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
+  });
+  refresh();
+  return cleanup;
+}
+
+function elementOf(anchor) {
+  try {
+    const value = typeof anchor === "function" ? anchor() : anchor;
+    return value?.ownerDocument && typeof value.appendChild === "function" && value.isConnected !== false ? value : null;
+  } catch { return null; }
+}
+function findDiscussion(key, anchor, docs) {
+  const visible = entry => { try { return entry.root.getClientRects ? entry.root.getClientRects().length > 0 : true; } catch { return true; } };
+  const within = scope => [...(scope?.querySelectorAll?.(".orbit-discussion") || [])].map(el => el.orbitDiscussion).filter(entry => entry?.key === key && entry.alive && !entry.handoff);
+  const local = anchor ? within(anchor) : [];
+  if (local.length) return local[0];
+  const all = docs.flatMap(doc => within(doc.body));
+  return all.find(visible) || all[0] || null;
+}
+// Navigation (Posts, reminders, legacy modal hand-offs) opens the topic's inline discussion:
+// the one already rendered under its card when present, else an inline section inside the
+// given `container` or `anchor` element. Never a floating or centered panel.
+function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
+  const topicKind = TOPIC_KINDS[context.topicKind];
+  if (!topicKind) throw new Error("Invalid discussion context.");
+  const key = `${topicKind}:${context.topicId}`, anchorEl = elementOf(anchor);
+  const docs = [...new Set([anchorEl?.ownerDocument, app.workspace?.containerEl?.ownerDocument, globalThis.document].filter(doc => doc?.body))];
+  const found = findDiscussion(key, anchorEl, docs);
+  if (found) {
+    if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
+    found.open({ focus, scroll: true });
+    // `root` lets a host that tracks results tell when the section is gone.
+    const collapse = () => found.close(); collapse.root = found.root;
+    return collapse;
+  }
+  const host = elementOf(container) || (anchorEl && !anchorEl.closest?.(".cm-editor") ? anchorEl : null);
+  if (!host) throw new Error("Show this topic on the Board or in its note to discuss it.");
+  owner.orbitDiscussion?.();
+  const slot = node(host, "div", "orbit-discussion-host"), sectionOwner = new Component(); owner.addChild(sectionOwner);
+  const cleanup = renderDiscussion(slot, { app, owner: sectionOwner, drafts, ...context, topicKind });
+  let disposed = false;
+  const release = () => { if (disposed) return; disposed = true; cleanup(); slot.remove(); if (owner.orbitDiscussion === dispose) owner.orbitDiscussion = null; };
+  const dispose = () => { if (disposed) return; owner.removeChild(sectionOwner); release(); };
+  owner.orbitDiscussion = dispose; sectionOwner.register(release);
+  if (cleanup.root.orbitDiscussion) cleanup.root.orbitDiscussion.navigated = dispose;
+  cleanup.open({ focus, scroll: true });
+  dispose.root = cleanup.root;
+  return dispose;
+}
+module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
+
+},
+"orbit-collab-core/comments.js": (module, exports) => {
+"use strict";
+
+const { newId, validateFields } = __orbitUse("orbit-collab-core/core.js");
+const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const clone = value => JSON.parse(JSON.stringify(value));
+const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
+const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
+// How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
+const UNDO_MS = 8000;
+// The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
+// keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
+// journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
+function recentDeletion(record, hidden, actor, now = Date.now()) {
+  if (!actor) return null;
+  if (record) {
+    if (!record.values?.deleted || record.values.owner !== actor) return null;
+    const event = [...(record.history || [])].reverse().find(item => Object.hasOwn(item?.patch || {}, "deleted"));
+    const at = Date.parse(event?.at || "");
+    return event?.patch.deleted === true && event.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "soft", until: at + UNDO_MS } : null;
+  }
+  const at = Date.parse(hidden?.at || "");
+  return hidden?.receipt && hidden.actor === actor && at + UNDO_MS > now && at <= now + UNDO_MS ? { mode: "receipt", until: at + UNDO_MS, receipt: hidden.receipt } : null;
+}
+
+// One journal; this service owns only disposable source bindings/resolution caches.
+// A document topic UUID is its first comment ID, never a path-derived ID.
+class CommentsService {
+  constructor(plugin) {
+    this.version = 1; this.plugin = plugin; this.app = plugin.app;
+    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
+  }
+  get workspace() { return this.plugin.workspaceService; }
+  get journal() { return this.plugin.journal; }
+  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
+  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
+  start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    for (const ref of this.refs) this.plugin.registerEvent(ref);
+    this.schedule();
+  }
+  schedule() {
+    if (this.disposed) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
+  }
+  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
+  locate(id, anchor) {
+    if (!this.healthy() || !anchor) return { status: "detached" };
+    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
+    const docs = [...this.workspace.documents.values()];
+    if (anchor.documentKey) {
+      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
+      if (matches.length > 1) return { status: "ambiguous" };
+      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
+        const doc = matches[0];
+        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
+      }
+    } else if (binding?.signature === signature) {
+      const doc = docs.find(doc => doc.file === binding.file);
+      if (doc && this.validDocument(doc)) return { status: "located", doc };
+      // Do not transfer identity to a replacement, even when the path is reused.
+      return { status: "detached" };
+    } else {
+      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
+      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
+      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
+      const doc = this.workspace.documents.get(anchor.path);
+      if (doc && this.validDocument(doc)) {
+        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
+      }
+    }
+    return { status: "detached" };
+  }
+  validDocument(doc) {
+    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
+  }
+  sourceFor(values, id) {
+    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
+    if (!root || conflict(root)) return null;
+    return this.locate(root.id, root.values.anchor).doc || null;
+  }
+  location(id) {
+    const root = this.journal.get("comment", id);
+    const found = this.locate(id, root?.values.anchor);
+    if (!found.doc) return { status: found.status };
+    const cached = this.locations.get(id);
+    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
+    const { anchor, ...result } = cached; return clone(result);
+  }
+  async refresh({ scan = false } = {}) {
+    if (scan) await this.workspace.scan();
+    if (this.running) { this.pending = true; return this.running; }
+    this.running = (async () => {
+      do {
+        this.pending = false;
+        const next = new Map();
+        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
+          if (this.disposed) return;
+          const found = this.locate(root.id, root.values.anchor);
+          if (!found.doc) continue;
+          const doc = found.doc;
+          const raw = await this.app.vault.read(doc.file);
+          if (!this.healthy() || !this.validDocument(doc) || digest(raw) !== doc.source.documentHash) continue;
+          next.set(root.id, { ...resolveAnchor(root.values.anchor, raw), path: doc.source.path, documentHash: digest(raw), anchor: JSON.stringify(root.values.anchor) });
+        }
+        const changed = !equal([...next], [...this.locations]); this.locations = next;
+        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+      } while (this.pending && !this.disposed);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+  documents() {
+    if (!this.healthy()) return [];
+    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
+  }
+  query(filters = {}) {
+    const api = this.plugin.api;
+    if (!api || this.disposed) return [];
+    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
+  }
+  // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
+  // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
+  archived(kind, id) {
+    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
+    if (kind !== "document") return false;
+    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
+    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
+    const bound = this.bindings.get(id)?.file;
+    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
+  }
+  revision(kind, id) {
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
+    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
+    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
+  }
+  canWrite(kind, id) {
+    if (!this.healthy()) return false;
+    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
+    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
+  }
+  async capture({ path, expectedHash, from = 0, to = 0 }) {
+    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
+    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
+    await this.verify(doc, actor, expectedHash);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
+    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
+  }
+  async verify(doc, actor, expectedHash) {
+    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
+    const raw = await this.app.vault.read(doc.file);
+    this.workspace.assertSourceEditor(doc, doc.file, actor);
+    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
+    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
+    return raw;
+  }
+  async mutate(id, patch, options = {}) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
+    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
+    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
+    const values = { ...previous?.values, ...clone(patch) };
+    const doc = this.sourceFor(values, id);
+    if (!doc) throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
+    const raw = await this.verify(doc, actor, options.expectedSourceHash);
+    if (patch.anchor) {
+      validateAnchor(patch.anchor);
+      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
+      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
+    }
+    const check = async () => {
+      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
+      if (values.parentId) {
+        const root = this.journal.get("comment", values.documentId);
+        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
+        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
+        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
+      }
+      await this.verify(doc, actor, options.expectedSourceHash);
+      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
+      await options.beforeWrite?.();
+    };
+    await check();
+    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
+    this.schedule(); return result;
+  }
+  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
+    validateFields("comment", { text, parentId });
+    options = reviewedOptions(options);
+    const id = newId();
+    if (topicKind === "document") {
+      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
+      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
+      const root = topicId ? this.journal.get("comment", topicId) : null;
+      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
+      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
+    }
+    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
+    const api = this.plugin.api, actor = api.getActor();
+    let topic = api.get(topicKind, topicId);
+    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+    if (topic.source) {
+      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+      await this.workspace.verifyCandidate(topic, actor);
+      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
+    }
+    const beforeWrite = async () => {
+      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topicKind, topicId);
+      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
+      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
+  }
+  async edit(id, patch, options) {
+    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    return this.update(id, patch, options);
+  }
+  async update(id, patch, options) {
+    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
+    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
+    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
+    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
+    const beforeWrite = async () => {
+      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = api.get(topic.kind, topic.id);
+      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
+      assertCanEdit(current, actor);
+      if (target?.source) {
+        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
+        await this.workspace.verifyCandidate(target, actor);
+      }
+      await options.beforeWrite?.();
+    };
+    await beforeWrite();
+    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
+  }
+  async resolve(id, resolved, options) {
+    const record = this.journal.get("comment", id);
+    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
+    return this.update(id, { resolved }, options);
+  }
+  // Full deletion of the actor's own comment through Identity: a deletion receipt hides it from every view with its
+  // replies (a document root takes the whole thread) and their reactions. The events stay in the vault and Git, so
+  // `undo(id)` or an agent can restore them. Bindings and resolved locations of hidden roots are dropped at once, so
+  // margins and underlines update without waiting for the next refresh.
+  async remove(id, options = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
+    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
+    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
+    let moved = false;
+    for (const key of Array.isArray(keys) ? keys : []) {
+      if (!String(key).startsWith("comment/")) continue;
+      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
+      this.bindings.delete(removed); moved ||= located;
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
+    return keys;
+  }
+  // The newest of the actor's deletions among `ids` that is still undoable in place ({ id, mode, until, receipt? }),
+  // or null. Views that list threads keep a vanished thread on screen while it returns a value.
+  pendingUndo(ids, now = Date.now()) {
+    if (this.disposed) return null;
+    const actor = this.plugin.getActor();
+    let best = null;
+    for (const id of ids || []) {
+      const record = this.journal.get("comment", id);
+      let hidden = null;
+      if (!record) { try { hidden = this.journal.hidden?.("comment", id) || null; } catch { hidden = null; } }
+      const found = recentDeletion(record, hidden, actor, now);
+      if (found && (!best || found.until > best.until)) best = { id, ...found };
+    }
+    return best;
+  }
+  // Undoes the actor's own deletion of comment `id`: removes the deletion receipt that hides it (its events return),
+  // or clears the soft delete with the reviewed comment and topic revisions.
+  async undo(id) {
+    const record = this.journal.get("comment", id), actor = this.plugin.getActor();
+    if (!record) {
+      const hidden = this.journal.hidden?.("comment", id);
+      if (!hidden) throw new Error("This item no longer exists. Refresh to see the current list.");
+      if (hidden.actor !== actor) throw new Error("Only the member who deleted these items can restore them.");
+      if (typeof this.plugin.restore !== "function") throw new Error("Update Orbit Identity to delete comments.");
+      const keys = await this.plugin.restore(hidden.receipt);
+      this.schedule(); return keys;
+    }
+    if (record.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
+    if (!record.values.deleted) return record;
+    const topic = commentTopic(record.values);
+    return this.edit(id, { deleted: false }, { ...this.revision(topic.kind, topic.id), expectedHeads: record.heads });
+  }
+  async reattach(id, anchor, options) {
+    const root = this.journal.get("comment", id);
+    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
+    return this.mutate(id, { anchor }, options);
+  }
+  reactions(id) {
+    const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
+    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
+  }
+  async react(id, value, options = {}) {
+    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
+    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
+    const record = this.journal.get("comment", id);
+    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
+    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
+    const check = async () => {
+      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
+      const current = this.journal.get("comment", id);
+      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
+      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
+      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
+      if (topic.kind === "document") {
+        const doc = this.sourceFor(current.values, id);
+        if (!doc) throw new Error("Document identity is unavailable.");
+        await this.verify(doc, actor, options.expectedSourceHash);
+      } else {
+        assertCanEdit(target, actor);
+        if (target.source) {
+          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
+          await this.workspace.verifyCandidate(target, actor);
+        }
+      }
+    };
+    await check();
+    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
+      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
+    }));
+  }
+  async open(id, { source = false, anchor = null } = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("Comment is unavailable.");
+    const topic = commentTopic(record.values);
+    if (topic.kind !== "document") {
+      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
+      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
+      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
+      return consumer.openDiscussion(topic.id, { anchor });
+    }
+    if (!source) {
+      const api = this.app.plugins.plugins["orbit-comments"]?.api;
+      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open the comment sidebar.");
+      return api.open({ topicId: topic.id, anchor });
+    }
+    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
+    const doc = this.sourceFor(root?.values || {}, topic.id);
+    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
+    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
+    // Detached/ambiguous ranges open only the proven document, never a guessed range.
+    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
+    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : 0 } });
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true; clearTimeout(this.timer);
+    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
+    this.bindings.clear(); this.locations.clear();
+  }
+}
+
+// Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
+const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
+  .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
+const createdAt = record => record?.history?.[0]?.at || "";
+const touchedAt = record => record?.history?.at(-1)?.at || "";
+
+// Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
+// comment topic (task | decision | document) that renderDiscussion and drafts use.
+// `archived(topicKind, id)` hides threads whose source moved into an archive.
+function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
+  const groups = new Map(), who = member === "@me" ? actor : member;
+  for (const comment of comments) {
+    const topic = commentTopic(comment.values); if (!topic.id) continue;
+    const key = `${topic.kind}:${topic.id}`;
+    if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
+    groups.get(key).comments.push(comment);
+  }
+  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
+  const query = text.trim().toLocaleLowerCase();
+  return [...groups.values()].map(group => {
+    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
+    const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
+    const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
+    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
+    const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
+      : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
+    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
+    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
+    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
+    if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
+    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
+    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
+    const target = who && who !== "@unassigned" ? who : actor;
+    const relevance = !target ? [] : [
+      authors.includes(target) && "author", record?.values.owner === target && "owner",
+      group.kind !== "decision" && participants.includes(target) && "assignee", group.kind === "decision" && participants.includes(target) && "eligible",
+      mentioned.has(target) && "mentioned",
+    ].filter(Boolean);
+    const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
+    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
+      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
+      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", resolved: Boolean(record?.values.resolved) };
+  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
+    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
+    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
+}
+module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS };
+
+},
+"orbit-collab-core/comment-reactions.js": (module, exports) => {
+"use strict";
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+// A member has exactly one actor-owned record per comment, not a counter on it.
+function reactionSummary(records, commentId, actor) {
+  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
+  const groups = new Map();
+  for (const record of records) {
+    if (record.values?.commentId !== commentId) continue;
+    const owner = record.values.owner;
+    if (!validLogin(owner) || record.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
+    if (!groups.has(owner)) groups.set(owner, new Map());
+    groups.get(owner).set(JSON.stringify([record.heads, record.values, record.conflicts]), record);
+  }
+  for (const [owner, versions] of groups) {
+    const record = [...versions.values()][0], value = record.values.value;
+    if (versions.size !== 1 || Object.keys(record.conflicts || {}).length || !["like", "dislike", "neutral"].includes(value)) { result.excluded++; continue; }
+    if (value !== "neutral") result[value]++;
+    if (owner === actor) result.own = value;
+  }
+  return result;
+}
+module.exports = { reactionSummary };
 
 },
 "orbit-collab-core/comment-panel.js": (module, exports) => {
@@ -5294,183 +8005,11 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
 module.exports = { liveMarkdown };
 
 },
-"orbit-comments/src/reading-selection.js": (module, exports) => {
-"use strict";
-const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { exactSectionMap, stackedRanges, attachedRanges } = __orbitUse("orbit-collab-core/comment-ranges.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
-function textNodes(container) {
-  const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
-  let node;
-  while ((node = walker.nextNode())) if (!node.parentElement?.closest("button, .orbit-comment-panel, .orbit-discussion, .orbit-live-editor, .orbit-comment-selection, .orbit-comment-reading-marks")) nodes.push(node);
-  return nodes;
-}
-function offsetOf(nodes, node, offset) {
-  let n = 0;
-  for (const text of nodes) { if (text === node && offset >= 0 && offset <= text.textContent.length) return n + offset; n += text.textContent.length; }
-  return null;
-}
-function domRange(doc, nodes, from, to) {
-  const range = doc.createRange(); let n = 0, start = false, end = false;
-  for (const node of nodes) {
-    const size = node.textContent.length;
-    if (!start && from >= n && from < n + size) { range.setStart(node, from - n); start = true; }
-    if (to > n && to <= n + size) { range.setEnd(node, to - n); end = true; break; }
-    n += size;
-  }
-  return start && end ? range : null;
-}
-function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
-  const doc = container.ownerDocument, win = doc.defaultView, toolbar = plugin.toolbar(doc), source = {};
-  const overlay = doc.createElement("div"); overlay.className = "orbit-comment-reading-marks"; overlay.setAttribute("aria-hidden", "true"); doc.body.appendChild(overlay);
-  let alive = true, frame = null;
-  function context() {
-    const api = plugin.provider(), snapshot = plugin.sourceSnapshots.get(path);
-    if (!alive || !container.isConnected || !snapshot || (expectedFile && snapshot.file !== expectedFile) || !api?.comments.documents().some(d => d.path === path && d.documentHash === snapshot.hash)) return null;
-    const nodes = textNodes(container), rendered = nodes.map(n => n.textContent).join("");
-    const mapping = exactSectionMap(snapshot.text, { ...info, text: normalized(info.text) }, rendered);
-    return { api, snapshot, nodes, mapping };
-  }
-  function select() {
-    const selection = doc.getSelection?.();
-    if (!selection?.rangeCount || selection.isCollapsed || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) {
-      if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source);
-      return;
-    }
-    const range = selection.getRangeAt(0).cloneRange(), ctx = context();
-    if (!ctx) { toolbar.hide(source); return; }
-    const from = offsetOf(ctx.nodes, range.startContainer, range.startOffset), to = offsetOf(ctx.nodes, range.endContainer, range.endOffset);
-    const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
-    const anchor = () => alive && container.isConnected ? range.getBoundingClientRect() : null;
-    anchor.ownerDocument = doc;
-    toolbar.show({ source, anchor, refused: !valid, activate: () => { void plugin.run(async () => {
-      if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
-      const current = context();
-      if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
-      await plugin.captureReading(path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, container);
-    }); } });
-  }
-  function draw() {
-    frame = null; overlay.replaceChildren(); const ctx = context(); if (!ctx?.mapping) return;
-    const segments = stackedRanges(attachedRanges(ctx.api, path, ctx.snapshot.hash), ctx.snapshot.text.length), occupied = [];
-    for (const segment of segments) {
-      const from = Math.max(0, segment.from - ctx.mapping.from), to = Math.min(ctx.mapping.length, segment.to - ctx.mapping.from);
-      if (to <= from) continue;
-      const range = domRange(doc, ctx.nodes, from, to); if (!range) continue;
-      for (const rect of range.getClientRects()) for (const mark of segment.marks) {
-        if (!rect.width || rect.bottom < 0 || rect.top > win.innerHeight) continue;
-        let top = rect.bottom + mark.lane * 3;
-        // Wrapping can bring disjoint source segments to one visual row. Never
-        // paint over an existing author's bar even in that case.
-        while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
-        occupied.push({ left: rect.left, right: rect.right, top });
-        const line = doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = mark.topicId;
-        // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
-        if (plugin.flashing?.id === mark.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
-        Object.assign(line.style, { left: `${rect.left}px`, top: `${top}px`, width: `${rect.width}px`, backgroundColor: `hsl(${mark.hue} 65% 50%)` }); overlay.appendChild(line);
-      }
-    }
-  }
-  function redraw() { if (frame === null && alive) frame = win.requestAnimationFrame(draw); }
-  const refs = [], listeners = [];
-  const listen = (target, event, callback, capture) => { target.addEventListener(event, callback, capture); listeners.push(() => target.removeEventListener(event, callback, capture)); };
-  for (const event of ["selectionchange", "pointerup", "mouseup", "keyup"]) listen(doc, event, select);
-  listen(doc, "scroll", redraw, true); listen(win, "resize", redraw);
-  for (const event of ["orbit-comments:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed"]) refs.push(plugin.app.workspace.on(event, () => { select(); redraw(); }));
-  plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(redraw);
-  const resize = win.ResizeObserver ? new win.ResizeObserver(redraw) : null; resize?.observe(container); redraw();
-  owner.register(() => { alive = false; plugin.readingRefresh.delete(redraw); if (frame !== null) win.cancelAnimationFrame(frame); resize?.disconnect(); for (const off of listeners) off(); for (const ref of refs) plugin.app.workspace.offref(ref); overlay.remove(); toolbar.hide(source); });
-}
-const lineCache = new WeakMap();
-function lineStarts(snapshot) {
-  let starts = lineCache.get(snapshot);
-  if (!starts) { starts = [0]; for (let at = snapshot.text.indexOf("\n"); at !== -1; at = snapshot.text.indexOf("\n", at + 1)) starts.push(at + 1); lineCache.set(snapshot, starts); }
-  return starts;
-}
-// Client top of source offset `from` inside a rendered section, or null unless the section's whole rendered
-// text equals its saved source lines: the same strict rule as Reading capture, never a phrase search.
-function sectionTop(container, info, snapshot, from) {
-  const starts = lineStarts(snapshot);
-  if (!Number.isInteger(from) || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd) || info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= starts.length) return null;
-  const start = starts[info.lineStart], end = info.lineEnd + 1 < starts.length ? starts[info.lineEnd + 1] - 1 : snapshot.text.length;
-  if (from < start || from >= end) return null;
-  const nodes = textNodes(container), rendered = nodes.map(node => node.textContent).join("");
-  if (rendered.length !== end - start || snapshot.text.slice(start, end) !== rendered) return null;
-  const rect = domRange(container.ownerDocument, nodes, from - start, from - start + 1)?.getClientRects?.()[0];
-  return rect && Number.isFinite(rect.top) ? rect.top : null;
-}
-module.exports = { trackReadingSelection, textNodes, offsetOf, domRange, sectionTop };
-
-},
-"orbit-collab-core/comment-ranges.js": (module, exports) => {
-"use strict";
-const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
-// Partition at every endpoint. One decoration per segment carries every author's
-// distinct lane, so nested CM marks never overwrite an earlier underline.
-function stackedRanges(ranges, length) {
-  const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
-  const points = [...new Set(valid.flatMap(r => [r.from, r.to]))].sort((a, b) => a - b), result = [];
-  const lanes = new Map(), ends = [], hues = new Map();
-  // Same member color as avatars and mention pills (roster slot, hash fallback).
-  const hue = owner => { if (!hues.has(owner)) hues.set(owner, personColor(owner)); return hues.get(owner); };
-  for (const range of [...valid].sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id))) {
-    const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
-    ends[index] = range.to; lanes.set(range.id, index);
-  }
-  for (let i = 0; i < points.length - 1; i++) {
-    const from = points[i], to = points[i + 1];
-    const marks = valid.filter(r => r.from <= from && r.to >= to).map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
-    if (marks.length) result.push({ from, to, marks });
-  }
-  return result;
-}
-function underlineStyle(marks) {
-  const depth = Math.max(...marks.map(mark => mark.lane)) + 1;
-  return `background-image:${marks.map(m => `linear-gradient(hsl(${m.hue} 65% 50%),hsl(${m.hue} 65% 50%))`).join(",")};background-size:${marks.map(() => "100% 2px").join(",")};background-position:${marks.map(m => `left bottom ${m.lane * 3}px`).join(",")};background-repeat:no-repeat;padding-bottom:${depth * 3}px;line-height:calc(1.5em + ${depth * 3}px)`;
-}
-const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// Distinct live authors of every conflict-free document thread: one underline lane each. Resolved
-// threads keep an entry without owners, so a margin card can still show them.
-function threadOwners(api) {
-  const comments = api?.list?.("comment") || [], result = new Map();
-  for (const root of comments) if (root.values.documentId === root.id && !root.values.parentId && !conflicted(root)) result.set(root.id, { resolved: Boolean(root.values.resolved), owners: new Set() });
-  for (const record of comments) { const entry = result.get(record.values.documentId); if (entry && !entry.resolved && !record.values.deleted && !conflicted(record)) entry.owners.add(record.values.owner); }
-  return new Map([...result].map(([id, entry]) => [id, { resolved: entry.resolved, owners: [...entry.owners] }]));
-}
-// Display anchors of the threads on `path` at `rawHash`: proven `attached` offsets (BOM-stripped, LF), or
-// `pending` while the service rechecks a changed source. Pending entries carry no offsets; a caller may keep
-// its previously proven range for display only. Capture and writes never use these values.
-function documentAnchors(api, path, rawHash) {
-  if (!api?.comments?.documents().some(doc => doc.path === path && doc.documentHash === rawHash)) return [];
-  return [...threadOwners(api)].flatMap(([topicId, { resolved, owners }]) => {
-    const location = api.comments.location(topicId);
-    if (location.status === "attached" && location.path === path && location.documentHash === rawHash && location.to > location.from) return [{ topicId, status: "attached", from: location.from, to: location.to, resolved, owners }];
-    return location.status === "pending" && location.path === path ? [{ topicId, status: "pending", from: null, to: null, resolved, owners }] : [];
-  });
-}
-function attachedRanges(api, path, rawHash) {
-  return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved)
-    .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
-}
-// Strict mapping: a rendered section's complete text must equal its source.
-// Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
-// selection; we never search for the selected phrase elsewhere in the document.
-function exactSectionMap(source, info, rendered) {
-  if (source !== info.text || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
-  const lines = source.split("\n");
-  if (info.lineStart < 0 || info.lineEnd < info.lineStart || info.lineEnd >= lines.length) return null;
-  const section = lines.slice(info.lineStart, info.lineEnd + 1).join("\n");
-  if (section !== rendered) return null;
-  return { from: lines.slice(0, info.lineStart).reduce((n, line) => n + line.length + 1, 0), length: rendered.length };
-}
-module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap };
-
-},
 "orbit-comments/src/editor-extension.js": (module, exports) => {
 "use strict";
 const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { stackedRanges, documentAnchors, threadOwners, underlineStyle } = __orbitUse("orbit-collab-core/comment-ranges.js");
-const { editorRail } = __orbitUse("orbit-comments/src/margin.js");
+const { editorRail, pickThread } = __orbitUse("orbit-comments/src/margin.js");
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
   const { ViewPlugin, Decoration } = require("@codemirror/view");
@@ -5599,6 +8138,21 @@ function createCommentsExtension(plugin) {
       this.send(refresh.of(null));
     }
     hover(id) { if (this.hovered !== id) this.send(hover.of(id)); }
+    // Underlined threads at the cursor (ends included) or meeting the selection; a folding margin opens the one
+    // pickThread chooses. Resolved threads have no underline and never count.
+    threadsAt(from, to) {
+      const found = [];
+      for (const [id, range] of this.anchors) {
+        if (!(this.owners.get(id) || []).length) continue;
+        if (from === to ? range.from <= from && from <= range.to : range.from < to && from < range.to) found.push({ id, from: range.from, to: range.to, created: this.rail?.cards.get(id)?.created });
+      }
+      return found;
+    }
+    trackCursor() {
+      if (!this.rail?.foldable) return;
+      const { from, to } = this.view.state.selection.main;
+      this.rail.cursorAt(pickThread(this.threadsAt(from, to)));
+    }
     selection() {
       const token = this.selectionToken = {}, context = this.current(), selection = this.view.state.selection;
       const toolbar = plugin.toolbar(this.view.dom.ownerDocument);
@@ -5642,6 +8196,8 @@ function createCommentsExtension(plugin) {
       }
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
+      // The cursor entering, leaving or switching underlined text; typing inside one range keeps the same thread.
+      if (refreshed || update.selectionSet || update.docChanged) this.trackCursor();
     }
     destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
@@ -5654,8 +8210,12 @@ function createCommentsExtension(plugin) {
     mouseleave() { this.rail?.highlight([]); return false; },
     click(event) {
       const mark = event.target.closest?.(".orbit-comment-underline");
-      if (!mark || !this.view.state.selection.main.empty) return false;
-      const topicId = mark.getAttribute("data-orbit-topics")?.split(" ")[0];
+      if (!this.view.state.selection.main.empty) return false;
+      // A plain click in the text outside any underline folds a folding margin that is not in use.
+      if (!mark) { this.rail?.textClick(); return false; }
+      const topics = mark.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || [];
+      // Overlapping threads: a folding margin takes the innermost, then the earliest (as the cursor does).
+      const topicId = this.rail?.foldable ? pickThread(topics.map(id => ({ id, ...this.anchors.get(id), created: this.rail.cards.get(id)?.created }))) || topics[0] : topics[0];
       // A visible margin expands the note in place; otherwise the sidebar opens the thread. The caret stays in the note.
       if (topicId && !this.rail?.activate(topicId)) void plugin.run(() => plugin.open({ topicId, focus: false }));
       return false;
@@ -5710,417 +8270,6 @@ class SelectionToolbar {
   hide(source) { if (source && this.snapshot?.source !== source) return; this.snapshot = null; this.control.hidden = true; }
 }
 module.exports = { SelectionToolbar };
-
-},
-"orbit-collab-core/comments.js": (module, exports) => {
-"use strict";
-
-const { newId, validateFields } = __orbitUse("orbit-collab-core/core.js");
-const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const clone = value => JSON.parse(JSON.stringify(value));
-const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual || [])].sort(), [...expected].sort());
-const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
-
-// One journal; this service owns only disposable source bindings/resolution caches.
-// A document topic UUID is its first comment ID, never a path-derived ID.
-class CommentsService {
-  constructor(plugin) {
-    this.version = 1; this.plugin = plugin; this.app = plugin.app;
-    this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
-  }
-  get workspace() { return this.plugin.workspaceService; }
-  get journal() { return this.plugin.journal; }
-  // Orbit Comments registers this service with Identity, which can replace it while the host stays loaded:
-  // start once, never after dispose, and release the listeners on dispose (the host also drops them on unload).
-  start() {
-    if (this.started || this.disposed) return;
-    this.started = true;
-    this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
-    for (const ref of this.refs) this.plugin.registerEvent(ref);
-    this.schedule();
-  }
-  schedule() {
-    if (this.disposed) return;
-    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(() => {}); }, 150);
-  }
-  healthy() { return !this.disposed && !this.plugin.disposed && !this.workspace.scopeError && !this.workspace.diagnostics.length && !this.journal.errors().length && this.plugin.settingsTrusted !== false; }
-  locate(id, anchor) {
-    if (!this.healthy() || !anchor) return { status: "detached" };
-    const signature = JSON.stringify(anchor), binding = this.bindings.get(id);
-    const docs = [...this.workspace.documents.values()];
-    if (anchor.documentKey) {
-      const matches = docs.filter(doc => doc.documentKey === anchor.documentKey);
-      if (matches.length > 1) return { status: "ambiguous" };
-      if (matches.length === 1 && (!binding || binding.signature !== signature || binding.file === matches[0].file)) {
-        const doc = matches[0];
-        if (this.validDocument(doc)) { this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc }; }
-      }
-    } else if (binding?.signature === signature) {
-      const doc = docs.find(doc => doc.file === binding.file);
-      if (doc && this.validDocument(doc)) return { status: "located", doc };
-      // Do not transfer identity to a replacement, even when the path is reused.
-      return { status: "detached" };
-    } else {
-      // After a reload or on another device, the page at the captured path keeps its threads through later edits. This
-      // binds the page only: a range still attaches solely to its exact unique quotation with exact context
-      // (resolveAnchor), so text that changed shows a detached range, never a guessed one.
-      const doc = this.workspace.documents.get(anchor.path);
-      if (doc && this.validDocument(doc)) {
-        this.bindings.set(id, { signature, file: doc.file }); return { status: "located", doc };
-      }
-    }
-    return { status: "detached" };
-  }
-  validDocument(doc) {
-    return doc.file.path === doc.source.path && this.app.vault.getAbstractFileByPath(doc.source.path) === doc.file && this.workspace.allowedSource(doc.source.path);
-  }
-  sourceFor(values, id) {
-    const root = values.parentId ? this.journal.get("comment", values.documentId) : { id, values };
-    if (!root || conflict(root)) return null;
-    return this.locate(root.id, root.values.anchor).doc || null;
-  }
-  location(id) {
-    const root = this.journal.get("comment", id);
-    const found = this.locate(id, root?.values.anchor);
-    if (!found.doc) return { status: found.status };
-    const cached = this.locations.get(id);
-    if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
-    const { anchor, ...result } = cached; return clone(result);
-  }
-  async refresh({ scan = false } = {}) {
-    if (scan) await this.workspace.scan();
-    if (this.running) { this.pending = true; return this.running; }
-    this.running = (async () => {
-      do {
-        this.pending = false;
-        const next = new Map();
-        for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
-          if (this.disposed) return;
-          const found = this.locate(root.id, root.values.anchor);
-          if (!found.doc) continue;
-          const doc = found.doc;
-          const raw = await this.app.vault.read(doc.file);
-          if (!this.healthy() || !this.validDocument(doc) || digest(raw) !== doc.source.documentHash) continue;
-          next.set(root.id, { ...resolveAnchor(root.values.anchor, raw), path: doc.source.path, documentHash: digest(raw), anchor: JSON.stringify(root.values.anchor) });
-        }
-        const changed = !equal([...next], [...this.locations]); this.locations = next;
-        if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-      } while (this.pending && !this.disposed);
-    })().finally(() => { this.running = null; });
-    return this.running;
-  }
-  documents() {
-    if (!this.healthy()) return [];
-    return [...this.workspace.documents.values()].filter(doc => this.validDocument(doc)).map(doc => ({ path: doc.source.path, documentHash: doc.source.documentHash, documentKey: doc.documentKey }));
-  }
-  query(filters = {}) {
-    const api = this.plugin.api;
-    if (!api || this.disposed) return [];
-    return discussionTopics({ tasks: api.list("task"), decisions: api.list("decision"), comments: api.list("comment"), actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id) }, filters);
-  }
-  // A thread whose source moved into an archive (or Obsidian's Excluded files) is not surfaced in Posts, the Comments
-  // sidebar or reminders; its journal events stay untouched. Only paths are compared; archived files are never read.
-  archived(kind, id) {
-    if (kind === "task") return Boolean(this.workspace.archivedIds?.has(id)) && !this.plugin.api?.get("task", id);
-    if (kind !== "document") return false;
-    const root = this.journal.get("comment", id), anchor = root?.values.anchor;
-    if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
-    const bound = this.bindings.get(id)?.file;
-    return archivedPath(anchor.path, this.app) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path));
-  }
-  revision(kind, id) {
-    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
-    if (!record || (conflict(record) && !(kind === "document" && record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))))) throw new Error("The comment topic is unavailable or conflicted.");
-    const source = kind === "document" ? this.sourceFor(record.values, record.id)?.source : record.source;
-    return { expectedTopicHeads: [...record.heads], ...(source ? { expectedSourceHash: source.documentHash } : {}) };
-  }
-  canWrite(kind, id) {
-    if (!this.healthy()) return false;
-    const record = kind === "document" ? this.journal.get("comment", id) : this.plugin.api.get(kind, id);
-    return kind === "document" ? Boolean(record && (!conflict(record) || record.values.owner === this.plugin.getActor() && Object.keys(record.conflicts).every(field => ["text", "deleted"].includes(field))) && canEdit(this.sourceFor(record.values, id), this.plugin.getActor())) : canEdit(record, this.plugin.getActor());
-  }
-  async capture({ path, expectedHash, from = 0, to = 0 }) {
-    const actor = this.plugin.getActor(), doc = this.workspace.documents.get(path);
-    if (!doc || !this.healthy() || doc.source.documentHash !== expectedHash) throw new Error("Save and reindex the document before capturing a comment.");
-    await this.verify(doc, actor, expectedHash);
-    const raw = await this.app.vault.read(doc.file);
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    if (digest(raw) !== expectedHash) throw new Error("Source changed before capturing the comment.");
-    return captureAnchor(path, raw, { from, to, documentKey: doc.documentKey });
-  }
-  async verify(doc, actor, expectedHash) {
-    if (!this.healthy() || typeof expectedHash !== "string" || expectedHash !== doc.source.documentHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    this.workspace.assertSourceEditor(doc, doc.file, actor); assertCanEdit(doc, actor);
-    const raw = await this.app.vault.read(doc.file);
-    this.workspace.assertSourceEditor(doc, doc.file, actor);
-    if (!this.healthy() || digest(raw) !== expectedHash) throw new Error("Source revision changed. Refresh and review before commenting.");
-    assertCanEdit(this.workspace.documentSnapshot(doc.source.path, raw), actor);
-    return raw;
-  }
-  async mutate(id, patch, options = {}) {
-    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
-    const actor = this.plugin.getActor(), previous = this.journal.get("comment", id);
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Provide expectedHeads for a comment write.");
-    if (!heads(previous?.heads, options.expectedHeads)) throw new Error("Comment changed. Refresh and review before saving.");
-    if (previous && previous.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
-    if (previous && ["taskId", "decisionId", "documentId", "parentId"].some(field => Object.hasOwn(patch, field) && patch[field] !== (previous.values[field] || ""))) throw new Error("Comment topic and parent are immutable.");
-    const values = { ...previous?.values, ...clone(patch) };
-    const doc = this.sourceFor(values, id);
-    if (!doc) throw new Error("Document identity is detached or ambiguous. Explicitly reattach it before writing.");
-    const raw = await this.verify(doc, actor, options.expectedSourceHash);
-    if (patch.anchor) {
-      validateAnchor(patch.anchor);
-      const expected = captureAnchor(doc.source.path, raw, { from: patch.anchor.from, to: patch.anchor.to, documentKey: doc.documentKey });
-      if (!equal(expected, patch.anchor)) throw new Error("The captured document anchor changed. Capture it again.");
-    }
-    const check = async () => {
-      if (this.plugin.commentsService !== this || this.disposed) throw new Error("Comments provider changed. Review before saving.");
-      if (values.parentId) {
-        const root = this.journal.get("comment", values.documentId);
-        if (!root || !heads(root.heads, options.expectedTopicHeads)) throw new Error("Document thread changed. Review it before replying.");
-        if (!previous && root.values.resolved) throw new Error("Reopen the resolved thread before replying.");
-        if (!previous && !heads(this.journal.get("comment", values.parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review it before replying.");
-      }
-      await this.verify(doc, actor, options.expectedSourceHash);
-      if (this.sourceFor(values, id)?.file !== doc.file) throw new Error("Document identity changed before commenting.");
-      await options.beforeWrite?.();
-    };
-    await check();
-    const result = await this.plugin.withJournal(() => this.journal.mutate("comment", id, patch, { ...options, beforeWrite: check }));
-    this.schedule(); return result;
-  }
-  async add({ topicKind, topicId, text, parentId = "", anchor, ...options }) {
-    validateFields("comment", { text, parentId });
-    options = reviewedOptions(options);
-    const id = newId();
-    if (topicKind === "document") {
-      if (anchor && topicId) throw new Error("New document threads cannot reuse a topic ID.");
-      if (!topicId && parentId) throw new Error("A new document thread cannot have a parent.");
-      const root = topicId ? this.journal.get("comment", topicId) : null;
-      if (topicId && (!root || conflict(root) || !heads(root.heads, options.expectedTopicHeads))) throw new Error("Document thread changed. Review it before replying.");
-      return this.mutate(id, { taskId: "", decisionId: "", documentId: topicId || id, parentId: topicId ? parentId || topicId : "", anchor: topicId ? null : anchor, text, deleted: false, resolved: false }, { ...options, expectedHeads: [] });
-    }
-    if (!["task", "decision"].includes(topicKind)) throw new Error("Unknown comment topic.");
-    const api = this.plugin.api, actor = api.getActor();
-    let topic = api.get(topicKind, topicId);
-    if (!topic || !heads(topic.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-    if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-    if (topic.source) {
-      if (topic.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-      await this.workspace.verifyCandidate(topic, actor);
-      topic = await this.workspace.pinTask(topicId, { expectedHeads: options.expectedTopicHeads });
-    }
-    const beforeWrite = async () => {
-      if (this.plugin.api !== api || this.plugin.commentsService !== this || this.disposed || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = api.get(topicKind, topicId);
-      if (!current || !heads(current.heads, topic.heads)) throw new Error("Topic changed. Review before commenting.");
-      assertCanEdit(current, actor);
-      if (parentId && !heads(this.journal.get("comment", parentId)?.heads, options.expectedParentHeads)) throw new Error("Reply target changed. Review before replying.");
-      if (topic.source) await this.workspace.verifyCandidate(topic, actor);
-    };
-    await beforeWrite();
-    return this.plugin.mutate("comment", id, { taskId: topicKind === "task" ? topicId : "", decisionId: topicKind === "decision" ? topicId : "", parentId, text, deleted: false }, { expectedHeads: [], beforeWrite });
-  }
-  async edit(id, patch, options) {
-    if (!patch || Object.keys(patch).some(key => !["text", "deleted"].includes(key))) throw new Error("Comment edits support text and deleted only.");
-    const record = this.journal.get("comment", id);
-    if (!record || !Array.isArray(options?.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    return this.update(id, patch, options);
-  }
-  async update(id, patch, options) {
-    validateFields("comment", patch); patch = clone(patch); options = reviewedOptions(options);
-    const record = this.journal.get("comment", id), api = this.plugin.api, actor = api.getActor();
-    if (record.values.documentId) return this.plugin.mutate("comment", id, patch, options);
-    const topic = commentTopic(record.values), target = api.get(topic.kind, topic.id);
-    const beforeWrite = async () => {
-      if (this.disposed || this.plugin.commentsService !== this || this.plugin.api !== api || api.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = api.get(topic.kind, topic.id);
-      if (!current || !heads(current.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before commenting.");
-      assertCanEdit(current, actor);
-      if (target?.source) {
-        if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before commenting.");
-        await this.workspace.verifyCandidate(target, actor);
-      }
-      await options.beforeWrite?.();
-    };
-    await beforeWrite();
-    return this.plugin.mutate("comment", id, patch, { ...options, beforeWrite });
-  }
-  async resolve(id, resolved, options) {
-    const record = this.journal.get("comment", id);
-    if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
-    return this.update(id, { resolved }, options);
-  }
-  // True deletion of the actor's own comment through Identity: its replies (a document root takes the whole thread)
-  // and their reactions go too, with no placeholder. Bindings and resolved locations of removed roots are dropped
-  // at once, so margins and underlines update without waiting for the next refresh.
-  async remove(id, options = {}) {
-    const record = this.journal.get("comment", id);
-    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
-    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
-    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
-    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
-    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
-    let moved = false;
-    for (const key of Array.isArray(keys) ? keys : []) {
-      if (!String(key).startsWith("comment/")) continue;
-      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
-      this.bindings.delete(removed); moved ||= located;
-    }
-    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
-    this.schedule();
-    return keys;
-  }
-  async reattach(id, anchor, options) {
-    const root = this.journal.get("comment", id);
-    if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
-    return this.mutate(id, { anchor }, options);
-  }
-  reactions(id) {
-    const { reactionSummary } = __orbitUse("orbit-collab-core/comment-reactions.js");
-    return reactionSummary(this.journal.list("reaction"), id, this.plugin.getActor());
-  }
-  async react(id, value, options = {}) {
-    validateFields("reaction", { commentId: id, value }); options = reviewedOptions(options);
-    const api = this.plugin.api, actor = this.plugin.getActor(), reactionId = `${id}--${actor}`;
-    const record = this.journal.get("comment", id);
-    if (!record || !Array.isArray(options.expectedHeads) || !Array.isArray(options.expectedCommentHeads)) throw new Error("Review comment and own reaction revisions before reacting.");
-    const expectedCommentHeads = [...options.expectedCommentHeads], topic = commentTopic(record.values);
-    const check = async () => {
-      if (!this.healthy() || this.plugin.api !== api || this.plugin.commentsService !== this || this.plugin.getActor() !== actor) throw new Error("Comments provider or actor changed before saving.");
-      const current = this.journal.get("comment", id);
-      if (!current || conflict(current) || current.values.deleted || !heads(current.heads, expectedCommentHeads)) throw new Error("Comment changed. Review before reacting.");
-      const target = topic.kind === "document" ? this.journal.get("comment", topic.id) : api.get(topic.kind, topic.id);
-      if (!target || conflict(target) || !heads(target.heads, options.expectedTopicHeads)) throw new Error("Topic changed. Review before reacting.");
-      if (topic.kind === "document") {
-        const doc = this.sourceFor(current.values, id);
-        if (!doc) throw new Error("Document identity is unavailable.");
-        await this.verify(doc, actor, options.expectedSourceHash);
-      } else {
-        assertCanEdit(target, actor);
-        if (target.source) {
-          if (target.source.documentHash !== options.expectedSourceHash) throw new Error("Source revision changed. Refresh before reacting.");
-          await this.workspace.verifyCandidate(target, actor);
-        }
-      }
-    };
-    await check();
-    return this.plugin.withJournal(() => this.journal.mutate("reaction", reactionId, { commentId: id, value }, {
-      expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
-    }));
-  }
-  async open(id, { source = false, anchor = null } = {}) {
-    const record = this.journal.get("comment", id);
-    if (!record) throw new Error("Comment is unavailable.");
-    const topic = commentTopic(record.values);
-    if (topic.kind !== "document") {
-      if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
-      const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
-      if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
-      if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
-      return consumer.openDiscussion(topic.id, { anchor });
-    }
-    if (!source) {
-      const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open the comment sidebar.");
-      return api.open({ topicId: topic.id, anchor });
-    }
-    await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
-    const doc = this.sourceFor(root?.values || {}, topic.id);
-    if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
-    if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
-    // Detached/ambiguous ranges open only the proven document, never a guessed range.
-    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
-    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : 0 } });
-  }
-  dispose() {
-    if (this.disposed) return;
-    this.disposed = true; clearTimeout(this.timer);
-    for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
-    this.bindings.clear(); this.locations.clear();
-  }
-}
-
-// Heading breadcrumb from the store's source record; accepts strings or {text|heading|title}.
-const headingsOf = source => (Array.isArray(source?.headings) ? source.headings : [])
-  .map(item => typeof item === "string" ? item : item?.text ?? item?.heading ?? item?.title ?? "").map(item => String(item).trim()).filter(Boolean);
-const createdAt = record => record?.history?.[0]?.at || "";
-const touchedAt = record => record?.history?.at(-1)?.at || "";
-
-// Posts data. `kind` is task | mention | request | decision | document; `topicKind` is the
-// comment topic (task | decision | document) that renderDiscussion and drafts use.
-// `archived(topicKind, id)` hides threads whose source moved into an archive.
-function discussionTopics({ tasks = [], decisions = [], comments = [], actor, members = [], location = () => ({ status: "detached" }), archived = () => false }, { member = "", text = "", path = "" } = {}) {
-  const groups = new Map(), who = member === "@me" ? actor : member;
-  for (const comment of comments) {
-    const topic = commentTopic(comment.values); if (!topic.id) continue;
-    const key = `${topic.kind}:${topic.id}`;
-    if (!groups.has(key)) groups.set(key, { ...topic, comments: [] });
-    groups.get(key).comments.push(comment);
-  }
-  for (const [key, group] of groups) if (archived(group.kind, group.id)) groups.delete(key);
-  const query = text.trim().toLocaleLowerCase();
-  return [...groups.values()].map(group => {
-    const record = group.kind === "document" ? comments.find(r => r.id === group.id && !r.values.parentId) : (group.kind === "task" ? tasks : decisions).find(r => r.id === group.id);
-    const source = group.kind === "document" ? { ...location(group.id) } : record?.source || { path: record?.values.note || "" };
-    const originalPath = group.kind === "document" ? record?.values.anchor?.path || "" : source.path || "";
-    const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
-    const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
-      : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
-    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
-    const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
-    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
-    for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
-    if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
-    const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
-    const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
-    const target = who && who !== "@unassigned" ? who : actor;
-    const relevance = !target ? [] : [
-      authors.includes(target) && "author", record?.values.owner === target && "owner",
-      group.kind !== "decision" && participants.includes(target) && "assignee", group.kind === "decision" && participants.includes(target) && "eligible",
-      mentioned.has(target) && "mentioned",
-    ].filter(Boolean);
-    const kind = group.kind === "task" && ["mention", "request"].includes(record?.nativeKind) ? record.nativeKind : group.kind;
-    return { ...group, kind, topicKind: group.kind, record, source, originalPath, path: source.path || originalPath || "", headings: headingsOf(group.kind === "document" ? null : record?.source),
-      title: title || "Unavailable topic", people: [...people], participants, authors, mentioned: [...mentioned],
-      commentCount: live.length, lastActivity, latest: ordered.at(-1) || null, relevance, relevantTo: target || "", resolved: Boolean(record?.values.resolved) };
-  }).filter(group => (!path || (group.source.path || group.originalPath) === path)
-    && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
-    && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
-}
-module.exports = { CommentsService, discussionTopics };
-
-},
-"orbit-collab-core/comment-reactions.js": (module, exports) => {
-"use strict";
-const { validLogin } = __orbitUse("orbit-collab-core/core.js");
-// A member has exactly one actor-owned record per comment, not a counter on it.
-function reactionSummary(records, commentId, actor) {
-  const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
-  const groups = new Map();
-  for (const record of records) {
-    if (record.values?.commentId !== commentId) continue;
-    const owner = record.values.owner;
-    if (!validLogin(owner) || record.id !== `${commentId}--${owner}`) { result.excluded++; continue; }
-    if (!groups.has(owner)) groups.set(owner, new Map());
-    groups.get(owner).set(JSON.stringify([record.heads, record.values, record.conflicts]), record);
-  }
-  for (const [owner, versions] of groups) {
-    const record = [...versions.values()][0], value = record.values.value;
-    if (versions.size !== 1 || Object.keys(record.conflicts || {}).length || !["like", "dislike", "neutral"].includes(value)) { result.excluded++; continue; }
-    if (value !== "neutral") result[value]++;
-    if (owner === actor) result.own = value;
-  }
-  return result;
-}
-module.exports = { reactionSummary };
 
 }
 };

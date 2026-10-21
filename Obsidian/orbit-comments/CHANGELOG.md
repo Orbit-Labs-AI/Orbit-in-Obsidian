@@ -6,27 +6,29 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Changed
 
+- The margin folds away while you do not use it: threads show as small markers at the right edge under a count chip, and the text stays centered. It opens when the pointer rests near the right edge (never during a text selection), when the cursor or a selection enters commented text (that thread expands and the cursor stays in the text; overlapping passages open the innermost, then the earliest), when you click a marker or the chip, start a comment or focus a note with the keyboard. It folds again about 1.2 seconds after the pointer leaves, on Escape or on a click in the text, but never while a draft, reply, edit, menu, delete confirmation or **Undo** is open. Where the margin needs room beside the text, opening it glides the text column to the left as before (narrowing and rewrapping on the way) while the notes slide in, and folding glides it back to the center; the line you are reading stays at the same height, and nothing folds or opens again by itself during the glide. Panes under 640 px keep the markers and the comments page. Turn **Fold comments when not in use** off to keep the margin open as before.
+- The margin header no longer covers notes: with folding on it shows only while the pointer moves over the open margin and no note lies under it, hides while the text scrolls, and appears when one of its controls gets keyboard focus.
 - The comments page in the right sidebar is redesigned. A fixed header holds **Comments** with the count, new comment, **Sort** (**Document order** / **Newest**) and close, then a segmented **Unresolved / Resolved / All** filter. Document threads show the highlighted quote of their passage (click it to jump there and flash the passage) or a file chip for whole-document threads; task, mention, request and decision threads get a kind chip and **Open details**. The page lists only the open note's threads, and its filter and sort are remembered on this device.
 - The margin header shows **Comments** with the count, an **Unresolved / All** switch, **Comment on the selection or the whole document** and **Open comments in the sidebar**; an orange chip counts threads that need attention. Collapsed notes show two lines. An expanded note shows the thread under one slim bar with **Collapse thread**, so the author no longer appears twice.
 - Threads fold everywhere: cards and dialogs show the latest comment behind a one-line summary, Posts shows the latest two behind **Show all N comments**, and more than two replies collapse behind **Show N more replies**. Long comments are clamped to about six lines with **Show more**.
-- Comment rows are quieter: avatar, bold name, time and edited marker, with Like, Dislike, **Reply**, **Edit**, **Mark as resolved** / **Reopen** and **Delete** on hover or keyboard focus (always on touch screens). Replies are indented one level.
+- Comment rows are quieter: avatar, bold name, time and edited marker, with Like, Dislike, **Reply**, **Edit**, **Mark as resolved** / **Reopen** and **More actions** (⋯) on hover or keyboard focus (always on touch screens). Every row aligns on one grid; each reply level indents by one avatar column, up to two levels, and the composer row shows your avatar.
+- Deleting a comment has two levels. **Delete** (no confirmation) shows **Deleted · Undo** for about 8 seconds; afterwards a comment with replies stays as a muted "This comment was deleted" placeholder with the replies nested under it, which its author can **Restore** or delete permanently. **Delete permanently** (red) asks inline, naming what disappears, and hides the comment with its replies and their reactions (a document thread's root takes the whole thread), again with **Undo**; nothing is erased from the vault or Git. A just-deleted thread keeps its card on the comments page, in Posts and in the margin until its undo window ends. The deleted-comment placeholder now has this one look everywhere, also for comments that older builds marked as deleted.
+- An archived decision's discussion is read-only: no composer, reply, edit or delete, reaction counts show but cannot be changed, and one muted line says why.
 - The composer opens only when you reply or add a comment. **Send** (Cmd/Ctrl+Enter) and **Cancel** (Escape keeps the draft) replace **Post comment**, also in margin draft notes.
 - Reattach a detached thread with **Reattach** on its card, then select the new passage and use **Attach here**.
 - `renderDiscussion`'s `showComposer` now defaults to `false`, and `maxVisible` remains only as an alias of `peek` with the link fold style.
+- Alignment pass: the fold chevron and the comment row (with a placeholder avatar) sit on the thread edge; rows with a hover background hang it outside the edge; the comments page uses one 12 px edge for its header, status line, composer and cards.
 
 ### Added
 
-- Delete your own comments for good. The first click on **Delete** turns it red ("Click again to delete", with the number of replies that go too); a second click within 4 seconds removes the comment with its replies and their reactions, and a document thread's root takes the whole thread. No placeholder remains. Deleting needs the current Identity (`api.purge`).
-- `CommentsService.remove(id, {expectedHeads})`; the Comments API adds `remove` and `reveal(topicId)`, which opens the passage and flashes it. `renderDiscussion` takes `collapsed`, `peek` and `foldStyle` (`summary`, `link` or `none`), and its handle adds `compose()`, `fold(bool)` and `isFolded`. `discussion.js` exports the two-step `deleteButton`.
+- `CommentsService.remove(id, {expectedHeads})` (permanent deletion through Identity's `api.purge`), `undo(id)` and `pendingUndo(ids)`; the Comments API adds `remove` and `reveal(topicId)`, which opens the passage and flashes it. `renderDiscussion` takes `collapsed`, `peek` and `foldStyle` (`summary`, `link` or `none`), and its handle adds `compose()`, `fold(bool)` and `isFolded`. `discussion.js` exports the two-step `deleteButton`, which Decisions uses. Permanent deletion and its undo need the current Identity (`api.purge`, `api.restore`).
 - `data.json` keeps the comments page's `listFilter` and `listSort` on this device.
-
-### Fixed
-
-- Comments that older builds only marked as deleted no longer show a "Comment deleted" placeholder: their replies show in their place, and counts leave them out.
+- The setting **Fold comments when not in use** (`marginAutoFold`, on by default, this device only) and the command **Show comments in the margin**, which opens the margin and moves the focus into it, or folds it again from inside.
+- **Show {count} older resolved threads** ends the comments page with the **Resolved** or **All** filter, and the open margin with **All**: it loads this note's resolved threads that settled into history packs, until Obsidian restarts. It needs the current Identity (storage tiers). A note renamed after its threads were written does not offer them.
 
 ### Removed
 
-- The sidebar's **All threads** list and kind filter, **Open in Board** / **Open decision** links (use **Open details**), the **Show resolved** checkbox (use **Unresolved / All**), **Post comment**, **Cancel capture (keep text)** and soft deletion.
+- The sidebar's **All threads** list and kind filter, **Open in Board** / **Open decision** links (use **Open details**), the **Show resolved** checkbox (use **Unresolved / All**), **Post comment** and **Cancel capture (keep text)**.
 
 ### Earlier unreleased changes
 

@@ -196,7 +196,7 @@ const mentionsPanel = {
     // Quiet actions appear left of the people and the comment toggle, so those never move or hide on hover.
     const actions = element(head, "div", "orbit-board-row-actions orbit-ui-card-actions");
     this.mentionButton(actions, record, "panel-right-open", "Open details", "details", () => this.plugin.openTask(record.id));
-    if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task without changing the source", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
+    if (!task) this.mentionButton(actions, record, "list-plus", "Convert to task", "promote", () => this.plugin.promote(record)).disabled = !snapshot.canWrite || conflicted(record);
     this.mentionButton(actions, record, "vote", "Propose decision", "propose", () => this.plugin.propose(record.id)).disabled = !snapshot.canWrite || conflicted(record);
     this.renderPeople(head, assigneesOf(record), snapshot, null, { limit: 3, placeholder: false });
     return element(head, "span", "orbit-board-mention-comment");

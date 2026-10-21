@@ -5,6 +5,7 @@ const { Journal, readIdentity, validLogin, safeNotePath } = require("./core");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
 const { ReminderService } = require("../../orbit-collab-core/reminders");
+const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, mentionToken, personColor, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t, configureI18n } = require("../../orbit-collab-core/i18n");
 const { assertPhysicalPath, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
@@ -15,6 +16,20 @@ const PRIORITY_LABELS = Object.freeze({ none: "None", low: "Low", medium: "Mediu
 const PERMISSION_LABELS = Object.freeze({ team: "Team can edit", participants: "Participants only", owner: "Only the owner" });
 
 const POLL_MS = 5000;
+// Settled history moves into packs once per session, about two minutes after the first refresh without diagnostics;
+// again under pressure (80 % of the active limit) or after a failed pass, at most hourly.
+const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000;
+const CAPACITY_WARNINGS = Object.freeze({
+  near: "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.",
+  full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
+  files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
+});
+// Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
+function topicSpec(args) {
+  const spec = {};
+  for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
+  return spec;
+}
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -172,6 +187,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.extension = new IdentityExtension(this);
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
+      fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
       // Without a registered provider no document source is proven, so document comment writes fail closed.
       externalDocument: (values, id) => liveComments(this)?.sourceFor(values, id) || null,
@@ -183,6 +200,7 @@ class OrbitIdentityPlugin extends Plugin {
       },
     });
     this.reminderService = new ReminderService(this);
+    this.reviewService = new ReviewService(this);
     const api = {
       version: 1,
       getActor: () => this.getActor(),
@@ -201,12 +219,34 @@ class OrbitIdentityPlugin extends Plugin {
       registerCommentsProvider: factory => this.registerCommentsProvider(factory),
       request: request => this.request(request),
       mutate: (kind, id, patch, options = { resolve: false }) => this.mutate(kind, id, patch, options),
-      // True deletion of your own comment or decision; returns the removed "kind/id" keys.
+      // Deletes your own comment thread or decision (with its ballots and discussion) from every view; returns the
+      // hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
+      // undoes it, receipts() lists them.
       purge: (kind, id, options) => this.purge(kind, id, options),
+      hidden: (kind, id) => { this.assertActive(); return this.journal.hidden(kind, id); },
+      receipts: () => { this.assertActive(); return this.journal.receiptList(); },
+      restore: receiptId => this.restore(receiptId),
+      // Archive your own decision: read-only with its votes and discussion, listed apart (record.archived).
+      archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
+      unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
+      // Storage tiers: settled history waits in packs until something needs it. isCold names a packed record that is
+      // not loaded yet (get() then loads it in the background), coldTopics lists packed topics without content, thaw
+      // loads them for this session, and capacity reports active entries against the limit.
+      isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
+      coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
+      thaw: spec => this.thaw(spec),
+      capacity: () => { this.assertActive(); return this.journal.capacity(); },
+      // The packed copy of an event (or null): the Git activity feed skips event files written back from a pack.
+      packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
+    // Review of agent pages: list, get, transition(path, to, {expected}) and timeline(path); see review.js.
+    const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
+      transition: (path, to, options) => this.reviewService.transition(path, to, options), timeline: path => this.reviewService.timeline(path),
+      ensureDecision: path => this.reviewService.ensureDecision(path) });
+    Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
     this.api = Object.freeze(api);
 
     this.statusEl = this.addStatusBarItem();
@@ -405,6 +445,7 @@ class OrbitIdentityPlugin extends Plugin {
           if (errors.length) throw new Error(t("The collaboration journal has {count} diagnostic(s). Fix the original records before writing.", { count: errors.length }));
           this.journalError = "";
           this.lastChecked = new Date();
+          this.journalHealthy();
         } catch (error) {
           if (this.disposed) throw error;
           this.journalError = messageOf(error);
@@ -452,6 +493,48 @@ class OrbitIdentityPlugin extends Plugin {
       if (!this.disposed && !this.problems().includes(messageOf(error))) this.setIssue("action", error);
     }
   }
+
+  // After each refresh without diagnostics: storage problems as status issues (never popups), and the journal's
+  // background packing pass.
+  journalHealthy() {
+    if (this.disposed) return;
+    // Task history files that cannot be read stay in the vault and are skipped; a failed history pack keeps its files.
+    const workspace = this.workspaceService, skipped = workspace?.historyStore?.problems?.size || 0, packing = workspace?.packResult?.error;
+    this.setIssue("history", skipped ? new Error(t("{count} task history file(s) could not be read and were skipped; they stay in the vault for review.", { count: skipped })) : null);
+    this.setIssue("history-packs", packing ? new Error(t("Orbit could not pack older task history records: {error}", { error: messageOf(packing) })) : null);
+    // Journal notices (a skipped pack file, an oversized item, packs that Git ignores) never block anything.
+    const notices = typeof this.journal.notices === "function" ? this.journal.notices() : [];
+    this.setIssue("journal-notices", notices.length ? new Error([...new Set(notices.map(notice => t(notice.message)))].slice(0, 3).join(" ")) : null);
+    if (typeof this.journal.capacity !== "function") return;
+    const capacity = this.journal.capacity(), now = Date.now(), count = value => value.toLocaleString(this.settings.language);
+    this.setIssue("capacity", capacity.warning ? new Error(t(CAPACITY_WARNINGS[capacity.warning], { active: count(capacity.active), limit: count(capacity.limit) })) : null);
+    if (this.compactAt === undefined) this.compactAt = now + COMPACT_DELAY_MS;
+    const due = this.lastCompaction === undefined ? now >= this.compactAt
+      : (this.compactionFailed || capacity.active >= capacity.limit * 0.8) && now - this.lastCompaction >= COMPACT_RETRY_MS;
+    if (due && !this.compacting) void this.compact().catch(() => {});
+  }
+
+  // Moves settled history into packs now and resolves with the pass's summary; a failure stays a status issue.
+  async compact() {
+    this.assertActive();
+    this.compacting = true;
+    try {
+      const summary = await this.withJournal(() => this.journal.compact());
+      this.compactionFailed = false;
+      this.setIssue("compaction", null);
+      return summary;
+    } catch (error) {
+      this.compactionFailed = true;
+      this.setIssue("compaction", new Error(t("Orbit could not move settled history into packs: {error}", { error: messageOf(error) })));
+      throw error;
+    } finally {
+      this.compacting = false;
+      this.lastCompaction = Date.now();
+    }
+  }
+
+  // Loads packed topics for this session; resolves with how many became warm.
+  thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
   setIssue(key, error) {
@@ -518,15 +601,15 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // True deletion of the actor's own comment (with its replies and reactions) or decision (with its ballots and
-  // discussion). Task comment projections in member task documents are rewritten without the deleted text.
+  // Deletes the actor's own comment (with its replies and reactions) or decision (with its ballots and discussion) from
+  // every view; the events stay for restore. Task comment projections in member task documents drop the hidden text.
   async purge(kind, id, options = {}) {
     this.assertActive();
     await this.refresh();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const record = this.journal.get(kind, id);
-    // Deleting is irreversible, so the caller must name the revision it displayed; there is no fresh-heads fallback.
+    // Deleting hides a whole thread, so the caller must name the revision it displayed; there is no fresh-heads fallback.
     if (!Array.isArray(options.expectedHeads)) throw new Error(t("This item changed during your action. Review it before deleting."));
     const expectedHeads = options.expectedHeads;
     // Only task threads are projected into Markdown; a thread never spans topics, so one task at most.
@@ -544,6 +627,42 @@ class OrbitIdentityPlugin extends Plugin {
     } finally {
       if (!this.disposed) this.changed();
     }
+  }
+
+  // Undoes the actor's own deletion: the records return from their kept events, task comment projections are
+  // rewritten, and a restored decision gets its generated reference note back when the deletion trashed it.
+  async restore(receiptId) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try {
+      const keys = await this.withJournal(() => this.journal.restore(receiptId));
+      const records = keys.map(key => this.journal.get(key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1))).filter(Boolean);
+      for (const taskId of new Set(records.filter(record => record.kind === "comment" && record.values.taskId).map(record => record.values.taskId))) {
+        try { await this.workspaceService.syncTaskComments?.(taskId); }
+        catch (error) { this.setIssue("projection", new Error(t("The comment was restored, but its Markdown projection could not be updated: {error}", { error: messageOf(error) }))); }
+      }
+      for (const record of records.filter(record => record.kind === "decision")) {
+        // The same generated reference note that Orbit Decisions writes for a new decision.
+        const path = `Agent/collaboration/decisions/${record.id}.md`;
+        if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists("Agent/collaboration/decisions")) continue;
+        try { await this.workspaceService.createDocument(path, `---\nworkspace: agent\n---\n\n# Decision proposal\n\n\`\`\`orbit-decision\n${JSON.stringify({ id: record.id })}\n\`\`\`\n`); }
+        catch (error) { new Notice(t("The decision was restored, but its note could not be recreated: {error}", { error: messageOf(error) })); }
+      }
+      return keys;
+    } finally {
+      if (!this.disposed) this.changed();
+    }
+  }
+
+  async flagRecord(action, kind, id, options = {}) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try { return await this.withJournal(() => action === "archive" ? this.journal.archive(kind, id, options) : this.journal.unarchive(kind, id, options)); }
+    finally { if (!this.disposed) this.changed(); }
   }
 
   memberPatch(id, patch) {
@@ -588,6 +707,22 @@ class OrbitIdentityPlugin extends Plugin {
       case "comment.react": return commentsProvider(this).react(args.id, args.value, args);
       case "comment.reactions": return commentsProvider(this).reactions(args.id);
       case "reminders.list": return this.reminderService.list();
+      // Agents read review signals and report a finished revision; only a person approves or requests changes.
+      case "review.list": return this.reviewService.list();
+      case "review.timeline": return this.reviewService.timeline(args.path);
+      case "review.revised": return this.reviewService.transition(args.path, "revised", { expected: "changes-requested" });
+      case "review.request": return this.reviewService.ensureDecision(args.path);
+      // Deletions only hide records; an agent lists them and restores its operator's own deletion on request. Packed
+      // deletions are thawed first so their labels show; an unreadable pack leaves them unlabelled.
+      case "journal.receipts":
+        try { await this.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
+        return this.journal.receiptList();
+      case "journal.restore": return this.restore(args.receipt);
+      // Storage tiers: capacity, packed topics (index facts, no content), thawing for this session and the packing pass.
+      case "journal.capacity": return this.journal.capacity();
+      case "journal.cold": return this.journal.coldTopics(topicSpec(args));
+      case "journal.thaw": return this.thaw(topicSpec(args));
+      case "journal.compact": return this.compact();
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
         const row = this.reminderService.list().find(item => item.id === args.id);
@@ -611,7 +746,8 @@ class OrbitIdentityPlugin extends Plugin {
         if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
         return this.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
       case "task.toggle": return this.workspaceService.toggleTask(args.id, args.expectedHeads);
-      case "task.accept": return this.workspaceService.promote(args.id);
+      // Converts without a dialog; optional values (title, assignees, priority, due, …) override the defaults.
+      case "task.accept": return this.workspaceService.promote(args.id, args.values);
       case "history.query": return this.workspaceService.history(args.id, args.limit || 50);
       default: throw new Error(t("Unknown Identity request operation."));
     }

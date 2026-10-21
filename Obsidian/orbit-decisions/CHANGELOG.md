@@ -12,12 +12,17 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - The creation dialog starts with Yes / No rows (presets **Yes / No** and **A / B / C / D**, add and remove rows), keeps rarely used fields under **More settings**, and offers **Create draft** and **Create and start voting**.
 - Decision blocks in notes are compact cards (status, question, deadline, votes, outcome, priority) with **Vote** and **Open details**; voting happens in the dialog.
 - **Apply the outcome to the task** is a compact confirmation that states the status change.
-- Open decisions show the status **Voting** (投票中 in Chinese), so they no longer share a label with the task status In progress. The **Decisions** list groups **Active decisions** and **Closed**.
+- Open decisions show the status **Voting** (投票中 in Chinese), so they no longer share a label with the task status In progress. The **Decisions** list groups **Active decisions**, **Closed** and, when there are any, **Archived**.
+- Proposing a decision from a mention or request first gives its source line a block ID, so the decision stays linked when the text changes; when that fails, the creation dialog shows a warning.
+- Comments in decision discussions are deleted in two levels (**Delete** with **Undo**, **Delete permanently** with a confirmation), and an archived decision's discussion is read-only.
+- Alignment pass: the decision dialog follows the task-details layout (a 280 px properties panel, the shared label column, and a rule with 16 px above and below each titled section). Footer controls start on the edge, also when the footer wraps; note cards, browse rows and the create dialog use the shared inset.
 
 ### Added
 
-- **Delete** for the owner (red, two clicks): removes the decision for good, with its ballots, its discussion and their reactions, and moves its unchanged reference note to the trash. Notes of yours that embed the block are kept and show "This decision was deleted."
-- API: `create(defaults)` opens the creation dialog with defaults, and `locate(id)` returns the note that holds a decision. Board uses both for **New decision** and to open a decision's note.
+- **Delete** for the owner (red, two clicks): hides the decision from every view, with its ballots, its discussion and their reactions, and moves its unchanged reference note to the trash. A notice "Decision deleted." offers **Undo** for 10 seconds, which restores everything and recreates the note; the events stay in the vault and in Git. Notes of yours that embed the block are kept and show "This decision was deleted."
+- **Archive** / **Unarchive** for the owner (dialog footer, Board card menu): an archived decision stays readable with its results, ballots and discussion, accepts no votes, comments or owner changes, cannot be deleted, produces no reminders and is listed apart. Its note blocks show an **Archived** chip and who archived it when.
+- Review decisions of agent pages: a **Page review** chip, a **Reviewed page** section with the page's state, round, remaining steps (**Mark revised**, **Reopen review**) and **Review trajectory**. **Approve** and **Request changes** run the page's review step through Identity, so the page's state and banner stay in step; the owner's voting steps and **Withdraw** are hidden. A review decision raises no vote reminder: the page's review reminder is the review's one to-do.
+- API: `create(defaults)` opens the creation dialog with defaults, and `locate(id)` returns the note that holds a decision (the reviewed page for a review decision). Board uses both for **New decision** and to open a decision's note.
 
 ### Removed
 

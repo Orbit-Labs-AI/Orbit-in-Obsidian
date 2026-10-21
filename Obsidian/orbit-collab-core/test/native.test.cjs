@@ -80,7 +80,8 @@ test("promotion creates a separate task and preserves the original request", asy
   const raw = "#decision Pick an approach @bob", f = fixture({ "Notes/a.md": raw }); await f.service.scan();
   const record = f.service.list()[0]; const next = await f.service.promote(record.id);
   assert.equal(next.nativeKind, "task"); assert.equal(next.values.status, "todo"); assert.notEqual(next.id, record.id);
-  assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), raw);
+  // Converting pins the source block (its text stays; only the candidate's anchor is added) so the link survives edits.
+  assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
   assert.equal((await f.service.promote(record.id)).id, next.id);
 });
 test("pinning stabilizes durable references before a note rename or title edit", async () => {
