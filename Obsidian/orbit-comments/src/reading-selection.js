@@ -68,6 +68,8 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
         while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
         occupied.push({ left: rect.left, right: rect.right, top });
         const line = doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = mark.topicId;
+        // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
+        if (plugin.flashing?.id === mark.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
         Object.assign(line.style, { left: `${rect.left}px`, top: `${top}px`, width: `${rect.width}px`, backgroundColor: `hsl(${mark.hue} 65% 50%)` }); overlay.appendChild(line);
       }
     }

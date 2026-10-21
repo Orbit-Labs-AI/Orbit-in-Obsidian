@@ -1,5 +1,5 @@
 "use strict";
-const { FuzzySuggestModal, Modal, EditorSuggest, Notice, setIcon } = require("obsidian");
+const { Modal, EditorSuggest, setIcon } = require("obsidian");
 const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastToken } = require("./markdown");
 const { validLogin } = require("./core");
 const { t } = require("./i18n");
@@ -47,45 +47,136 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   const initials = login ? personInitials(label, login) : "+";
   node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""} ${size}`; if (onClick) node.type = "button";
   node.textContent = mention ? `@${label || login}` : initials;
+  // Compact mention views (Board) draw the pill as an initials circle from this attribute.
+  node.dataset.initials = initials;
   node.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
   node.title = login ? personTitle(login, label) : emptyLabel;
   node.setAttribute("aria-label", node.title);
   if (onClick) node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); onClick(login); });
   parent.appendChild(node); return node;
 }
-class MemberPicker extends FuzzySuggestModal {
-  constructor(app, choose, allowEmpty = false) { super(app); this.choose = choose; this.allowEmpty = allowEmpty; this.setPlaceholder(t("Find a member…")); }
-  getItems() { return [...(this.allowEmpty ? [{ id: "", label: t("Unassigned") }] : []), ...membersOf(this.app)]; }
-  getItemText(item) { return memberTokens(item).join(" "); }
-  renderSuggestion(result, el) {
-    const member = result.item; el.addClass("orbit-member-option"); renderPerson(el, member.id, { label: member.label });
-    const text = el.createDiv(); text.createDiv({ text: member.label }); text.createEl("small", { text: member.id ? t("@{login}{source}", { login: member.id, source: member.joined === false ? t(" · roster") : "" }) : t("No assignee") });
+// Member pickers share one dialog: a search field on top, then member rows (avatar, alias, @login, and "Not joined"
+// for roster entries without a member card). One member applies on click or Enter; several members use checkbox rows
+// and an Apply footer. Arrow keys move between the search field and the rows, Space toggles a row, Enter applies.
+class PickerModal extends Modal {
+  constructor(app, choose, heading) { super(app); this.choose = choose; this.heading = heading; this.busy = false; }
+  onOpen() {
+    this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
+    this.titleEl.setText(this.heading);
+    this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false" } });
+    this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
+    this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
+    this.search.addEventListener("input", () => this.render());
+    this.search.addEventListener("keydown", event => {
+      if (event.isComposing) return;
+      if (event.key === "ArrowDown" && this.controls().length) { event.preventDefault(); this.controls()[0].focus(); }
+      else if (event.key === "Enter") { event.preventDefault(); this.enter(); }
+    });
+    this.list.addEventListener("keydown", event => this.listKey(event));
+    this.build();
+    this.render();
+    this.search.focus();
   }
-  onChooseItem(item) { Promise.resolve(this.choose(item.id)).catch(error => new Notice(t(error.message))); }
+  build() {}
+  members() { return membersOf(this.app); }
+  visible(entries) {
+    const query = aliasKey(this.search.value.trim());
+    return entries.filter(member => !query || memberTokens(member).some(token => aliasKey(token).includes(query)));
+  }
+  controls() { return [...this.list.querySelectorAll(".orbit-member-control")]; }
+  listKey(event) {
+    const controls = this.controls(), index = controls.indexOf(event.target);
+    if (index < 0 || event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = index + (event.key === "ArrowDown" ? 1 : -1);
+      if (next < 0) this.search.focus(); else controls[Math.min(next, controls.length - 1)].focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault(); controls[event.key === "Home" ? 0 : controls.length - 1].focus();
+    } else if (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // Typing on a row continues the search.
+      event.preventDefault(); this.search.value += event.key; this.search.focus(); this.render();
+    }
+  }
+  row(row, member, members) {
+    renderPerson(row, member.id, { label: member.label, members });
+    const text = row.createSpan({ cls: "orbit-member-row-text" });
+    text.createSpan({ cls: "orbit-member-row-name", text: member.label || member.id });
+    text.createSpan({ cls: "orbit-member-row-login", text: `@${member.id}` });
+    if (member.joined === false) row.createSpan({ cls: "orbit-ui-chip", text: t("Not joined"), attr: { "data-tone": "gray" } });
+  }
+  empty(count) {
+    this.list.createDiv({ cls: "orbit-member-empty", text: count ? t("No member matches “{query}”.", { query: this.search.value.trim() }) : t("No members yet. Teammates appear here after they join and sync.") });
+  }
+  // The dialog stays open while the choice is written, so a refusal shows here instead of in a toast.
+  async run(value) {
+    if (this.busy) return;
+    this.busy = true; this.error.setText(""); this.list.setAttribute("aria-busy", "true"); this.busyChanged(true);
+    try { await this.choose(value); this.close(); }
+    catch (error) { this.error.setText(t(error?.message || String(error))); }
+    finally { this.busy = false; this.list.removeAttribute("aria-busy"); this.busyChanged(false); }
+  }
+  busyChanged() {}
+  onClose() { this.contentEl.empty(); }
+}
+class MemberPicker extends PickerModal {
+  constructor(app, choose, allowEmpty = false) { super(app, choose, t("Choose member")); this.allowEmpty = allowEmpty; }
+  render() {
+    this.list.empty(); this.list.setAttribute("role", "listbox");
+    const members = this.members(), query = aliasKey(this.search.value.trim());
+    const rows = [...(this.allowEmpty && (!query || aliasKey(t("Unassigned")).includes(query)) ? [{ id: "", label: t("Unassigned") }] : []), ...this.visible(members)];
+    for (const member of rows) {
+      const row = this.list.createEl("button", { cls: "orbit-member-row orbit-member-control", attr: { type: "button", role: "option", "aria-selected": "false" } });
+      if (member.id) this.row(row, member, members);
+      else {
+        const none = row.createSpan({ cls: "orbit-person orbit-member-none", attr: { "aria-hidden": "true" } });
+        if (typeof setIcon === "function") setIcon(none, "user-x");
+        row.createSpan({ cls: "orbit-member-row-text" }).createSpan({ cls: "orbit-member-row-name", text: member.label });
+      }
+      row.addEventListener("click", () => { void this.run(member.id); });
+    }
+    this.controls()[0]?.setAttribute("data-active", "true");
+    if (!rows.length) this.empty(members.length);
+  }
+  enter() { this.controls()[0]?.click(); }
 }
 function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
-class MultiMemberPicker extends Modal {
-  constructor(app, initial, choose) { super(app); this.selected = new Set(initial); this.choose = choose; }
-  onOpen() {
-    this.titleEl.setText(t("Select members")); const search = this.contentEl.createEl("input", { type: "search", placeholder: t("Find a member…") });
-    search.setAttribute("aria-label", t("Find members")); const list = this.contentEl.createDiv({ cls: "orbit-member-list" });
-    const render = () => {
-      list.empty();
-      const all = membersOf(this.app); const known = new Set(all.map(m => m.id));
-      for (const id of this.selected) if (!known.has(id)) all.push({ id, label: t("{login} (not joined yet)", { login: id }) });
-      for (const member of all.filter(m => memberTokens(m).some(token => aliasKey(token).includes(aliasKey(search.value))))) {
-        const label = list.createEl("label", { cls: "orbit-member-option" }); const box = label.createEl("input", { type: "checkbox" }); box.checked = this.selected.has(member.id);
-        box.addEventListener("change", () => box.checked ? this.selected.add(member.id) : this.selected.delete(member.id));
-        renderPerson(label, member.id, { label: member.label }); label.createSpan({ text: `${personTitle(member.id, member.label)}${member.joined === false ? t(" · roster") : ""}` });
-      }
-    };
-    search.addEventListener("input", render); render();
-    const error = this.contentEl.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
-    const save = this.contentEl.createEl("button", { text: t("Apply members"), cls: "mod-cta" });
-    save.addEventListener("click", async () => { save.disabled = true; error.setText(""); try { await this.choose([...this.selected]); this.close(); } catch (e) { error.setText(t(e.message)); save.disabled = false; } });
-    search.focus();
+class MultiMemberPicker extends PickerModal {
+  constructor(app, initial, choose) { super(app, choose, t("Select members")); this.selected = new Set(initial); }
+  build() {
+    const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
+    this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
+    footer.createDiv({ cls: "orbit-ui-spacer" });
+    const cancel = footer.createEl("button", { cls: "orbit-ui-btn mod-quiet", text: t("Cancel"), attr: { type: "button" } });
+    cancel.addEventListener("click", () => this.close());
+    this.applyButton = footer.createEl("button", { cls: "orbit-ui-btn mod-primary", text: t("Apply"), attr: { type: "button" } });
+    this.applyButton.addEventListener("click", () => this.enter());
   }
-  onClose() { this.contentEl.empty(); }
+  // Members first, then selected logins that are not in the roster, so a selection is never dropped silently.
+  members() {
+    const members = membersOf(this.app), known = new Set(members.map(member => member.id));
+    return [...members, ...[...this.selected].filter(id => !known.has(id)).map(id => ({ id, label: id, joined: false }))];
+  }
+  render() {
+    this.list.empty(); this.list.setAttribute("role", "group");
+    const members = this.members(), rows = this.visible(members);
+    for (const member of rows) {
+      const row = this.list.createEl("label", { cls: "orbit-member-row" });
+      const box = row.createEl("input", { type: "checkbox", cls: "orbit-member-control" });
+      box.checked = this.selected.has(member.id);
+      box.addEventListener("change", () => { if (box.checked) this.selected.add(member.id); else this.selected.delete(member.id); this.counted(); });
+      this.row(row, member, members);
+    }
+    if (!rows.length) this.empty(members.length);
+    this.counted();
+  }
+  counted() { this.count.setText(t("{count} selected", { count: this.selected.size })); }
+  listKey(event) {
+    if (event.key === "Enter" && !event.isComposing && event.target.matches?.(".orbit-member-control")) { event.preventDefault(); this.enter(); return; }
+    super.listKey(event);
+  }
+  enter() { void this.run([...this.selected]); }
+  busyChanged(busy) { this.applyButton.disabled = busy; this.applyButton.setAttribute("aria-busy", String(busy)); }
 }
 function pickMembers(app, initial, choose) { new MultiMemberPicker(app, initial, choose).open(); }
 // The picker's broadcast row inserts @all. It leads for an empty query or a complete reserved word; for a partial

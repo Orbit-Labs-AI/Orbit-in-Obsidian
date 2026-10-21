@@ -121,7 +121,7 @@ test("Board combines tabs/search and member/progress/filters without inferring m
   assert.equal(view.tabs.get("tasks").parentNode.parentNode, section);
   assert.equal(view.memberBar.parentNode, quickbar);
   assert.equal(view.progress.parentNode, quickbar);
-  assert.equal(quickbar.querySelectorAll("details")[0].open, false);
+  assert.equal(view.viewPanel.hidden, true);
   assert.deepEqual(Board.test.memberEntries(snapshot).map(([id]) => id), ["alice", "bob"]);
   assert.deepEqual(view.memberBar.querySelectorAll(".orbit-person").map(node => node.dataset.login), ["alice", "bob"]);
   assert.equal(view.board.querySelectorAll(".orbit-person").some(node => ["package-name", "2026"].includes(node.dataset.login)), false);
@@ -137,7 +137,7 @@ test("Unregistered references remain visible in assignee grouping without becomi
   assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-card").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
   assert.equal(view.groupEntries(snapshot, true).some(([id]) => id === "@unregistered"), true);
   assert.equal(view.groupEntries(snapshot).some(([id]) => id === "@unregistered"), false);
-  const other = view.board.querySelectorAll(".orbit-board-column").find(node => node.dataset.group === "@unregistered");
+  const other = view.board.querySelectorAll(".orbit-board-group").find(node => node.dataset.group === "@unregistered");
   assert.equal(other.children[0].querySelectorAll("button")[0].hidden, true);
   await assert.rejects(view.move("source-only", "@unregistered", null, ["revision"]), /display group/);
   assert.equal(JSON.stringify(snapshot.tasks), before);
@@ -185,15 +185,19 @@ function decisionFixture() {
   return { child, record, api, plugin };
 }
 
-test("Decision essentials stay visible; metadata, owner fields and references are collapsed without IDs", () => {
+test("Decision essentials stay visible; properties sit beside them, the outcome form waits and references stay collapsed, without IDs", () => {
   const { child, record } = decisionFixture();
   assert.equal(child.bannerEl.hidden, true);
   assert.equal(child.advanced.open, false);
-  assert.equal(child.advanced.contains(child.factsEl), true);
-  for (const control of [child.outcomeInput, child.rationaleInput, child.taskInput, child.withdrawButton, child.referenceButton, child.resolveCheck]) assert.equal(child.advanced.contains(control), true);
+  assert.equal(child.sideEl.contains(child.factsEl), true);
+  for (const control of [child.referenceButton, child.resolveCheck]) assert.equal(child.advanced.contains(control), true);
+  // The owner's outcome form opens only when voting ends.
+  assert.equal(child.ownerEl.hidden, true);
+  for (const control of [child.outcomeInput, child.rationaleInput]) assert.equal(child.ownerEl.contains(control), true);
+  assert.equal(child.statusEl.textContent, "Voting");
   const text = visibleText(child.root);
-  for (const required of ["Which approach?", "First approach", "Second approach", "Open", "1 voted", "Save ballot"]) assert.ok(text.includes(required), required);
-  for (const noise of [record.id, "Quorum", "No outcome recorded", "No counted voters", "Owner controls", "Selections are never"]) assert.equal(text.includes(noise), false, noise);
+  for (const required of ["Which approach?", "First approach", "Second approach", "1 voted", "You have not voted yet."]) assert.ok(text.includes(required), required);
+  for (const noise of [record.id, "No outcome recorded", "No counted voters", "Owner controls", "Selections are never"]) assert.equal(text.includes(noise), false, noise);
   assert.deepEqual(child.optionElements.get("a").voters.children.map(node => node.dataset.login), ["bob"]);
   assert.equal(child.optionElements.get("b").voters.hidden, true);
   assert.equal(child.outcomeEl.hidden, true);
@@ -246,14 +250,14 @@ test("decision modal keeps comments inline under the decision card instead of a 
   modal.onClose(); assert.equal(plugin.modals.has(modal), false);
 });
 
-test("Decision creation shows question/options and keeps every secondary field under Advanced", () => {
+test("Decision creation shows question, option rows and voting rules; rarely used settings stay under More settings", () => {
   const { plugin } = decisionFixture();
   const modal = new Decisions.test.CreateDecisionModal(plugin, null, "alice", { title: "New question?", draft: true });
   modal.onOpen();
   const advanced = modal.contentEl.querySelectorAll("details")[0];
   assert.equal(advanced.open, false);
-  assert.equal(advanced.contains(modal.titleInput), false); assert.equal(advanced.contains(modal.optionsInput), false);
-  for (const control of [modal.presetInput, modal.modeInput, modal.otherInput, modal.draftInput, modal.quorumInput, modal.deadlineInput, modal.taskInput]) assert.equal(advanced.contains(control), true);
+  for (const control of [modal.titleInput, modal.modeInput, modal.deadlineInput, modal.priorityInput, modal.rationaleInput, ...modal.rows]) assert.equal(advanced.contains(control), false);
+  for (const control of [modal.otherInput, modal.quorumInput, modal.taskInput, modal.permissionInput]) assert.equal(advanced.contains(control), true);
   assert.equal(modal.definition().status, "draft");
-  assert.deepEqual(modal.definition().options.map(item => item.id), ["a", "b", "c", "d"]);
+  assert.deepEqual(modal.definition().options.map(item => item.id), ["yes", "no"]);
 });

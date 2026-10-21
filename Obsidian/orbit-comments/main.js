@@ -31,78 +31,105 @@ const { Plugin, ItemView, MarkdownView, MarkdownRenderChild, Notice, setIcon } =
 const { digest, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { CommentsService } = __orbitUse("orbit-collab-core/comments.js");
-const { renderDiscussion, openDiscussion } = __orbitUse("orbit-collab-core/discussion.js");
-const { createLiveEditor } = __orbitUse("orbit-collab-core/live-editor.js");
+const { renderDiscussion, openDiscussion, excerpt } = __orbitUse("orbit-collab-core/discussion.js");
+const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
+const { moveNode } = __orbitUse("orbit-collab-core/comment-panel.js");
 const { SelectionToolbar } = __orbitUse("orbit-collab-core/comment-selection.js");
 const { createCommentsExtension } = __orbitUse("orbit-comments/src/editor-extension.js");
 const { trackReadingSelection, sectionTop } = __orbitUse("orbit-comments/src/reading-selection.js");
 const { readingRail } = __orbitUse("orbit-comments/src/margin.js");
-const { settingsFrom, addSettingsTab } = __orbitUse("orbit-comments/src/settings.js");
-const { t, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
+const { settingsFrom, addSettingsTab, LIST_FILTERS, LIST_SORTS } = __orbitUse("orbit-comments/src/settings.js");
+const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const VIEW = "orbit-comments";
-// Sidebar kind filter over topics(); mention and request threads are task topics.
-const KINDS = Object.freeze([["all", "All threads"], ["document", "Document threads"], ["task", "Tasks and mentions"], ["decision", "Decision threads"]]);
-const KIND_LABELS = Object.freeze({ task: "Task thread", mention: "Mention thread", request: "Request thread", decision: "Decision thread" });
+// The comments page filters threads by state and sorts them in document order or by latest activity.
+const FILTERS = Object.freeze([["open", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]]);
+const SORTS = Object.freeze([["position", "Document order"], ["recent", "Newest"]]);
+// Threads on items inside the document (tasks, mentions, decisions) carry a highlighter chip; passages quote their text.
+const KIND_CHIPS = Object.freeze({ task: ["Task", "blue"], mention: ["Mention", "purple"], request: ["Request", "cyan"], decision: ["Decision", "orange"] });
 const CHANGED = "Source or identity changed. Capture the passage again.";
+const FLASH_MS = 1700;
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag); el.className = className;
   if (text !== undefined) el.textContent = t(text); parent.appendChild(el); return el;
 }
-function button(parent, label, action) {
-  const el = node(parent, "button", "", label); el.type = "button"; el.addEventListener("click", action); return el;
+function button(parent, label, action, className = "") {
+  const el = node(parent, "button", className, label); el.type = "button"; el.addEventListener("click", action); return el;
 }
+// Icon-only buttons are named by aria-label, which Obsidian shows as their tooltip.
+function iconButton(parent, icon, label, action, className = "") {
+  const el = node(parent, "button", `orbit-ui-icon-btn ${className}`.trim()); el.type = "button";
+  el.setAttribute("aria-label", t(label)); setIcon(el, icon); el.addEventListener("click", action); return el;
+}
+const fileName = path => String(path || "").split("/").pop().replace(/\.md$/i, "");
+const ordered = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
+
+// The document comments page (right sidebar): a fixed header (title, count, filter, new comment, sort, close) over
+// one scrolling list of thread cards. Each card quotes its passage as a highlighter line (whole-document threads show
+// the file chip) and renders the thread expanded. Drafts live in this view until it closes.
 class CommentsView extends ItemView {
   constructor(leaf, plugin) {
-    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.kind = "all"; this.drafts = new Map(); this.threads = new Map(); this.alive = false;
+    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = "";
+    this.drafts = new Map(); this.threads = new Map(); this.lines = new Map(); this.alive = false;
+    const settings = plugin?.settings || {};
+    this.filter = LIST_FILTERS.includes(settings.listFilter) ? settings.listFilter : "open";
+    this.sort = LIST_SORTS.includes(settings.listSort) ? settings.listSort : "position";
   }
   getViewType() { return VIEW; }
   getDisplayText() { return t("Document comments"); }
   getIcon() { return "messages-square"; }
   async onOpen() {
     this.alive = true; this.contentEl.classList.add("orbit-comments-view");
+    if (!this.path) { try { this.path = this.plugin.activeMarkdown?.()?.file?.path || ""; } catch { this.path = ""; } }
     const header = node(this.contentEl, "header", "orbit-comments-header");
-    node(header, "h3", "", "Document comments");
+    const row = node(header, "div", "orbit-comments-header-row");
+    const title = node(row, "h3", "orbit-comments-title");
+    node(title, "span", "", "Comments"); this.countEl = node(title, "span", "orbit-ui-count");
+    iconButton(row, "message-square-plus", "Comment on the selection or the whole document", () => { void this.plugin.run?.(() => this.plugin.captureActive(true)); });
+    this.sortButton = iconButton(row, "arrow-up-down", "Sort", () => this.sortMenu());
+    iconButton(row, "x", "Close", () => { try { this.leaf?.detach?.(); } catch { /* Already closed. */ } });
     this.pathEl = node(header, "p", "orbit-comments-path");
-    button(header, "All threads", () => { this.path = ""; this.topicId = ""; this.refresh(); });
-    button(header, "Comment on active document", () => { void this.plugin.run(() => this.plugin.captureActive(false)); });
-    this.kindSelect = node(header, "select", "dropdown orbit-comments-kind");
-    for (const [value, label] of KINDS) node(this.kindSelect, "option", "", label).value = value;
-    this.kindSelect.value = this.kind; this.kindSelect.setAttribute("aria-label", t("Thread kind"));
-    this.kindSelect.addEventListener("change", () => { this.kind = this.kindSelect.value; this.refresh(); });
-    this.banner = node(this.contentEl, "p", "orbit-comments-status"); this.banner.setAttribute("role", "status");
-    // Inline in the sidebar (normal flow), shown only while a passage is captured.
-    this.compose = node(this.contentEl, "section", "orbit-comments-compose"); this.compose.hidden = true;
-    this.captureLabel = node(this.compose, "p", "orbit-comments-path");
-    this.quote = node(this.compose, "blockquote", "orbit-comments-quote");
-    this.editor = createLiveEditor(this.app, this.compose, { owner: this, value: "", placeholder: t("Markdown and LaTeX are supported."),
+    setIcon(node(this.pathEl, "span", ""), "file-text"); this.pathText = node(this.pathEl, "span", "");
+    this.filterEl = node(header, "div", "orbit-ui-segmented orbit-comments-filter"); this.filterEl.setAttribute("role", "group");
+    this.filterEl.setAttribute("aria-label", t("Filter"));
+    this.filterButtons = new Map(FILTERS.map(([value, label]) => [value, button(this.filterEl, label, () => this.setFilter(value))]));
+    this.banner = node(this.contentEl, "p", "orbit-ui-banner orbit-comments-status"); this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
+    // Inline (normal flow), shown only while a passage is captured.
+    this.compose = node(this.contentEl, "section", "orbit-ui-card orbit-comments-compose"); this.compose.hidden = true;
+    this.captureLabel = node(this.compose, "p", "orbit-comments-compose-title");
+    this.quote = node(this.compose, "div", "orbit-comments-quote"); this.quoteText = node(this.quote, "span", "orbit-comments-quote-text");
+    this.editor = createLiveEditor(this.app, this.compose, { owner: this, value: "", placeholder: t("Comment… (Markdown and math supported)"),
       sourcePath: () => this.capture?.anchor.path || "", className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onSubmit: () => { if (!this.post.disabled) void this.submit(); }, onEscape: () => this.cancelCapture() });
+      onSubmit: () => { if (!this.post.disabled && !this.reattachId) void this.submit(); }, onEscape: () => this.cancelCapture() });
     const actions = node(this.compose, "div", "orbit-comments-compose-actions");
-    this.post = button(actions, "Post document comment", () => { void this.submit(); }); this.post.classList.add("mod-cta");
-    this.reattach = button(actions, "Attach selected thread to this passage", () => { void this.submit(true); });
-    button(actions, "Cancel capture (keep text)", () => this.cancelCapture());
+    this.hint = node(actions, "span", "orbit-discussion-hint"); this.hint.textContent = SUBMIT_SHORTCUT;
+    button(actions, "Cancel", () => this.cancelCapture(), "orbit-ui-btn mod-quiet mod-small");
+    this.reattach = button(actions, "Attach here", () => { void this.submit(true); }, "orbit-ui-btn mod-primary mod-small");
+    this.post = button(actions, "Send", () => { void this.submit(); }, "orbit-ui-btn mod-primary mod-small");
+    this.post.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+    this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status");
     this.list = node(this.contentEl, "div", "orbit-comments-threads");
     for (const event of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.refresh()));
     this.refresh();
   }
   stage(anchor, api, actor, geometry = null) {
     this.capture = { anchor, api, actor, geometry }; this.failure = "";
-    this.captureLabel.textContent = anchor.path; this.quote.textContent = anchor.quote || t("Whole document");
+    this.quoteText.textContent = anchor.quote ? excerpt(anchor.quote, 600) || anchor.quote : t("Whole document"); this.quote.classList.toggle("is-document", !anchor.quote);
     this.path = anchor.path; this.refresh(); this.editor.refreshPreview(); this.editor.layout();
     try { this.compose.scrollIntoView?.({ block: "nearest" }); } catch { /* Detached view. */ }
-    this.editor.focus();
+    if (this.reattachId) this.reattach.focus?.(); else this.editor.focus();
   }
-  cancelCapture() { this.capture = null; this.failure = ""; this.refresh(); }
+  cancelCapture() { this.capture = null; this.reattachId = ""; this.failure = ""; this.refresh(); }
   showFailure(message) { this.failure = message; this.refresh(); }
   async submit(reattach = false) {
     if (this.busy || !this.capture) return;
-    const capture = this.capture, text = this.editor.getValue();
+    const capture = this.capture, text = this.editor.getValue(), target = reattach ? this.reattachId : "";
+    if (reattach && !target) return;
     this.busy = true; this.refresh();
     try {
       if (!this.alive) throw new Error("Identity or view changed. Recapture the passage; your text is kept.");
-      const result = await this.plugin.postCapture(capture, text, reattach ? this.topicId : "");
+      const result = await this.plugin.postCapture(capture, text, target);
       if (this.alive) {
-        this.failure = ""; this.topicId = result.id;
+        this.failure = ""; this.topicId = result.id; this.reattachId = "";
         if (this.capture === capture) this.capture = null;
         if (!reattach && this.editor.getValue() === text) this.editor.setValue("");
         // The append already succeeded; navigation failure must not invite a duplicate post.
@@ -112,78 +139,143 @@ class CommentsView extends ItemView {
       if (this.alive) this.failure = t("Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
     } finally { this.busy = false; if (this.alive) this.refresh(); }
   }
+  setFilter(value) {
+    if (this.filter === value) return;
+    this.filter = value; this.failure = ""; void this.plugin.updateSettings?.({ listFilter: value }); this.refresh();
+  }
+  setSort(value) {
+    if (this.sort === value) return;
+    this.sort = value; this.failure = ""; void this.plugin.updateSettings?.({ listSort: value }); this.refresh();
+  }
+  sortMenu() {
+    const { Menu } = require("obsidian");
+    if (typeof Menu !== "function") return;
+    const menu = new Menu();
+    for (const [value, label] of SORTS) menu.addItem(item => item.setTitle(t(label)).setChecked(this.sort === value).onClick(() => this.setSort(value)));
+    const rect = this.sortButton.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  }
+  // Reattach a detached thread: the next passage captured in this document goes to this view's composer.
+  startReattach(id) { this.reattachId = this.reattachId === id ? "" : id; this.topicId = this.reattachId || this.topicId; this.refresh(); }
+  // Document order: whole-document threads first, then passages by line (a passage being rechecked keeps its last
+  // known line), then threads whose text moved away. Items inside the document follow their source line.
+  position(topic) {
+    const kind = topic.topicKind || topic.kind, anchor = topic.record?.values?.anchor;
+    if (kind === "document") {
+      if (anchor?.kind === "document") return [0, 0, 0];
+      const line = topic.source?.status === "attached" ? topic.source.line : this.lines.get(topic.id);
+      return Number.isInteger(line) ? [1, line, Number(topic.source?.from ?? anchor?.from ?? 0)] : [2, 0, Number(anchor?.from || 0)];
+    }
+    const line = topic.record?.source?.line;
+    return Number.isInteger(line) ? [1, line, 0] : [2, 0, 0];
+  }
   refresh() {
     if (!this.alive) return;
     const api = this.plugin.provider();
-    this.pathEl.textContent = this.path || t("All threads");
-    if (this.kindSelect.value !== this.kind) this.kindSelect.value = this.kind;
-    this.banner.hidden = Boolean(api) && !this.failure;
+    this.pathText.textContent = this.path ? fileName(this.path) : t("No document open"); this.pathEl.title = this.path;
+    for (const [value, el] of this.filterButtons) el.setAttribute("aria-pressed", String(this.filter === value));
+    const composing = Boolean(this.capture), reattaching = composing && Boolean(this.reattachId);
+    this.banner.hidden = Boolean(api) && (!this.failure || composing);
     this.banner.textContent = this.failure || t("Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.");
-    if (!this.composeStatus) { this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status"); }
     this.composeStatus.textContent = this.failure || (!api ? this.banner.textContent : "");
-    this.compose.hidden = !this.capture;
-    this.post.disabled = this.busy || !api || !this.capture || api !== this.capture.api || api.getActor() !== this.capture.actor;
-    const selected = api?.get("comment", this.topicId);
-    this.reattach.hidden = !this.capture || !selected || selected.values.owner !== api?.getActor();
-    this.reattach.disabled = this.post.disabled || !selected || Object.keys(selected.conflicts || {}).length > 0;
+    this.compose.hidden = !composing;
+    this.captureLabel.textContent = t(reattaching ? "Attach the thread to this passage" : "New comment");
+    this.editor.el.hidden = reattaching; this.hint.hidden = reattaching; this.post.hidden = reattaching; this.reattach.hidden = !reattaching;
+    this.post.disabled = this.busy || !api || !composing || api !== this.capture.api || api.getActor() !== this.capture.actor;
+    const selected = this.reattachId ? api?.get("comment", this.reattachId) : null;
+    this.reattach.disabled = this.post.disabled || !selected || selected.values.owner !== api?.getActor() || Object.keys(selected.conflicts || {}).length > 0;
     let topics = [];
-    try { topics = api?.comments.query({ path: this.path })?.filter(topic => this.kind === "all" || (topic.topicKind || topic.kind) === this.kind) || []; }
+    try { topics = this.path ? api?.comments.query({ path: this.path }) || [] : []; }
     catch { this.banner.hidden = false; this.banner.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
+    // A thread with nothing left to read (only legacy deleted markers) is not listed.
+    topics = topics.filter(topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted));
+    for (const topic of topics) if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
+    const open = topics.filter(topic => !topic.resolved).length;
+    this.countEl.textContent = String(open); this.countEl.hidden = !open;
+    const shown = topics.filter(topic => this.filter === "all" || (this.filter === "resolved") === Boolean(topic.resolved));
+    const sorted = this.sort === "recent" ? [...shown].sort((a, b) => String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")))
+      : [...shown].sort((a, b) => ordered(this.position(a), this.position(b)));
     const active = this.contentEl.ownerDocument.activeElement;
     for (const entry of this.threads.values()) entry.used = false;
-    this.empty?.remove();
-    for (const topic of topics) {
+    this.empty?.remove(); this.empty = null;
+    sorted.forEach((topic, index) => {
       const topicKind = topic.topicKind || topic.kind, key = topicKind === "document" ? topic.id : `${topicKind}:${topic.id}`;
       let entry = this.threads.get(key);
       const sourcePath = topic.source?.path || "";
       if (entry && entry.sourcePath !== sourcePath) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); entry = null; }
       if (!entry) { entry = this.thread(topic, topicKind, sourcePath); this.threads.set(key, entry); }
-      entry.used = true; entry.card.hidden = false;
-      if (topicKind === "document") this.describeDocument(entry, topic);
-      else {
-        entry.kindLabel.textContent = t(KIND_LABELS[topic.kind] || KIND_LABELS[topicKind] || KIND_LABELS.task);
-        // Titles are user content; only the missing-topic placeholder is translated.
-        entry.title.textContent = topic.record ? topic.title : t("Unavailable topic");
-        entry.state.textContent = sourcePath || topic.path || "";
-      }
+      entry.used = true;
+      // Move a card only when the order changed: a moved element would lose the focus of a reply being written.
+      if (this.list.children[index] !== entry.card) moveNode(this.list, entry.card, this.list.children[index] || null);
+      try { this.describe(entry, topic, topicKind, api); } catch { /* The thread below still renders. */ }
       entry.cleanup.refresh();
-    }
+    });
     for (const [key, entry] of this.threads) if (!entry.used) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); }
-    if (!topics.length) this.empty = node(this.list, "p", "orbit-comments-status", ["all", "document"].includes(this.kind) ? "No document threads here. Select source text or comment on the whole document." : "No threads of this kind here.");
-    if (active && this.contentEl.contains(active)) active.focus();
+    if (!sorted.length) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
+      : !topics.length ? "No comments in this document yet. Select some text and click “Comment” to start." : this.filter === "resolved" ? "No resolved comments." : "No unresolved comments.");
+    if (active && this.contentEl.contains(active) && this.contentEl.ownerDocument.activeElement !== active) active.focus?.({ preventScroll: true });
   }
-  // One card per thread: document threads can be selected for reattachment; task, mention and decision
-  // threads link to their Board card or decision.
+  // One card per thread: the passage (or file, or item) on top, then the expanded thread.
   thread(topic, topicKind, sourcePath) {
-    const card = node(this.list, "article", `orbit-comments-sticky${topicKind === "document" ? "" : " is-topic"}`), entry = { card, sourcePath };
-    if (topicKind === "document") {
-      entry.title = button(card, "Select thread", () => { this.topicId = topic.id; this.refresh(); });
-      entry.quote = node(card, "blockquote", "orbit-comments-quote");
-      entry.state = node(card, "p", "orbit-comments-status");
-      button(card, "Open source", () => { void this.plugin.run(() => this.plugin.provider().comments.open(topic.id, { source: true })); });
-    } else {
-      entry.kindLabel = node(card, "p", "orbit-comments-kind-label");
-      entry.title = node(card, "p", "orbit-comments-topic-title");
-      entry.state = node(card, "p", "orbit-comments-path");
-      button(card, topicKind === "decision" ? "Open decision" : "Open in Board", () => { void this.plugin.run(() => this.plugin.openTopic(topicKind, topic.id)); });
-    }
-    const key = `${topicKind}:${topic.id}`;
-    if (!this.drafts.has(key)) this.drafts.set(key, { text: "", open: false, parentId: "" });
-    entry.cleanup = renderDiscussion(card, { app: this.app, owner: this, topicKind, topicId: topic.id, sourcePath, drafts: this.drafts });
+    const card = node(this.list, "article", "orbit-ui-card orbit-comments-sticky"), entry = { card, sourcePath };
+    card.dataset.kind = topicKind;
+    entry.head = node(card, "div", "orbit-comments-card-head");
+    const body = node(card, "div", "orbit-comments-card-thread");
+    entry.cleanup = renderDiscussion(body, { app: this.app, owner: this, topicKind, topicId: topic.id, sourcePath, drafts: this.drafts, initiallyOpen: true, collapsed: false, peek: 0 });
     return entry;
   }
-  describeDocument(entry, topic) {
-    entry.card.classList.toggle("is-selected", this.topicId === topic.id);
-    entry.title.textContent = topic.source.path || topic.originalPath || t("Unavailable topic");
-    entry.title.setAttribute("aria-pressed", String(this.topicId === topic.id));
-    entry.quote.textContent = topic.record?.values.anchor?.quote || t("Whole document");
-    const states = { attached: "Attached passage", detached: "Detached — source or context changed", ambiguous: "Ambiguous — duplicate source or passage", pending: "Rechecking source…" };
-    entry.state.textContent = `${t(states[topic.source.status] || states.detached)}${topic.resolved ? ` · ${t("Resolved thread")}` : ""}`;
+  describe(entry, topic, kind, api) {
+    const resolved = Boolean(topic.resolved), status = topic.source?.status || "detached", anchor = topic.record?.values?.anchor;
+    const own = Boolean(topic.record?.values?.owner) && topic.record.values.owner === api?.getActor?.();
+    entry.card.classList.toggle("is-resolved", resolved);
+    entry.card.classList.toggle("is-selected", Boolean(this.topicId) && this.topicId === topic.id);
+    const signature = JSON.stringify([kind, topic.kind, topic.title, anchor?.kind, anchor?.quote, topic.source?.path || topic.originalPath, status, resolved, own, Boolean(topic.record), this.reattachId === topic.id, language()]);
+    if (entry.signature === signature) return;
+    entry.signature = signature;
+    const head = entry.head; head.replaceChildren();
+    if (kind === "document") {
+      if (anchor?.kind === "document" || !anchor?.quote) {
+        const file = button(head, undefined, () => this.show(topic), "orbit-ui-chip orbit-comments-file"); file.dataset.tone = "accent";
+        setIcon(node(file, "span", ""), "file-text"); node(file, "span", "").textContent = fileName(topic.source?.path || topic.originalPath || this.path);
+        file.title = t("Whole document");
+      } else {
+        const quote = button(head, undefined, () => this.show(topic), "orbit-comments-quote");
+        // Markdown markers are dropped for reading; the anchor keeps the exact source.
+        node(quote, "span", "orbit-comments-quote-text").textContent = excerpt(anchor.quote, 600) || anchor.quote; quote.title = t("Show in the document");
+      }
+    } else {
+      const [label, tone] = KIND_CHIPS[topic.kind] || KIND_CHIPS[kind] || KIND_CHIPS.task;
+      node(head, "span", "orbit-ui-chip", label).dataset.tone = tone;
+      const quote = button(head, undefined, () => this.show(topic), "orbit-comments-quote is-topic");
+      node(quote, "span", "orbit-comments-quote-text").textContent = topic.record ? excerpt(topic.title, 400) || t("Untitled topic") : t("Unavailable topic");
+      quote.title = t("Show in the document");
+      if (topic.record) iconButton(node(head, "div", "orbit-comments-card-tools"), "panel-right-open", "Open details", () => { void this.plugin.run?.(() => this.plugin.openTopic(kind, topic.id)); }, "mod-small");
+    }
+    if (resolved) node(head, "span", "orbit-ui-chip", "Resolved").dataset.tone = "green";
+    if (kind !== "document" || status === "attached") return;
+    const state = node(head, "p", "orbit-comments-state");
+    if (this.reattachId === topic.id) {
+      node(state, "span", "", "Select the new passage in the document, then click “Comment”.");
+      button(state, "Cancel", () => this.startReattach(topic.id), "orbit-ui-btn mod-quiet mod-small");
+      return;
+    }
+    setIcon(node(state, "span", ""), status === "pending" ? "loader" : "alert-triangle");
+    node(state, "span", "", status === "pending" ? "Checking the source…" : status === "ambiguous" ? "This passage appears more than once in the document." : "The commented text was changed or removed.");
+    if (own && status !== "pending") button(state, "Reattach", () => this.startReattach(topic.id), "orbit-ui-btn mod-small");
+  }
+  // The quote shows the passage in the document (scrolled and briefly flashed); items open at their source line.
+  show(topic) {
+    const kind = topic.topicKind || topic.kind;
+    void this.plugin.run?.(async () => {
+      if (kind === "document") return this.plugin.reveal(topic.id);
+      if (topic.record?.source?.path) return this.plugin.requireProvider().workspace.openSource(topic.id);
+      return this.plugin.openTopic(kind, topic.id);
+    });
   }
   async onClose() {
     this.alive = false; this.editor?.destroy();
     for (const entry of this.threads.values()) entry.cleanup();
-    this.threads.clear(); this.drafts.clear(); this.capture = null; this.contentEl.replaceChildren();
+    this.threads.clear(); this.drafts.clear(); this.capture = null; this.reattachId = ""; this.contentEl.replaceChildren();
   }
 }
 class PassageBubble extends MarkdownRenderChild {
@@ -229,6 +321,8 @@ class OrbitCommentsPlugin extends Plugin {
       if (file?.extension === "md") for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) {
         // Restored workspaces may still contain Obsidian DeferredView instances.
         if (typeof leaf.view?.refresh !== "function") continue;
+        // A pending reattach (and an inline error) belongs to the document it started in.
+        if (leaf.view.path !== file.path && !leaf.view.capture) { leaf.view.reattachId = ""; leaf.view.failure = ""; }
         leaf.view.path = file.path; leaf.view.topicId = ""; leaf.view.refresh();
       }
     }));
@@ -244,6 +338,10 @@ class OrbitCommentsPlugin extends Plugin {
       renderDiscussion: (parent, options) => this.renderDiscussion(parent, options), openDiscussion: options => this.openDiscussion(options),
       capture: request => comments().capture(request), add: request => comments().add(request),
       edit: (id, patch, options) => comments().edit(id, patch, options),
+      // True deletion of your own comment with its replies and reactions (no placeholder remains).
+      remove: (id, options) => comments().remove(id, options),
+      // Opens the document at a thread's passage and briefly flashes it.
+      reveal: topicId => this.reveal(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
       react: (id, value, options) => comments().react(id, value, options),
@@ -308,7 +406,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (!this.active) return false;
       const message = t(error?.message || "Comments need attention. Refresh Identity and review diagnostics.");
       const view = this.app.workspace.getLeavesOfType?.(VIEW)?.map(leaf => leaf.view).find(view => view?.alive && typeof view.showFailure === "function");
-      if (view) view.showFailure(message); else new Notice(`${t("Document comments")}: ${message}`);
+      if (view) view.showFailure(message); else new Notice(t("{field}: {value}", { field: t("Document comments"), value: message }));
       return false;
     }
   }
@@ -332,14 +430,38 @@ class OrbitCommentsPlugin extends Plugin {
     if (!leaf) { leaf = this.app.workspace.getRightLeaf(false); if (!leaf) throw new Error("Right sidebar is unavailable."); await leaf.setViewState({ type: VIEW, active: reveal }); }
     await leaf.loadIfDeferred?.();
     if (!this.active || typeof leaf.view?.refresh !== "function") throw new Error("Right sidebar is unavailable.");
-    // A kind filter must not hide the thread being opened.
-    if (topicId && leaf.view.kind && leaf.view.kind !== "document") leaf.view.kind = "all";
-    leaf.view.path = path; leaf.view.topicId = topicId; leaf.view.refresh(); if (reveal) await this.app.workspace.revealLeaf(leaf);
-    if (!topicId) return leaf.view;
-    const thread = leaf.view.threads?.get(topicId)?.cleanup;
+    const view = leaf.view;
+    if (topicId) {
+      // The state filter must not hide the thread being opened (this does not change the saved filter), and the
+      // opened thread shows all of its comments.
+      const resolved = Boolean(api.get("comment", topicId)?.values.resolved);
+      if (view.filter && view.filter !== "all" && (view.filter === "resolved") !== resolved) view.filter = "all";
+      const draft = view.drafts?.get(`document:${topicId}`);
+      if (draft) draft.folded = false;
+    }
+    view.path = path; view.topicId = topicId; view.refresh(); if (reveal) await this.app.workspace.revealLeaf(leaf);
+    if (!topicId) return view;
+    const entry = view.threads?.get(topicId), thread = entry?.cleanup;
     if (!thread) throw new Error("Document thread is unavailable.");
+    try { entry.card?.scrollIntoView?.({ block: "nearest" }); } catch { /* Detached view. */ }
     thread.open({ focus, scroll: true });
     return () => thread.close();
+  }
+  // Opens the document at the thread's passage, then flashes the passage once the leaf has scrolled to it.
+  async reveal(topicId) {
+    const api = this.requireProvider();
+    await api.comments.open(topicId, { source: true });
+    setTimeout(() => this.flashThread(topicId), 180);
+  }
+  flashThread(topicId) {
+    if (!this.active || !topicId) return;
+    this.flashing = { id: topicId, until: Date.now() + FLASH_MS };
+    this.flashCommentEditors?.(topicId);
+    // Reading view: the overlay bars of that thread (redraws while flashing keep the mark, see reading-selection).
+    const docs = new Set(this.app.workspace.getLeavesOfType?.("markdown").map(leaf => leaf.view?.containerEl?.ownerDocument).filter(Boolean));
+    for (const doc of docs) for (const line of doc.body?.querySelectorAll?.(".orbit-comment-reading-line") || []) {
+      if ((line.dataset.orbitTopics || "").split(" ").includes(topicId)) line.classList.add("is-flash");
+    }
   }
   async openTopic(kind, id) {
     const decision = kind === "decision", api = this.app.plugins?.plugins?.[decision ? "orbit-decisions" : "orbit-board"]?.api;
@@ -354,9 +476,11 @@ class OrbitCommentsPlugin extends Plugin {
     if (reattachId) return api.comments.reattach(reattachId, capture.anchor, { expectedSourceHash: capture.anchor.documentHash, expectedHeads: api.get("comment", reattachId)?.heads });
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
-  // A visible margin takes the new comment as a draft note; otherwise the sidebar composer does.
+  // A visible margin takes the new comment as a draft note; otherwise the sidebar composer does. While the comments
+  // page waits for a passage to reattach a thread to, the capture always goes there.
   async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
-    for (const rail of this.rails || []) {
+    const reattaching = (this.app.workspace.getLeavesOfType?.(VIEW) || []).some(leaf => leaf.view?.alive && leaf.view.reattachId);
+    if (!reattaching) for (const rail of this.rails || []) {
       if (!rail.shown || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
       if (rail.compose({ anchor, api, actor }, ref)) return rail;
     }
@@ -477,7 +601,7 @@ class OrbitCommentsPlugin extends Plugin {
     this.applySettings();
     // Saves run in order and always write the newest values.
     this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(this.settings) : undefined)
-      .catch(() => { if (this.active) new Notice(`${t("Document comments")}: ${t("Comments settings were not saved.")}`); });
+      .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
   applySettings() {
@@ -551,7 +675,8 @@ module.exports = OrbitCommentsPlugin;
 "orbit-collab-core/i18n.js": (module, exports) => {
 "use strict";
 
-const catalogs = [__orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
+// The first catalog that has a key wins; each key lives in exactly one catalog.
+const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"),
   __orbitUse("orbit-collab-core/locales/notify.js")];
 let localeProvider = () => "zh-CN";
@@ -597,101 +722,153 @@ module.exports = {
   "{name} (Agent)": "{name}（Agent）",
   "{count} new updates · {text}": "{count} 条新动态 · {text}",
   "{text}: {title}": "{text}：{title}",
+  "{text} — {excerpt}": "{text}——{excerpt}",
   "Git history changed; activity between {from} and {to} may be incomplete": "Git 历史已改写；{from} 与 {to} 之间的动态可能不完整",
   "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.": "Git 动态已连续三次读取失败。提醒仍会送达；原因见上方状态。",
   "Some Git activity could not be analyzed ({reason}).": "部分 Git 动态无法分析（{reason}）。",
   "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
   "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
   "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
-  // Inbox.
+  // Inbox: header, status line and attention banners.
   "Orbit notifications": "Orbit 通知",
-  "@{actor} · inbox on this device": "@{actor} · 本机收件箱",
-  "System notifications: allowed": "系统通知：已允许",
-  "System notifications: blocked. Allow Obsidian in your system notification settings.": "系统通知：已被阻止。请在系统通知设置中允许 Obsidian。",
-  "System notifications: not enabled yet": "系统通知：尚未开启",
-  "System notifications are unavailable on this device.": "此设备不支持系统通知。",
-  "Enable system notifications": "开启系统通知",
-  "Retry failed banners": "重试失败的横幅",
-  "Activity": "动态",
+  "Notifications": "通知",
+  "To-do": "待办",
   "{count} unread": "{count} 条未读",
-  "{count} open": "{count} 项待处理",
-  "Mark all read": "全部标为已读",
-  "Mark read": "标为已读",
+  "Mark all as read": "全部标为已读",
+  "Notification settings": "通知设置",
+  "Open notification inbox": "打开通知收件箱",
   "Mark all activity read": "将全部动态标为已读",
+  "Enable system notifications": "开启系统通知",
+  "Retry failed banners": "重试发送失败的横幅",
+  "Banners confirmed": "横幅正常",
+  "Banners not tested yet": "横幅尚未测试",
+  "Banner test sent": "测试通知已发送",
+  "Banners not appearing": "横幅没有弹出",
+  "Banners off": "横幅已关闭",
+  "Banners unavailable": "横幅不可用",
+  "System notifications off": "系统通知未开启",
+  "System notifications blocked": "系统通知已被阻止",
+  "No system notifications on this device": "本机不支持系统通知",
+  "Checking Git activity…": "正在检查 Git 动态…",
+  "Git activity up to date": "Git 动态已是最新",
+  "Git activity unavailable": "Git 动态不可用",
+  "System banners need macOS to allow Obsidian to send notifications.": "系统横幅需要 macOS 允许 Obsidian 发送通知。",
+  "System banners need Windows to allow Obsidian to send notifications.": "系统横幅需要 Windows 允许 Obsidian 发送通知。",
+  "System banners need your system to allow Obsidian to send notifications.": "系统横幅需要系统允许 Obsidian 发送通知。",
+  "Send a test banner once to check this device.": "发送一条测试通知，确认本机能看到横幅。",
+  "Send test banner": "发送测试通知",
+  "Open System Settings": "打开系统设置",
+  "Test banner sent. Did you see it?": "测试通知已发送。看到横幅了吗？",
+  "I saw it": "看到了",
+  "I did not": "没看到",
+  "Test again": "再测试一次",
+  "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style.": "请打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，并将提醒样式设为“横幅”。",
+  "Open Settings → System → Notifications and turn on notifications for Obsidian.": "请打开“设置 → 系统 → 通知”，开启 Obsidian 的通知。",
+  "Allow Obsidian in your system notification settings.": "请在系统的通知设置中允许 Obsidian 发送通知。",
+  "Focus modes hide banners while they are on.": "专注模式开启时，横幅不会弹出。",
+  "Do not disturb hides banners while it is on.": "勿扰模式开启时，横幅不会弹出。",
+  "This is a test banner from Orbit. If you can read it, banners work on this device.": "这是一条 Orbit 测试通知。能看到它，说明本机可以弹出横幅。",
+  "System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.": "系统通知尚未开启。开启后，有人提到你或回复你时会弹出横幅。",
+  "Obsidian is not allowed to send notifications.": "系统未允许 Obsidian 发送通知。",
+  "{count} banners could not be sent. The notifications are still here.": "有 {count} 条横幅未能发送，通知仍保留在这里。",
+  "Retry": "重试",
+  "Git activity is unavailable. Reminders still arrive.": "Git 动态不可用，提醒仍会照常送达。",
+  "Not run yet.": "尚未运行。",
+  "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
+  "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
+  // Inbox: lists and rows.
+  "Today": "今天",
+  "Yesterday": "昨天",
+  "Earlier": "更早",
+  "No new activity: mentions, replies and edits to your text appear here.": "没有新动态。有人提到你、回复你或修改你写的内容时，会显示在这里。",
+  "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "没有待办。指派给你的任务、邀请你投票的决策和待审阅的页面会显示在这里。",
+  "Notifications appear here once Orbit Identity is ready.": "Orbit Identity 就绪后，通知会显示在这里。",
+  "Show {count} older": "显示更早的 {count} 条",
   "Unread": "未读",
-  "×{count}": "×{count}",
-  "No activity yet.": "暂无动态。",
-  "Nothing to do.": "暂无待办。",
-  "The banner failed. Use Retry failed banners.": "横幅发送失败。请使用“重试失败的横幅”。",
-  "Showing the newest {shown} of {count}.": "显示最新 {shown} 条，共 {count} 条。",
-  "Snoozed until {time}": "已推迟到 {time}",
-  "Acknowledge": "确认",
+  "Mark as read": "标为已读",
+  "Mark as unread": "标为未读",
+  "+{count} more": "另有 {count} 条",
+  "Content deleted": "内容已删除",
+  "Banner not delivered": "横幅未送达",
+  "Page no longer available": "页面已不可用",
+  "Task no longer available": "任务已不可用",
+  "Decision no longer available": "决策已不可用",
+  "Unavailable page": "不可用的页面",
+  "Outcome: {option}": "结果：{option}",
+  "{name} mentioned you in {title}": "{name} 在《{title}》中提到了你",
+  "{name} mentioned everyone in {title}": "{name} 在《{title}》中提到了所有人",
+  "{name} asked for your decision in {title}": "{name} 在《{title}》中请你做决定",
+  "{name} assigned {title} to you": "{name} 把《{title}》分配给了你",
+  "{name} edited your text in {title}": "{name} 修改了你在《{title}》中写的内容",
+  "{name} edited your page {title}": "{name} 编辑了你的页面《{title}》",
+  "{name} commented on your text in {title}": "{name} 评论了你在《{title}》中写的内容",
+  "{name} commented on your page {title}": "{name} 评论了你的页面《{title}》",
+  "{name} announced a decision outcome": "{name} 公布了决策结果",
+  "Review": "待审阅",
+  "Remind me later": "稍后提醒",
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
-  "Showing {shown} reminders. Acknowledge reviewed items to see more.": "当前显示 {shown} 条提醒。确认已处理的条目后可查看更多。",
-  "Unavailable page": "不可用的页面",
-  "Open notification inbox": "打开通知收件箱",
-  "Git activity: checking…": "Git 动态：检查中…",
-  "Git activity: up to date": "Git 动态：已是最新",
-  "Git activity unavailable: {reason}": "Git 动态不可用：{reason}",
-  "Git activity: not run yet.": "Git 动态：尚未运行。",
-  "Git activity unavailable since {time}: {reason} · cursor {sha}": "Git 动态自 {time} 起不可用：{reason} · 读取位置 {sha}",
-  "Git activity: last run {time} · cursor {sha}": "Git 动态：上次运行 {time} · 读取位置 {sha}",
+  "Snoozed until {time}": "已推迟到 {time}",
+  "Remove from To-do": "移出待办",
   // Settings.
-  "Uses pi-notify's shared native notification adapter. macOS and Windows control delivery, placement, sound and Focus or Do Not Disturb. There is no centered popup fallback.": "使用 pi-notify 的共享原生通知适配器。macOS 和 Windows 决定通知的送达、位置、声音以及专注或勿扰模式。不会改用居中弹窗。",
-  "System notification banners": "系统通知横幅",
-  "On by default. Turning banners off keeps the inbox and receipts; new items wait until banners are on again.": "默认开启。关闭后仍保留收件箱和回执；新条目会等到重新开启横幅后再提示。",
-  "Show titles in banners": "在横幅中显示标题",
-  "Off by default. Titles may contain team-only information and can appear on the lock screen.": "默认关闭。标题可能包含仅限团队的信息，并可能显示在锁屏上。",
+  "System banners": "系统横幅",
+  "Show system banners": "弹出系统横幅",
+  "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
+  "Banner test": "横幅测试",
+  "You confirmed that banners appear on this device.": "已确认本机能看到横幅。",
+  "System notification permission": "系统通知权限",
+  "System notifications: allowed": "已允许",
+  "System notifications: blocked. Allow Obsidian in your system notification settings.": "已被阻止。请在系统通知设置中允许 Obsidian。",
+  "System notifications: not enabled yet": "尚未开启",
+  "System notifications are unavailable on this device.": "本机不支持系统通知。",
+  "Show previews in banners": "横幅显示内容预览",
+  "Off by default. Adds the page or topic title and the start of the text, as plain text. Previews can appear on the lock screen.": "默认关闭。开启后，横幅会以纯文本显示页面或主题的标题和正文开头。预览可能出现在锁屏上。",
   "Notify me about": "通知我以下内容",
   "Mentions and assignments": "提及与分配",
   "Someone mentions you or @all, asks for your decision, or assigns a page to you.": "有人提到你或 @所有人、请你做决定，或把页面分配给你。",
-  "Comments": "评论",
-  "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论中的回复。",
+  "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined.": "对你写的内容、你的页面、任务或决策的评论，对你的回复，以及你参与的讨论串中的回复。",
   "Edits": "编辑",
-  "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容或你负责的页面。",
+  "Another member edits text you wrote or a page you own.": "其他成员修改了你写的内容，或编辑了你作为作者或所有者的页面。",
   "Decision results": "决策结果",
-  "A decision you could vote on has an outcome.": "你可以参与投票的决策已得出结论。",
-  "Agent pages waiting for review": "等待审阅的 Agent 页面",
+  "A decision you could vote on has an outcome.": "你可以参与投票的决策公布了结果。",
+  "Agent pages waiting for review": "等待你审阅的 Agent 页面",
   "A page written by an agent names you in orbit_reviewers.": "Agent 撰写的页面在 orbit_reviewers 中列出了你。",
   "Agent notices": "Agent 通知",
   "Your own agent session finished a task and asks you to review it.": "你自己的 Agent 会话完成了任务并请你审阅。",
+  "Grouping": "合并",
   "Fold window (minutes)": "合并时间窗（分钟）",
-  "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论的合并时间为五分钟。",
-  "Request system notification permission": "请求系统通知权限",
-  "Send a test banner": "发送测试横幅",
-  "System notification test. Placement is controlled by your OS.": "系统通知测试。显示位置由操作系统决定。",
+  "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
+  "Git activity": "Git 动态",
   "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
+  "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // Errors and diagnostics shown in the inbox, the settings tab or a notice.
-  "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用匹配的 Orbit Identity 并处理其诊断问题，以查看通知。",
+  "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
   "Identity changed. Refresh before acting on notifications.": "身份已改变。请刷新后再处理通知。",
-  "Identity changed. Open the current reminder inbox instead.": "身份已改变。请改为打开当前的提醒收件箱。",
+  "Identity changed. Open the current reminder inbox instead.": "身份已变化，请重新打开收件箱。",
   "Identity changed before snoozing.": "推迟前身份已改变。",
   "Reminder changed or was acknowledged; refresh the inbox.": "提醒已改变或已确认；请刷新收件箱。",
   "Reminder or identity changed; refresh before snoozing.": "提醒或身份已改变；请刷新后再推迟。",
   "Snooze must be between one minute and 30 days.": "推迟时长须在 1 分钟到 30 天之间。",
-  "Wait for the notification baseline before snoozing.": "请等待通知基线建立后再推迟。",
+  "Wait for the notification baseline before snoozing.": "请等通知初始化完成后再推迟。",
   "Refresh the current identity before retrying.": "请刷新当前身份后再重试。",
   "This notification is no longer in the inbox.": "此通知已不在收件箱中。",
   "This page is no longer available.": "此页面已不可用。",
   "Enable Orbit Comments to open this comment.": "请启用 Orbit Comments 以打开这条评论。",
-  "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
   "The right sidebar is unavailable.": "右侧边栏不可用。",
   "Orbit notifications are unavailable.": "Orbit 通知不可用。",
   "Notification receipts are unavailable.": "通知回执不可用。",
   "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.": "无法加载通知状态。请保留 data.json；未重置任何回执，也不会发送横幅。",
   "Notification state is unavailable. Preserve local data and review it before restarting.": "通知状态不可用。请保留本机数据并检查后再重启。",
-  "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限后使用“重试失败的横幅”。",
+  "Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.": "系统通知不可用。通知仍保留在收件箱中；请授予通知权限，然后运行“重试发送失败的横幅”。",
   "Invalid notification state. Preserve data.json and repair it before enabling delivery.": "通知状态无效。请保留 data.json 并修复后再启用推送。",
   "Invalid notification recipient state.": "通知接收者状态无效。",
   "Invalid notification recipient receipts.": "通知接收者回执无效。",
   "Invalid notification fold times.": "通知合并时间无效。",
   "Invalid notification receipt.": "通知回执无效。",
-  "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请审阅本机迁移方案；未删除任何回执。",
-  "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请先更新匹配的 Orbit 插件。",
+  "Notification receipt capacity reached. Review a local migration; no receipts were removed.": "通知回执已达上限。请检查本机迁移方案；未删除任何回执。",
+  "Invalid reminder inbox. Update matching Orbit plugins before delivery.": "提醒收件箱无效。请把各 Orbit 插件更新到相互匹配的版本。",
   "Invalid notification preferences.": "通知偏好设置无效。",
   "Invalid notification IDs.": "通知标识无效。",
   "Invalid activity batch.": "动态批次无效。",
@@ -720,15 +897,13 @@ module.exports = {
 "orbit-collab-core/locales/board-posts.js": (module, exports) => {
 "use strict";
 
-// Board Posts panel. English templates are stable keys; user-authored Markdown is not translated.
+// Board Discussions (Posts) tab. English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
-  "Mentions": "提及",
   "Documents": "文档",
-  "All discussions · {count} topics": "全部讨论 · {count} 个主题",
-  "Related to {member} · {count} topics": "与 {member} 相关 · {count} 个主题",
-  "Unassigned · {count} topics": "未分配 · {count} 个主题",
+  "Discussion kind": "讨论类型",
+  "No discussions of this kind.": "没有这类讨论。",
+  "Open source document": "打开原文",
   "Unavailable topic": "不可用的主题",
-  "Open mention": "打开提及",
 };
 
 },
@@ -745,13 +920,14 @@ module.exports = {
   "Paragraph": "段落",
   "Quote": "引用",
   "Document": "文档",
-  "Request": "请求",
   "Untitled document": "未命名文档",
   "Converted to task": "已转为任务",
   "Open the created task": "打开已创建的任务",
   "Convert to task without changing the source": "转为任务（不修改原文）",
-  "Show more": "展开",
-  "Show less": "收起"
+  "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
+  "Contains {count} tasks": "含 {count} 个任务",
+  "Show this document's tasks": "查看此文档中的任务",
+  "Show full document": "展开全文"
 };
 
 },
@@ -770,12 +946,23 @@ module.exports = {
   "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
   "Priority: {priority}": "优先级：{priority}",
   "Change status": "更改状态",
-  "Inline tasks follow their source order.": "行内待办按原文顺序排列。",
-  "This task has no source document.": "此任务没有来源文档。",
+  "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
+  "This task has no source document.": "此任务没有对应的原文。",
   "Advanced fields": "高级",
   "Folder/Note.md": "文件夹/笔记.md",
   "Saved in {path}": "保存在 {path}",
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
+  // Lanes, list groups, card actions and drag and drop.
+  "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
+  "Drop here": "拖到这里",
+  "No tasks: {groups}": "没有任务：{groups}",
+  "Copy link": "复制链接",
+  "Link copied": "已复制链接",
+  "Copying is unavailable here.": "此处无法复制。",
+  "Archive": "归档",
+  "Unarchive": "取消归档",
+  "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
+  "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
 };
 
 },
@@ -786,20 +973,20 @@ module.exports = {
 // Errors are thrown in English and translated where they are shown.
 module.exports = {
   // Scope and scanning
-  "Unsupported collaboration scope version.": "不支持的协作范围版本。",
+  "Unsupported collaboration scope version.": "不支持的扫描范围版本。",
   "Use a safe Markdown roster source path.": "请使用安全的 Markdown 成员名单来源路径。",
-  "Source resolves outside the vault or into a protected path.": "来源指向库外或受保护的路径。",
-  "Shared scope is being validated; wait before scanning or writing.": "正在校验共享范围；请稍候再扫描或写入。",
-  "Shared scope settings were removed. Restore and review them before scanning.": "共享范围设置已被删除。请恢复并检查后再扫描。",
-  "Settings disappeared. Restore the reviewed scope.": "设置文件已消失。请恢复经过检查的范围。",
-  "Local exclusions are unavailable; scanning is stopped.": "本地排除设置不可用；已停止扫描。",
-  "Watched scope exceeds 5000 notes. Narrow the folders before scanning.": "监视范围超过 5000 篇笔记。请缩小文件夹范围后再扫描。",
-  "Source exceeds 1 MiB; narrow or split it.": "来源超过 1 MiB；请缩小或拆分。",
-  "Source left the watched scope before reading.": "读取前来源已离开监视范围。",
-  "Source moved or was replaced during scanning; refresh the scope.": "扫描期间来源被移动或替换；请刷新范围。",
-  "Invalid orbit_document_id; review the source identity.": "orbit_document_id 无效；请检查来源标识。",
-  "More than 10000 indexed items; narrow the watched folders.": "索引条目超过 10000 个；请缩小监视文件夹。",
-  "Scope changed before index persistence.": "保存索引前范围已更改。",
+  "Source resolves outside the vault or into a protected path.": "路径实际指向仓库之外或受保护的位置。",
+  "Shared scope is being validated; wait before scanning or writing.": "正在校验扫描范围设置，请稍候再扫描或写入。",
+  "Shared scope settings were removed. Restore and review them before scanning.": "扫描范围设置已被删除。请恢复并检查后再扫描。",
+  "Settings disappeared. Restore the reviewed scope.": "扫描范围设置文件已消失。请恢复之前确认过的设置。",
+  "Local exclusions are unavailable; scanning is stopped.": "本机排除设置不可用，已停止扫描。",
+  "Watched scope exceeds 5000 notes. Narrow the folders before scanning.": "扫描范围超过 5000 篇笔记。请缩小文件夹范围后再扫描。",
+  "Source exceeds 1 MiB; narrow or split it.": "原文超过 1 MiB，请精简或拆分。",
+  "Source left the watched scope before reading.": "读取前原文已移出扫描范围。",
+  "Source moved or was replaced during scanning; refresh the scope.": "扫描期间原文被移动或替换，请重新扫描。",
+  "Invalid orbit_document_id; review the source identity.": "orbit_document_id 无效，请检查原文的文档标识。",
+  "More than 10000 indexed items; narrow the watched folders.": "索引条目超过 10000 个，请缩小扫描范围。",
+  "Scope changed before index persistence.": "保存索引前扫描范围已更改。",
   "Invalid prior index; preserve it and repair before replacement.": "之前的索引无效；请保留并修复后再替换。",
   "Unsafe roster source.": "成员名单来源不安全。",
   "Roster source is missing or too large.": "成员名单来源缺失或过大。",
@@ -810,30 +997,30 @@ module.exports = {
   "History limit must be 1–500.": "历史记录条数须为 1–500。",
   "History UUID collision; nothing was overwritten.": "历史记录 UUID 冲突；未覆盖任何内容。",
   // Source Markdown structure
-  "Git conflict markers in source; no task edits or index overwrite allowed.": "来源中有 Git 冲突标记；不允许编辑任务或覆盖索引。",
+  "Git conflict markers in source; no task edits or index overwrite allowed.": "原文中有 Git 冲突标记，不能编辑任务或覆盖索引。",
   "Frontmatter must be an object.": "属性区（frontmatter）必须是对象。",
-  "Task note has an invalid orbit_id; preserve its source and repair the identity.": "任务笔记的 orbit_id 无效；请保留来源并修复标识。",
+  "Task note has an invalid orbit_id; preserve its source and repair the identity.": "任务笔记的 orbit_id 无效；请保留原文并修复标识。",
   "Task note has an unsupported orbit_status.": "任务笔记的 orbit_status 不受支持。",
   "Use a valid YYYY-MM-DD due date.": "请使用有效的 YYYY-MM-DD 截止日期。",
   "Task note has multiple primary anchors; preserve both and resolve before editing.": "任务笔记有多个主锚点；请保留两者并解决后再编辑。",
   "Task note is missing its matching primary checkbox anchor; no substitute task was selected.": "任务笔记缺少对应的主复选框锚点；未选用替代任务。",
-  "A candidate block exceeds 64 KiB; split it before indexing.": "候选内容块超过 64 KiB；请拆分后再建立索引。",
+  "A candidate block exceeds 64 KiB; split it before indexing.": "有内容块超过 64 KiB，请拆分后再建立索引。",
   "Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.": "任务 ID 重复或存在多个主锚点；请保留两者并解决后再编辑。",
   "Task parents form a cycle.": "父任务关系形成了循环。",
-  "Source document changed. Refresh before editing; no other identical paragraph was selected.": "来源文档已更改。请刷新后再编辑；未选用其他相同的段落。",
-  "Source paragraph changed. Refresh and review before editing.": "来源段落已更改。请刷新并检查后再编辑。",
-  "Acceptance creates a separate personal task; original prose is not converted.": "接受会另建个人任务；原文不会被改写。",
-  "Edit this structural container in its source; accept it without rewriting the original.": "请在来源中编辑这个结构块；接受它不会改写原文。",
+  "Source document changed. Refresh before editing; no other identical paragraph was selected.": "原文已更改。请刷新后再编辑；不会改用其他相同的段落。",
+  "Source paragraph changed. Refresh and review before editing.": "原文段落已更改。请刷新并查看后再编辑。",
+  "Acceptance creates a separate personal task; original prose is not converted.": "转为任务会另建个人任务，原文不会被改写。",
+  "Edit this structural container in its source; accept it without rewriting the original.": "这类内容块（整篇文档或引用）请在原文中编辑；转为任务不会改写原文。",
   "Task titles must be one nonempty line.": "任务标题必须是非空的一行。",
   "Unknown task status.": "未知的任务状态。",
-  "Accept this candidate as a native task before changing status.": "请先将此提及接受为任务，再更改状态。",
+  "Accept this candidate as a native task before changing status.": "请先把这条提及转为任务，再更改状态。",
   // Member task documents
   "Personal task has an invalid orbit_id or metadata version.": "个人任务的 orbit_id 或元数据版本无效。",
   "Personal task has an unsupported orbit_status.": "个人任务的 orbit_status 不受支持。",
-  "Invalid personal task owner or title.": "个人任务的创建者或标题无效。",
+  "Invalid personal task owner or title.": "个人任务的所有者或标题无效。",
   "Invalid personal task priority or permission.": "个人任务的优先级或权限无效。",
   "Invalid personal task parentId.": "个人任务的父任务无效。",
-  "Invalid personal task rank.": "个人任务的排序值无效。",
+  "Invalid personal task rank.": "个人任务的顺序值无效。",
   "Invalid personal task archived value.": "个人任务的归档值无效。",
   "Invalid personal task metadata delimiter.": "个人任务的元数据分隔标记无效。",
   "Invalid personal task region; no text was rewritten.": "个人任务区域无效；未改写任何文字。",
@@ -853,14 +1040,14 @@ module.exports = {
   "A task block exceeds 64 KiB.": "任务块超过 64 KiB。",
   "Missing task region or invalid status.": "缺少任务区域或状态无效。",
   "Task already exists; nothing was overwritten.": "任务已存在；未覆盖任何内容。",
-  "Invalid projected comment delimiters.": "评论投影的分隔标记无效。",
-  "Projected comments were edited manually; preserve them and review before syncing.": "投影的评论被手动修改过；请保留并检查后再同步。",
-  "Projected comments overlap user-editable content; nothing was overwritten.": "投影的评论与可编辑内容重叠；未覆盖任何内容。",
-  "Projected comments overlap the primary checkbox.": "投影的评论与主复选框重叠。",
+  "Invalid projected comment delimiters.": "任务文档中评论区的分隔标记无效。",
+  "Projected comments were edited manually; preserve them and review before syncing.": "任务文档中的评论区被手动修改过；请保留并检查后再同步。",
+  "Projected comments overlap user-editable content; nothing was overwritten.": "任务文档中的评论区与可编辑内容重叠；未覆盖任何内容。",
+  "Projected comments overlap the primary checkbox.": "任务文档中的评论区与主复选框重叠。",
   "Resolve comment conflicts before projection.": "请先解决评论冲突，再写入任务文档。",
   "Comment parents form a cycle.": "评论的回复关系形成了循环。",
   "Comment parent is missing or belongs to another task.": "被回复的评论不存在或属于其他任务。",
-  "Invalid journal comment projection.": "日志中的评论无法写入任务文档。",
+  "Invalid journal comment projection.": "协作日志中的评论无法写入任务文档。",
   "Identity member folders are unavailable; reload Identity before creating tasks.": "成员文件夹服务不可用；请重新加载 Orbit Identity 后再创建任务。",
   "Identity returned an unsafe member task path.": "Orbit Identity 返回了不安全的成员任务路径。",
   "The member task note is explicitly excluded.": "成员任务文档已被明确排除。",
@@ -880,12 +1067,12 @@ module.exports = {
   "Invalid parentId.": "父任务无效。",
   "Invalid assignees.": "负责人无效。",
   "Invalid assignee.": "负责人无效。",
-  "Invalid rank.": "排序值无效。",
+  "Invalid rank.": "顺序值无效。",
   "Invalid archived value.": "归档值无效。",
   "Use a safe Markdown related-note path.": "请使用安全的 Markdown 关联笔记路径。",
-  "Cannot safely patch this frontmatter; edit the source instead.": "无法安全修改这段属性；请直接编辑来源。",
+  "Cannot safely patch this frontmatter; edit the source instead.": "无法安全修改这段属性，请直接编辑原文。",
   "Duplicate frontmatter key; preserve it for review.": "属性键重复；请保留以便检查。",
-  "Unsupported flow frontmatter; edit it in the source.": "不支持的行内属性格式；请在来源中编辑。",
+  "Unsupported flow frontmatter; edit it in the source.": "不支持这种行内写法的属性，请在原文中编辑。",
   "Task dependencies would form a cycle.": "任务依赖会形成循环。",
   "A dependency is missing or conflicted.": "依赖的任务不存在或存在冲突。",
   "Task parents would form a cycle.": "父任务关系会形成循环。",
@@ -893,69 +1080,69 @@ module.exports = {
   "The linked decision is missing or conflicted.": "关联的决策不存在或存在冲突。",
   "Task title is required.": "请填写任务标题。",
   "Invalid task ID.": "任务 ID 无效。",
-  "Resolve workspace diagnostics before creating tasks.": "请先处理工作区诊断问题，再创建任务。",
-  "Source document changed. Refresh before accepting it.": "来源文档已更改。请刷新后再接受。",
-  "Identity changed before the workspace write.": "写入工作区前身份已更改。",
+  "Resolve workspace diagnostics before creating tasks.": "请先解决诊断问题，再创建任务。",
+  "Source document changed. Refresh before accepting it.": "原文已更改。请刷新后再转为任务。",
+  "Identity changed before the workspace write.": "写入前身份已更改。",
   "Task note changed; refresh before writing.": "任务笔记已更改；请刷新后再写入。",
   "Task identity changed.": "任务标识已更改。",
-  "Task source is missing or excluded.": "任务来源缺失或已被排除。",
+  "Task source is missing or excluded.": "任务的原文缺失或已被排除。",
   "Recurring task notes cannot be completed through Board or Bases. Use an inline Tasks task for recurrence; Orbit does not clone task-note identities.": "重复任务笔记不能通过看板或 Bases 完成。重复任务请使用行内 Tasks 任务；Orbit 不会复制任务笔记的标识。",
-  "Native task not found; refresh the watched folders.": "找不到该任务；请刷新监视文件夹。",
-  "Resolve workspace diagnostics before source edits.": "请先处理工作区诊断问题，再编辑来源。",
+  "Native task not found; refresh the watched folders.": "找不到该任务，请刷新扫描范围。",
+  "Resolve workspace diagnostics before source edits.": "请先解决诊断问题，再编辑原文。",
   "Task changed after display; review before saving.": "任务在显示后已更改；请检查后再保存。",
-  "Document task source paths cannot be changed by a task patch.": "不能通过任务修改来更改文档任务的来源路径。",
+  "Document task source paths cannot be changed by a task patch.": "不能通过修改任务来更改文档任务的原文路径。",
   "Reopen this inline task with its checkbox before selecting another workflow status.": "请先用复选框重新打开这个行内任务，再选择其他状态。",
   "Save the other edits first, then complete this inline task separately so Tasks recurrence stays intact.": "请先保存其他修改，再单独完成这个行内任务，以保持 Tasks 的重复规则。",
-  "Inline task source paths cannot be changed by a task patch.": "不能通过任务修改来更改行内任务的来源路径。",
-  "Inline tasks support title, status and people. Use a task note for advanced properties.": "行内任务只支持标题、状态和人员。高级属性请使用任务笔记。",
-  "Source is outside the watched scope or missing.": "来源不在监视范围内或已缺失。",
-  "Source document changed. Refresh before editing.": "来源文档已更改。请刷新后再编辑。",
-  "Refresh the source task first.": "请先刷新来源任务。",
+  "Inline task source paths cannot be changed by a task patch.": "不能通过修改任务来更改行内任务的原文路径。",
+  "Inline tasks support title, status and people. Use a task note for advanced properties.": "行内任务只支持标题、状态和人员。其他属性请使用任务笔记。",
+  "Source is outside the watched scope or missing.": "原文不在扫描范围内或已缺失。",
+  "Source document changed. Refresh before editing.": "原文已更改。请刷新后再编辑。",
+  "Refresh the source task first.": "请先刷新任务。",
   "Query the task, then provide current expectedHeads before toggling.": "请先查询任务，并提供当前的 expectedHeads 后再切换。",
-  "Accept this candidate as a task first.": "请先将此提及接受为任务。",
-  "Source changed or has diagnostics; refresh before toggling.": "来源已更改或存在诊断问题；请刷新后再切换。",
-  "Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.": "请启用 Tasks 7.2 以上版本，或在来源中切换这个重复任务；Orbit 不会模拟重复规则。",
-  "Source left the watched scope.": "来源已离开监视范围。",
+  "Accept this candidate as a task first.": "请先把这条提及转为任务。",
+  "Source changed or has diagnostics; refresh before toggling.": "原文已更改或有诊断问题，请刷新后再切换。",
+  "Enable Tasks 7.2+ or toggle this recurring task in its source; Orbit will not approximate recurrence.": "请启用 Tasks 7.2 以上版本，或在原文中切换这个重复任务；Orbit 不会模拟重复规则。",
+  "Source left the watched scope.": "原文已移出扫描范围。",
   "Tasks provider changed; retry after refreshing.": "Tasks 插件已变化；请刷新后重试。",
-  "Source changed before Tasks API toggle.": "通过 Tasks API 切换前来源已更改。",
+  "Source changed before Tasks API toggle.": "通过 Tasks API 切换前，原文已更改。",
   "Tasks returned no editable Markdown.": "Tasks 没有返回可编辑的 Markdown。",
-  "Tasks returned ambiguous recurring identities; review the task in its source.": "Tasks 返回的重复任务标识不明确；请在来源中检查该任务。",
+  "Tasks returned ambiguous recurring identities; review the task in its source.": "Tasks 返回的重复任务标识不明确，请在原文中检查该任务。",
   "Complete recurring tasks with continuation text in Tasks directly; Orbit will not guess which occurrence owns those lines.": "带续行文字的重复任务请直接在 Tasks 中完成；Orbit 不会猜测这些行属于哪一次。",
-  "Resolve workspace diagnostics before linking source tasks.": "请先处理工作区诊断问题，再关联来源任务。",
+  "Resolve workspace diagnostics before linking source tasks.": "请先解决诊断问题，再关联原文中的任务。",
   "Task is no longer indexed.": "任务已不在索引中。",
-  "Source changed before pinning. Review the current revision.": "固定前来源已更改。请检查当前版本。",
-  "Source cannot be pinned safely.": "无法安全地固定此来源。",
-  "Source document changed. Refresh before linking.": "来源文档已更改。请刷新后再关联。",
-  "Source changed after pinning. Review it before linking.": "固定后来源已更改。请检查后再关联。",
-  "Select a mention or decision-request candidate.": "请选择一条提及或待决策事项。",
-  "Resolve workspace diagnostics before accepting a candidate.": "请先处理工作区诊断问题，再接受提及。",
-  "Source is unavailable.": "来源不可用。",
-  "Source is outside the watched scope.": "来源不在监视范围内。",
+  "Source changed before pinning. Review the current revision.": "固定前原文已更改。请查看最新版本。",
+  "Source cannot be pinned safely.": "无法安全地固定此原文。",
+  "Source document changed. Refresh before linking.": "原文已更改。请刷新后再关联。",
+  "Source changed after pinning. Review it before linking.": "固定后原文已更改。请查看后再关联。",
+  "Select a mention or decision-request candidate.": "请选择一条提及或请求。",
+  "Resolve workspace diagnostics before accepting a candidate.": "请先解决诊断问题，再把提及转为任务。",
+  "Source is unavailable.": "原文不可用。",
+  "Source is outside the watched scope.": "原文不在扫描范围内。",
   // Documents and Canvas
   "Document content is too large.": "文档内容过大。",
   "Document exists; nothing was overwritten.": "文档已存在；未覆盖任何内容。",
-  "Create the approved destination folder first.": "请先创建经过批准的目标文件夹。",
+  "Create the approved destination folder first.": "请先创建目标文件夹。",
   "Unsupported document task field.": "不支持的文档任务字段。",
   "Provide the current full document hash before editing properties.": "编辑属性前请提供当前完整的文档哈希。",
-  "Mark the source as orbit_kind: document-task before editing its execution properties.": "编辑执行属性前，请先将来源标记为 orbit_kind: document-task。",
-  "Provide 1–200 unique task/candidate IDs for Canvas export.": "导出到 Canvas 需要提供 1–200 个不重复的任务或提及 ID。",
-  "Resolve workspace diagnostics before Canvas export.": "请先处理工作区诊断问题，再导出到 Canvas。",
-  "Identity changed before Canvas export.": "导出到 Canvas 前身份已更改。",
+  "Mark the source as orbit_kind: document-task before editing its execution properties.": "编辑执行属性前，请先在原文中设置 orbit_kind: document-task。",
+  "Provide 1–200 unique task/candidate IDs for Canvas export.": "导出到白板需要提供 1–200 个不重复的任务或提及 ID。",
+  "Resolve workspace diagnostics before Canvas export.": "请先解决诊断问题，再导出到白板。",
+  "Identity changed before Canvas export.": "导出到白板前身份已更改。",
   "An exported task disappeared or needs conflict resolution.": "要导出的任务已消失或需要解决冲突。",
-  "Choose 1–200 tasks or candidates for a Canvas snapshot.": "Canvas 快照需要选择 1–200 个任务或提及。",
-  "Canvas title must contain 1–160 characters.": "Canvas 标题需为 1–160 个字符。",
-  "Canvas task IDs must be unique.": "Canvas 中的任务不能重复。",
-  "Canvas contains an unsupported task status.": "Canvas 包含不支持的任务状态。",
-  "Watched scope changed during scanning. Refresh before continuing.": "扫描期间监视范围已改变。请刷新后再继续。",
+  "Choose 1–200 tasks or candidates for a Canvas snapshot.": "白板快照需要选择 1–200 个任务或提及。",
+  "Canvas title must contain 1–160 characters.": "白板标题需为 1–160 个字符。",
+  "Canvas task IDs must be unique.": "白板中的任务不能重复。",
+  "Canvas contains an unsupported task status.": "白板中有不支持的任务状态。",
+  "Watched scope changed during scanning. Refresh before continuing.": "扫描时扫描范围发生了变化。请刷新后再继续。",
   // Git identity, journal and record validation (core.js)
   "Cannot read this vault's Git repository. Git must be installed and the vault must be a repository.": "无法读取此仓库的 Git 信息。请确认已安装 Git，且此仓库是一个 Git 仓库。",
-  "The vault must be the Git repository root.": "此仓库必须位于 Git 仓库的根目录。",
+  "The vault must be the Git repository root.": "Obsidian 仓库必须就是 Git 仓库的根目录。",
   "Git user.email could not be read. No identity was selected.": "无法读取 Git user.email，未选定身份。",
   "Unknown record kind or invalid fields.": "未知的记录类型或无效字段。",
   "Unknown record field. Update the plugin instead of dropping data.": "未知的记录字段。请更新插件，不要丢弃数据。",
-  "Invalid owner.": "创建者无效。",
+  "Invalid owner.": "所有者无效。",
   "Invalid status.": "状态无效。",
-  "Use a lowercase GitHub login for assignee.": "负责人请使用小写的 GitHub 登录名。",
+  "Use a lowercase GitHub login for assignee.": "负责人请使用小写的 GitHub 用户名。",
   "Invalid priority.": "优先级无效。",
   "Invalid permission.": "编辑权限无效。",
   "Invalid due date.": "截止日期无效。",
@@ -978,17 +1165,17 @@ module.exports = {
   "Empty events are not allowed.": "不允许空事件。",
   "Record history limit reached (1000 events); export and plan a migration before further edits.": "记录历史已达上限（1000 个事件）；继续编辑前请导出并规划迁移。",
   "Missing or ambiguous record creation.": "记录的创建事件缺失或不明确。",
-  "Creation owner must equal its actor and agree across devices.": "创建者必须与创建时的操作者一致，且在各设备上相同。",
-  "Document topic identity must reference its root comment.": "文档主题标识必须指向其首条评论。",
+  "Creation owner must equal its actor and agree across devices.": "所有者必须与创建时的操作者一致，且在各设备上相同。",
+  "Document topic identity must reference its root comment.": "文档主题的标识必须指向其首条评论。",
   "Concurrent ballots must reference the same decision.": "并发选票必须指向同一个决策。",
   "Concurrent reactions must reference the same comment.": "并发回应必须指向同一条评论。",
   "Cyclic event history.": "事件历史存在循环。",
   "Member identity mismatch.": "成员身份不一致。",
   "Ballot identity mismatch.": "选票身份不一致。",
   "Reaction identity mismatch.": "回应身份不一致。",
-  "Owner is immutable.": "创建者不可更改。",
+  "Owner is immutable.": "所有者不可更改。",
   "Decision has unresolved conflicts.": "决策存在未解决的冲突。",
-  "This identity is not eligible for this decision.": "此身份无权参与此决策投票。",
+  "This identity is not eligible for this decision.": "你不在这项决策的可投票成员中。",
   "The decision deadline has passed.": "决策截止时间已过。",
   "Ballot references another decision.": "选票指向了另一个决策。",
   "A withdrawn ballot must have no choices or input.": "已撤回的选票不能包含选项或输入。",
@@ -999,62 +1186,77 @@ module.exports = {
   "Invalid ballot owner.": "选票的投票人无效。",
   "Decision reference is too large.": "决策引用过大。",
   "Expected JSON containing only a UUID id.": "应为只包含 UUID id 的 JSON。",
-  "Unexpected nested journal folder. Preserve it and inspect before writing.": "发现意外的嵌套事件记录文件夹。请保留并检查后再写入。",
-  "Journal limit reached (10000 events); plan a migration before further edits.": "事件记录已达上限（10000 个事件）；继续编辑前请规划迁移。",
-  "Unexpected journal filename; keep conflicting files for review.": "事件记录文件名异常；请保留冲突文件以供审阅。",
+  "Unexpected nested journal folder. Preserve it and inspect before writing.": "协作日志中出现了意外的嵌套文件夹。请保留并检查后再写入。",
+  "Journal limit reached (10000 events); plan a migration before further edits.": "协作日志已达上限（10000 个事件）；继续编辑前请规划迁移。",
+  "Unexpected journal filename; keep conflicting files for review.": "协作日志的文件名异常；请保留冲突文件以便检查。",
   "Event is too large.": "事件过大。",
   "Event ID does not match filename.": "事件 ID 与文件名不一致。",
-  "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并审阅。",
-  "Journal capacity exceeded across legacy and Agent events.": "旧版与 Agent 事件合计超出事件记录容量。",
+  "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
+  "Journal capacity exceeded across legacy and Agent events.": "旧版与 Agent 事件合计超出协作日志容量。",
   "Configure and refresh a GitHub noreply identity before writing.": "写入前请配置并刷新 GitHub noreply 身份。",
   "Invalid record kind or ID.": "记录类型或 ID 无效。",
-  "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；创建者由身份自动管理。",
-  "This record changed during your action. Refresh and review before saving; your draft is not discarded.": "操作期间此记录已改变。请刷新并审阅后再保存；你的草稿不会丢失。",
-  "Review and explicitly resolve every conflicting field before writing.": "写入前请审阅并逐项明确解决所有冲突字段。",
+  "Supply changed fields only; owner is managed by identity.": "只提交有变化的字段；所有者由身份自动管理。",
+  "This record changed during your action. Refresh and review before saving; your draft is not discarded.": "操作期间此记录已改变。请刷新并查看后再保存；你的草稿不会丢失。",
+  "Review and explicitly resolve every conflicting field before writing.": "写入前请查看并逐项解决所有冲突字段。",
   "You can edit only your own record.": "你只能编辑自己的记录。",
   "This alias already belongs to another member.": "此别名已属于其他成员。",
-  "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.": "事件记录容量已满（10000 个事件），未写入任何事件；继续前请导出并规划迁移。",
+  "Journal capacity reached (10000 events). No event was written; export and plan a migration before continuing.": "协作日志容量已满（10000 个事件），未写入任何事件；继续前请导出并规划迁移。",
   "You can write only your own ballot.": "你只能填写自己的选票。",
-  "Decision missing or closed.": "决策不存在或已关闭。",
-  "A task cannot block itself.": "任务不能阻塞自身。",
+  "Decision missing or closed.": "决策不存在或已结束。",
+  "A task cannot block itself.": "任务不能把自己设为前置任务。",
   "Subtasks would form a cycle.": "子任务关系会形成循环。",
   "A document topic ID must be its root comment ID.": "文档主题 ID 必须是其首条评论的 ID。",
   "Document thread root is unavailable.": "文档讨论的首条评论不可用。",
   "Comment parents would form a cycle.": "评论的回复关系会形成循环。",
   "Reply must belong to the same topic.": "回复必须属于同一主题。",
   "UUID collision: no file was overwritten. Retry the action.": "UUID 冲突：未覆盖任何文件。请重试。",
-  "Identity changed before the journal append.": "写入事件记录前身份已改变。",
+  "Identity changed before the journal append.": "写入协作日志前身份已改变。",
   // Comment protocol (comments.js, comment-anchor.js)
   "The comment topic is unavailable or conflicted.": "评论主题不可用或存在冲突。",
-  "Source changed before capturing the comment.": "选取评论范围前来源已改变。",
-  "Source revision changed. Refresh and review before commenting.": "来源版本已改变。请刷新并审阅后再评论。",
+  "Source changed before capturing the comment.": "添加评论前原文已改变。",
+  "Source revision changed. Refresh and review before commenting.": "原文版本已改变。请刷新并查看后再评论。",
   "Provide expectedHeads for a comment write.": "写入评论需要提供 expectedHeads。",
-  "Comment changed. Refresh and review before saving.": "评论已改变。请刷新并审阅后再保存。",
+  "Comment changed. Refresh and review before saving.": "评论已改变。请刷新并查看后再保存。",
   "Comment topic and parent are immutable.": "评论所属主题和上级评论不可更改。",
-  "Document identity is detached or ambiguous. Explicitly reattach it before writing.": "文档标识已脱离或不明确。请先明确重新关联，再写入。",
+  "Document identity is detached or ambiguous. Explicitly reattach it before writing.": "文档标识已失效或不明确。请先重新关联，再写入。",
   "The captured document anchor changed. Capture it again.": "已选取的文档位置已改变。请重新选取。",
-  "Document thread changed. Review it before replying.": "文档讨论已改变。请审阅后再回复。",
+  "Document thread changed. Review it before replying.": "文档讨论已改变。请查看后再回复。",
   "Reopen the resolved thread before replying.": "请先重新打开已解决的讨论，再回复。",
-  "Reply target changed. Review it before replying.": "回复目标已改变。请审阅后再回复。",
+  "Reply target changed. Review it before replying.": "回复目标已改变。请查看后再回复。",
   "Document identity changed before commenting.": "评论前文档标识已改变。",
   "New document threads cannot reuse a topic ID.": "新的文档讨论不能复用已有主题的 ID。",
   "A new document thread cannot have a parent.": "新的文档讨论不能有上级评论。",
   "Unknown comment topic.": "未知的评论主题。",
-  "Topic changed. Review before commenting.": "主题已改变，请审阅后再评论。",
-  "Reply target changed. Review before replying.": "回复目标已改变，请审阅后再回复。",
-  "Source revision changed. Refresh before commenting.": "来源版本已改变，请刷新后再评论。",
+  "Topic changed. Review before commenting.": "主题已改变，请查看后再评论。",
+  "Reply target changed. Review before replying.": "回复目标已改变，请查看后再回复。",
+  "Source revision changed. Refresh before commenting.": "原文版本已改变，请刷新后再评论。",
   "Comment edits support text and deleted only.": "编辑评论只能修改正文或删除状态。",
   "Query the comment and provide expectedHeads.": "请先查询该评论并提供 expectedHeads。",
   "Resolve a root comment with explicit expectedHeads.": "解决讨论时请为首条评论提供明确的 expectedHeads。",
   "Select a document thread root.": "请选择文档讨论的首条评论。",
   "Comment is unavailable.": "评论不可用。",
   "Enable the topic plugin before opening this discussion.": "请先启用该主题所属的插件，再打开此讨论。",
-  "Enable Orbit Comments to open the comment sidebar.": "请启用 Orbit Comments 以打开评论侧栏。",
-  "Source identity is unavailable. No other file was opened.": "来源标识不可用，未打开其他文件。",
-  "Source changed. Refresh before opening.": "来源已改变，请刷新后再打开。",
+  "Enable Orbit Comments to open the comment sidebar.": "请启用 Orbit Comments 以打开评论侧边栏。",
+  "Source identity is unavailable. No other file was opened.": "原文的文档标识不可用，未打开其他文件。",
+  "Source changed. Refresh before opening.": "原文已改变，请刷新后再打开。",
   "Invalid document comment anchor.": "文档评论的定位无效。",
   "Invalid document comment range.": "文档评论的范围无效。",
-  "Selection is outside the saved document.": "选区超出已保存的文档范围。"
+  "Selection is outside the saved document.": "选区超出已保存的文档范围。",
+  "Invalid deletion receipt.": "删除记录无效。",
+  "A deletion receipt must name at least one record.": "删除记录必须至少包含一条被删除的内容。",
+  "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.": "删除记录文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected deletion-receipt filename; keep it for review.": "删除记录的文件名不符合规范，请保留该文件以便检查。",
+  "Deletion receipt is too large.": "删除记录过大。",
+  "Deletion receipt ID does not match filename.": "删除记录的 ID 与文件名不一致。",
+  "This item was deleted. Refresh to see the current list.": "该内容已被删除。请刷新查看最新列表。",
+  "Only comments and decisions can be deleted.": "只有评论和决策可以删除。",
+  "This item no longer exists. Refresh to see the current list.": "该内容已不存在。请刷新查看最新列表。",
+  "You can delete only your own comments and decisions.": "你只能删除自己发布的评论和决策。",
+  "Identity changed before the deletion.": "删除前你的身份发生了变化，未执行删除。",
+  "Invalid deleted records.": "删除记录中的条目无效。",
+  "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
+  "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
+  "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。"
 };
 
 },
@@ -1064,18 +1266,32 @@ module.exports = {
 // Inline discussion threads and composers. English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
   "Write a comment": "写评论",
+  "Continue your draft": "继续编辑草稿",
   "Just now": "刚刚",
   "Edited": "已编辑",
+  "Resolved": "已解决",
+  "Mark as resolved": "标记为已解决",
+  "Reopen": "重新打开",
   "Show all {count} comments": "展开全部 {count} 条评论",
-  "Comments are read-only here.": "此处评论为只读。",
-  "This topic changed while you were writing.": "撰写期间该主题已更新。",
-  "Your identity changed while you were writing. Review before posting.": "撰写期间你的身份已变化，请审阅后再发布。",
-  "Post comment ({shortcut})": "发布评论（{shortcut}）",
+  "Show {count} more replies": "展开其余 {count} 条回复",
+  "Send": "发送",
+  "Send ({shortcut})": "发送（{shortcut}）",
+  "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
+  "Click again to delete. 1 reply will be deleted too.": "再次点击确认删除，将同时删除 1 条回复",
+  "Click again to delete. {count} replies will be deleted too.": "再次点击确认删除，将同时删除 {count} 条回复",
+  "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
+  "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
+  "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
+  "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
+  "Comments are read-only here.": "这里的评论为只读。",
+  "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
+  "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
+  "Post comment ({shortcut})": "发送评论（{shortcut}）",
   "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
   // Orbit Comments renders every thread; Board, Decisions and Identity show these while it is absent.
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
-  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请一起更新协作插件。",
+  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
 };
 
 },
@@ -1085,95 +1301,85 @@ module.exports = {
   "Document comments": "文档评论",
   "Like": "赞同",
   "Dislike": "不赞同",
-  "Resolve as Like": "审阅后设为赞同",
-  "Resolve as Dislike": "审阅后设为不赞同",
+  "Resolve as Like": "保留“赞同”",
+  "Resolve as Dislike": "保留“不赞同”",
   "Withdraw reaction": "撤回回应",
-  "Your reaction conflicts. Review it before replacing or withdrawing it.": "你的回应存在冲突。请审阅后替换或撤回。",
+  "Your reaction conflicts. Review it before replacing or withdrawing it.": "你的回应存在冲突。请查看后替换或撤回。",
   "Close discussion": "关闭讨论",
-  "Discussion window is unavailable.": "讨论窗口不可用。",
   "Task unavailable.": "任务不可用。",
-  "Decision unavailable.": "决策不可用。",
-  "Comment on selection": "评论选区",
-  "Comment on selection (Mod+Shift+M)": "评论选区（Mod+Shift+M）",
-  "Use source mode for exact selection": "在源码模式中精确选择",
-  "This rendered selection cannot be mapped exactly. Select it in source mode instead.": "此渲染选区无法精确映射到源文本。请改在源码模式中选择。",
-  "Review comment and own reaction revisions before reacting.": "回应前请审阅评论及本人回应的版本。",
-  "Comment changed. Review before reacting.": "评论已改变，请审阅后再回应。",
-  "Topic changed. Review before reacting.": "主题已改变，请审阅后再回应。",
-  "Source revision changed. Refresh before reacting.": "来源版本已改变，请刷新后再回应。",
-  "Document identity is unavailable.": "文档身份不可用。",
+  // The floating action beside a text selection.
+  "Comment on selection": "评论",
+  "Comment on selection (Mod+Shift+M)": "评论选中的文字（Mod+Shift+M）",
+  "Use source mode for exact selection": "请切换到源码模式再选择",
+  "This rendered selection cannot be mapped exactly. Select it in source mode instead.": "无法把这段渲染后的选区准确对应到原文。请在源码模式中重新选择。",
+  "Review comment and own reaction revisions before reacting.": "回应前请查看评论和你自己回应的最新版本。",
+  "Comment changed. Review before reacting.": "评论已改变，请查看后再回应。",
+  "Topic changed. Review before reacting.": "主题已改变，请查看后再回应。",
+  "Source revision changed. Refresh before reacting.": "原文版本已改变，请刷新后再回应。",
+  "Document identity is unavailable.": "文档标识不可用。",
   "You can write only your own comment reaction.": "只能修改自己的评论回应。",
   "Update the topic plugin to open adjacent discussions.": "请更新主题插件以打开相邻讨论面板。",
   "Cannot react to a deleted comment.": "无法回应已删除的评论。",
   "Provide expectedHeads for your reaction.": "请提供本人回应的 expectedHeads。",
   "You can write only your own reaction.": "只能修改自己的回应。",
   "Comments provider or actor changed before saving.": "保存前评论服务或操作者已改变。",
-  "Comments provider changed. Review before saving.": "评论服务已改变，请审阅后保存。",
+  "Comments provider changed. Review before saving.": "评论服务已改变，请查看后再保存。",
   "Invalid reaction value.": "回应值无效。",
   "Invalid commentId.": "评论 ID 无效。",
+  // Commands, the source bubble and Reading passages.
   "Open document comments": "打开文档评论",
   "Comment on active document": "评论当前文档",
-  "Comment on selected source text": "评论选中的源文本",
-  "Comment on this passage": "评论此段落",
+  "Comment on selected source text": "评论选中的文字",
+  "Comment on this passage": "评论这段文字",
   "Comments ({count})": "评论（{count}）",
-  "All document threads": "全部文档讨论",
-  "Post document comment": "发布文档评论",
-  "Attach selected thread to this passage": "将选中讨论重新关联到此段落",
-  "Cancel capture (keep text)": "取消选区（保留文本）",
   "Whole document": "整篇文档",
-  "Select thread": "选择讨论",
-  "Attached passage": "段落已关联",
-  "Detached — source or context changed": "已脱离 — 来源或上下文已改变",
-  "Ambiguous — duplicate source or passage": "有歧义 — 来源或段落重复",
-  "Rechecking source…": "正在重新检查来源…",
-  "No document threads here. Select source text or comment on the whole document.": "此处尚无文档讨论。请选择源文本或评论整篇文档。",
-  "Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.": "请启用匹配的 Orbit Identity 以读写评论。视图保持打开时会保留草稿。",
-  "Comments need attention. Refresh Identity and review diagnostics.": "评论需要检查。请刷新 Identity 并审阅诊断。",
-  "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.": "未保存，草稿已保留。请审阅身份、来源和讨论版本后重试。",
-  "Identity or view changed. Recapture the passage; your text is kept.": "身份或视图已改变。请重新选择段落，文本已保留。",
-  "Enable matching Orbit Identity before using document comments.": "使用文档评论前请启用匹配的 Orbit Identity。",
-  "Orbit Comments is disabled.": "Orbit Comments 已禁用。",
+  "Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.": "请启用与之匹配的 Orbit Identity 版本，才能读写评论。此页面打开期间草稿会保留。",
+  "Comments need attention. Refresh Identity and review diagnostics.": "评论暂时无法显示。请刷新身份并查看诊断信息。",
+  "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.": "未保存，草稿已保留。请检查身份、原文和讨论是否有变化，再重试。",
+  "Identity or view changed. Recapture the passage; your text is kept.": "身份或视图已改变。请重新选择文字，你写的内容已保留。",
+  "Enable matching Orbit Identity before using document comments.": "请先启用与之匹配的 Orbit Identity 版本，再使用文档评论。",
+  "Orbit Comments is disabled.": "Orbit Comments 已停用。",
   "Document thread is unavailable.": "文档讨论不可用。",
   "Right sidebar is unavailable.": "右侧边栏不可用。",
-  "Open a Markdown source editor first.": "请先打开 Markdown 源编辑器。",
-  "Save and reindex the document before capturing a comment.": "请先保存并重新索引文档，再选择评论范围。",
-  "Save the source before capturing a comment.": "请先保存来源，再选择评论范围。",
-  "Source or identity changed. Capture the passage again.": "来源或身份已改变，请重新选择段落。",
+  "Open a Markdown source editor first.": "请先打开 Markdown 编辑器。",
+  "Save and reindex the document before capturing a comment.": "请先保存文档并等待重新索引，再添加评论。",
+  "Save the source before capturing a comment.": "请先保存原文，再添加评论。",
+  "Source or identity changed. Capture the passage again.": "原文或身份已改变，请重新选择文字。",
   "Open a Markdown document first.": "请先打开 Markdown 文档。",
-  "Source is unavailable or excluded.": "来源不可用或已被排除。",
-  "Rendered passage is stale. Reopen the source before commenting.": "渲染的段落已过期，请重新打开来源后评论。",
+  "Source is unavailable or excluded.": "原文不可用或已被排除。",
+  "Rendered passage is stale. Reopen the source before commenting.": "渲染的段落已过期，请重新打开原文后再评论。",
+  // Comments page (sidebar).
+  "New comment": "新评论",
+  "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
+  "Document order": "文中顺序",
+  "Newest": "最新",
+  "No document open": "未打开文档",
+  "Open a document to see its comments.": "打开一篇文档即可查看它的评论。",
+  "No comments in this document yet. Select some text and click “Comment” to start.": "这篇文档还没有评论。选中文字后点击“评论”即可开始。",
+  "No unresolved comments.": "没有未解决的评论。",
+  "No resolved comments.": "没有已解决的评论。",
+  "Show in the document": "在文档中查看",
+  "Checking the source…": "正在核对原文…",
+  "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
+  "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
+  "Reattach": "重新关联",
+  "Select the new passage in the document, then click “Comment”.": "请在文档中选中新的位置，然后点击“评论”。",
+  "Attach here": "关联到这里",
+  "Attach the thread to this passage": "把讨论关联到这段文字",
   // Margin notes.
-  "Comments": "评论",
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
   "{count} replies": "{count} 条回复",
-  "New comment": "新评论",
-  "Comment on the whole document": "评论整篇文档",
-  "Open the comments list": "打开评论列表",
-  "Show resolved": "显示已解决",
-  "{count} need attention": "{count} 条需要处理",
-  // Sidebar thread list.
-  "All threads": "全部讨论",
-  "Document threads": "文档讨论",
-  "Tasks and mentions": "任务与提及",
-  "Decision threads": "决策讨论",
-  "Thread kind": "讨论类型",
-  "Task thread": "任务讨论",
-  "Mention thread": "提及讨论",
-  "Request thread": "请求讨论",
-  "Decision thread": "决策讨论",
-  "Open in Board": "在看板中打开",
-  "No threads of this kind here.": "此处尚无此类讨论。",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开此任务。",
-  "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开此决策。",
+  "Open comments in the sidebar": "在侧边栏中打开评论",
+  "{count} need attention": "{count} 条无法定位原文",
   // Settings.
   "Comments in the margin": "在页边显示评论",
-  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示便签式评论。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. The sidebar list always shows them.": "在页边以便签形式保留已解决的讨论。侧边栏列表始终显示它们。",
-  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本设备上本插件的 data.json 中。请勿将其加入共享同步。",
+  "Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter.": "在页边保留已解决的讨论。评论侧边栏仍可通过筛选查看它们。",
+  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。"
 };
 
@@ -1182,224 +1388,227 @@ module.exports = {
 "use strict";
 
 // English source templates are stable keys; user-authored Markdown is not translated.
+// Decision statuses read 草稿 / 投票中 / 已结束 (ui-dialogs.js keeps "Voting" and "Closed" ahead of older catalogs).
 module.exports = {
   "Orbit Decisions: {message}": "Orbit Decisions：{message}",
   "Unknown error": "未知错误",
   "[record reference]": "[记录引用]",
   "[revision]": "[版本]",
-  "Advanced": "更多选项",
   "Decision": "决策",
-  "Decisions": "决策",
   "Decision unavailable.": "决策不可用。",
-  "Open decisions": "未关闭决策",
-  "Closed decisions": "已关闭决策",
-  "No decisions yet.": "暂无决策。",
-  "No open decisions.": "没有未关闭的决策。",
-  "Status": "状态",
-  "Eligible voters": "可投票成员",
-  "Loading decision": "正在加载决策",
   "Decision unavailable": "决策不可用",
+  "Loading decision": "正在加载决策",
   "Unavailable": "不可用",
-  "Conflict": "冲突",
-  "Draft": "草稿",
-  "Closed": "已关闭",
-  "Open": "进行中",
   "Deadline reached": "已到截止时间",
-  "Copy reference": "复制引用",
-  "Copy the Markdown decision reference": "复制 Markdown 决策引用",
-  "Refresh": "刷新",
-  "Open linked task": "打开关联任务",
-  "Open in Orbit Board": "在 Orbit Board 中打开",
-  "Requires Orbit Board with API v1": "需要 API v1 的 Orbit Board",
-  "Discussion": "讨论",
-  "Refresh the decision before opening discussion.": "请先刷新决策，再打开讨论。",
-  "Owner": "创建者",
-  "Unknown": "未知",
-  "Voting": "投票方式",
-  "Multiple choices": "多选",
-  "Single choice": "单选",
-  "Participants": "参与者",
-  "All identified members": "所有已识别身份的成员",
-  "Invited members": "受邀成员",
-  "Quorum": "最低投票人数",
-  " · met": " · 已达到",
-  " · not met": " · 未达到",
+  "Eligible voters": "可投票成员",
+  "All identified members": "所有成员",
+  " · Other allowed": " · 可填写“其他”",
+  "Quorum: {count}": "最低投票人数：{count}",
+  "{count} voters": "{count} 人",
+  "No minimum": "不限",
   "Deadline": "截止时间",
-  "Priority": "优先级",
-  "None": "无",
-  "Low": "低",
-  "Medium": "中",
-  "High": "高",
-  "Urgent": "紧急",
   "Permission": "编辑权限",
-  "Team": "所有协作者",
   "Participants and editors": "参与者与指定编辑者",
-  "Owner only": "仅创建者",
-  "Editors": "编辑者",
-  "Only the owner can change priority. This does not change the voting definition.": "只有创建者可修改优先级；这不会改变投票定义。",
-  "Open decisions show a priority border.": "进行中的决策以边框颜色显示优先级。",
+  "Proposed by {name}": "{name} 发起",
+
+  // Decision dialog
+  "Options": "选项",
   "Outcome": "结果",
-  "Unavailable outcome": "结果不可用",
-  "Tally unavailable": "计票不可用",
+  "Unavailable outcome": "未知选项",
+  "Tally unavailable": "无法计票",
   "{count} voted": "{count} 人已投票",
-  " · {count} excluded — review Advanced": " · {count} 份未计入，请查看更多选项",
-  "Other": "其他",
-  "Other responses": "其他回答",
-  "Your ballot": "我的选票",
-  "Your response": "我的回答",
-  "Shared with your ballot.": "随选票一同共享。",
-  "Save ballot": "保存选票",
-  "Update ballot": "更新选票",
-  "Withdraw ballot": "撤回选票",
+  "{count} of {total} voted": "{count}/{total} 人已投票",
+  "Met": "已达到",
+  "Not met": "未达到",
+  "{count} not counted; review More": "{count} 张选票未计入，请查看“更多”",
+  "Single choice · a click saves your vote": "单选 · 点击选项即投票",
+  "Multiple choice · each click saves": "多选 · 每次点击立即保存",
+  "Voting has not started. Start it when the options are ready.": "投票尚未开始。选项确定后，点击“开始投票”。",
+  "Voting has not started yet.": "投票尚未开始。",
+  "Voting has ended.": "投票已结束。",
+  "Provider unavailable. Any local draft is kept in this view.": "暂时无法连接 Orbit Identity，本地草稿仍保留在这里。",
+  "Voting is read-only until the journal is repaired.": "协作日志修复前，暂时不能投票。",
+  "Refresh your Git identity in Orbit Identity to cast your own ballot.": "请先在 Orbit Identity 中刷新身份，然后再投票。",
+  "You are not in this decision's eligible logins. Results remain visible.": "你不在可投票成员中，但可以查看结果。",
+  "Your ballot has conflicts. Review More before saving.": "你的选票有冲突，保存前请查看“更多”。",
+  "Your answer": "你的回答",
+  "Shared with your ballot.": "会随你的选票一起公开。",
+  "Save answer": "保存回答",
+  "Not saved yet": "尚未保存",
+  "Unsaved answer kept. Your saved ballot changed elsewhere; review it before replacing it.": "未保存的回答已保留。你已保存的选票在别处有变化，替换前请先查看。",
+  "You voted: {choices}": "你的投票：{choices}",
+  "You have not voted yet.": "你还没有投票。",
+  "Withdraw": "撤回",
   "Resolve & save ballot": "解决冲突并保存选票",
   "Resolve & withdraw": "解决冲突并撤回",
-  "Unavailable option": "选项不可用",
-  "Your saved ballot: {choices}": "已保存的选票：{choices}",
-  "Unsaved ballot": "选票尚未保存",
-  "Unsaved draft kept. Your saved ballot changed elsewhere; review Advanced before replacing it.": "未保存的草稿已保留。已保存选票在别处发生变化；替换前请查看更多选项。",
-  "Provider unavailable. Any local draft is kept in this view.": "服务不可用，本地草稿保留在此视图中。",
-  "Voting is read-only until the journal is repaired.": "修复日志前，投票为只读。",
-  "Refresh your Git identity in Orbit Identity to cast your own ballot.": "请在 Orbit Identity 中刷新 Git 身份，以提交本人的选票。",
-  "You are not in this decision's eligible logins. Results remain visible.": "你不在此决策的可投票成员中，但仍可查看结果。",
-  "Open voting in Advanced when ready.": "准备好后，请在更多选项中开放投票。",
-  "Waiting for the owner to open voting.": "等待创建者开放投票。",
-  "Your ballot has conflicts. Review Advanced before saving.": "你的选票有冲突，保存前请查看更多选项。",
-  "I reviewed the conflicts. Explicitly replace every conflicting field with this complete ballot and keep the history.": "我已审阅冲突，同意用这份完整选票替换所有冲突字段，并保留历史。",
-  "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution above.": "有冲突的选票不计入结果。请选择完整替换或明确撤回，再在上方确认解决冲突。",
-  "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.": "选票含不支持的冲突字段，当前只读；保存前请修复日志。",
-  "Your ballot was withdrawn. History is preserved.": "选票已撤回，历史仍保留。",
-  "Your ballot was saved.": "选票已保存。",
-  "Conflicting values · excluded from the tally": "冲突值 · 不计入结果",
+  "Your vote was saved.": "投票已保存。",
+  "Your ballot was withdrawn. History is preserved.": "选票已撤回，历史记录仍保留。",
+  "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More.": "你的选票有冲突，暂不计入结果。请重新选择或撤回选票，然后在“更多”中确认解决冲突。",
+  "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.": "这张选票含有当前版本无法处理的冲突字段，暂时只读；请先修复协作日志再保存。",
+  "I reviewed the conflicts. Explicitly replace every conflicting field with this complete ballot and keep the history.": "我已查看冲突：用这份完整的选票替换所有冲突字段，并保留历史记录。",
+  "Other answers": "“其他”的回答",
+  "More": "更多",
+  "Created the decision": "创建了决策",
+  "Started voting": "开始了投票",
+  "Ended voting": "结束了投票",
+  "Ended voting and recorded the outcome": "结束了投票并记录了结果",
+  "Recorded the outcome": "记录了结果",
+  "Changed the settings": "修改了设置",
+  "Copy reference": "复制引用",
+  "Copy the Markdown decision reference": "复制这项决策的 Markdown 引用",
+  "Copied decision reference.": "已复制决策引用。",
+  "Open in Orbit Board": "在 Orbit 看板中打开",
+  "Requires Orbit Board with API v1": "需要 Orbit Board（API v1）",
+  "Conflicting values · excluded from the tally": "冲突值 · 不计入计票",
+  "Question": "问题",
+  "Allow Other": "允许填写“其他”",
+  "Outcome rationale": "结果理由",
   "Decision reference": "决策引用",
   "Task reference": "任务引用",
-  "Choices": "选择",
-  "Other response": "其他回答",
+  "Choices": "所选选项",
+  "Other response": "“其他”的回答",
   "Withdrawn": "已撤回",
-  "Reference differs; review the original record.": "引用存在差异，请审阅原始记录。",
-  "Only the owner can open or close voting and record an outcome. Counts never choose the outcome.": "只有创建者可开放或关闭投票并记录结果，票数不会自动决定结果。",
-  "Close voting": "关闭投票",
-  "Open voting after review": "审阅后开放投票",
-  "Reopen voting": "重新开放投票",
-  "Explicit outcome": "明确记录结果",
-  "Choose deliberately; quorum and counts are advisory.": "请主动选择；最低人数和票数仅供参考。",
-  "Outcome rationale": "结果理由",
-  "A transparent explanation, not an automatic summary.": "公开说明理由，不是自动生成的摘要。",
-  "Linked board task": "关联看板任务",
-  "Links this decision to an existing task; it does not modify that task.": "将决策关联到已有任务，不修改任务。",
-  "Save owner changes": "保存创建者修改",
-  "Review task changes from this outcome": "审阅此结果对应的任务修改",
-  "No recorded outcome": "尚未记录结果",
-  "Unsaved owner changes kept. The saved decision changed elsewhere; review before saving.": "创建者的未保存修改已保留。已保存决策在别处发生变化，请审阅后再保存。",
-  "Unsaved owner changes.": "创建者修改尚未保存。",
-  "No owner changes to save.": "没有需要保存的创建者修改。",
-  "Voting closed. No outcome was selected automatically.": "投票已关闭，没有自动选择结果。",
-  "Voting reopened. The original deadline still applies.": "投票已重新开放，原截止时间仍然适用。",
-  "Owner changes saved.": "创建者修改已保存。",
-  "Untitled task": "未命名任务",
-  "No linked task": "不关联任务",
-  "Linked task unavailable": "关联任务不可用",
-  "Open decision": "打开决策",
+  "Reference differs; review the original record.": "引用不一致，请查看原始记录。",
+
+  // Owner actions
+  "Start voting": "开始投票",
+  "End voting and record the outcome": "结束并记录结果",
+  "Record the outcome": "记录结果",
+  "Counts never choose the outcome. Pick it yourself; quorum is advisory.": "票数不会自动决定结果，请你自己选择；最低投票人数仅供参考。",
+  "Most votes: {options}": "得票最多：{options}",
+  "No recorded outcome": "未记录结果",
+  "Rationale": "理由",
+  "Optional. Markdown is supported.": "可选，支持 Markdown。",
+  "End voting": "结束投票",
+  "Edit outcome": "修改结果",
+  "Save outcome": "保存结果",
+  "Reopen voting": "重新开始投票",
+  "Apply to task": "应用到任务",
+  "Unsaved changes kept. The decision changed elsewhere; review it before saving.": "未保存的修改已保留。决策在别处有变化，保存前请先查看。",
+  "No owner changes to save.": "没有需要保存的修改。",
+  "Voting started.": "投票已开始。",
+  "Voting ended.": "投票已结束。",
+  "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
+  "Outcome saved.": "结果已保存。",
+  "Saved.": "已保存。",
+  "Click again to delete. {items} will be deleted too.": "再次点击确认删除，将同时删除 {items}",
+  "1 ballot": "1 张选票",
+  "{count} ballots": "{count} 张选票",
+  "1 comment": "1 条评论",
+  " and ": "和 ",
+  "This decision was deleted.": "这项决策已被删除。",
+  "This decision is not in any note yet.": "这项决策还不在任何笔记中。",
+  "Update Orbit Identity to delete decisions.": "请更新 Orbit Identity 后再删除决策。",
+  "The decision was deleted, but its note could not be moved to the trash: {message}": "决策已删除，但无法把它的笔记移到回收站：{message}",
+  "The decision view closed before deleting. Nothing was deleted.": "删除前决策窗口已关闭，没有删除任何内容。",
+  "Only the owner can delete this decision.": "只有所有者可以删除这项决策。",
+
+  // Decision card in notes
+  "Vote": "投票",
+  "Change vote": "修改投票",
+  "Enable Orbit Identity to show this decision.": "启用 Orbit Identity 后才能显示这项决策。",
+
+  // Browse, create and apply dialogs
+  "{count} decisions": "共 {count} 项决策",
+  "No decisions yet. Type /decision in a note to start one.": "还没有决策。在笔记中输入 /决策 即可发起。",
+  "No active decisions.": "没有未结束的决策。",
+  "Open by reference": "按引用打开",
   "Decision ID or reference": "决策 ID 或引用",
-  "Paste a UUID, the JSON reference, or a complete orbit-decision fence.": "粘贴 UUID、JSON 引用或完整的 orbit-decision 代码围栏。",
+  "Paste a UUID, the JSON reference, or a complete orbit-decision fence.": "粘贴 UUID、JSON 引用或完整的 orbit-decision 代码块。",
   "Conflicted decision": "有冲突的决策",
-  "Insert decision / vote": "插入决策／投票",
-  "Member choices, attributed ballots and personal Other responses": "成员选择、具名选票及个人的其他回答",
-  "Apply a recorded outcome": "应用已记录的结果",
-  "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用结果。",
-  "Choose the task change explicitly. Voting and quorum never move work automatically. The source edit and its history will be shared.": "请明确选择任务修改，投票和最低人数不会自动推进任务。源编辑及其历史将被共享。",
-  "Task status": "任务状态",
-  "Backlog": "待规划",
-  "To do": "待处理",
-  "In progress": "进行中",
-  "In review": "待验收",
-  "Done": "已完成",
-  "Canceled": "已取消",
-  "Confirm and update linked task": "确认并更新关联任务",
-  "Create a decision": "创建决策",
-  "Question": "问题",
+  "Propose a decision": "发起决策",
+  "Inserted into {path}": "将插入到 {path}",
+  "Linked to the task “{title}”": "关联任务：{title}",
   "What needs to be decided?": "需要决定什么？",
-  "Options": "选项",
-  "One per line. Change presets in Advanced.": "每行一个选项，可在更多选项中更改预设。",
-  "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
-  "Save to {path}": "保存到 {path}",
-  "Options preset": "选项预设",
-  "Choose Custom for 2–20 options.": "选择自定义可设置 2–20 个选项。",
+  "Add option": "添加选项",
+  "Remove option": "删除选项",
+  "Option {number}": "选项 {number}",
   "Yes / No": "是／否",
-  "Yes": "是",
-  "No": "否",
-  "Custom": "自定义",
   "First option": "第一个选项",
   "Second option": "第二个选项",
-  "Voting mode": "投票模式",
-  "A single-choice ballot picks exactly one; multiple-choice picks one or more.": "单选只能选择一项，多选可选择一项或多项。",
-  "Allow Other": "允许其他回答",
-  "Allow Other with a written response": "允许填写文字作为其他回答",
-  "Save as draft; open voting after review": "保存为草案，审阅后开放投票",
-  "Minimum counted voters, not selections. Zero means no minimum. This never finalizes the outcome.": "按投票人数而非选项数计算。零表示不设最低人数，达到人数也不会自动确定结果。",
-  "Voting deadline": "投票截止时间",
-  "Optional local date/time, stored as an ISO timestamp. Reopening cannot extend it.": "可选的本地日期／时间，保存为 ISO 时间戳；重新开放不会延长截止时间。",
-  "Linked task": "关联任务",
-  "Optional. Linking does not change the task.": "可选，建立关联不修改任务。",
-  "Create & insert": "创建并插入",
-  "Create proposal": "创建提案",
-  "Cancel": "取消",
-  "Close": "关闭",
+  "Optional. Reopening never extends it.": "可选。重新开始投票不会延长截止时间。",
+  "All identified members can vote": "所有成员都可以投票",
+  "Choose voters": "选择投票成员",
+  "Change": "更改",
+  "Optional. Background that helps people vote; Markdown is supported.": "可选。补充背景，帮助大家投票；支持 Markdown。",
+  "Why this decision, and what each option means": "为什么要做这个决定，各选项分别意味着什么",
+  "More settings": "更多设置",
+  "Minimum counted voters. Zero means no minimum; it never decides the outcome.": "最少需要多少人投票。0 表示不限；它只供参考，不会自动决定结果。",
+  "Linking does not change the task.": "关联不会修改任务。",
+  "Allow Other with a written answer": "允许投“其他”并填写回答",
+  "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
+  "Create and start voting": "创建并开始投票",
+  "Create draft": "创建草稿",
+  "No linked task": "不关联任务",
+  "Linked task unavailable": "关联任务不可用",
+  "Decision created": "决策已创建",
   "Copy block": "复制代码块",
   "Created decision reference": "已创建的决策引用",
-  "Only the reference belongs in Markdown. The immutable definition is already in the journal.": "Markdown 中只放引用，不可变定义已保存在日志中。",
-  "Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate.": "决策已保存。对话框已关闭，因此未插入代码块。可在“浏览决策”中找到它，不要重复创建。",
-  "Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.": "决策已成功创建。{message} 请把引用复制到目标笔记，不要重复创建。",
+  "Only the reference belongs in Markdown. The immutable definition is already in the journal.": "笔记中只需放引用，决策内容已保存在协作日志中。",
+  "Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate.": "决策已保存，但对话框已关闭，没有插入代码块。可在“浏览决策”中找到它，不要重复创建。",
+  "Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.": "决策已创建。{message} 请把引用复制到目标笔记，不要重复创建。",
+  "Apply the outcome to the task": "把结果应用到任务",
+  "New status": "新状态",
+  "Choose the task's new status.": "请选择任务的新状态。",
+  "Status: {from} → {to}": "状态：{from} → {to}",
+  "Voting and quorum never move work automatically. The change and its history are shared with the team.": "投票和最低投票人数不会自动修改任务。这次修改及其历史记录会共享给团队。",
+  "Update the task": "修改任务",
+  "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用。",
+
+  // Commands and slash suggestion
+  "Insert decision / vote": "插入决策投票",
+  "A named team vote with a recorded outcome": "团队记名投票，并记录结果",
   "Insert a new decision": "插入新决策",
   "Browse decisions or open the selected reference": "浏览决策或打开选中的引用",
-  "Copied decision reference.": "已复制决策引用。",
   "Invalid orbit-decision block: {message}": "无效的 orbit-decision 代码块：{message}",
-  "Read-only: {message} Use Advanced > Refresh after repairing the journal.": "只读：{message} 修复日志后，请使用更多选项中的刷新。",
-  "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 API v1 的 Orbit Identity 并刷新 Git 身份，再在此刷新。当前显示的是旧快照。",
-  "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到决策。请通过平时的 Git 工作流同步共享的 Agent/collaboration/events/ 文件，再刷新。不会自动创建替代记录。",
-  "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：身份日志报告 {count} 项诊断。请修复原始事件文件并刷新 Orbit Identity，不要通过删除历史来隐藏错误。",
-  "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：决策有未解决的冲突。投票前请修复日志，此处不能编辑定义。",
-  "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 API v1 的 Orbit Identity，然后刷新此决策。",
-  "Enable Orbit Identity with API v1, then refresh again.": "请启用 API v1 的 Orbit Identity，然后重新刷新。",
-  "Refresh your Git identity in Orbit Identity before writing.": "写入前请在 Orbit Identity 中刷新 Git 身份。",
-  "Your identity changed. Review the form under the current identity before saving.": "身份已改变，请以当前身份重新审阅表单后再保存。",
-  "The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.": "身份日志有诊断问题。写入前请修复原始事件文件并刷新 Orbit Identity。",
-  "Orbit Identity reloaded during this action. Review and try again.": "操作期间 Orbit Identity 已重载，请审阅后重试。",
-  "Expected an orbit-decision JSON object containing only a UUID id.": "orbit-decision 必须是仅含 UUID id 的 JSON 对象。",
-  "Choose an existing, conflict-free task, or remove the task link.": "请选择已有且无冲突的任务，或移除任务链接。",
-  "This decision has no available task link. Refresh its journal first.": "此决策没有可用的任务链接，请先刷新日志。",
-  "Enable Orbit Board with API v1 to open the linked task.": "打开关联任务需要启用 API v1 的 Orbit Board。",
-  "Choose at least one option before saving your ballot.": "保存选票前请至少选择一项。",
-  "Type your Other response before saving.": "保存前请填写其他回答。",
-  "The decision view closed before saving. No new ballot was submitted.": "保存前决策视图已关闭，没有提交新选票。",
-  "The decision is missing or conflicted. Refresh before voting.": "决策缺失或存在冲突，请刷新后再投票。",
-  "Your saved ballot changed during this action. Review the refreshed ballot, then save again.": "操作期间已保存选票发生变化，请审阅刷新后的选票再保存。",
-  "Review and explicitly confirm resolution of every conflicting ballot field first.": "请先审阅并明确确认解决所有冲突的选票字段。",
-  "The decision view closed before saving. No owner change was submitted.": "保存前决策视图已关闭，没有提交创建者修改。",
-  "Only the owner can update a conflict-free decision.": "只有创建者可更新无冲突的决策。",
-  "The decision changed during this action. Review the refreshed record and try again.": "操作期间决策发生变化，请审阅刷新后的记录再重试。",
+  "This note is archived. Its decision block is read-only here: no voting, owner actions or comments.": "这篇笔记已归档，其中的决策在此只读：不能投票、管理或评论。",
+
+  // Status lines and errors
+  "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
+  "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
+  "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 Agent/collaboration/events/ 文件，然后刷新。不会自动创建替代记录。",
+  "Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.": "只读：协作日志中有 {count} 个问题。请修复原始事件文件后刷新 Orbit Identity，不要靠删除历史记录来消除错误。",
+  "Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.": "只读：这项决策有未解决的冲突。请先在协作日志中解决冲突再投票；这里不能修改问题和选项。",
+  "Enable Orbit Identity with API v1, then refresh this decision.": "请启用 Orbit Identity（API v1），然后刷新这项决策。",
+  "Enable Orbit Identity with API v1, then refresh again.": "请启用 Orbit Identity（API v1），然后再刷新。",
+  "Refresh your Git identity in Orbit Identity before writing.": "请先在 Orbit Identity 中刷新身份，再写入。",
+  "Your identity changed. Review the form under the current identity before saving.": "身份已改变，请以当前身份检查表单后再保存。",
+  "The identity journal has diagnostics. Repair its original event files and refresh Orbit Identity before writing.": "协作日志有问题。请先修复原始事件文件并刷新 Orbit Identity，再写入。",
+  "Orbit Identity reloaded during this action. Review and try again.": "操作期间 Orbit Identity 重新加载了，请检查后重试。",
+  "Expected an orbit-decision JSON object containing only a UUID id.": "orbit-decision 必须是只含 UUID id 的 JSON 对象。",
+  "Choose an existing, conflict-free task, or remove the task link.": "请选择一个存在且无冲突的任务，或取消关联。",
+  "This decision has no available task link. Refresh its journal first.": "这项决策没有可用的关联任务，请先刷新。",
+  "Enable Orbit Board with API v1 to open the linked task.": "请启用 Orbit Board（API v1）后再打开关联任务。",
+  "Choose at least one option before saving your ballot.": "请至少选择一项再投票。",
+  "Type your Other response before saving.": "请先填写“其他”的回答再保存。",
+  "The decision view closed before saving. No new ballot was submitted.": "保存前决策窗口已关闭，没有提交新选票。",
+  "The decision is missing or conflicted. Refresh before voting.": "决策不存在或有冲突，请刷新后再投票。",
+  "Your saved ballot changed during this action. Review the refreshed ballot, then save again.": "操作期间你的选票有变化，请查看最新选票后再保存。",
+  "Review and explicitly confirm resolution of every conflicting ballot field first.": "请先查看选票中的每个冲突字段，并勾选确认解决。",
+  "The decision view closed before saving. No owner change was submitted.": "保存前决策窗口已关闭，没有提交修改。",
+  "Only the owner can update a conflict-free decision.": "只有所有者可以修改决策，且决策不能有未解决的冲突。",
+  "The decision changed during this action. Review the refreshed record and try again.": "操作期间决策有变化，请查看最新内容后重试。",
   "Protected or unsafe note paths cannot receive collaboration blocks.": "受保护或不安全的笔记路径不能插入协作代码块。",
-  "Open a Markdown note before inserting a decision.": "插入决策前请先打开 Markdown 笔记。",
+  "Open a Markdown note before inserting a decision.": "插入决策前请先打开一篇 Markdown 笔记。",
   "The original note or editor changed. Nothing was inserted into another note.": "原笔记或编辑器已改变，没有向其他笔记插入内容。",
-  "Return to the original Markdown editor.": "请返回原 Markdown 编辑器。",
-  "Choose a different status, or cancel without changing the task.": "请选择其他状态，或取消以保持任务不变。",
-  "A decision needs 2–20 option labels.": "决策需要 2–20 个选项标签。",
-  "Keep the preset's number of options, or choose Custom in Advanced.": "请保持预设的选项数量，或在更多选项中选择自定义。",
-  "Enter a decision title.": "请输入决策问题。",
-  "Use valid GitHub logins for eligibility, not names or email addresses.": "投票资格须使用有效的 GitHub 登录名，不能使用姓名或邮箱。",
-  "Quorum must be a nonnegative whole number.": "最低投票人数必须为非负整数。",
-  "Refresh the source task or request before proposing a decision.": "提出决策前请先刷新来源任务或请求。",
+  "Return to the original Markdown editor.": "请回到原来的 Markdown 编辑器。",
+  "Choose a different status, or cancel without changing the task.": "请选择不同的状态，或取消以保持任务不变。",
+  "A decision needs 2–20 option labels.": "决策需要 2–20 个选项。",
+  "Enter a decision title.": "请输入要决定的问题。",
+  "Use valid GitHub logins for eligibility, not names or email addresses.": "可投票成员须使用有效的 GitHub 用户名，不能用姓名或邮箱。",
+  "Quorum must be a nonnegative whole number.": "最低投票人数必须是 0 或正整数。",
+  "Refresh the source task or request before proposing a decision.": "发起决策前，请先刷新原任务或请求。",
   "Provide a JSON request to an enabled Decisions plugin.": "请向已启用的 Decisions 插件提供 JSON 请求。",
-  "The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.": "草案已保存，但无法创建笔记：{message}。可在“浏览决策”中找到它，不要重复创建。",
-  "Only the decision owner can perform this action on a conflict-free record.": "只有决策创建者可对无冲突记录执行此操作。",
-  "Provide the current decision expectedHeads after reviewing it.": "审阅后请提供当前决策的 expectedHeads。",
-  "Explicit confirmation, a recorded closed outcome and a linked task are required.": "需要明确确认、已关闭且已记录的结果，以及关联任务。",
-  "Supply only the reviewed task status/people patch and current expectedTaskHeads.": "请只提供已审阅的任务状态／人员补丁及当前 expectedTaskHeads。",
-  "Decision or Identity provider changed before application.": "应用前 Decisions 或 Identity 服务发生变化。",
-  "Decision changed before task application. Review the current outcome again.": "应用到任务前决策已改变，请重新审阅当前结果。",
+  "The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.": "草稿已保存，但无法创建笔记：{message}。可在“浏览决策”中找到它，不要重复创建。",
+  "Only the decision owner can perform this action on a conflict-free record.": "只有决策所有者可以执行此操作，且决策不能有未解决的冲突。",
+  "Provide the current decision expectedHeads after reviewing it.": "请先查看当前决策，再提供它的 expectedHeads。",
+  "Explicit confirmation, a recorded closed outcome and a linked task are required.": "需要明确确认、已结束并记录的结果，以及关联任务。",
+  "Supply only the reviewed task status/people patch and current expectedTaskHeads.": "只能提供已确认的任务状态／人员修改及当前 expectedTaskHeads。",
+  "Decision or Identity provider changed before application.": "应用前 Decisions 或 Identity 服务发生了变化。",
+  "Decision changed before task application. Review the current outcome again.": "应用到任务前决策已变化，请重新查看当前结果。",
   "Unknown Decisions request operation.": "未知的 Decisions 请求操作。",
-  "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已禁用，请启用后重试。",
-  "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请选中引用并手动复制。",
-  "This note is archived. Its decision block is read-only here: no voting, owner actions or comments.": "这篇笔记已归档，其中的决策块在此只读：不能投票、执行负责人操作或评论。",
+  "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已停用，请启用后重试。",
+  "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请手动选中并复制引用。",
 };
 
 },
@@ -1407,195 +1616,136 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Add document author": "添加文档参与者",
-  "No document authors": "尚无文档参与者",
+  "Add document author": "添加文档作者",
+  "No document authors": "尚无文档作者",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒记录无效；请保留文件并检查后再重启 Identity。",
+  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒的已读记录无效。请保留该文件并检查，然后重新加载 Orbit Identity。",
   "Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.": "仅为本机收件箱。其他成员同步并打开 Obsidian 后，才能查看各自的提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
-  "No pending reminders.": "暂无待处理提醒。",
+  "No pending reminders.": "暂无待处理的提醒。",
   "Orbit reminders unavailable": "Orbit 提醒暂不可用",
   "Orbit reminders: {count}": "Orbit 提醒：{count}",
-  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请打开“我的提醒”查看。",
-  "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再确认。",
+  "Orbit: {count} new reminder(s). Open Show my reminders to review them.": "Orbit：有 {count} 条新提醒。请运行“查看我的提醒”命令查看。",
+  "Reminder changed or disappeared; refresh before acknowledging it.": "提醒已更改或消失；请刷新后再标为已读。",
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
   "Show my reminders": "查看我的提醒",
-  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "显示本机可用协作记录的提醒。确认记录仅保存在本机，不证明他人已收到。",
-  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。确认已读条目后可查看更多。",
+  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "根据本机已有的协作记录显示提醒。已读状态只保存在本机，不代表对方已收到。",
+  "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
   "Untitled": "未命名",
-  "Decision requested": "需要决策",
-  "Mentioned or assigned": "有人提及或指派给你",
+  "Decision requested": "请你做决定",
+  "Mentioned or assigned": "有人提及你或指派给你",
   "Deadline needs confirmation": "截止日期待确认",
   "Overdue": "已逾期",
   "Due soon": "即将到期",
   "Assigned to you": "指派给你",
   "Document review pending": "文档待审阅",
-  "Draft decision needs owner action": "决策草稿需要创建者处理",
-  "Decision deadline reached; owner review required": "决策已到截止时间，需创建者审阅",
+  "Draft decision needs owner action": "决策草稿待你处理",
+  "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
-  "Acknowledge on this device": "在本机确认",
+  "Acknowledge on this device": "在本机标为已读",
   "An unexpected error occurred.": "发生了意外错误。",
   "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
-  "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径不能包含空段、上级路径跳转或首尾空格、末尾句点。",
-  "Local settings are invalid. Review and save the settings to reset them safely.": "本地设置无效。请检查并保存设置，以安全地重置。",
-  "Open identity and collaboration status": "打开身份与协作状态",
+  "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
+  "Local settings are invalid. Review and save the settings to reset them safely.": "本机设置无效。请检查后重新保存，以安全地重置。",
+  "Open identity and collaboration status": "打开身份与成员",
   "Refresh Git identity and collaboration records": "刷新 Git 身份和协作记录",
   "Create attributed Markdown note": "创建带署名的 Markdown 笔记",
   "New attributed Markdown note": "新建带署名的 Markdown 笔记",
   "Orbit Identity is unavailable. Enable the plugin and try again.": "Orbit Identity 不可用。请启用插件后重试。",
-  "A desktop filesystem vault is required to read Git identity.": "读取 Git 身份需要桌面端的本地文件系统仓库。",
-  "Git identity did not return a valid lowercase GitHub login.": "Git 身份未返回有效的小写 GitHub 用户名。",
-  "The collaboration journal has {count} diagnostic(s). Fix the original records before writing.": "协作日志有 {count} 项诊断问题。请修复原始记录后再写入。",
-  "The source task disappeared. A guarded update never creates a replacement.": "来源任务已消失。受保护的更新不会创建替代任务。",
-  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "请配置 GitHub noreply Git 邮箱，并刷新 Orbit Identity 后再写入。",
-  "The comment was saved, but its Markdown projection could not be updated: {error}": "评论已保存，但无法更新对应的 Markdown 内容：{error}",
+  "A desktop filesystem vault is required to read Git identity.": "读取 Git 身份需要在桌面端打开本地仓库。",
+  "Git identity did not return a valid lowercase GitHub login.": "Git 身份中没有有效的小写 GitHub 用户名。",
+  "The collaboration journal has {count} diagnostic(s). Fix the original records before writing.": "协作日志中有 {count} 个问题。请先修复原始记录，再写入。",
+  "The source task disappeared. A guarded update never creates a replacement.": "原任务已不存在。受保护的更新不会新建任务来替代它。",
+  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "请先把 Git 邮箱设为 GitHub noreply 地址并刷新身份，再写入。",
+  "The comment was saved, but its Markdown projection could not be updated: {error}": "评论已保存，但任务文档中的评论区未能同步更新：{error}",
   "You can edit only your own member card.": "你只能编辑自己的成员名片。",
   "Historical aliases must be a list of names.": "历史别名必须是名称列表。",
   "Provide a JSON request object.": "请提供 JSON 请求对象。",
-  "Document updates are unavailable. Update the collaboration plugins together.": "文档更新不可用。请一起更新协作插件。",
+  "Document updates are unavailable. Update the collaboration plugins together.": "无法更新文档。请把各协作插件一起更新到最新版本。",
   "Task no longer exists; update cannot create it.": "任务已不存在，更新操作不会创建任务。",
   "Query the task, then provide expectedHeads for a guarded update.": "请先查询任务，再提供 expectedHeads 进行受保护的更新。",
   "Unknown Identity request operation.": "未知的 Identity 请求操作。",
   "Orbit · Needs attention": "Orbit · 需要处理",
   "Orbit · {name}": "Orbit · {name}",
   "Orbit · Set up identity": "Orbit · 设置身份",
-  "Open Orbit Identity to review errors and refresh.": "打开 Orbit Identity，检查错误并刷新。",
-  "Set a GitHub noreply Git email, then refresh Orbit Identity.": "请设置 GitHub noreply Git 邮箱，然后刷新 Orbit Identity。",
+  "Open Orbit Identity to review errors and refresh.": "打开“身份与成员”查看问题并刷新。",
+  "Set a GitHub noreply Git email, then refresh Orbit Identity.": "请把 Git 邮箱设为 GitHub noreply 地址，然后刷新身份。",
   "Orbit Identity: {error}": "Orbit Identity：{error}",
-  "Local exclusion settings could not be read. Repair and save preferences before file operations.": "无法读取本地排除设置。请修复并保存偏好设置后再操作文件。",
+  "Local exclusion settings could not be read. Repair and save preferences before file operations.": "无法读取本机的排除设置。请检查并保存设置后再操作文件。",
   "Choose a Markdown (.md) path outside hidden, private, and archive folders.": "请选择隐藏、私有和归档文件夹之外的 Markdown（.md）路径。",
-  "The collaboration protocol does not allow this note path.": "协作协议不允许此笔记路径。",
-  "This path is excluded in Orbit Identity settings.": "此路径已被 Orbit Identity 设置排除。",
-  "This path is excluded in Obsidian settings.": "此路径已被 Obsidian 设置排除。",
-  "Another attributed note is being created. Wait for it to finish.": "正在创建另一篇带署名的笔记，请等待完成。",
+  "The collaboration protocol does not allow this note path.": "协作协议不允许使用这个笔记路径。",
+  "This path is excluded in Orbit Identity settings.": "此路径已在 Orbit Identity 设置中排除。",
+  "This path is excluded in Obsidian settings.": "此路径已在 Obsidian 设置中排除。",
+  "Another attributed note is being created. Wait for it to finish.": "正在创建另一篇带署名的笔记，请稍候。",
   "A GitHub noreply identity is required. Refresh your identity before creating a note.": "需要 GitHub noreply 身份。请刷新身份后再创建笔记。",
   "Your Git identity changed. Review the author shown in the dialog and create again.": "你的 Git 身份已改变。请检查对话框中的作者后重新创建。",
   "A file or folder already exists at this path. Nothing was overwritten; choose a new path.": "此路径已有文件或文件夹。未覆盖任何内容，请选择新路径。",
   "The destination folder must already exist. This note command does not create folders.": "目标文件夹必须已存在。此笔记命令不会创建文件夹。",
   "Your Git identity changed. Review it and try again.": "你的 Git 身份已改变。请检查后重试。",
   "Settings are already being saved. Please wait.": "正在保存设置，请稍候。",
-  "Local settings were not saved: {error}": "本地设置未保存：{error}",
-  "Your collaboration identity": "你的协作身份",
-  "Local Git identity. Explicit, attributed collaboration.": "使用本地 Git 身份，明确记录协作署名。",
-  "Refresh Git identity": "刷新 Git 身份",
+  "Local settings were not saved: {error}": "本机设置未保存：{error}",
   "My member card": "我的成员名片",
-  "Create attributed note": "创建带署名的笔记",
-  "Identity setup and privacy": "身份设置与隐私",
-  "In this vault's Git repository, set user.email to the GitHub noreply address shown in your GitHub email settings. Then refresh. Orbit Identity never changes Git configuration.": "请在此仓库的 Git 配置中，将 user.email 设为 GitHub 邮箱设置中显示的 noreply 地址，然后刷新。Orbit Identity 不会修改 Git 配置。",
-  "Only the lowercase login is used. No display-name fallback, email storage, network request, or Git push/pull. A noreply identity is attribution, not authentication or a role assignment.": "仅使用小写用户名，不以显示名称代替身份，不存储邮箱、不发送网络请求，也不执行 Git 推送或拉取。noreply 身份用于署名，不代表身份认证或角色任命。",
-  "Local preferences are stored only in this plugin's data.json. Exclude that file from your own Git/sync configuration; the plugin does not edit ignore rules.": "本地偏好设置仅保存在此插件的 data.json 中。请在自己的 Git 或同步配置中排除此文件；插件不会修改忽略规则。",
-  "No GitHub noreply identity": "没有 GitHub noreply 身份",
-  "Identified locally · not authenticated": "本地身份已识别 · 未经认证",
-  "Collaboration writes are unavailable until identity is configured.": "配置身份后才能写入协作数据。",
-  "Your member card has unresolved conflicts.": "你的成员名片有尚未解决的冲突。",
-  "Member card: {name}": "成员名片：{name}",
-  "Your member card has not been published.": "你的成员名片尚未发布。",
-  "Journal last checked {time}. Checks every 5 seconds and on focus.": "上次检查日志：{time}。每 5 秒及窗口获得焦点时检查。",
-  "Waiting for a successful journal check. Joining publishes your own member card; watched-folder indexes are shared under Agent/collaboration.": "等待日志检查成功。加入时会发布你自己的成员名片；监视文件夹的索引在 Agent/collaboration 下共享。",
   "Refreshing…": "正在刷新…",
-  "Needs attention": "需要处理",
   "Invalid collaboration record.": "无效的协作记录。",
-  "Fix journal records outside this plugin and refresh. Originals are retained; Orbit Identity never deletes or silently repairs history.": "请在插件之外修复日志记录，然后刷新。原始记录会保留；Orbit Identity 不会删除或静默修复历史。",
   "My alias": "我的别名",
-  "Public in the journal and Git history. Use a unique, non-sensitive name of up to 60 characters. Old aliases keep resolving to your Git login.": "将在日志和 Git 历史中公开。请使用不超过 60 个字符的唯一、非敏感名称。旧别名仍会解析为你的 Git 用户名。",
   "Your public alias": "你的公开别名",
-  "Member alias": "成员别名",
-  "Resolve member-card conflicts": "解决成员名片冲突",
-  "Explicitly choose the alias above and retain all prior aliases for old mentions. All previous events remain in history.": "明确选择上面的别名，并保留所有旧别名以解析历史提及。此前的所有事件仍保留在历史中。",
-  "Cancel": "取消",
-  "No GitHub noreply identity. Refresh Orbit Identity before publishing.": "没有 GitHub noreply 身份。请刷新 Orbit Identity 后再发布。",
-  "Conflicting member-card history": "成员名片历史存在冲突",
   "{field}: {value} · @{login} · {time}": "{field}：{value} · @{login} · {time}",
   "Alias": "别名",
   "Historical aliases": "历史别名",
   "Your Git identity is unavailable or changed. Review the author and try again.": "你的 Git 身份不可用或已改变。请检查作者后重试。",
   "Your member card changed. Review the current versions and confirm again.": "你的成员名片已改变。请检查当前版本并重新确认。",
-  "Review the conflicts and explicitly enable resolution before publishing.": "请检查冲突，并明确启用冲突解决后再发布。",
-  "This member card has conflicts beyond its aliases. Review the journal before writing.": "此成员名片存在别名以外的冲突。请检查日志后再写入。",
-  "Create an attributed note": "创建带署名的笔记",
-  "A new Markdown file only. Existing, imported, and pulled notes are never edited.": "仅创建新的 Markdown 文件，不会修改已有、导入或拉取的笔记。",
-  "Vault-relative path": "相对于仓库的路径",
-  "Include .md. Choose an existing, non-private folder; the destination must not exist.": "请包含 .md 扩展名，选择已存在的非私有文件夹；目标文件不能已存在。",
-  "Notes/My note.md": "笔记/我的笔记.md",
-  "New Markdown note path": "新 Markdown 笔记路径",
-  "This action always adds attribution, even when the optional folder-menu shortcut is off. You decide whether and how this note is shared.": "即使未启用可选的文件夹菜单快捷方式，此操作仍会添加署名。是否共享笔记及共享方式由你决定。",
-  "Create note": "创建笔记",
-  "No GitHub noreply identity. Refresh Orbit Identity before creating a note.": "没有 GitHub noreply 身份。请刷新 Orbit Identity 后再创建笔记。",
+  "Review the conflicts and explicitly enable resolution before publishing.": "请先查看冲突，并勾选“采用上面的别名并解决冲突”，再保存。",
+  "This member card has conflicts beyond its aliases. Review the journal before writing.": "此成员名片存在别名以外的冲突。请检查协作日志后再写入。",
   "Creating…": "正在创建…",
   "The note was created, but could not be opened: {error}": "笔记已创建，但无法打开：{error}",
-  "Orbit Identity": "Orbit 身份",
-  "Your Git email stays local. Your login joins the shared roster; watched-folder records and explicit actions are shared.": "你的 Git 邮箱保留在本地。用户名会加入共享成员列表；监视文件夹的记录和明确执行的操作会被共享。",
   "GitHub identity": "GitHub 身份",
-  "Read from Git's noreply user.email only. No manual login override, role field, or authentication token.": "仅从 Git 的 noreply user.email 读取。不支持手动覆盖用户名，也不使用角色字段或认证令牌。",
-  "Open identity": "打开身份",
-  "Change your public name without changing your Git login or breaking old mentions.": "修改公开名称，不改变 Git 用户名，也不会使旧提及失效。",
   "Edit my alias": "编辑我的别名",
   "Language": "语言",
-  "Choose the language for Orbit collaboration controls. Saved locally; member aliases and document content are not translated.": "选择 Orbit 协作界面的语言。仅保存在本地，不翻译成员别名或文档内容。",
   "Simplified Chinese": "简体中文",
-  "English": "英语",
+  "English": "English",
   "Attribute new notes from the folder menu": "从文件夹菜单创建带署名的笔记",
-  "Adds an explicit attributed-note command to folder menus. Existing local preferences are preserved.": "在文件夹菜单中添加明确的署名笔记命令，保留现有本地偏好设置。",
-  "Automatically attribute locally created notes": "自动为本地新建笔记添加署名",
-  "On by default. Applies only to new Vault.create calls with no existing author and an untracked Git path. Git checkouts, external imports, startup files and existing notes are not relabeled. Agents should use document.create.": "默认开启。仅适用于通过 Vault.create 新建、没有已有作者且 Git 尚未跟踪的笔记。不会重标 Git 检出、外部导入、启动时已有文件和现有笔记。Agent 应使用 document.create。",
-  "Default new-note folder": "默认新笔记文件夹",
-  "Vault-relative existing folder, without a trailing /. Empty means the vault root. Private, hidden, archive, and excluded paths remain blocked.": "相对于仓库的现有文件夹，不含末尾 /。留空表示仓库根目录。私有、隐藏、归档及排除路径仍不可用。",
+  "Automatically attribute locally created notes": "自动为本机新建的笔记署名",
+  "Default new-note folder": "新笔记的默认文件夹",
   "Notes": "笔记",
   "Additional excluded folders": "额外排除的文件夹",
-  "One vault-relative folder per line. These folders and their descendants are blocked, case-insensitively. Obsidian exclusions are honored when its ignore API is available; list any other sensitive locations here before creating notes.": "每行填写一个相对于仓库的文件夹。这些文件夹及其子路径会被排除，不区分大小写。Obsidian 的忽略接口可用时也会遵守其排除设置；创建笔记前，请在此列出其他敏感位置。",
   "Personal\nResearch/Restricted": "个人\n研究/受限资料",
-  "Save local preferences": "保存本地偏好设置",
-  "Stored in this plugin's data.json, never in the collaboration journal. Keep data.json out of external Git/sync; Orbit Identity cannot control your sync configuration.": "保存在此插件的 data.json 中，不会写入协作日志。请将 data.json 排除在外部 Git 或同步之外；Orbit Identity 无法控制你的同步配置。",
-  "Save preferences": "保存偏好设置",
-  "Orbit Identity preferences saved locally.": "Orbit Identity 偏好设置已保存在本地。",
-  "Journal checks run every 5 seconds and on focus. The board scans only watched, non-excluded Markdown folders. This plugin never commits, pulls or pushes. Use the board's folder control to configure scope.": "每 5 秒及窗口获得焦点时检查日志。看板仅扫描已监视且未排除的 Markdown 文件夹。此插件不会提交、拉取或推送。请使用看板的文件夹控件配置范围。",
   "Needs attention: {errors}": "需要处理：{errors}",
-  "Current identity: @{login}": "当前身份：@{login}",
-  "No GitHub noreply identity. Configure Git user.email, then refresh.": "没有 GitHub noreply 身份。请配置 Git user.email，然后刷新。",
   "Use an alias of 1–60 letters, numbers, spaces, underscores, hyphens or dots; start with a letter or number and do not end with a space or dot.": "别名须为 1–60 个字符，可包含文字、数字、空格、下划线、连字符或句点；须以文字或数字开头，不能以空格或句点结尾。",
   "Alias is too long for a safe personal folder name.": "别名过长，无法用作安全的个人文件夹名称。",
   "This alias belongs to another member or matches their login or a historical alias. Choose a unique alias.": "此别名属于另一位成员，或与其用户名、历史别名相同。请选择唯一的别名。",
   "{name} · @{login}": "{name} · @{login}",
-  "Choose member": "选择成员",
-  "Find a member…": "查找成员…",
-  "Unassigned": "未分配",
-  "@{login}{source}": "@{login}{source}",
-  " · roster": " · 成员列表",
-  "No assignee": "无负责人",
   "Select members": "选择成员",
   "Find members": "查找成员",
-  "{login} (not joined yet)": "{login}（尚未加入）",
-  "Apply members": "应用成员选择",
   "Cannot establish local-file provenance; attribution was not written.": "无法确认本地文件来源，未写入署名。",
-  "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "请修复本地排除设置并重新加载 Identity 后再启用自动协作。",
-  "Invalid local creation baseline. Review it before enabling automatic attribution.": "本地创建基线无效。请检查后再启用自动署名。",
-  "New-note attribution requires an identified creator.": "新笔记署名需要已识别的创建者。",
+  "Repair local exclusion settings and reload Identity before automatic collaboration starts.": "请修复本机排除设置并重新加载 Orbit Identity，自动协作功能才会启动。",
+  "Invalid local creation baseline. Review it before enabling automatic attribution.": "本机新建笔记的基准记录无效。请检查后再启用自动署名。",
+  "New-note attribution requires an identified creator.": "为新笔记署名需要先识别你的身份。",
   "The created note or identity changed before attribution.": "添加署名前，新笔记或身份已改变。",
   "Select a registered member.": "请选择已登记的成员。",
   "The selected Markdown note no longer exists.": "所选的 Markdown 笔记已不存在。",
-  "Refresh your own Git identity first.": "请先刷新你自己的 Git 身份。",
+  "Refresh your own Git identity first.": "请先刷新你的身份。",
   "The note or identity changed before updating the author.": "更新作者前，笔记或身份已改变。",
-  "This document is excluded by the shared scope.": "此文档已被共享范围设置排除。",
+  "This document is excluded by the shared scope.": "此文档已被扫描范围排除。",
   "Save the document's unsaved text before changing its author.": "请先保存文档中尚未保存的文字，再修改作者。",
   "Author changed while choosing; review the property again.": "选择期间作者已改变，请重新检查属性。",
   "Set document author": "设置文档作者",
-  "Refresh your own Git identity before managing member folders.": "请刷新你自己的 Git 身份后再管理成员文件夹。",
+  "Refresh your own Git identity before managing member folders.": "请先刷新你的身份，再管理成员文件夹。",
   "Resolve member-card conflicts before managing folders.": "请先解决成员名片冲突，再管理文件夹。",
   "Identity changed before the member-folder operation.": "成员文件夹操作前，身份已改变。",
-  "A member-folder path is excluded by the shared scope: {path}": "成员文件夹路径被排除设置禁止：{path}",
-  "Member-folder operations refuse symbolic links: {path}": "成员文件夹操作拒绝使用符号链接：{path}",
-  "A case-insensitive or Unicode-equivalent path already exists: {path}": "已存在大小写不敏感或 Unicode 等价的路径：{path}",
-  "A path exists on disk but is not safely indexed by Obsidian: {path}": "磁盘上已有此路径，但 Obsidian 尚未安全地索引它：{path}",
-  "A file blocks the member-folder path: {path}": "一个文件占用了成员文件夹路径：{path}",
+  "A member-folder path is excluded by the shared scope: {path}": "成员文件夹路径已被扫描范围排除：{path}",
+  "Member-folder operations refuse symbolic links: {path}": "成员文件夹不能是符号链接：{path}",
+  "A case-insensitive or Unicode-equivalent path already exists: {path}": "已有仅大小写或 Unicode 写法不同的同名路径：{path}",
+  "A path exists on disk but is not safely indexed by Obsidian: {path}": "磁盘上已有此路径，但 Obsidian 还没有为它建立索引：{path}",
+  "A file blocks the member-folder path: {path}": "成员文件夹的位置已被一个文件占用：{path}",
   "Invalid member-folder ownership map. Preserve it and review before retrying.": "成员文件夹归属映射无效。请保留并检查后再重试。",
   "Member-folder ownership changed. Refresh before retrying.": "成员文件夹归属已改变。请刷新后重试。",
   "Managed member folder is missing or was replaced: {path}": "受管理的成员文件夹缺失或已被替换：{path}",
-  "Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}": "无法证明文件夹归属。不会接管现有手工文件夹：{path}",
+  "Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}": "无法确认文件夹归属。Orbit 不会接管手动创建的文件夹：{path}",
   "Save unsaved Markdown editors before renaming member folders.": "重命名成员文件夹前，请保存所有未保存的 Markdown 编辑内容。",
   "Obsidian's open-file state is unavailable. Close files and reload before renaming folders.": "Obsidian 的打开文件状态不可用。请关闭文件并重新加载后再重命名文件夹。",
   "Only the member can rename their managed folders after an alias change.": "修改别名后，只有成员本人能重命名其受管理的文件夹。",
@@ -1604,7 +1754,7 @@ module.exports = {
   "The managed folder is too large for a safe automatic rename. Review it manually.": "受管理的文件夹过大，无法安全自动重命名，请手动检查。",
   "Obsidian's link index is unavailable. Wait for indexing before renaming folders.": "Obsidian 的链接索引不可用。请等待索引完成后再重命名文件夹。",
   "A linking note is unavailable: {path}": "引用此位置的笔记不可用：{path}",
-  "A member-folder operation is unfinished. Retry folder setup before changing the alias again.": "成员文件夹操作尚未完成。请先重试文件夹设置，再次修改别名。",
+  "A member-folder operation is unfinished. Retry folder setup before changing the alias again.": "成员文件夹操作尚未完成。请先重试文件夹设置，再修改别名。",
   "Both old and new member folders exist. Preserve both and resolve ownership before retrying.": "新旧成员文件夹同时存在。请保留两者并确认归属后再重试。",
   "Both managed folder locations are missing. Preserve the ownership map and review manually.": "受管理文件夹的新旧位置均缺失。请保留归属映射并手动检查。",
   "The personal board path contains an unmanaged document. Nothing was overwritten: {path}": "个人看板路径已有不受管理的文档。未覆盖任何内容：{path}",
@@ -1614,45 +1764,129 @@ module.exports = {
   "Folder rename pending: {error} Orbit retries automatically.": "文件夹重命名待完成：{error} Orbit 会自动重试。",
   "Orbit · {name} · Folders pending": "Orbit · {name} · 文件夹待重命名",
   "{name} · @{login} · Click to edit your alias.": "{name} · @{login} · 点击编辑别名。",
-  "Your alias is the name teammates see and @-mention. Your Git login stays the same.": "别名是队友看到并用来 @ 提及你的名字。你的 Git 用户名保持不变。",
-  "Your member and weekly-report folders carry your alias. Changing it renames them automatically and updates links; handwritten folders are never adopted.": "你的成员文件夹和周报文件夹以别名命名。修改别名会自动重命名这些文件夹并更新链接；不会接管手工创建的文件夹。",
-  "Identity status": "身份状态",
-  "Save alias": "保存别名",
   "Saving…": "正在保存…",
-  "@{login} · Mentioned as {token}": "@{login} · 提及写法 {token}",
+  "@{login} · Mentioned as {token}": "@{login} · 提及写法：{token}",
   "Alias saved. {status}": "别名已保存。{status}",
-  " · not in the roster": " · 不在成员列表中",
-  "Also known as {aliases}": "曾用名：{aliases}",
   "Set priority and permission": "设置优先级与权限",
   "Set document priority and permission": "设置文档优先级与权限",
   "Priority: {priority} · Permissions: {permission}": "优先级：{priority} · 编辑权限：{permission}",
   "Document priority and permission": "文档优先级与权限",
-  "Priority labels this note for the whole team. Only the note's owner decides who may edit it.": "优先级对全队可见；只有文档创建者能决定谁可以编辑。",
-  "Owner: {name}": "创建者：{name}",
-  "No owner is recorded, so editing cannot be restricted.": "此文档未记录创建者，因此无法限制编辑权限。",
-  "Editors": "编辑者",
-  "Assignees and these members may edit.": "负责人和以下成员可以编辑。",
-  "No editors": "暂无编辑者",
-  "This note's priority or permission changed meanwhile. Review the current values and save again.": "此文档的优先级或权限已被他人修改。请检查当前值后重新保存。",
-  "Legacy orbit_author must be a single GitHub login; review it before changing contributors.": "旧版 orbit_author 必须是单个 GitHub 用户名；请检查后再修改参与者。",
+  "This note's priority or permission changed meanwhile. Review the current values and save again.": "此文档的优先级或权限刚刚被修改。请查看当前值后重新保存。",
+  "Legacy orbit_author must be a single GitHub login; review it before changing contributors.": "旧版 orbit_author 只能是单个 GitHub 用户名；请检查后再修改作者。",
   "Author must contain GitHub logins, or an explicit empty list.": "Author 必须是 GitHub 用户名列表，或明确的空列表。",
   "Document is missing or outside the allowed scope.": "文档不存在或不在允许的范围内。",
-  "Resolve workspace diagnostics before editing document properties.": "请先处理工作区诊断问题，再编辑文档属性。",
+  "Resolve workspace diagnostics before editing document properties.": "请先解决诊断问题，再编辑文档属性。",
   "Document changed; refresh before editing properties.": "文档已更改；请刷新后再编辑属性。",
   "Unsupported document permission; repair it before editing.": "文档权限值不受支持；请修复后再编辑。",
-  "Source moved, was replaced, or left the watched scope. Refresh before writing.": "来源已移动、被替换或离开监视范围。请刷新后再写入。",
-  "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "来源编辑器中有未保存或更新的文字。请保存并刷新后再通过看板或 API 编辑。",
-  "Local exclusions are unavailable; repair settings before writing.": "本地排除设置不可用；请修复设置后再写入。",
-  "Refresh your Git identity before writing collaboration data.": "请刷新 Git 身份后再写入协作数据。",
-  "Resolve journal diagnostics before writing.": "请先处理日志诊断问题，再写入。",
+  "Source moved, was replaced, or left the watched scope. Refresh before writing.": "原文已移动、被替换或已移出扫描范围。请刷新后再写入。",
+  "The source editor has unsaved or newer text. Save it and refresh before a board/API edit.": "原文编辑器中有未保存或更新的文字。请保存并刷新后，再通过看板或 API 编辑。",
+  "Local exclusions are unavailable; repair settings before writing.": "本机排除设置不可用；请修复设置后再写入。",
+  "Refresh your Git identity before writing collaboration data.": "请先刷新身份，再写入协作数据。",
+  "Resolve journal diagnostics before writing.": "请先处理协作日志中的问题，再写入。",
   "Unknown priority.": "未知的优先级。",
   "Unknown permission.": "未知的权限。",
   "Invalid editors.": "编辑者列表无效。",
-  "Your member task files are excluded by “{rule}”, so Orbit cannot create or update your task list and personal board. Remove that exclusion from the shared scope or Identity settings.": "你的成员任务文件被“{rule}”排除，Orbit 无法创建或更新你的任务清单和个人看板。请从共享范围或 Identity 设置中移除这项排除。",
+  "Your member task files are excluded by “{rule}”, so Orbit cannot create or update your task list and personal board. Remove that exclusion from the shared scope or Identity settings.": "你的成员任务文件被“{rule}”排除，Orbit 无法创建或更新你的任务清单和个人看板。请从扫描范围或 Orbit Identity 设置中移除这条排除规则。",
   "@All": "@所有人",
   "Notify every member": "通知所有成员",
   "Mention of all members": "提及所有成员",
   "This alias is reserved for mentioning everyone.": "此别名保留用于提及所有人，请换一个别名。",
+  "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
+  // Shared dialog parts
+  "Remove {name}": "移除 {name}",
+  "You": "我",
+  "Not joined": "未加入",
+  "Members": "成员",
+  "No members yet. Teammates appear here after they join and sync.": "还没有成员。队友加入并同步后会显示在这里。",
+  "Identity not set up": "尚未设置身份",
+  // Identity and members
+  "Identity and members": "身份与成员",
+  "Git email": "Git 邮箱",
+  "Recognized": "已识别",
+  "Not set up": "未配置",
+  "How identity works": "身份识别说明",
+  "Orbit reads your GitHub login from user.email in this vault's Git configuration. Use the noreply address shown in your GitHub email settings.": "Orbit 从此仓库 Git 配置的 user.email 中读取你的 GitHub 用户名。请使用 GitHub 邮箱设置中显示的 noreply 地址。",
+  "Copy command": "复制命令",
+  "Only the lowercase login is used. Orbit stores no email, sends nothing over the network and never commits, pulls or pushes. A noreply identity records who wrote what; it is not a sign-in or a role.": "Orbit 只使用小写用户名，不保存邮箱、不联网，也不会提交、拉取或推送。noreply 身份只用来记录谁写了什么，不是登录凭证，也不代表角色。",
+  "Refresh identity": "刷新身份",
+  "Last checked {time}": "上次检查 {time}",
+  "Waiting for the first journal check…": "正在等待首次检查协作日志…",
+  "Publish member card": "发布成员名片",
+  "Resolve card conflict": "解决名片冲突",
+  "Set user.email as shown under How identity works, then refresh.": "请按“身份识别说明”设置 user.email，然后刷新身份。",
+  "No GitHub noreply identity was found in this vault's Git configuration.": "此仓库的 Git 配置中没有找到 GitHub noreply 身份。",
+  "Your member card is not published yet.": "你的成员名片尚未发布。",
+  "Publish it so teammates see your alias and can @-mention you.": "发布后，队友才能看到你的别名并 @ 你。",
+  "Your member card has conflicting changes.": "你的成员名片有相互冲突的修改。",
+  "Open your member card and keep one alias to resolve them.": "打开成员名片，保留一个别名即可解决。",
+  "{count} collaboration record(s) cannot be read.": "有 {count} 条协作记录无法读取。",
+  "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "请在 Orbit 之外修复这些原始记录，然后刷新。Orbit 不会删除或悄悄修复历史记录。",
+  "Open profile of {name}": "查看 {name} 的资料",
+  // My member card
+  "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.": "队友会看到这个名字，并用它来 @ 你。别名会公开记录在协作日志和 Git 历史中，最多 60 个字符。你的成员文件夹和周报文件夹会随之改名，链接也会同步更新。",
+  "Refresh your identity before editing your member card.": "请先刷新身份，再编辑成员名片。",
+  "Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed.": "旧别名仍会指向你，之前的 @ 提及不会失效，因此无法删除。",
+  "Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you.": "采用上面的别名并解决冲突。之前的别名仍会指向你。",
+  // New attributed note
+  "New attributed note": "新建带署名的笔记",
+  "Creates a new Markdown note that records you as its author and owner. Existing notes are never changed.": "新建一篇 Markdown 笔记，并记录你为作者和所有者。不会改动已有笔记。",
+  "Folder": "文件夹",
+  "Vault root": "仓库根目录",
+  "An existing folder. Leave it empty for the vault root.": "填写已有文件夹；留空表示仓库根目录。",
+  "Authors": "作者",
+  "Add": "添加",
+  "Add authors": "添加作者",
+  "Create": "创建",
+  "A title cannot contain / or \\.": "标题不能包含 / 或 \\。",
+  "The folder “{folder}” does not exist.": "文件夹“{folder}”不存在。",
+  "This folder already has a note with this title.": "该文件夹中已有同名笔记。",
+  "Refresh your identity before creating a note.": "请先刷新身份，再创建笔记。",
+  "Will create": "将创建",
+  "The note was created, but {name} could not be added as an author: {error}": "笔记已创建，但未能把 {name} 添加为作者：{error}",
+  // Member profile
+  "Member profile": "成员资料",
+  "Not in the roster": "不在成员列表中",
+  "Also known as": "曾用名",
+  "Open tasks": "未完成任务",
+  "Open task list": "打开任务清单",
+  "View on the board": "在看板中查看",
+  // Document priority and permission
+  "Document owner": "所有者",
+  "Team can edit": "团队可编辑",
+  "Participants only": "仅参与者",
+  "Only the owner": "仅所有者",
+  "Every member can edit.": "所有成员都可以编辑。",
+  "Only the owner, assignees and the editors chosen below can edit.": "只有所有者、负责人和下方指定的编辑者可以编辑。",
+  "Only the owner can edit.": "只有所有者可以编辑。",
+  "This document has no recorded owner, so who may edit it cannot be restricted.": "这篇文档没有记录所有者，因此无法限制编辑权限。",
+  "You do not have permission to edit this document.": "你没有编辑这篇文档的权限。",
+  "Not recorded": "未记录",
+  "Only the owner can change who may edit.": "只有所有者可以修改编辑权限。",
+  "No editors chosen": "尚未指定编辑者",
+  // Settings
+  "Identity": "身份",
+  "New notes": "新笔记",
+  "Reminders": "提醒",
+  "Privacy": "隐私",
+  "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
+  "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
+  "Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated.": "本机 Orbit 协作插件的界面语言。成员别名和笔记内容不会被翻译。",
+  "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
+  "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
+  "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
+  "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
+  "Save settings": "保存设置",
+  "Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync.": "设置只保存在本机此插件的 data.json 中，不会写入协作日志。请不要把 data.json 提交到 Git 或同步。",
+  "Unsaved changes.": "有未保存的更改。",
+  "Settings saved on this device.": "设置已保存到本机。",
+  "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
+  "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
+  "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
+  "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
+  "Set this vault's Git user.email to your GitHub noreply address, then refresh.": "请把此仓库的 Git user.email 设为你的 GitHub noreply 邮箱，然后刷新。",
+  // Member pickers
+  "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
+  "{count} selected": "已选 {count} 人",
 };
 
 },
@@ -1663,44 +1897,61 @@ module.exports = {
 module.exports = {
   "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
   "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
-  "Only the explicit owner can change document permissions.": "只有明确登记的创建者可以修改文档权限。",
-  "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性适用于整篇来源文档。参与者与创建者分开记录；只有明确登记的创建者可以修改权限。",
+  "Only the explicit owner can change document permissions.": "只有文档中登记的所有者才能修改文档权限。",
+  "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性作用于整篇原文。作者与所有者分开记录；只有登记的所有者才能修改权限。",
   "Document discussion": "文档讨论",
-  "Review latest topic (keep draft)": "审阅最新主题（保留草稿）",
+  "Review latest topic (keep draft)": "查看最新内容（保留草稿）",
   "Open comment view": "打开评论视图",
   "Resolved thread": "已解决的讨论",
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
+  // Board shell: View options ("显示"), row-2 controls and the overflow menu.
+  "View options": "显示",
+  "Layout": "布局",
+  "Board": "看板",
+  "Filter": "筛选",
+  "Manual order": "手动排序",
+  "Recently updated": "最近更新",
+  "Latest activity": "最近动态",
+  "Show backlog and canceled": "显示待规划和已取消",
+  "Mentions as circles": "提及显示为头像",
+  "More actions": "更多操作",
+  "Export visible items to Canvas": "将可见条目导出为白板",
+  "Scan scope…": "扫描范围…",
+  "Apply shared view": "应用共享视图",
+  "Save current view…": "保存当前视图…",
+  "{field}: {value}": "{field}：{value}",
+  "Remove filter: {field}": "移除筛选：{field}",
   "Workspace": "工作空间",
   "Open Orbit Board": "打开 Orbit 看板",
   "Open board": "打开看板",
   "Open personal board": "打开个人看板",
   "Refresh board": "刷新看板",
   "Refresh shared tasks": "刷新共享任务",
-  "Refresh watched folders": "刷新监听文件夹",
+  "Refresh watched folders": "刷新扫描范围",
   "Switch list / board layout": "切换列表／看板布局",
   "Open task Bases": "打开任务 Bases",
   "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
-  "Configure watched folders": "配置监听文件夹",
-  "Workspace lists": "工作空间列表",
-  "Search workspace items": "搜索工作空间条目",
+  "Configure watched folders": "设置扫描范围",
+  "Workspace lists": "看板标签页",
+  "Search workspace items": "搜索看板条目",
   "Search tasks…": "搜索任务…",
   "Search mentions…": "搜索提及…",
   "Search decisions…": "搜索决策…",
   "Search discussions…": "搜索讨论…",
   "Filter by member": "按成员筛选",
   "Filters, grouping and saved views": "筛选、分组与已保存视图",
-  "Group by": "分组方式",
+  "Group by": "分组",
   "Assignee": "负责人",
   "Sort": "排序",
-  "Manual rank": "手动顺序",
+  "Manual rank": "手动排序",
   "Member": "成员",
   "Label": "标签",
   "Project": "项目",
   "Cycle": "周期",
   "Shared view": "共享视图",
-  "Unsaved view": "未保存视图",
+  "Unsaved view": "未保存的视图",
   "Save view…": "保存视图…",
   "Include archived": "包含已归档",
   "Reset filters": "重置筛选",
@@ -1714,21 +1965,20 @@ module.exports = {
   "All cycles": "全部周期",
   "Unnamed view": "未命名视图",
   "Saved view has conflicts; current filters kept.": "共享视图存在冲突，已保留当前筛选。",
-  "Shared": "已共享",
-  "Modified locally": "本地已修改",
-  "Filters stay local until saved": "筛选在保存前仅保留于本地",
+  "Shared": "与共享视图一致",
+  "Modified locally": "已在本机修改，尚未保存",
+  "Filters stay local until saved": "保存视图前，筛选只在本机生效",
   "Needs resolution": "待解决冲突",
-  "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务不计入看板统计和筛选。移动或编辑前，请先解决并发字段冲突。",
+  "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
   "Other assignments": "其他负责人",
-  "Add task to {label}": "在{label}中新建任务",
+  "Add task to {label}": "在“{label}”中新建任务",
   "No matching tasks": "没有匹配的任务",
-  "Open decisions": "未关闭决策",
-  "Closed decisions": "已关闭决策",
+  "Open decisions": "未结束的决策",
+  "Closed decisions": "已结束的决策",
   "No matching decisions": "没有匹配的决策",
-  "Open decision": "打开决策",
-  "Unresolved decision": "待解决的决策",
+  "Unresolved decision": "未命名决策",
   "{count} unregistered": "{count} 个未登记账号",
-  "Source references, not members: {members}": "来源中的引用，并非成员：{members}",
+  "Source references, not members: {members}": "原文中提到的账号，不是成员：{members}",
   "Create personal task": "创建个人任务",
   "No matching mentions or requests": "没有匹配的提及或请求",
   "Task discussion": "任务讨论",
@@ -1736,7 +1986,7 @@ module.exports = {
   "Decision discussion": "决策讨论",
   "Untitled topic": "未命名主题",
   "No discussions match this member or search.": "没有与此成员或搜索条件匹配的讨论。",
-  "Toggle {title}": "切换「{title}」的完成状态",
+  "Toggle {title}": "切换“{title}”的完成状态",
   "Toggle task": "切换任务完成状态",
   "Task details": "任务详情",
   "Due {date}": "截止 {date}",
@@ -1744,168 +1994,151 @@ module.exports = {
   "Edit task": "编辑任务",
   "Move task": "移动任务",
   "Propose decision": "发起决策",
-  "Choose Manual rank to reorder": "选择“手动顺序”后可调整顺序",
-  "Reference": "引用",
+  "Choose Manual rank to reorder": "选择“手动排序”后可调整顺序",
   "Unavailable selection": "不可用的选项",
   "Unavailable task": "不可用的任务",
   "Unavailable decision": "不可用的决策",
-  "Unavailable option": "不可用的选项",
   "Not set": "未设置",
   "Time unavailable": "时间不可用",
   "Task needs resolution": "任务待解决冲突",
-  "Untitled task": "未命名任务",
   "Parent task": "父任务",
   "Linked decision": "关联决策",
-  "Linked task": "关联任务",
   "Blocked by": "前置任务",
   "Blocking": "后续任务",
   "{field} · conflicting versions": "{field} · 冲突版本",
-  "Conflict": "冲突",
   "Unresolved": "未解决",
   "Resolve task conflicts": "解决任务冲突",
-  "Latest saved values (your inputs below are not replaced)": "最新保存的值（不会替换下方输入）",
+  "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
   "Replace inputs with latest": "用最新内容替换输入",
-  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "明确放弃此编辑器中未保存的输入，加载最新保存的任务",
+  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
   "No linked decision": "不关联决策",
   "No parent task": "无父任务",
   "Context and planning": "背景与计划",
   "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
   "Labels": "标签",
-  "Separate labels with commas.": "用逗号分隔标签。",
+  "Separate labels with commas.": "多个标签用逗号分隔",
   "Relationships": "关联关系",
   "Subtasks keep their own status and remain visible when their parent is elsewhere.": "子任务保留独立状态；父任务位于其他分组时，子任务仍然可见。",
   "Linked note": "关联笔记",
-  "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记相对于仓库的路径，例如 Projects/Launch.md。打开操作不会创建笔记。",
-  "Link an existing shared decision. This does not set its outcome.": "关联已有的共享决策，不会设置决策结论。",
+  "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记的路径（相对于仓库根目录），例如 Projects/Launch.md。打开时不会新建笔记。",
+  "Link an existing shared decision. This does not set its outcome.": "关联一项已有的决策，不会改变它的结果。",
   "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "选择前置任务。按 Ctrl/Cmd 可选择或取消单项，也支持键盘操作。",
   "Access and organization": "权限与组织",
-  "Local collaboration rules, not a repository access control.": "这是本地协作规则，并非仓库访问控制。",
+  "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
   "Rank": "顺序值",
-  "Finite number; lower ranks appear first in Manual rank order.": "必须为有限数值；手动排序时较小的值排在前面。",
-  "Archived": "已归档",
+  "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
   "Hidden from the board unless Include archived is enabled.": "默认不在看板显示，开启“包含已归档”后可见。",
-  "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。高级字段适用于任务笔记；编辑不会暗中转换笔记。",
-  "Choose every conflicting field explicitly": "逐项明确选择冲突字段的处理方式",
-  "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择已有版本或确认你编辑的值。所有版本均保留在历史中。",
+  "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
+  "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
+  "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
   "Choose a resolution…": "选择解决方式…",
-  "Use my edited value above": "使用上方编辑的值",
+  "Use my edited value above": "使用我在上方编辑的值",
   "Resolve and save": "解决冲突并保存",
   "Save task": "保存任务",
-  "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "此版本无法解决以下字段：{fields}。请更新插件；当前禁止写入。",
+  "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "当前版本无法处理这些字段的冲突：{fields}。请更新插件，在此之前不能保存。",
   "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "此任务已在其他地方修改。你的输入已保留；保存前请查看最新值。",
-  "Normal edits are blocked until all conflicts are explicitly resolved.": "明确解决全部冲突前，无法进行普通编辑。",
+  "Normal edits are blocked until all conflicts are explicitly resolved.": "解决全部冲突之前，不能进行其他修改。",
   "Task unavailable": "任务不可用",
   "Task unavailable. Your unsent comment is kept.": "任务不可用，未发送的评论已保留。",
-  "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务存在并发字段冲突，不计入看板统计，也不能正常移动或编辑。",
+  "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务的字段被同时修改而产生冲突，暂不计入看板统计，也不能正常移动或编辑。",
   "Resolve conflicts": "解决冲突",
   "Open linked note": "打开关联笔记",
   "View linked decision": "查看关联决策",
   "Description has conflicting versions.": "说明存在冲突版本。",
   "Due": "截止日期",
-  "Yes": "是",
-  "No": "否",
-  "Owner": "创建者",
-  "Note": "笔记",
+  "Note": "关联笔记",
   "Decision needs resolution": "决策待解决冲突",
-  "Other": "其他",
   "Enable Orbit Decisions for voters and voting controls.": "启用 Orbit Decisions 以查看投票者和投票控件。",
-  "Voting": "投票方式",
-  "Multiple choices": "多选",
-  "Single choice": "单选",
   "Closes": "关闭时间",
-  "No deadline": "无截止时间",
-  "Quorum": "最低投票人数",
   "Eligible": "可参与者",
   "All locally identified participants": "所有已在本地识别身份的参与者",
   "Recorded outcome": "已记录结论",
   "Not finalized": "尚未确定",
-  "Open voting controls": "打开投票控件",
+  "Open voting controls": "前往投票",
   "Open decision's linked task": "打开决策关联的任务",
   "Save a shared view": "保存共享视图",
   "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.": "共享打开此对话框时的筛选、分组和排序。“包含已归档”仅在本地生效，不会保存。@me 代表每位读者自己的身份。",
   "View name": "视图名称",
   "Update the selected view": "更新所选视图",
-  "Only its owner can update it. Leave unchecked to save a copy.": "仅创建者可更新。不勾选则保存副本。",
+  "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
   "This view is not editable by you; save a new copy.": "你无法编辑此视图；请保存新副本。",
   "Save view": "保存视图",
-  "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有协作者可见；名称和筛选并非私有内容。",
+  "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有成员可见，名称和筛选条件都是公开的。",
   "Position": "位置",
-  "Watched folders": "监听文件夹",
+  "Watched folders": "扫描范围",
   "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
   "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "只扫描这些文件夹。始终包含 Agent/collaboration/tasks，始终排除隐藏、私有和归档路径。每行填写一个仓库相对路径，不支持通配符。",
   "Include folders": "包含文件夹",
   "Exclude folders": "排除文件夹",
   "Save scope and scan": "保存范围并扫描",
   "Diagnostics · originals are never changed by the board": "诊断 · 看板不会修改原始记录",
-  "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新 Git 身份以加入工作空间。",
-  "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity v1 不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
-  "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "事件记录诊断阻止所有写入。请修复原始同步或损坏问题，不要删除历史，然后刷新。详见下方诊断。",
-  "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，再刷新看板。",
-  "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取事件记录。请刷新身份后重试。",
+  "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新身份后，即可使用看板。",
+  "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity（API v1）不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
+  "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "协作日志有问题，已暂停所有写入。请修复导致问题的同步冲突或损坏文件（不要删除历史记录），然后刷新。详见下方诊断。",
+  "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：请为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，然后刷新看板。",
+  "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取协作日志。请刷新身份后重试。",
   "Unable to render shared records. Refresh the board and review diagnostics.": "无法显示共享记录。请刷新看板并查看诊断。",
   "The action could not be completed.": "无法完成此操作。",
-  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。重试前请检查当前条目和诊断；你的输入已保留。",
-  "Preview unavailable. Open the source to read this content.": "预览不可用，请打开来源阅读内容。",
-  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "这些顺序值之间没有空间。请编辑任务的顺序值以拉开间隔，再重试。",
-  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "其他地方已修改：{fields}。你的输入已保留。请检查最新值并明确重新加载后再保存。",
+  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
+  "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
+  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
+  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
   "This task is no longer available.": "此任务已不可用。",
-  "Enter a title.": "请输入标题。",
-  "Rank must be a finite number.": "顺序值必须为有限数值。",
-  "Use a safe vault-relative Markdown path.": "请使用安全的仓库相对 Markdown 路径。",
+  "Rank must be a finite number.": "顺序值必须是数字。",
+  "Use a safe vault-relative Markdown path.": "请使用仓库内安全的 Markdown 相对路径。",
   "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",
-  "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。请检查并明确重新加载最新任务；你的输入已保留。",
-  "This version cannot resolve all conflicting fields.": "此版本无法解决所有冲突字段。",
+  "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。你的输入已保留；请查看后载入最新任务。",
+  "This version cannot resolve all conflicting fields.": "当前版本无法处理全部冲突字段。",
   "Choose a resolution for {field}.": "请为{field}选择解决方式。",
-  "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以起草提案。",
-  "The linked decision is not available in this journal.": "事件记录中找不到关联决策。",
+  "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以发起决策。",
+  "The linked decision is not available in this journal.": "协作日志中找不到关联的决策。",
   "Enable Orbit Decisions to vote or manage this decision.": "请启用 Orbit Decisions 以投票或管理此决策。",
   "Enter a view name.": "请输入视图名称。",
   "Choose a view to update first.": "请先选择需要更新的视图。",
-  "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、存在冲突或属于其他成员。请另存副本。",
-  "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；通过 Markdown 引用打开决策。",
+  "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
+  "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
   "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
   "The board filters, grouping or sort changed during the move. Retry in the current view.": "移动过程中看板筛选、分组或排序发生了变化。请在当前视图中重试。",
   "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
   "The task changed since it was displayed. Review its current column and retry the move.": "任务在显示后已发生变化。请检查其当前分组后重试移动。",
-  "Unknown status column.": "未知状态分组。",
+  "Unknown status column.": "未知的状态分组。",
   "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
   "The target position changed or is filtered out. Retry the move.": "目标位置已变化或被筛选隐藏。请重试移动。",
-  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit 看板已停用。请重新启用后重试。",
-  "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity v1 后重试。",
-  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit 看板被停用，未启动新操作。",
-  "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 已重新加载。请使用当前服务重试。",
-  "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先配置此仓库的 GitHub noreply Git 身份，并在 Orbit Identity 中刷新。",
-  "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "事件记录错误阻止写入。请先修复原始同步或损坏问题并刷新。",
+  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board 已停用。请重新启用后重试。",
+  "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
+  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit Board 被停用，未开始新的操作。",
+  "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",
+  "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先为此仓库配置 GitHub noreply Git 身份，并在 Orbit Identity 中刷新身份。",
+  "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "协作日志有错误，暂时不能写入。请先修复导致问题的同步冲突或损坏文件，然后刷新。",
   "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
-  "Choose a canonical lowercase GitHub member login.": "请使用规范的小写 GitHub 成员账号。",
-  "This source changed. Refresh and review it before creating a personal task.": "来源已变化。请刷新并检查后再创建个人任务。",
-  "Task not found in the current shared journal. Refresh and review the source.": "当前共享记录中找不到此任务。请刷新并检查来源。",
-  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请使用已有的仓库相对 Markdown 路径。",
+  "Choose a canonical lowercase GitHub member login.": "请使用成员的小写 GitHub 用户名。",
+  "This source changed. Refresh and review it before creating a personal task.": "原文已变化。请刷新并查看后再创建个人任务。",
+  "Task not found in the current shared journal. Refresh and review the source.": "当前协作日志中找不到此任务。请刷新并检查原文。",
+  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
   "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
-  "Discussion": "讨论",
   "Discussion ({count})": "讨论（{count}）",
   "Cancel reply": "取消回复",
-  "Preview unavailable. Your text is kept.": "预览不可用；文本已保留。",
-  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、存在冲突或为只读状态。草稿已保留。",
+  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
+  "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、有冲突或为只读。草稿已保留。",
   "Identity or view changed. Your draft is kept; retry after review.": "身份或视图已变化。草稿已保留；请检查后重试。",
   "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
   "Enter a comment first.": "请先输入评论。",
-  "The reply target is unavailable or conflicted. Your draft is kept.": "回复目标不可用或存在冲突；草稿已保留。",
+  "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
   "Edit your comment": "编辑自己的评论",
   "Delete your comment": "删除自己的评论",
-  "Review every version, then explicitly resolve with your text. History is retained.": "请检查每个版本，再明确使用你的文本解决冲突。历史记录会保留。",
-  "Resolve all comment conflicts with my text": "用我的文本解决所有评论冲突",
+  "Review every version, then explicitly resolve with your text. History is retained.": "请查看每个版本，再用你的文字解决冲突。历史记录会保留。",
+  "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",
   "Save comment": "保存评论",
-  "Only the comment owner can edit it.": "只有评论作者可以编辑评论。",
-  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已变化。请保留草稿，重新打开编辑以检查最新版本。",
+  "Only the comment owner can edit it.": "只有评论作者可以编辑这条评论。",
+  "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
   "Confirm every comment conflict before saving.": "保存前请确认所有评论冲突。",
-  "Enter comment text.": "请输入评论文本。",
+  "Enter comment text.": "请输入评论内容。",
   "Comment deleted. Replies and history are retained.": "评论已删除，回复和历史记录仍保留。",
   "Comment has conflicting versions.": "评论存在冲突版本。",
   "Replying to {member}": "正在回复 {member}",
   "Unavailable comment": "不可用的评论",
   "Invalid discussion context.": "讨论上下文无效。",
-  "Source document properties": "来源文档属性",
+  "Source document properties": "文档属性",
   "Update document properties": "更新文档属性",
   "Open task": "打开任务",
   "Orbit mentions & requests": "Orbit 提及与请求",
@@ -1913,29 +2146,114 @@ module.exports = {
   // Bases view of legacy task notes
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
-  "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新监视的文件夹，或在 Orbit Board 中创建任务。"
+  "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
 };
 
 },
 "orbit-collab-core/locales/common.js": (module, exports) => {
 "use strict";
+
+// Vocabulary that several Orbit plugins share: record kinds, statuses, priorities, fields, permissions and common
+// actions. Every key lives in exactly one catalog, so no plugin's wording silently overrides another's.
 module.exports = {
-  "Tasks": "任务", "Mentions & requests": "提及", "Decisions": "决策", "Posts": "讨论",
+  // Board lists and record kinds
+  "Tasks": "任务", "Mentions & requests": "提及", "Decisions": "决策", "Posts": "讨论", "Mentions": "提及",
+  "Task": "任务", "Mention": "提及", "Request": "请求", "Discussion": "讨论", "Comments": "评论", "Activity": "动态",
+  // Task statuses (also the status headings of member task documents)
   "Backlog": "待规划", "Todo": "待处理", "To do": "待处理", "In progress": "进行中", "In review": "待验收", "Done": "已完成", "Canceled": "已取消",
   "backlog": "待规划", "todo": "待处理", "in-progress": "进行中", "in-review": "待验收", "done": "已完成", "canceled": "已取消",
-  "Draft": "草稿", "Open": "进行中", "Closed": "已关闭", "draft": "草稿", "open": "进行中", "closed": "已关闭",
+  "In Progress": "进行中", "In Review": "待验收",
+  // Decision statuses and voting. Decisions read 草稿 / 投票中 / 已结束, never 进行中.
+  "Draft": "草稿", "Voting": "投票中", "Closed": "已结束", "draft": "草稿", "open": "投票中", "closed": "已结束",
+  "New decision": "新建决策", "Open decision": "打开决策", "Voting mode": "投票方式", "Single choice": "单选", "Multiple choices": "多选",
+  "Quorum": "最低投票人数", "No deadline": "无截止时间", "Other": "其他", "Unavailable option": "未知选项",
+  // Priorities
   "None": "无", "Low": "低", "Medium": "中", "High": "高", "Urgent": "紧急",
   "none": "无", "low": "低", "medium": "中", "high": "高", "urgent": "紧急",
-  "Priority": "优先级", "Status": "状态", "Title": "标题", "Description": "说明", "Assigned to": "负责人",
-  "Tasks and todos": "任务与待办", "[deleted]": "[已删除]", "In Progress": "进行中", "In Review": "待验收",
-  "Permissions": "编辑权限", "Team": "所有协作者", "Participants": "负责人及参与者", "Owner only": "仅创建者",
-  "Save": "保存", "Cancel": "取消", "Close": "关闭", "Refresh": "刷新", "Delete": "删除", "Edit": "编辑", "Reply": "回复", "Comment": "评论", "Post comment": "发表评论",
-  "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "Unassigned": "未分配", "Unknown": "未知",
-  "Open source": "打开来源", "Open linked task": "打开关联任务", "New task": "新建任务", "Due date": "截止日期",
-  "Choose member": "选择成员", "Find a member…": "查找成员…", "Choose members": "选择成员", "Apply": "应用",
+  // Fields, people and permissions. The owner (所有者) is who created the record or owns the document.
+  "Priority": "优先级", "Status": "状态", "Title": "标题", "Description": "说明", "Assigned to": "负责人", "Due date": "截止日期",
+  "Owner": "所有者", "Editors": "编辑者", "Linked task": "关联任务", "Reference": "引用",
+  "Permissions": "编辑权限", "Team": "团队可编辑", "Participants": "仅参与者", "Owner only": "仅所有者",
+  "Choose member": "选择成员", "Find a member…": "查找成员…", "Choose members": "选择成员", "Unassigned": "未分配",
+  // States and placeholders
+  "Archived": "已归档", "Conflict": "冲突", "Unknown": "未知", "Untitled task": "未命名任务", "Yes": "是", "No": "否", "[deleted]": "[已删除]",
+  "Tasks and todos": "任务与待办",
+  // Actions
+  "Save": "保存", "Cancel": "取消", "Close": "关闭", "Refresh": "刷新", "Delete": "删除", "Edit": "编辑", "Reply": "回复", "Comment": "评论",
+  "Post comment": "发表评论", "Apply": "应用", "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "New task": "新建任务",
+  "Open details": "打开详情", "Open source": "打开原文", "Open linked task": "打开关联任务", "Show more": "展开", "Show less": "收起", "Copied": "已复制",
+  "Click again to delete": "再次点击确认删除", "{count} comments": "{count} 条评论",
+  // Messages
+  "Enter a title.": "请输入标题。",
   "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
-  "Only the owner can change permissions.": "只有创建者可以修改权限。"
+  "Only the owner can change permissions.": "只有所有者可以修改权限。",
+  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
+  "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
+  "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+};
+
+},
+"orbit-collab-core/locales/ui-dialogs.js": (module, exports) => {
+"use strict";
+
+// Board and Identity dialogs (task details and editor, saved views, watched folders, linked decision, member and
+// document dialogs) and the Decisions lane strings that the Board shares with Orbit Decisions.
+module.exports = {
+  // Separator between field names in one line ("状态、优先级").
+  ", ": "、",
+
+  // Task details
+  "Properties": "属性",
+  "History": "历史记录",
+  "{count} conflicts": "{count} 处冲突",
+  "Add a description": "添加说明",
+  "No subtasks yet.": "还没有子任务。",
+  "Change priority": "更改优先级",
+  "Change due date": "更改截止日期",
+  "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
+  "Clipboard access is unavailable.": "无法访问剪贴板。",
+  "No recorded activity yet.": "还没有活动记录。",
+  "Changed {fields}": "修改了{fields}",
+  "Created the task": "创建了任务",
+  "Accepted it as a task": "转为了任务",
+  "Updated the task": "更新了任务",
+  "Changed completion": "更改了完成状态",
+  "Edited the source text": "修改了原文",
+  "The source document changed": "原文有变化",
+  "Applied a decision outcome": "应用了决策结果",
+  "Pinned the source block": "固定了原文段落",
+
+  // Task editor
+  "Subtask of {title}": "父任务：{title}",
+  "Task title": "任务标题",
+  "Add a description… Markdown and LaTeX are supported.": "添加说明…（支持 Markdown 和 LaTeX）",
+  "More fields": "更多字段",
+  "Create task": "创建任务",
+
+  // Saved view and scan scope
+  "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.": "为全队保存当前的筛选、分组和排序。“包含已归档”只在本机生效；@me 指每位查看者自己。",
+  "For example: Open tasks this week": "例如：本周未完成的任务",
+  "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
+  "Scan scope": "扫描范围",
+  "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。Agent/collaboration/tasks 始终包含；隐藏、私有和归档文件夹始终跳过。",
+  "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
+  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
+  "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
+  "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
+  "Save and scan": "保存并扫描",
+
+  // Decisions tab and linked decision; the Decisions plugin shows the same strings. Decisions are never 进行中.
+  "Active decisions": "未结束的决策",
+  "No active decisions. Type /decision in a note to start one.": "没有未结束的决策。在笔记中输入 /决策 即可发起。",
+  "No closed decisions yet.": "还没有已结束的决策。",
+  "No decisions match the current filters.": "没有符合当前筛选的决策。",
+  "Ended {date}": "{date} 已截止",
+  "Closes {date}": "{date} 截止",
+  "{count}/{total} voted": "{count}/{total} 人已投票",
+  "Outcome: {label}": "结果：{label}",
+  "Details": "详情",
+  "Context": "背景",
 };
 
 },
@@ -1943,7 +2261,9 @@ module.exports = {
 "use strict";
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Device-local preferences in this plugin's data.json; never shared and never written to the journal.
-const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginWidth: 280, showResolved: false });
+// listFilter/listSort are the comments page's state filter and order; the margin's 未解决/全部 toggle is showResolved.
+const LIST_FILTERS = Object.freeze(["open", "resolved", "all"]), LIST_SORTS = Object.freeze(["position", "recent"]);
+const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
 // Each missing or invalid value falls back to its default; unknown keys are dropped.
 function settingsFrom(data) {
@@ -1952,6 +2272,8 @@ function settingsFrom(data) {
     margin: typeof source.margin === "boolean" ? source.margin : DEFAULT_SETTINGS.margin,
     marginWidth: Number.isInteger(width) && width >= MARGIN_WIDTH.min && width <= MARGIN_WIDTH.max ? width : DEFAULT_SETTINGS.marginWidth,
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
+    listFilter: LIST_FILTERS.includes(source.listFilter) ? source.listFilter : DEFAULT_SETTINGS.listFilter,
+    listSort: LIST_SORTS.includes(source.listSort) ? source.listSort : DEFAULT_SETTINGS.listSort,
   };
 }
 // Defined on demand: hosts without PluginSettingTab (and offline fixtures) simply get no tab.
@@ -1969,7 +2291,7 @@ function addSettingsTab(plugin) {
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
         .addSlider(slider => slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value })));
       new Setting(el).setName(t("Show resolved threads"))
-        .setDesc(t("Keep resolved threads as notes in the margin. The sidebar list always shows them."))
+        .setDesc(t("Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter."))
         .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
       el.createEl?.("p", { cls: "setting-item-description", text: t("Stored only on this device, in this plugin's data.json. Keep it out of shared sync.") });
     }
@@ -1978,7 +2300,7 @@ function addSettingsTab(plugin) {
   plugin.addSettingTab(tab);
   return tab;
 }
-module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, addSettingsTab };
+module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, settingsFrom, addSettingsTab };
 
 },
 "orbit-comments/src/margin.js": (module, exports) => {
@@ -1989,7 +2311,7 @@ module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, addSettingsTab 
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-collab-core/comment-render.js");
 const { createLiveEditor, SUBMIT_SHORTCUT } = __orbitUse("orbit-collab-core/live-editor.js");
-const { renderDiscussion, relativeTime } = __orbitUse("orbit-collab-core/discussion.js");
+const { renderDiscussion, relativeTime, excerpt } = __orbitUse("orbit-collab-core/discussion.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 
@@ -1997,21 +2319,25 @@ const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, QUO
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
+const createdAt = record => String(record?.history?.[0]?.at || "");
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-const quoteOf = anchor => anchor.kind === "document" ? t("Whole document") : anchor.quote.length > QUOTE ? `${anchor.quote.slice(0, QUOTE - 1)}…` : anchor.quote;
+// Markdown markers are dropped for reading; the anchor keeps the exact source.
+const quoteOf = anchor => { if (anchor.kind === "document") return t("Whole document"); const text = excerpt(anchor.quote, 4000) || anchor.quote; return text.length > QUOTE ? `${text.slice(0, QUOTE - 1)}…` : text; };
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
   if (text !== undefined) el.textContent = t(text);
   parent.appendChild(el); return el;
 }
+// Icon-only buttons are named by aria-label, which Obsidian shows as their tooltip.
 function iconButton(parent, icon, label, callback, className = "") {
-  const el = node(parent, "button", `clickable-icon ${className}`.trim()); el.type = "button";
-  el.title = t(label); el.setAttribute("aria-label", el.title); setIcon(el, icon);
+  const el = node(parent, "button", `orbit-ui-icon-btn mod-small ${className}`.trim()); el.type = "button";
+  el.setAttribute("aria-label", t(label)); setIcon(el, icon);
   el.addEventListener("click", event => { event.preventDefault(); callback(event); });
   return el;
 }
+function relabel(el, label) { el.setAttribute("aria-label", t(label)); }
 
 // Pure layout. Items {id, anchor, height, document?, created?} come back sorted (anchor top, then
 // whole-document notes, then creation time) with `top`. Without an active note each one sits at its
@@ -2040,13 +2366,17 @@ class NoteCard {
     el.tabIndex = 0; el.setAttribute("aria-expanded", "false");
     // Compact mode shows only this marker: comment count in the author's color.
     this.marker = node(el, "span", "orbit-comments-note-marker"); this.marker.setAttribute("aria-hidden", "true");
+    // Collapsed: author and time, two lines of the first comment, then replies, reactions and state.
     const head = node(el, "div", "orbit-comments-note-head");
     this.author = node(head, "span", "orbit-comments-note-author");
     this.time = node(head, "time", "orbit-comments-note-time");
-    this.fold = iconButton(head, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.body = node(el, "div", "orbit-comments-note-body markdown-rendered");
     this.status = node(el, "p", "orbit-comments-note-status");
     this.foot = node(el, "div", "orbit-comments-note-foot");
+    // Expanded: a slim bar (scope, collapse) above the whole thread, which shows every author itself.
+    const bar = node(el, "div", "orbit-comments-note-bar");
+    this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
+    this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
     this.thread = node(el, "div", "orbit-comments-note-thread");
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
@@ -2063,57 +2393,63 @@ class NoteCard {
     el.addEventListener("mouseleave", () => rail.hover(id, false));
     rail.observe(el);
   }
-  // Rerenders only what changed; the Markdown body renders again only when the root text changes.
+  // Rerenders only what changed; the Markdown body renders again only when the headline text changes. The headline
+  // is the thread's first comment; when an older build left that root as a deleted marker, its first live reply.
   update(topic, api, members) {
-    const root = topic.record, values = root?.values || {}, login = values.owner || "";
-    const live = (topic.comments || []).filter(record => !record.values.deleted && !conflicted(record));
-    const replies = live.filter(record => record.id !== root?.id).length;
+    const root = topic.record, live = (topic.comments || []).filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
+    const headline = root && !root.values.deleted ? root : live[0] || root, values = headline?.values || {}, login = values.owner || "";
+    const replies = live.filter(record => record.id !== headline?.id).length;
     let reactions = { like: 0, dislike: 0 };
-    try { reactions = api.comments.reactions(topic.id) || reactions; } catch { /* Counts are optional on a card. */ }
-    const label = labelOf(members, login), at = root?.history?.[0]?.at || "", state = values.deleted ? "deleted" : conflicted(root) ? "conflict" : "";
-    this.document = values.anchor?.kind === "document"; this.created = at;
+    try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { /* Counts are optional on a card. */ }
+    const label = labelOf(members, login), at = createdAt(headline), state = conflicted(headline) ? "conflict" : "";
+    this.document = root?.values.anchor?.kind === "document"; this.created = createdAt(root) || at;
     this.el.classList.toggle("is-resolved", Boolean(topic.resolved)); this.el.classList.toggle("is-document", this.document);
     if (this.login !== login || this.label !== label) {
       this.login = login; this.label = label; this.author.replaceChildren();
-      try { api.renderPerson?.(this.author, login); } catch { /* Avatars are optional. */ }
+      try { api.renderPerson?.(this.author, login, { members }); } catch { /* Avatars are optional. */ }
       node(this.author, "span", "orbit-comments-note-name").textContent = label;
       this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
     }
     if (this.text !== values.text || this.state !== state) {
       this.text = values.text; this.state = state;
       this.status.hidden = !state; this.body.hidden = Boolean(state);
-      this.status.textContent = state ? t(state === "deleted" ? "Comment deleted. Replies and history are retained." : "Comment has conflicting versions.") : "";
+      this.status.textContent = state ? t("Comment has conflicting versions.") : "";
       if (!state) void this.preview.update(values.text || "");
     }
     const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
     if (foot !== this.footSignature) {
       this.footSignature = foot; this.foot.replaceChildren();
-      if (this.document) node(this.foot, "span", "orbit-comments-note-scope", "Whole document");
-      if (replies) node(this.foot, "span", "orbit-comments-note-replies").textContent = t(replies === 1 ? "1 reply" : "{count} replies", { count: replies });
+      if (this.document) node(this.foot, "span", "orbit-ui-chip", "Whole document").dataset.tone = "accent";
+      if (replies) {
+        const count = node(this.foot, "span", "orbit-comments-note-replies"); setIcon(count, "message-square");
+        node(count, "span", "").textContent = t(replies === 1 ? "1 reply" : "{count} replies", { count: replies });
+      }
       for (const [value, icon] of [["like", "thumbs-up"], ["dislike", "thumbs-down"]]) {
         if (!reactions[value]) continue;
         const total = node(this.foot, "span", "orbit-comments-note-reaction"); setIcon(total, icon);
         node(total, "span", "").textContent = String(reactions[value]); total.title = `${t(value === "like" ? "Like" : "Dislike")} · ${reactions[value]}`;
       }
-      if (topic.resolved) node(this.foot, "span", "orbit-comments-note-badge", "Resolved thread");
+      if (topic.resolved) node(this.foot, "span", "orbit-ui-chip", "Resolved").dataset.tone = "green";
       this.marker.textContent = String(Math.max(1, live.length));
       this.el.setAttribute("aria-label", `${label} · ${t("Comments ({count})", { count: live.length })}`);
-      this.fold.title = t("Collapse thread"); this.fold.setAttribute("aria-label", this.fold.title);
+      this.barLabel.textContent = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
+      relabel(this.fold, "Collapse thread");
     }
     this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
     this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
   }
-  // Expanded notes host the shared discussion: replies, own edit/delete, resolve, reactions, composer.
+  // Expanded notes host the shared discussion, unfolded: replies, own edit/delete, resolve, reactions, and the
+  // composer once the member replies.
   expand(open, { focus = false } = {}) {
     if (open === this.expanded || (open && !this.rail.alive)) return;
     this.expanded = open; this.el.classList.toggle("is-expanded", open); this.el.setAttribute("aria-expanded", String(open));
     if (!open) { const cleanup = this.discussion; this.discussion = null; cleanup?.(); return; }
     const rail = this.rail;
     this.discussion = renderDiscussion(this.thread, { app: rail.app, owner: this.owner, topicKind: "document", topicId: this.id, sourcePath: rail.path, drafts: rail.plugin.drafts,
-      initiallyOpen: true, showComposer: true,
-      // Escape in the composer folds the thread; fold the note after that handler returns.
+      initiallyOpen: true, collapsed: false, foldStyle: "none",
       onToggle: next => { if (!next) rail.defer(() => rail.collapse(this.id, { focus: true })); } });
-    this.discussion.open({ focus, scroll: false });
+    this.discussion.open({ focus: false, scroll: false });
+    if (focus) this.fold.focus?.({ preventScroll: true });
   }
   destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
@@ -2127,15 +2463,16 @@ class DraftCard {
     const el = this.el = node(rail.list, "article", "orbit-comments-note is-draft is-expanded");
     el.setAttribute("aria-label", t("New comment"));
     el.style.setProperty("--orbit-person-hue", String(personColor(capture.actor)));
-    node(el, "blockquote", "orbit-comments-note-quote").textContent = quoteOf(capture.anchor);
-    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(path) || "", placeholder: t("Markdown and LaTeX are supported."), sourcePath: path,
+    const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
+    node(quote, "span", "").textContent = quoteOf(capture.anchor);
+    this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(path, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
     const actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-    const cancel = node(actions, "button", "", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", () => rail.cancelDraft());
-    this.postButton = node(actions, "button", "mod-cta", "Post comment"); this.postButton.type = "button";
-    this.postButton.title = t("Post comment ({shortcut})", { shortcut: SUBMIT_SHORTCUT });
+    const cancel = node(actions, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancel.type = "button"; cancel.addEventListener("click", () => rail.cancelDraft());
+    this.postButton = node(actions, "button", "orbit-ui-btn mod-primary mod-small", "Send"); this.postButton.type = "button";
+    this.postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
     this.postButton.addEventListener("click", () => { void this.post(); });
     this.error = node(el, "p", "orbit-discussion-error"); this.error.setAttribute("role", "alert"); this.error.hidden = true;
     el.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); rail.cancelDraft(); } });
@@ -2170,17 +2507,21 @@ class MarginRail {
     el.setAttribute("role", "complementary"); el.setAttribute("aria-label", t("Comments"));
     // The outer editor never sees pointer or key input aimed at notes: its caret and selection stay put.
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
+    // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and the comments page.
     const header = this.header = node(el, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
-    this.attention = node(header, "button", "orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
-    this.attention.addEventListener("click", () => this.openSidebar(""));
+    this.titleText = node(this.title, "span", ""); this.count = node(this.title, "span", "orbit-ui-count");
+    this.filter = node(header, "div", "orbit-ui-segmented orbit-comments-margin-filter"); this.filter.setAttribute("role", "group");
+    this.segments = [[false, "Unresolved"], [true, "All"]].map(([value, label]) => {
+      const segment = node(this.filter, "button", "", label); segment.type = "button";
+      segment.addEventListener("click", () => { if (Boolean(plugin.settings?.showResolved) !== value) void plugin.updateSettings({ showResolved: value }); });
+      return [value, label, segment];
+    });
     const tools = node(header, "div", "orbit-comments-margin-tools");
-    this.add = iconButton(tools, "message-square-plus", "Comment on the whole document", () => { void plugin.run(() => adapter.captureDocument()); });
-    this.sidebar = iconButton(tools, "messages-square", "Open the comments list", () => this.openSidebar(""));
-    const toggle = node(tools, "label", "orbit-comments-margin-resolved");
-    this.resolved = node(toggle, "input", ""); this.resolved.type = "checkbox";
-    this.resolvedLabel = node(toggle, "span", "", "Show resolved");
-    this.resolved.addEventListener("change", () => { void plugin.updateSettings({ showResolved: this.resolved.checked }); });
+    this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
+    this.sidebar = iconButton(tools, "panel-right-open", "Open comments in the sidebar", () => this.openSidebar(""));
+    this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
+    this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.openSidebar(""));
     this.list = node(el, "div", "orbit-comments-margin-notes");
     this.observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(() => this.schedule()) : null;
     adapter.init?.(this);
@@ -2204,12 +2545,14 @@ class MarginRail {
     // The leaf switched files: an open draft belongs to the old note (its text stays kept).
     if (this.draft && this.draft.capture.anchor.path !== path) this.cancelDraft(false);
     let topics = [];
-    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document") : []; } catch { topics = []; }
+    // A thread with nothing left to read (only legacy deleted markers) gets no note.
+    try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document" && (topic.comments || []).some(record => !record.values.deleted)) : []; } catch { topics = []; }
     const open = topics.filter(topic => !topic.resolved), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
-    this.title.textContent = t("Comments ({count})", { count: open.length });
+    this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
     this.attention.hidden = !attention; this.attention.textContent = t("{count} need attention", { count: attention });
-    this.resolved.checked = showResolved; this.resolvedLabel.textContent = t("Show resolved"); this.add.disabled = !api;
-    for (const [button, label] of [[this.add, "Comment on the whole document"], [this.sidebar, "Open the comments list"]]) { button.title = t(label); button.setAttribute("aria-label", button.title); }
+    for (const [value, label, segment] of this.segments) { segment.textContent = t(label); segment.setAttribute("aria-pressed", String(showResolved === value)); }
+    this.filter.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
+    relabel(this.add, "Comment on the selection or the whole document"); relabel(this.sidebar, "Open comments in the sidebar");
     this.el.setAttribute("aria-label", t("Comments"));
     // Detached and ambiguous threads get no note; the header counts them and opens the sidebar list.
     this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending"].includes(topic.source?.status));
@@ -2242,6 +2585,7 @@ class MarginRail {
     if (this.draft) items.push({ id: DRAFT, el: this.draft.el, document: this.draft.document, created: "", ref: this.draft.document ? null : this.adapter.draftRef() });
     this.items = items; this.schedule();
   }
+  inset(scroller) { try { return parseFloat(this.win?.getComputedStyle?.(scroller).paddingTop) || 0; } catch { return 0; } }
   // Layout reads only (CM read phase or the start of a Reading frame).
   read() {
     if (!this.alive || !this.el.isConnected) return null;
@@ -2251,7 +2595,8 @@ class MarginRail {
     const toY = y => (y - box.top) / sy + scroller.scrollTop, toX = x => (x - box.left) / sx + scroller.scrollLeft;
     const content = this.adapter.content()?.getBoundingClientRect(), extent = this.adapter.extent()?.getBoundingClientRect();
     return { width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
-      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: this.header.offsetHeight || 0,
+      // The sticky header rests below the scroller's top padding; notes start under it, never beneath it.
+      readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + this.inset(scroller),
       tops: this.adapter.anchors(this.items, toY), heights: new Map(this.items.map(item => [item.id, item.el.offsetHeight || 0])) };
   }
   // Layout writes only. Returns true when the geometry changed and must be measured again.
@@ -2400,10 +2745,11 @@ function editorRail(plugin, cm) {
     highlight: id => cm.hover(id),
     provisional: (id, anchor) => cm.provisional(id, anchor),
     focus: () => { try { view.focus(); } catch { /* Destroyed editor. */ } },
-    captureDocument: () => {
+    // The header's new comment takes the editor's selection, or the whole document when nothing is selected.
+    captureNew: () => {
       const source = cm.ctx?.source;
       if (!source?.editor) throw new Error("Open a Markdown source editor first.");
-      return plugin.captureEditor(source.editor, source, false);
+      return plugin.captureEditor(source.editor, source, true);
     },
   });
 }
@@ -2460,7 +2806,8 @@ function readingRail(plugin, markdownView, scroller) {
       const snapshot = plugin.sourceSnapshots?.get(anchor.path);
       if (anchor.kind === "range" && snapshot) rail.lines.set(id, snapshot.text.slice(0, anchor.from).split("\n").length - 1);
     },
-    captureDocument: () => plugin.captureDocument(markdownView),
+    // Reading view has no source selection to capture here: the header comments on the whole document.
+    captureNew: () => plugin.captureDocument(markdownView),
   });
 }
 module.exports = { layoutNotes, MarginRail, editorRail, readingRail, DRAFT };
@@ -2503,14 +2850,19 @@ const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { commentTopic } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
-const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js")];
+// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
+const catalogs = [__orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/comments.js"), __orbitUse("orbit-collab-core/locales/store.js")];
 
 // Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-const MAX_DEPTH = 4;
+// --discussion-depth is capped for the style variable; replies indent once and deeper answers name their parent.
+// A root's replies beyond REPLY_PEEK fold behind one control; an armed delete waits ARM_MS for the second click.
+const MAX_DEPTH = 4, REPLY_PEEK = 2, ARM_MS = 4000;
+const FOLD_STYLES = ["summary", "link", "none"];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
+const createdAt = record => String(record?.history?.[0]?.at || "");
 // There is no floating panel any more; the shim keeps former panel callers harmless.
 const PANEL = Object.freeze({ get opened() { return false; }, show() {}, hide() {}, place() {}, setAnchor() {}, close() {}, dispose() {} });
 function node(parent, tag, className, text) {
@@ -2520,10 +2872,34 @@ function node(parent, tag, className, text) {
   parent.appendChild(el);
   return el;
 }
+// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
+function named(el, label) { el.setAttribute("aria-label", label); return el; }
 function action(parent, icon, label, callback, className = "") {
-  const el = node(parent, "button", `orbit-discussion-action clickable-icon ${className}`.trim());
-  el.type = "button"; el.title = t(label); el.setAttribute("aria-label", t(label));
-  setIcon(el, icon); el.addEventListener("click", callback); return el;
+  const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
+  el.type = "button"; named(el, t(label)); setIcon(el, icon);
+  if (callback) el.addEventListener("click", callback);
+  return el;
+}
+// Two-step delete: the first click arms the button (solid red, it says what goes with it); a second click
+// within ARM_MS deletes. Blur, Escape or the timeout disarms it.
+function deleteButton(parent, armedLabel, onConfirm) {
+  const el = action(parent, "trash-2", "Delete", null, "mod-delete");
+  const text = node(el, "span", "orbit-discussion-armed"); text.hidden = true;
+  let timer = null;
+  const disarm = () => {
+    if (timer === null) return;
+    clearTimeout(timer); timer = null;
+    el.classList.remove("is-armed"); text.hidden = true; named(el, t("Delete"));
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation?.();
+    if (timer !== null) { disarm(); onConfirm(); return; }
+    el.classList.add("is-armed"); text.hidden = false; text.textContent = armedLabel; named(el, armedLabel);
+    timer = setTimeout(disarm, ARM_MS);
+  });
+  el.addEventListener("blur", disarm);
+  el.addEventListener("keydown", event => { if (event.key === "Escape" && timer !== null) { event.preventDefault(); event.stopPropagation?.(); disarm(); } });
+  return el;
 }
 function relativeTime(at, now = Date.now()) {
   const time = Date.parse(at || "");
@@ -2534,38 +2910,53 @@ function relativeTime(at, now = Date.now()) {
   try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
   catch { return new Date(time).toLocaleString(); }
 }
+// One plain line from Markdown for summaries: no syntax, links reduced to their text.
+function excerpt(text, limit = 140) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
 
-// Inline discussion: a toggle (icon + count) and a section in normal flow under its card.
-// The view owns `drafts`; text is never written until an explicit post/save. The returned
-// cleanup is idempotent; `owner` must be a loaded Obsidian Component.
+// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
+// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
+// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
+// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
+// Obsidian Component.
 function renderDiscussion(parent, options = {}) {
-  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = true, maxVisible = 0, placeholder = "" } = options;
+  const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
   if (!topicKind || !(drafts instanceof Map)) throw new Error("Invalid discussion context.");
   configureI18n(() => app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
+  const peek = Number.isInteger(options.peek) && options.peek >= 0 ? options.peek : maxVisible > 0 ? maxVisible : 1;
+  const foldStyle = FOLD_STYLES.includes(options.foldStyle) ? options.foldStyle : maxVisible > 0 ? "link" : "summary";
+  const foldedByDefault = options.collapsed !== false;
   const key = `${topicKind}:${topicId}`;
   if (!drafts.has(key)) drafts.set(key, { text: "", open: false, parentId: "" });
-  const draft = drafts.get(key), doc = parent.ownerDocument;
+  const draft = drafts.get(key), doc = parent.ownerDocument, win = doc.defaultView;
   const component = new Component(); owner.addChild(component);
-  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", count = 0;
+  let alive = true, busy = false, expanded = Boolean(draft.toggled ? draft.open : draft.open || initiallyOpen), actionError = "", rowError = null, count = 0;
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
-  let focusWanted = false, lastEditor = null, watching = false, times = [];
+  let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
   const rows = new Map();
   const provider = () => {
     const api = app.plugins?.plugins?.["orbit-identity"]?.api;
     return api?.version === 1 ? api : null;
   };
   const root = node(parent, "section", "orbit-discussion");
-  const toggle = node(root, "button", "orbit-discussion-toggle clickable-icon"); toggle.type = "button";
+  const toggle = node(root, "button", "orbit-discussion-toggle"); toggle.type = "button";
   setIcon(toggle, "message-square");
   const badge = node(toggle, "span", "orbit-discussion-count");
   const body = node(root, "div", "orbit-discussion-body");
   const status = node(body, "p", "orbit-discussion-status"); status.setAttribute("role", "status");
+  const fold = node(body, "button", "orbit-discussion-fold"); fold.type = "button"; fold.hidden = true;
   const thread = node(body, "div", "orbit-discussion-thread");
-  const start = node(body, "button", "orbit-discussion-start", "Write a comment"); start.type = "button";
+  const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
+  setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
+  const startLabel = node(start, "span", "");
   const slot = node(body, "div", "orbit-discussion-compose-slot");
   const editorBox = node(slot, "div", "orbit-discussion-editor");
   const context = node(editorBox, "div", "orbit-discussion-context");
@@ -2573,7 +2964,7 @@ function renderDiscussion(parent, options = {}) {
   action(context, "x", "Cancel reply", () => { stopReply(); composer.focus(); });
   const stale = node(editorBox, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
   const staleText = node(stale, "span", "");
-  const review = node(stale, "button", "orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
+  const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
 
   function release(child) { if (child) component.removeChild(child); }
   function renderPath() {
@@ -2582,26 +2973,24 @@ function renderDiscussion(parent, options = {}) {
       return (topicKind === "document" ? api?.comments?.location?.(topicId)?.path : topicKind === "task" ? api?.get("task", topicId)?.source?.path : "") || sourcePath;
     } catch { return sourcePath; }
   }
-  function markdown(text, target, renderOwner) { void liveMarkdown(app, renderOwner, target, renderPath).update(text); }
+  function markdown(text, target, renderOwner) { return liveMarkdown(app, renderOwner, target, renderPath).update(text); }
   const topicRevision = api => api?.comments?.revision(topicKind, topicId) || {};
   const composer = createLiveEditor(app, editorBox, {
-    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Markdown and LaTeX are supported."),
+    owner: component, value: draft.text || "", sourcePath: renderPath, placeholder: placeholder || t("Comment… (Markdown and math supported)"),
     className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
     onChange: text => {
       if (!draft.text) { draft.actor = provider()?.getActor(); try { draft.topicRevision = topicRevision(provider()); } catch { draft.topicRevision = null; } }
       draft.text = text; updateComposer();
     },
     onSubmit: () => submit(),
-    onEscape: () => {
-      if (draft.parentId) { stopReply(); composer.focus(); return; }
-      setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true });
-    },
+    onEscape: () => cancelCompose(),
   });
   let previewPath = renderPath();
   const footer = node(editorBox, "div", "orbit-discussion-submit");
   node(footer, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-  const post = node(footer, "button", "mod-cta orbit-discussion-post", "Post comment"); post.type = "button";
-  post.title = t("Post comment ({shortcut})", { shortcut: SUBMIT_SHORTCUT });
+  const cancel = node(footer, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-cancel", "Cancel"); cancel.type = "button";
+  const post = node(footer, "button", "orbit-ui-btn mod-primary mod-small orbit-discussion-post", "Send"); post.type = "button";
+  named(post, t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
   const error = node(editorBox, "p", "orbit-discussion-error"); error.setAttribute("role", "alert");
 
   function records(api) {
@@ -2612,6 +3001,7 @@ function renderDiscussion(parent, options = {}) {
     const target = api?.get(topicKind, topicId);
     return Boolean(canEdit(target, api?.getActor()) && !api.errors().length && !(api.workspace?.diagnostics || []).length);
   }
+  const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
   // A draft is stale only when its captured identity/topic/parent revision no longer matches.
   function staleState(api) {
     if (!(draft.text || "").trim() || !api) return "";
@@ -2622,9 +3012,10 @@ function renderDiscussion(parent, options = {}) {
     const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
     return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
   }
-  async function write(callback) {
-    if (busy || !alive) return;
-    actionError = ""; busy = true; refresh();
+  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
+  async function write(callback, row = "") {
+    if (busy || !alive) return false;
+    actionError = ""; rowError = null; busy = true; refresh();
     try {
       const api = provider(), actor = api?.getActor();
       if (!available(api)) throw new Error("This topic is unavailable, conflicted or read-only. Your draft is kept.");
@@ -2634,10 +3025,13 @@ function renderDiscussion(parent, options = {}) {
       await callback(api, actor);
       commentsSignature = "";
       notify();
+      return true;
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "";
       // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
-      actionError = known(message) ? t(message) : t("Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      const text = known(message) ? t(message) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
+      if (row) rowError = { id: row, message: text }; else actionError = text;
+      return false;
     } finally { busy = false; if (alive) refresh(); }
   }
   function submit() {
@@ -2662,10 +3056,13 @@ function renderDiscussion(parent, options = {}) {
       });
       if (draft.text === text) { draft.text = ""; if (alive) composer.setValue(""); }
       if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
-      if (!parentId) draft.compose = false;
+      // The composer closes after a post; focus moves to the control that opens it again.
+      draft.compose = false; focusWanted = false;
+      if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
     });
   }
   post.addEventListener("click", submit);
+  cancel.addEventListener("click", () => cancelCompose());
   review.addEventListener("click", () => {
     try {
       const api = provider();
@@ -2684,6 +3081,14 @@ function renderDiscussion(parent, options = {}) {
     refresh(); composer.layout(); composer.focus();
   }
   function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
+  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
+  function cancelCompose() {
+    if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
+    draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
+    refresh();
+    if (!start.hidden) start.focus?.({ preventScroll: true });
+  }
+  function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); composer.layout(); composer.focus(); }
   // The one composer moves under the comment being answered, or back to the thread's end.
   function placeComposer() {
     const target = (draft.parentId && rows.get(draft.parentId)) || slot;
@@ -2706,7 +3111,7 @@ function renderDiscussion(parent, options = {}) {
     release(editOwner); editOwner = new Component(); component.addChild(editOwner);
     const conflictFields = Object.keys(record.conflicts || {});
     const supported = conflictFields.every(field => ["text", "deleted"].includes(field));
-    const cancel = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
+    const cancelEdit = () => { draft.editId = ""; draft.editText = ""; commentsSignature = ""; actionError = ""; refresh(); };
     const save = () => { if (saveButton.disabled) return; void write(async (live, actor) => {
       const current = live.get("comment", record.id);
       if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
@@ -2723,61 +3128,110 @@ function renderDiscussion(parent, options = {}) {
     editEditor = createLiveEditor(app, form, {
       owner: editOwner, value: draft.editText || "", sourcePath: renderPath,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancel,
+      onChange: text => { draft.editText = text; }, onSubmit: save, onEscape: cancelEdit,
     });
     if (conflictFields.length) {
       node(form, "p", "orbit-discussion-note", "Review every version, then explicitly resolve with your text. History is retained.");
-      for (const candidate of record.conflicts.text || []) markdown(candidate.value, node(form, "div", "orbit-discussion-version markdown-rendered"), commentsOwner);
+      for (const candidate of record.conflicts.text || []) void markdown(candidate.value, node(form, "div", "orbit-discussion-version orbit-ui-markdown"), commentsOwner);
       const label = node(form, "label", "orbit-discussion-note");
       const confirm = node(label, "input", ""); confirm.type = "checkbox"; confirm.checked = Boolean(draft.resolve);
       node(label, "span", "", "Resolve all comment conflicts with my text");
       confirm.addEventListener("change", () => { draft.resolve = confirm.checked; });
     }
     const buttons = node(form, "div", "orbit-discussion-submit");
-    const cancelButton = node(buttons, "button", "", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancel);
-    const saveButton = node(buttons, "button", "mod-cta", "Save comment"); saveButton.type = "button";
+    const cancelButton = node(buttons, "button", "orbit-ui-btn mod-quiet mod-small", "Cancel"); cancelButton.type = "button"; cancelButton.addEventListener("click", cancelEdit);
+    const saveButton = node(buttons, "button", "orbit-ui-btn mod-primary mod-small", "Save comment"); saveButton.type = "button";
     saveButton.disabled = busy || !available(api) || !supported || record.values.owner !== api.getActor();
     saveButton.addEventListener("click", save);
     editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
   }
 
-  function reactions(meta, tools, row, record, api, topicHeads) {
+  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one.
+  function reactions(main, tools, row, record, api, topicHeads) {
     const summary = api.comments.reactions(record.id);
     const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
-    const totals = node(meta, "span", "orbit-discussion-reactions");
-    for (const [value, icon] of [["like", "thumbs-up"], ["dislike", "thumbs-down"]]) {
-      const label = `${t(value === "like" ? "Like" : "Dislike")} · ${summary[value]}`;
-      if (summary[value]) {
-        const total = node(totals, "span", `orbit-discussion-reaction-total${summary.own === value ? " is-own" : ""}`);
-        setIcon(total, icon); node(total, "span", "").textContent = String(summary[value]); total.title = label;
-      }
-      const button = action(tools, icon, label, () => { void write(async live => {
-        if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
-        await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
-      }); }, "orbit-comment-reaction");
-      button.setAttribute("aria-pressed", String(summary.own === value));
-      button.disabled = busy || !available(api) || conflicted(own);
+    const disabled = busy || !available(api) || conflicted(own);
+    const pills = node(main, "div", "orbit-discussion-reactions");
+    const react = value => () => { void write(async live => {
+      if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
+      await live.comments.react(record.id, summary.own === value ? "neutral" : value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own?.heads || [] });
+    }, record.id); };
+    for (const [value, icon, label] of [["like", "thumbs-up", "Like"], ["dislike", "thumbs-down", "Dislike"]]) {
+      const quick = action(tools, icon, label, react(value), "orbit-comment-reaction");
+      quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
+      if (!summary[value]) continue;
+      const pill = node(pills, "button", `orbit-discussion-reaction${summary.own === value ? " is-own" : ""}`); pill.type = "button";
+      setIcon(node(pill, "span", "orbit-discussion-reaction-icon"), icon); node(pill, "span", "").textContent = String(summary[value]);
+      named(pill, `${t(label)} · ${summary[value]}`); pill.setAttribute("aria-pressed", String(summary.own === value)); pill.disabled = disabled;
+      pill.addEventListener("click", react(value));
     }
-    if (!totals.children.length) totals.remove();
+    if (!pills.children.length) pills.remove();
     if (!conflicted(own)) return;
-    const review = node(row, "div", "orbit-discussion-note");
-    node(review, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
-    for (const version of own.conflicts.value || []) node(review, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
+    const conflict = node(row, "div", "orbit-discussion-note");
+    node(conflict, "span", "", "Your reaction conflicts. Review it before replacing or withdrawing it.");
+    for (const version of own.conflicts.value || []) node(conflict, "span", "", `${t(version.value === "like" ? "Like" : version.value === "dislike" ? "Dislike" : "Withdraw reaction")} · ${version.at || ""}`);
     for (const value of ["like", "dislike", "neutral"]) {
-      const resolve = node(review, "button", "", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
+      const resolve = node(conflict, "button", "orbit-ui-btn mod-small", value === "like" ? "Resolve as Like" : value === "dislike" ? "Resolve as Dislike" : "Withdraw reaction");
       resolve.type = "button"; resolve.disabled = busy || !available(api);
       resolve.addEventListener("click", () => { void write(async live => {
         if (live.getActor() !== actor) throw new Error("Identity or view changed. Your draft is kept; retry after review.");
         await live.comments.react(record.id, value, { ...topicHeads, expectedCommentHeads: record.heads, expectedHeads: own.heads, resolve: true });
-      }); });
+      }, record.id); });
+    }
+  }
+
+  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
+  // box that reaches the cap counts: inline math may hang a few pixels below a short line.
+  function measure(text, more, id) {
+    if (!alive || !text.isConnected) return;
+    const open = (draft.unclamped || []).includes(id);
+    text.classList.add("orbit-ui-clamp"); text.classList.toggle("is-expanded", open);
+    if (!open) {
+      let cap = NaN;
+      try { cap = parseFloat(win?.getComputedStyle?.(text).maxHeight); } catch { /* No layout: never clamp. */ }
+      const height = text.clientHeight || 0;
+      text.classList.toggle("orbit-ui-clamp", Number.isFinite(cap) && height >= cap - 1 && (text.scrollHeight || 0) - height > 2);
+    }
+    more.hidden = !open && !text.classList.contains("orbit-ui-clamp");
+    more.textContent = t(open ? "Show less" : "Show more"); more.setAttribute("aria-expanded", String(open));
+  }
+  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
+  // (hosts re-render by re-attaching sections) must be measured before it is shown.
+  function scheduleMeasure() {
+    if (measureFrame !== null || !alive) return;
+    measureFrame = setTimeout(() => { measureFrame = null; for (const clamp of clamps) measure(...clamp); }, 30);
+  }
+  const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
+
+  const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
+  function renderFold(folded, order, api, members) {
+    fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}`;
+    fold.setAttribute("aria-expanded", String(!folded));
+    if (foldStyle === "link") { fold.textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
+    setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
+    const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
+    if (folded) {
+      const people = node(fold, "span", "orbit-discussion-people");
+      for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
+        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
+      }
+    }
+    node(fold, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
+    if (!folded) return;
+    // First words of the root (the first comment in reading order), then the time of the latest one.
+    node(fold, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
+    const last = createdAt(byTime.at(-1)?.record);
+    if (Number.isFinite(Date.parse(last))) {
+      const time = node(fold, "time", "orbit-discussion-time"); time.dateTime = last;
+      time.title = new Date(last).toLocaleString(language()); time.textContent = relativeTime(last); times.push([time, last]);
     }
   }
 
   function renderComments(api, list) {
     let currentTopicRevision = {};
     try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
-    const members = memberList(api);
-    const signature = JSON.stringify([list, renderPath(), api?.list("reaction"), api?.getActor(), available(api), currentTopicRevision, draft.editId, busy, Boolean(draft.showAll), members.map(member => [member?.id, member?.label])]);
+    const members = memberList(api), folded = isFolded();
+    const signature = JSON.stringify([list, renderPath(), api?.list("reaction"), api?.getActor(), available(api), currentTopicRevision, draft.editId, busy, folded, draft.replies || [], rowError, members.map(member => [member?.id, member?.label])]);
     if (signature === commentsSignature) { placeComposer(); return; }
     if (editingInThread()) { pendingRebuild = true; return; }
     pendingRebuild = false; commentsSignature = signature;
@@ -2785,7 +3239,10 @@ function renderDiscussion(parent, options = {}) {
     if (lastEditor && lastEditor === editEditor) lastEditor = null;
     release(commentsOwner); release(editOwner); editOwner = null; editEditor = null; editForm = null; editError = null;
     commentsOwner = new Component(); component.addChild(commentsOwner);
-    thread.replaceChildren(); rows.clear(); times = [];
+    resizes?.disconnect();
+    thread.replaceChildren(); rows.clear(); times = []; clamps = [];
+    // Journal order follows event file names; a conversation reads in time order.
+    list = [...list].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
     const byId = new Map(list.map(record => [record.id, record])), children = new Map(), seen = new Set();
     for (const record of list) {
       const parentId = !conflicted(record) && byId.has(record.values.parentId) && record.values.parentId !== record.id ? record.values.parentId : "";
@@ -2797,94 +3254,142 @@ function renderDiscussion(parent, options = {}) {
       while (record?.values.parentId && byId.has(record.values.parentId) && !visited.has(record.id)) { visited.add(record.id); record = byId.get(record.values.parentId); }
       return record;
     };
-    // maxVisible keeps the latest root threads; a thread being answered or edited stays visible.
-    const roots = children.get("") || [];
-    let hidden = new Set();
-    if (maxVisible > 0 && !draft.showAll && roots.length > maxVisible) {
-      for (const first of roots.slice(0, roots.length - maxVisible)) {
-        const stack = [first];
-        while (stack.length) { const item = stack.pop(); if (hidden.has(item.id)) continue; hidden.add(item.id); stack.push(...(children.get(item.id) || [])); }
+    // Display order: depth-first, cycle-safe. Legacy tombstones (`deleted`) are never drawn; their live replies
+    // take their place at their depth, so a deleted root's replies read as top-level comments.
+    const order = [];
+    const walk = first => {
+      const pending = first.map(record => [record, 0, null]).reverse();
+      while (pending.length) {
+        const [record, depth, parentRecord] = pending.pop();
+        if (seen.has(record.id)) continue;
+        seen.add(record.id);
+        const next = children.get(record.id) || [];
+        if (record.values.deleted) { pending.push(...next.map(child => [child, depth, parentRecord]).reverse()); continue; }
+        order.push({ record, depth, parentRecord });
+        pending.push(...next.map(child => [child, depth + 1, record]).reverse());
       }
-      if (hidden.has(draft.parentId) || hidden.has(draft.editId)) hidden = new Set();
+    };
+    walk(children.get("") || []);
+    for (const record of list) if (!seen.has(record.id)) walk([record]);
+    // Folded: only the latest `peek` comments (newest by time, later rows first on ties) stay visible. A comment
+    // being answered or edited is never hidden.
+    const pinned = new Set([draft.parentId, draft.editId].filter(Boolean));
+    const latest = new Set(order.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
+      .slice(0, peek).map(([entry]) => entry.record.id));
+    const foldable = foldStyle !== "none" && order.length > Math.max(peek, 1);
+    const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
+    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first and the latest stay.
+    const hiddenReplies = new Set(), moreAfter = new Map();
+    for (let i = 0; i < order.length;) {
+      let j = i + 1;
+      while (j < order.length && order[j].depth > 0) j++;
+      const replies = order.slice(i + 1, j), middle = replies.slice(1, -1), rootId = order[i].record.id;
+      if (!foldedNow && replies.length > REPLY_PEEK && !(draft.replies || []).includes(rootId) && !middle.some(entry => pinned.has(entry.record.id))) {
+        for (const entry of middle) hiddenReplies.add(entry.record.id);
+        moreAfter.set(replies[0].record.id, { root: rootId, count: middle.length });
+      }
+      i = j;
     }
-    if (hidden.size) {
-      const more = node(thread, "button", "orbit-discussion-more"); more.type = "button";
-      // One click reveals every comment, so the label counts the whole thread.
-      more.textContent = t("Show all {count} comments", { count: list.length });
-      more.addEventListener("click", () => { draft.showAll = true; refresh(); });
-      for (const id of hidden) seen.add(id);
-    }
-    const draw = (record, depth, parentRecord) => {
-      if (seen.has(record.id)) return []; seen.add(record.id);
-      const login = record.values.owner, own = Boolean(login) && login === api?.getActor();
-      const row = node(thread, "article", `orbit-discussion-comment${depth ? " is-reply" : ""}`);
+    fold.hidden = !foldable;
+    root.classList.toggle("is-folded", foldedNow);
+    if (foldable) renderFold(foldedNow, order, api, members);
+    const descendants = id => {
+      let total = 0; const stack = [...(children.get(id) || [])], visited = new Set([id]);
+      while (stack.length) { const item = stack.pop(); if (visited.has(item.id)) continue; visited.add(item.id); if (!item.values.deleted) total++; stack.push(...(children.get(item.id) || [])); }
+      return total;
+    };
+    const actor = api?.getActor(), writable = available(api);
+    for (const { record, depth, parentRecord } of order) {
+      const login = record.values.owner, own = Boolean(login) && login === actor;
+      const row = node(thread, "article", "orbit-discussion-comment");
+      row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > 1);
+      row.classList.toggle("is-resolved", !record.values.parentId && Boolean(record.values.resolved));
       row.style.setProperty("--discussion-depth", Math.min(depth, MAX_DEPTH));
       if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-      rows.set(record.id, row);
-      const meta = node(row, "div", "orbit-discussion-meta");
-      const author = node(meta, "span", "orbit-discussion-author");
-      try { api?.renderPerson?.(author, login); } catch { /* Avatars are optional. */ }
-      const name = node(author, "span", "orbit-discussion-author-name"); name.textContent = labelOf(members, login);
-      // Visual indentation is capped; deeper replies name their parent so structure is kept.
-      if (depth > MAX_DEPTH && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${labelOf(members, parentRecord.values.owner)}`;
-      const at = record.history?.[0]?.at;
+      const hidden = foldedNow ? !latest.has(record.id) : hiddenReplies.has(record.id);
+      row.hidden = hidden; row.classList.toggle("is-peek", foldedNow && !hidden);
+      const avatar = node(row, "div", "orbit-discussion-avatar");
+      try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
+      const main = node(row, "div", "orbit-discussion-main");
+      rows.set(record.id, main);
+      const meta = node(main, "div", "orbit-discussion-meta");
+      node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
+      // Replies indent once; deeper answers (and replies shown alone while folded) name the comment they answer.
+      if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${labelOf(members, parentRecord.values.owner)}`;
+      const at = createdAt(record);
       if (at && Number.isFinite(Date.parse(at))) {
         const time = node(meta, "time", "orbit-discussion-time"); time.dateTime = at;
         time.title = new Date(at).toLocaleString(language()); time.textContent = relativeTime(at); times.push([time, at]);
       }
       if ((record.history || []).slice(1).some(event => Object.hasOwn(event?.patch || {}, "text"))) node(meta, "span", "orbit-discussion-edited", "Edited");
+      if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
       const origin = threadRoot(record);
-      if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-discussion-badge", "Resolved thread");
       const tools = node(row, "div", "orbit-discussion-actions");
-      if (api?.comments?.react && !record.values.deleted && !conflicted(record)) reactions(meta, tools, row, record, api, currentTopicRevision);
+      const editing = own && draft.editId === record.id;
+      if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
+      else if (!editing) {
+        const text = node(main, "div", "orbit-discussion-text orbit-ui-markdown");
+        const more = node(main, "button", "orbit-ui-more orbit-discussion-more-text"); more.type = "button"; more.hidden = true;
+        more.addEventListener("click", () => {
+          const open = new Set(draft.unclamped || []);
+          if (open.has(record.id)) open.delete(record.id); else open.add(record.id);
+          draft.unclamped = [...open]; measure(text, more, record.id);
+        });
+        clamps.push([text, more, record.id]);
+        void markdown(record.values.text, text, commentsOwner).then(() => {
+          try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
+          scheduleMeasure();
+        }, () => {});
+      }
+      if (api?.comments?.react && !conflicted(record)) reactions(main, tools, row, record, api, currentTopicRevision);
       const reply = action(tools, "reply", "Reply", () => startReply(record));
-      reply.disabled = busy || !available(api) || conflicted(record) || Boolean(origin?.values.resolved);
-      const editing = own && draft.editId === record.id && !record.values.deleted;
-      if (record.values.deleted) node(row, "p", "orbit-discussion-note", "Comment deleted. Replies and history are retained.");
-      else if (conflicted(record) && !editing) node(row, "p", "orbit-discussion-note", "Comment has conflicting versions.");
-      else if (!editing) markdown(record.values.text, node(row, "div", "orbit-discussion-text markdown-rendered"), commentsOwner);
+      reply.disabled = busy || !writable || conflicted(record) || Boolean(origin?.values.resolved);
       if (own) {
         const contextRevision = currentTopicRevision;
-        const edit = action(tools, "pencil", "Edit your comment", () => {
+        const edit = action(tools, "pencil", "Edit", () => {
           draft.editId = record.id; draft.editText = record.values.text || ""; draft.editHeads = revision(record); draft.resolve = false;
           draft.editActor = api.getActor();
           try { draft.editContext = topicRevision(api); } catch { draft.editContext = {}; }
           commentsSignature = ""; actionError = ""; refresh(); editEditor?.focus();
         });
-        edit.disabled = busy || !available(api) || record.values.deleted;
-        const remove = action(tools, "trash-2", "Delete your comment", () => { void write(async (live, actor) => {
-          const current = live.get("comment", record.id);
-          if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can edit it.");
-          if (conflicted(current) || revision(current) !== revision(record)) throw new Error("Comment changed. Keep your draft and reopen editing to review the latest version.");
-          const removeOptions = { ...contextRevision, expectedHeads: current.heads };
-          if (live.comments) await live.comments.edit(current.id, { deleted: true }, removeOptions);
-          else await live.mutate("comment", current.id, { deleted: true }, removeOptions);
-        }); });
-        remove.disabled = busy || !available(api) || conflicted(record) || record.values.deleted;
+        edit.disabled = busy || !writable;
         if (!record.values.parentId) {
-          const resolve = action(tools, record.values.resolved ? "rotate-ccw" : "check", record.values.resolved ? "Reopen thread" : "Resolve thread", () => { void write(async live => {
+          const resolved = Boolean(record.values.resolved);
+          const resolve = action(tools, resolved ? "rotate-ccw" : "check-circle-2", resolved ? "Reopen" : "Mark as resolved", () => { void write(async live => {
             const resolveOptions = { ...contextRevision, expectedHeads: record.heads };
-            if (live.comments) await live.comments.resolve(record.id, !record.values.resolved, resolveOptions);
-            else await live.mutate("comment", record.id, { resolved: !record.values.resolved }, resolveOptions);
-          }); });
-          resolve.disabled = busy || !available(api) || conflicted(record);
+            if (live.comments) await live.comments.resolve(record.id, !resolved, resolveOptions);
+            else await live.mutate("comment", record.id, { resolved: !resolved }, resolveOptions);
+          }, record.id); });
+          resolve.disabled = busy || !writable || conflicted(record);
         }
-        if (editing) editComment(row, record, api);
+        // True deletion: the comment, its replies (a document root takes its whole thread) and their reactions.
+        const replies = topicKind === "document" && record.id === topicId ? order.length - 1 : descendants(record.id);
+        const armed = replies ? t(replies === 1 ? "Click again to delete. 1 reply will be deleted too." : "Click again to delete. {count} replies will be deleted too.", { count: replies }) : t("Click again to delete");
+        const remove = deleteButton(tools, armed, () => { void write(async (live, actor) => {
+          const current = live.get("comment", record.id);
+          if (!current || current.values.owner !== actor) throw new Error("Only the comment owner can delete it.");
+          if (revision(current) !== revision(record)) throw new Error("Comment changed. Review it before deleting.");
+          if (typeof live.comments?.remove === "function") await live.comments.remove(current.id, { expectedHeads: current.heads });
+          else if (typeof live.purge === "function") await live.purge("comment", current.id, { expectedHeads: current.heads });
+          else throw new Error("Update Orbit Identity to delete comments.");
+          const gone = id => id && !live.get("comment", id);
+          if (gone(draft.parentId)) { draft.parentId = ""; draft.parentHeads = undefined; }
+          if (gone(draft.editId)) { draft.editId = ""; draft.editText = ""; }
+        }, record.id).then(done => { if (done && alive && !start.hidden) start.focus?.({ preventScroll: true }); }); });
+        remove.disabled = busy || !writable;
+        if (editing) editComment(main, record, api);
       }
-      // Flat sibling rows with capped indentation: cycles and very deep threads cannot
-      // create recursively nested DOM or unbounded indentation.
-      return (children.get(record.id) || []).map(child => [child, depth + 1, record]);
-    };
-    const walk = list => {
-      const pending = list.map(record => [record, 0, null]).reverse();
-      while (pending.length) {
-        const [record, depth, parentRecord] = pending.pop();
-        pending.push(...draw(record, depth, parentRecord).reverse());
+      if (rowError?.id === record.id) { const failure = node(main, "p", "orbit-discussion-error", rowError.message); failure.setAttribute("role", "alert"); }
+      if (!foldedNow && moreAfter.has(record.id)) {
+        const { root: rootId, count: hiddenCount } = moreAfter.get(record.id);
+        const more = node(thread, "button", "orbit-discussion-replies"); more.type = "button";
+        setIcon(node(more, "span", "orbit-discussion-replies-icon"), "corner-down-right");
+        node(more, "span", "").textContent = t("Show {count} more replies", { count: hiddenCount });
+        more.addEventListener("click", () => { draft.replies = [...new Set([...(draft.replies || []), rootId])]; refresh(); });
       }
-    };
-    walk(roots);
-    for (const record of list) if (!seen.has(record.id)) walk([record]);
+    }
     placeComposer();
+    scheduleMeasure();
   }
 
   function showError() {
@@ -2900,7 +3405,8 @@ function renderDiscussion(parent, options = {}) {
     staleText.textContent = kind === "actor" ? t("Your identity changed while you were writing. Review before posting.") : kind ? t("This topic changed while you were writing.") : "";
     review.disabled = busy || !writable;
     const topicRoot = topicKind === "document" ? api?.get("comment", topicId) : null;
-    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind);
+    post.disabled = busy || !writable || Boolean(topicRoot?.values.resolved) || conflicted(topicRoot) || Boolean(kind) || !(draft.text || "").trim();
+    post.setAttribute("aria-busy", String(busy));
     toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
   }
   function restoreFocus() {
@@ -2921,14 +3427,19 @@ function renderDiscussion(parent, options = {}) {
     const path = renderPath();
     if (previewPath !== path) { previewPath = path; composer.refreshPreview(); editEditor?.refreshPreview(); }
     if (composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
+    // Legacy tombstones are not comments any more: counts exclude them.
     count = list.filter(record => !record.values.deleted).length;
     const open = expanded && !onOpen, hasDraft = Boolean((draft.text || "").trim());
     body.hidden = !open; root.classList.toggle("is-open", open);
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.title = t("Discussion ({count})", { count }); toggle.setAttribute("aria-label", toggle.title);
+    named(toggle, t("Discussion ({count})", { count }));
     badge.textContent = count ? String(count) : ""; badge.hidden = !count;
-    editorBox.hidden = !(hasDraft || (writable && (showComposer || draft.parentId || draft.compose)));
-    start.hidden = !editorBox.hidden || !writable;
+    let resolved = false;
+    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
+    const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
+    editorBox.hidden = !(composing || (hasDraft && !writable));
+    start.hidden = !editorBox.hidden || !writable || resolved;
+    startLabel.textContent = t(hasDraft ? "Continue your draft" : topicKind === "document" ? "Reply" : "Write a comment");
     status.hidden = writable;
     status.textContent = writable ? "" : t(hasDraft ? "This topic is unavailable, conflicted or read-only. Your draft is kept." : "Comments are read-only here.");
     const members = memberList(api), replyRecord = list.find(record => record.id === draft.parentId);
@@ -2937,6 +3448,8 @@ function renderDiscussion(parent, options = {}) {
     updateComposer(api, writable);
     try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
     for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
+    // Hosts re-attach sections on every render (no resize to observe), so clamps are measured again.
+    if (open && clamps.length) scheduleMeasure();
     showError(); restoreFocus();
   }
   function setOpen(next, { focus = false } = {}) {
@@ -2944,23 +3457,33 @@ function renderDiscussion(parent, options = {}) {
     expanded = Boolean(next); draft.open = expanded;
     if (!expanded) { focusWanted = false; watch(false); }
     refresh();
-    if (expanded) { composer.layout(); if (focus && !editorBox.hidden) composer.focus(); }
-    // Hosts that frame the thread (margin notes) follow its open state, including Escape.
+    if (expanded) { composer.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer.focus(); }
+    // Hosts that frame the thread (margin notes) follow its open state.
     if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
+  }
+  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
+  function composeIfEmpty() {
+    let writable = false;
+    try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
+    if (!count && writable) draft.compose = true;
   }
   function openInline({ focus = true, scroll = false, reply = "" } = {}) {
     if (!alive) return;
     if (onOpen) { onOpen(); return; }
     const target = reply && records(provider()).find(record => record.id === reply);
     if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
+    if (focus) composeIfEmpty();
     reveal(root); setOpen(true, { focus });
     if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
   }
   toggle.addEventListener("click", () => {
     if (onOpen) { onOpen(); return; }
-    draft.toggled = true; setOpen(!expanded, { focus: true });
+    draft.toggled = true;
+    if (!expanded) composeIfEmpty();
+    setOpen(!expanded, { focus: true });
   });
-  start.addEventListener("click", () => { draft.compose = true; refresh(); composer.layout(); composer.focus(); });
+  start.addEventListener("click", () => openComposer());
+  fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
 
   // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
   // the member moved elsewhere (pointer or keyboard) in the meantime.
@@ -2986,6 +3509,8 @@ function renderDiscussion(parent, options = {}) {
   const teardown = () => {
     for (const ref of refs) app.workspace?.offref?.(ref);
     watch(false); if (root.orbitDiscussion === handle) root.orbitDiscussion = null;
+    resizes?.disconnect();
+    if (measureFrame !== null) { clearTimeout(measureFrame); measureFrame = null; }
     root.remove(); toggle.remove();
   };
   const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
@@ -2996,10 +3521,12 @@ function renderDiscussion(parent, options = {}) {
   // Board may move `toggle` into its icon rail; this component still owns its handler and body.
   Object.assign(cleanup, {
     refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: () => composer.focus(),
+    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
+    fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
   });
   Object.defineProperties(cleanup, {
     isOpen: { get: () => expanded && !onOpen },
+    isFolded: { get: () => isFolded() },
     count: { get: () => count },
     editing: { get: () => Boolean(composer.hasFocus() || composer.composing || editEditor?.hasFocus() || editEditor?.composing) },
     composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
@@ -3052,7 +3579,7 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
   dispose.root = cleanup.root;
   return dispose;
 }
-module.exports = { renderDiscussion, openDiscussion, relativeTime };
+module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton };
 
 },
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
@@ -3213,7 +3740,8 @@ function memberAliases(members) {
 }
 function mentionSpans(text, members = []) {
   const masked = maskLiterals(text), names = memberAliases(members), result = [];
-  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+))/gu
+  // A token followed by "/" is a package scope or path (@orbit/sdk), never a person.
+  const re = members.length ? /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{([^{}\r\n]+)\}|([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_/-]))/gu
     : /(^|[^\w@/])@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)(?![\w-])/g;
   for (const match of masked.matchAll(re)) {
     const token = members.length ? match[2] || match[3] : match[2], key = token.normalize("NFKC").toLowerCase();
@@ -3380,6 +3908,8 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   if (!safePath(path)) return [];
   if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
   const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
+  // Excalidraw drawings store their labels as Markdown text; they are diagrams, not tasks or mentions.
+  if (/\.excalidraw\.md$/i.test(path) || Object.prototype.hasOwnProperty.call(fm, "excalidraw-plugin")) return [];
   const lines = body.split(/\r?\n/), records = [], provisional = [], duplicate = new Map();
   const documentHash = digest(raw), editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
   const own = documentOwner(fm), managed = fm.orbit_kind === "task", documentTask = fm.orbit_kind === "document-task";
@@ -3428,6 +3958,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
   const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim(); // Raw heading text as Obsidian links it.
   let primaryFound = false;
+  const folded = new Set();
   for (const node of nodes) {
     const inherited = node.parent?.assigned || assignedDocument;
     const assignmentText = textOf(node.lines), ownText = textOf(node.lines.filter(line => !claimed(node, line)));
@@ -3444,6 +3975,19 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     if (checkbox === null && !assigned.length && !request && !(documentTask && node.type === "document")) continue;
     const clean = node.ownText.replace(/^\[[^\]]\]\s+/, "").replace(/<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, "").replace(/\s+\^[\w-]+\s*$/, "");
     const key = `${path}\0${anchor || clean.replace(/\s+/g, " ").trim()}`, nth = duplicate.get(key) || 0; duplicate.set(key, nth + 1);
+    // A listed mention container (assigned document, section, list item or quote) already shows its whole text, so
+    // prose inside it is not listed again: its people join that container instead. Checkbox tasks, pinned blocks and
+    // #decision requests are still extracted, and a task never gains assignees this way. Counted above so surviving
+    // siblings keep their IDs.
+    let container = null;
+    if (!managed && checkbox === null && !explicit && !ownRequest) {
+      let parent = node.parent; while (parent && !parent.record) parent = parent.parent;
+      if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
+    }
+    if (container) {
+      for (const login of mentions(ownText, members)) if (!container.record.assignees.includes(login)) folded.add(container), (container.folded ||= new Set()).add(login);
+      continue;
+    }
     // A block that only inherits people is already inside its assigned parent's text. Count it above so surviving
     // siblings keep their IDs, but list it only when pinned (comments, decisions or history may reference it).
     if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
@@ -3455,6 +3999,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     if (!managed && checkbox !== null && /x/i.test(checkbox)) status = "done";
     let lead = replaceMentions(clean.split("\n")[0].replace(/\s+\^[\w-]+\s*$/, ""), [], members);
     if (node.type === "blockquote" || node.parent?.type === "blockquote") lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s+(?=\S)/, ""); // A callout's title, not its [!type] marker.
+    lead = lead.replace(/^[\s:：,，;；、]+/, ""); // "- @alice ：每天…" is titled "每天…", not "：每天…".
     const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
     const trail = []; for (let parent = node.parent; parent; parent = parent.parent) if (parent.type === "heading") trail.unshift(parent);
     const target = node.type === "heading" ? node : trail.at(-1), priority = !managed && checkbox !== null ? emojiPriority(assignmentLines[node.start]) : "";
@@ -3468,6 +4013,8 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     if (managed) primaryFound = true;
   }
   if (managed && !primaryFound) throw new Error("Task note is missing its matching primary checkbox anchor; no substitute task was selected.");
+  // People mentioned inside a listed container follow its own assignees, so member filters still find it.
+  for (const node of folded) node.record.assignees = [...new Set([...node.record.assignees, ...node.folded])];
   // Reserve pinned IDs before allocating transient siblings, even when they moved or changed text.
   const persistent = records.filter(record => record.source.stable).map(record => record.id), used = new Set(persistent);
   if (used.size !== persistent.length) throw new Error("Duplicate task IDs or multiple primary anchors; keep both and resolve before editing.");
@@ -3883,6 +4430,9 @@ const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
 
 const ROOT = "Agent/collaboration/events";
 const LEGACY_ROOT = ".orbit-collab/events";
+// Deletion receipts: content-free files naming the records whose events were removed for good.
+const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGEABLE = ["comment", "decision"];
 const VERSION = 1;
 const MAX_EVENTS = 10000;
 const MAX_RECORD_EVENTS = 1000;
@@ -4027,6 +4577,14 @@ function envelope(event) {
   validateFields(event.entity, event.patch);
   ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
 }
+// A receipt lists [entity, entityId] pairs and never their content. Events of a listed record, including
+// late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_EVENTS, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
 function project(kind, id, events) {
   ensure(events.length <= MAX_RECORD_EVENTS, "Record history limit reached (1000 events); export and plan a migration before further edits.");
   const byId = new Map(events.map((event) => [event.id, event]));
@@ -4145,6 +4703,7 @@ class Journal {
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
     this.records = new Map();
+    this.purged = new Set();
     this.diagnostics = [];
     this.signature = "";
     this.queue = Promise.resolve();
@@ -4162,7 +4721,25 @@ class Journal {
     const errors = [];
     const records = new Map();
     const events = [];
+    const purged = new Set();
     try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), PURGED_ROOT);
+      if (await this.adapter.exists(PURGED_ROOT)) {
+        const listing = await this.adapter.list(PURGED_ROOT);
+        ensure(!listing.folders.length, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.");
+        for (const path of listing.files.sort()) {
+          if ([`${PURGED_ROOT}/.DS_Store`, `${PURGED_ROOT}/README.md`].includes(path)) continue;
+          try {
+            const file = path.slice(PURGED_ROOT.length + 1);
+            ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES * 8, "Deletion receipt is too large.");
+            const receipt = JSON.parse(await this.adapter.read(path));
+            receiptEnvelope(receipt);
+            ensure(file === `${receipt.id}.json`, "Deletion receipt ID does not match filename.");
+            for (const [entity, entityId] of receipt.entities) purged.add(`${entity}/${entityId}`);
+          } catch (error) { errors.push({ path, message: error.message }); }
+        }
+      }
       const eventIds = new Map();
       for (const root of [LEGACY_ROOT, ROOT]) {
         assertPhysicalPath(this.adapter.getBasePath?.(), root, { allowHiddenRoots: [".orbit-collab"] });
@@ -4191,6 +4768,7 @@ class Journal {
       const groups = new Map();
       for (const event of events) {
         const key = `${event.entity}/${event.entityId}`;
+        if (purged.has(key)) continue;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(event);
       }
@@ -4199,11 +4777,11 @@ class Journal {
         catch (error) { errors.push({ path: ROOT, message: `${key}: ${error.message}` }); }
       }
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    const signature = stable([events, errors]);
+    const signature = stable([events, errors, [...purged].sort()]);
     this.diagnostics = errors;
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length) { this.records = records; this.eventCount = events.length; }
+    if (!errors.length) { this.records = records; this.eventCount = events.length; this.purged = purged; }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
@@ -4216,6 +4794,7 @@ class Journal {
       validateFields(kind, patch);
       ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       const previous = this.get(kind, id);
+      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
       if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
       if (expectedHeads !== undefined) {
         ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
@@ -4263,7 +4842,8 @@ class Journal {
           for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
         };
         values.blockedBy.forEach(checkCycle);
-        if (values.decisionId) requireRecord("decision", values.decisionId);
+        // A link to a deleted decision is inert; it must not lock the task against further edits.
+        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
         const parents = new Set([id]); let parent = values.parentId;
         while (parent) {
           ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
@@ -4330,10 +4910,73 @@ class Journal {
       return this.get(kind, id);
     });
   }
+  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
+  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
+  purgeTargets(kind, id) {
+    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
+    const thread = (rootId) => {
+      const queue = [rootId];
+      while (queue.length) {
+        const current = queue.shift(); keys.add(`comment/${current}`);
+        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
+      }
+    };
+    if (kind === "comment") {
+      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
+      thread(id);
+    }
+    if (kind === "decision") {
+      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
+      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
+    }
+    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
+    return [...keys];
+  }
+  // True deletion of the actor's own comment or decision: write a content-free receipt, then remove every event
+  // file of the affected records. Returns the deleted keys. Text stays only in Git history, never in the vault.
+  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.load();
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
+      const keys = this.purgeTargets(kind, id);
+      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
+      receiptEnvelope(receipt);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the deletion.");
+      for (const folder of ["Agent", "Agent/collaboration", PURGED_ROOT]) {
+        if (!await this.adapter.exists(folder)) {
+          try { await this.adapter.mkdir(folder); }
+          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+        }
+      }
+      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
+      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
+      // The receipt goes first: if a removal fails, the receipt still hides every remaining event of these records.
+      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      for (const key of keys) {
+        for (const event of this.records.get(key)?.history || []) {
+          for (const root of [ROOT, LEGACY_ROOT]) {
+            const path = `${root}/${event.id}.json`;
+            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+            if (await this.adapter.exists(path)) await this.adapter.remove(path);
+          }
+        }
+      }
+      await this.load();
+      return keys;
+    });
+  }
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, ROOT, LEGACY_ROOT };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE };
 
 },
 "orbit-collab-core/comment-panel.js": (module, exports) => {
@@ -4722,6 +5365,8 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
         while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
         occupied.push({ left: rect.left, right: rect.right, top });
         const line = doc.createElement("span"); line.className = "orbit-comment-reading-line"; line.dataset.orbitTopics = mark.topicId;
+        // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
+        if (plugin.flashing?.id === mark.topicId && Date.now() < plugin.flashing.until) line.classList.add("is-flash");
         Object.assign(line.style, { left: `${rect.left}px`, top: `${top}px`, width: `${rect.width}px`, backgroundColor: `hsl(${mark.hue} 65% 50%)` }); overlay.appendChild(line);
       }
     }
@@ -4830,9 +5475,11 @@ const { editorRail } = __orbitUse("orbit-comments/src/margin.js");
 function createCommentsExtension(plugin) {
   const { ViewPlugin, Decoration } = require("@codemirror/view");
   const { StateEffect } = require("@codemirror/state");
-  const refresh = StateEffect.define(), hover = StateEffect.define();
+  const refresh = StateEffect.define(), hover = StateEffect.define(), flash = StateEffect.define();
   const instances = new Set();
   plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
+  // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
+  plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
@@ -4915,11 +5562,26 @@ function createCommentsExtension(plugin) {
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
       for (const [topicId, range] of this.anchors) for (const owner of this.owners.get(topicId) || []) ranges.push({ id: `${topicId}:${owner}`, topicId, owner, from: range.from, to: range.to });
-      this.decorations = Decoration.set(stackedRanges(ranges, length).map(segment => {
+      const marks = stackedRanges(ranges, length).map(segment => {
         const topics = [...new Set(segment.marks.map(mark => mark.topicId))];
-        return Decoration.mark({ class: `orbit-comment-underline${this.hovered && topics.includes(this.hovered) ? " is-hovered" : ""}`,
+        const state = `${this.hovered && topics.includes(this.hovered) ? " is-hovered" : ""}${this.flashed && topics.includes(this.flashed) ? " is-flash" : ""}`;
+        return Decoration.mark({ class: `orbit-comment-underline${state}`,
           attributes: { style: underlineStyle(segment.marks), title: segment.marks.map(mark => `@${mark.owner}`).join(", "), "data-orbit-topics": topics.join(" ") } }).range(segment.from, segment.to);
-      }), true);
+      });
+      // A resolved thread has no underline; its passage still flashes when shown from the comments page.
+      const flashed = this.flashed && !(this.owners.get(this.flashed) || []).length && this.anchors.get(this.flashed);
+      if (flashed && flashed.to > flashed.from && flashed.to <= length) marks.push(Decoration.mark({ class: "orbit-comment-underline is-flash", attributes: { "data-orbit-topics": this.flashed } }).range(flashed.from, flashed.to));
+      this.decorations = Decoration.set(marks, true);
+    }
+    flash(topicId) {
+      const range = this.anchors.get(topicId);
+      if (!range || !this.alive) return;
+      clearTimeout(this.flashTimer);
+      const effects = [flash.of(topicId)];
+      try { const { EditorView } = require("@codemirror/view"); if (typeof EditorView?.scrollIntoView === "function") effects.push(EditorView.scrollIntoView(range.from, { y: "center" })); }
+      catch { /* Scrolling stays with the opened line. */ }
+      try { this.view.dispatch({ effects }); } catch { return; }
+      this.flashTimer = setTimeout(() => this.send(flash.of("")), 1700);
     }
     syncRail(context) {
       const wanted = Boolean(context?.main && this.view.scrollDOM && plugin.active !== false && plugin.settings?.margin !== false);
@@ -4969,6 +5631,7 @@ function createCommentsExtension(plugin) {
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
+        else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
       if (update.docChanged) this.map(update.changes);
       if (refreshed) this.refresh();
@@ -4980,7 +5643,7 @@ function createCommentsExtension(plugin) {
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
     }
-    destroy() { this.alive = false; this.hovered = ""; instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
+    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
     pointerup() { this.selection(); }, mouseup() { this.selection(); }, keyup() { this.selection(); },
     mouseover(event) {
@@ -5008,12 +5671,16 @@ const { rectOf } = __orbitUse("orbit-collab-core/comment-panel.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 // Does not focus itself. Captured immutable offsets outlive toolbar focus; a
 // subsequent action still verifies the original file/editor/source revision.
+// Loaded lazily: offline tests require this module without the Obsidian host.
+function icon(el, name) { try { require("obsidian").setIcon?.(el, name); } catch { /* No host icons: the label stays. */ } }
 class SelectionToolbar {
   constructor(doc, owner) {
     this.doc = doc; this.control = doc.createElement("button");
     this.control.type = "button"; this.control.className = "orbit-comment-selection"; this.control.hidden = true;
-    this.control.textContent = t("Comment on selection"); this.control.title = t("Comment on selection (Mod+Shift+M)");
-    this.control.setAttribute("aria-label", this.control.title); doc.body.appendChild(this.control);
+    // A small accent pill beside the selection: icon and a short label; the shortcut is in its tooltip.
+    const glyph = doc.createElement("span"); glyph.className = "orbit-comment-selection-icon"; this.control.appendChild(glyph); icon(glyph, "message-square-plus");
+    this.label = doc.createElement("span"); this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
+    this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
@@ -5025,7 +5692,8 @@ class SelectionToolbar {
   show(snapshot) {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;
-    this.control.textContent = t(snapshot.refused ? "Use source mode for exact selection" : "Comment on selection");
+    this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : "Comment on selection");
+    this.control.classList.toggle("is-refused", Boolean(snapshot.refused));
     this.place();
   }
   place() {
@@ -5289,6 +5957,26 @@ class CommentsService {
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
     return this.update(id, { resolved }, options);
   }
+  // True deletion of the actor's own comment through Identity: its replies (a document root takes the whole thread)
+  // and their reactions go too, with no placeholder. Bindings and resolved locations of removed roots are dropped
+  // at once, so margins and underlines update without waiting for the next refresh.
+  async remove(id, options = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
+    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
+    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
+    let moved = false;
+    for (const key of Array.isArray(keys) ? keys : []) {
+      if (!String(key).startsWith("comment/")) continue;
+      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
+      this.bindings.delete(removed); moved ||= located;
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
+    return keys;
+  }
   async reattach(id, anchor, options) {
     const root = this.journal.get("comment", id);
     if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
@@ -5385,13 +6073,14 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
+    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
     const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
-    const authors = [...new Set(valid.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
     for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
     if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
     const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
     const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const lastActivity = valid.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
+    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
     const target = who && who !== "@unassigned" ? who : actor;
     const relevance = !target ? [] : [
       authors.includes(target) && "author", record?.values.owner === target && "owner",

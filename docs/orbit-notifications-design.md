@@ -125,3 +125,5 @@ Upgrading changes reminder IDs once. Notify rebaselines current reminder rows qu
 ## 8. Verification limits
 
 Offline checks cannot prove macOS or Windows banner appearance, Focus and Do Not Disturb behavior, or delivery between two real devices. Record those as manual acceptance items, separately from passing offline checks.
+
+`Notification.permission` inside Obsidian does not reflect the operating system. On 2026-10-21 a Mac reported `granted` while macOS had Obsidian's notifications denied: every banner was accepted by the host and then presented as "none" (the `usernoted` log shows `authorizationStatus: Denied`). A submitted banner is therefore not a delivered banner. Each member allows Obsidian once in System Settings → Notifications → Obsidian (Windows: Settings → System → Notifications); the inbox's banner test asks whether the banner appeared. On macOS, `/usr/bin/log show --predicate 'process == "usernoted"'` filtered for `md.obsidian` shows how each request was presented.

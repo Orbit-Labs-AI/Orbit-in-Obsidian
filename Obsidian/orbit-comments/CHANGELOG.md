@@ -4,6 +4,32 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed
+
+- The comments page in the right sidebar is redesigned. A fixed header holds **Comments** with the count, new comment, **Sort** (**Document order** / **Newest**) and close, then a segmented **Unresolved / Resolved / All** filter. Document threads show the highlighted quote of their passage (click it to jump there and flash the passage) or a file chip for whole-document threads; task, mention, request and decision threads get a kind chip and **Open details**. The page lists only the open note's threads, and its filter and sort are remembered on this device.
+- The margin header shows **Comments** with the count, an **Unresolved / All** switch, **Comment on the selection or the whole document** and **Open comments in the sidebar**; an orange chip counts threads that need attention. Collapsed notes show two lines. An expanded note shows the thread under one slim bar with **Collapse thread**, so the author no longer appears twice.
+- Threads fold everywhere: cards and dialogs show the latest comment behind a one-line summary, Posts shows the latest two behind **Show all N comments**, and more than two replies collapse behind **Show N more replies**. Long comments are clamped to about six lines with **Show more**.
+- Comment rows are quieter: avatar, bold name, time and edited marker, with Like, Dislike, **Reply**, **Edit**, **Mark as resolved** / **Reopen** and **Delete** on hover or keyboard focus (always on touch screens). Replies are indented one level.
+- The composer opens only when you reply or add a comment. **Send** (Cmd/Ctrl+Enter) and **Cancel** (Escape keeps the draft) replace **Post comment**, also in margin draft notes.
+- Reattach a detached thread with **Reattach** on its card, then select the new passage and use **Attach here**.
+- `renderDiscussion`'s `showComposer` now defaults to `false`, and `maxVisible` remains only as an alias of `peek` with the link fold style.
+
+### Added
+
+- Delete your own comments for good. The first click on **Delete** turns it red ("Click again to delete", with the number of replies that go too); a second click within 4 seconds removes the comment with its replies and their reactions, and a document thread's root takes the whole thread. No placeholder remains. Deleting needs the current Identity (`api.purge`).
+- `CommentsService.remove(id, {expectedHeads})`; the Comments API adds `remove` and `reveal(topicId)`, which opens the passage and flashes it. `renderDiscussion` takes `collapsed`, `peek` and `foldStyle` (`summary`, `link` or `none`), and its handle adds `compose()`, `fold(bool)` and `isFolded`. `discussion.js` exports the two-step `deleteButton`.
+- `data.json` keeps the comments page's `listFilter` and `listSort` on this device.
+
+### Fixed
+
+- Comments that older builds only marked as deleted no longer show a "Comment deleted" placeholder: their replies show in their place, and counts leave them out.
+
+### Removed
+
+- The sidebar's **All threads** list and kind filter, **Open in Board** / **Open decision** links (use **Open details**), the **Show resolved** checkbox (use **Unresolved / All**), **Post comment**, **Cancel capture (keep text)** and soft deletion.
+
+### Earlier unreleased changes
+
 - Comments show as Word/PDF-style sticky notes in a margin beside the text in Live Preview, Source mode and Reading view, colored by author and linked to the stacked underlines. Hovering a note highlights its underline and the reverse; clicking either expands the full thread in place.
 - New comments open as a draft note in the margin: **Post comment** or Mod+Enter posts, and **Cancel** or Escape keeps your text for the next draft. Without a visible margin, the sidebar composer is used as before.
 - The margin adapts to the pane: beside the text when there is room, moving the text aside in panes at least 640 px wide, and small count markers in narrower panes. With the margin visible, its header (count, threads that need attention, comment on the whole document, open the list, show resolved) replaces the floating Comments button.

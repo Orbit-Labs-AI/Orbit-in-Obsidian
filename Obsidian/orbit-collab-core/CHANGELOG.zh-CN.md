@@ -4,6 +4,36 @@
 
 ## Unreleased
 
+### 变更
+
+- 扫描器：在已列出的提及或请求容器内（通过 `orbit_assignees` 或第一行提及指派的文档、标题提到成员的章节、列表项、引用块），正文块不再重复列出；其中提到的人并入该容器的 `assignees`。复选框任务、已固定的块和 `#decision` 请求仍单独提取，并入的人员绝不会加到任务上。
+- 扫描器生成的标题会去掉开头提及留下的分隔符（`- @alice ：每天…` 的标题为 `每天…`）。
+- `discussion.js`：讨论串可折叠（`renderDiscussion` 新增选项 `collapsed`、`peek` 和 `foldStyle`，句柄新增方法 `compose()`、`fold(bool)` 和 getter `isFolded`），`showComposer` 默认值改为 `false`，`maxVisible` 只作为 `peek` 的链接式别名保留，回复只缩进一级。旧版本标记为 `deleted: true` 的评论不再渲染，其仍有效的回复显示在原位置，计数也不包括它。界面中的删除改为真正删除。
+- `notifications.js`：横幅预览通过新的 `preview` 投递选项，在标题（最多 80 个字符）之外加入纯文本的正文摘录（最多 120 个字符）；`NotificationDelivery` 新增 `setRead` 和 `markUnread`。
+- `discussion.js`（连同 `live-editor.js`、`comment-render.js` 和 `comment-panel.js`）现在也打包进 Orbit Decisions，供其使用 `deleteButton`。
+- `build.mjs`：带 `styles/` 文件夹的插件（Board）按文件名顺序由 `styles/*.css` 生成 `styles.css`；`--check` 会检查它。
+
+### 新增
+
+- 真正删除：`Journal.purge(kind, id, {expectedHeads})` 和 Identity 的 `api.purge` 删除你自己的评论（连同其回复及这些评论的回应；文档根评论连同整个讨论串）或决策（连同其选票和讨论）。先写入不含内容的回执 `Agent/collaboration/purged/<uuid>.json`（`{schema: 1, id, actor, at, entities}`），再从两个协作日志文件夹中移除这些记录的事件文件。加载时跳过回执所列记录的所有事件，拒绝再写入这些记录，任务指向已删除决策的链接保持失效但不阻止编辑。删除任务评论后，Identity 会重写该任务的评论投影。
+- `CommentsService.remove(id, {expectedHeads})`；Comments API 新增 `remove` 和 `reveal`；`discussion.js` 导出两步删除按钮 `deleteButton`。
+- `build.mjs --out <dir>` 为隔离的测试仓库写入开发副本（`main.js`、`manifest.json`、`styles.css`），不触碰源码仓库中的文件。
+- 共享的 Orbit UI 组件库（`orbit-ui-*` 类）位于 Identity 的 `styles.css` 中，Board、Decisions、Comments 和 Notify 都使用它。
+- `locales/ui-dialogs.js`，`i18n.js` 最先查找它。
+- `renderPerson` 为每个头像和提及标签设置 `data-initials`。
+- `notifications.js` 导出 `plainText` 和 `plainTitle`；`activity.js` 导出 `lineKey`。
+
+### 修复
+
+- 不再扫描 Excalidraw 绘图（`*.excalidraw.md`，或 front matter 含 `excalidraw-plugin` 的笔记）中的任务和提及。
+- `@orbit/sdk` 之类的包名和路径不再被识别为提及。
+
+### 移除
+
+- 评论界面中的软删除。旧版本写入的事件中的 `deleted` 字段仍然有效。
+
+### 此前未发布的变更
+
 - 协议新增全员提及：`markdown.js` 导出 `BROADCAST_TOKENS` 和 `isBroadcastToken`；`mentionSpans` 为 `@all`、`@所有人` 和 `@everyone` 返回 `{login: "", all: true}` 形式的全员提及片段，`mentions` 和 `resolveAssignments` 将其展开为名册中的全部成员。
 - `CommentsService` 只打包进 Orbit Comments，由它注册到 Identity 新增的服务槽位（`api.registerCommentsProvider`）；未启用时 `api.comments` 为 `null`。新增工作区事件 `orbit-identity:loaded`、`orbit-comments:ready` 和 `orbit-comments:unload`。Comments API 新增 `renderDiscussion`、`openDiscussion` 和 `topics`，Board 和 Decisions 的所有讨论都通过它们显示；`renderDiscussion` 接受 `onToggle(open)`，`openDiscussion` 的返回函数带有 `root`。讨论和输入框样式从 Identity 的样式表移到 Orbit Comments。
 - 重载后或在另一设备上，文档讨论绑定到捕获路径上的页面（或其唯一的 `orbit_document_id`），即使该页面已修改；范围仍只关联到唯一、完全相同的引用及上下文。

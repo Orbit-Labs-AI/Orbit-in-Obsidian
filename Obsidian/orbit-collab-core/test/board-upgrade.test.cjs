@@ -143,15 +143,17 @@ function icon(root, name) { return root.querySelectorAll("button").find(node => 
 function allText(root) { return [root.textContent, ...root.querySelectorAll("button,select,option").map(node => `${node.title || ""} ${node.attributes["aria-label"] || ""}`)].join(" "); }
 
 // Every test uses synthetic records. None writes notes, bundles, or installed files.
-test("four core status lists stay visible and expanded; secondary lifecycle states are collapsed", async () => {
+test("four core status lanes; backlog and canceled lanes only when shown; cards have no move buttons", async () => {
   const f = await fixture();
-  const groups = f.view.board.querySelectorAll(".orbit-board-column");
-  assert.deepEqual(groups.map(group => group.children[0].querySelectorAll("h3")[0].textContent), ["Todo", "In progress", "In review", "Done", "Backlog", "Canceled"]);
-  assert.deepEqual(groups.map(group => group.open), [true, true, true, true, false, false]);
+  f.view.layout = "board"; f.view.renderData();
+  const lanes = () => f.view.board.querySelectorAll(".orbit-board-lane");
+  assert.deepEqual(lanes().map(lane => lane.children[0].querySelectorAll("h3")[0].textContent), ["Todo", "In progress", "In review", "Done"]);
+  f.view.showSecondary = true; f.view.renderData();
+  assert.deepEqual(lanes().map(lane => lane.dataset.group), ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
   assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "decisions", "posts"]);
   const card = f.view.board.querySelectorAll(".orbit-board-card")[0];
-  for (const name of ["pencil", "vote", "list-plus", "message-square"]) assert.ok(icon(card, name), name);
-  assert.equal(icon(card, "ellipsis"), undefined); assert.equal(icon(card, "move"), undefined);
+  for (const name of ["panel-right-open", "more-horizontal", "message-square"]) assert.ok(icon(card, name), name);
+  for (const name of ["arrow-up-right", "move", "pencil"]) assert.equal(icon(card, name), undefined, name);
   assert.ok(markdown.some(call => call.text === "**Plan** $x^2$"));
   assert.equal(allText(f.view.contentEl).includes(f.data.task[0].id), false); f.cleanup();
 });
@@ -177,16 +179,18 @@ test("mentions use full Markdown blocks and source paths, not task columns; prom
   f.cleanup();
 });
 
-test("decisions have open/closed categories, collapsible statuses, separate title/people and record priority", async () => {
+test("decisions render active and closed lanes without status sub-sections, separate title/people and record priority", async () => {
   const records = [decision("Draft", "draft"), decision("Open", "open", "urgent"), decision("Closed", "closed", "high")];
   const f = await fixture({ decisions: records }); f.view.mode = "decisions"; f.view.renderData();
-  assert.equal(f.view.board.querySelectorAll(".orbit-board-decision-category").length, 2);
-  assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 3);
-  const rows = f.view.board.querySelectorAll(".orbit-board-decision-row"); assert.deepEqual(rows.map(row => row.dataset.priority), ["none", "urgent", "none"]);
+  const lanes = f.view.board.querySelectorAll(".orbit-board-lane");
+  assert.equal(lanes.length, 2); assert.ok(f.view.board.classList.contains("is-lanes"));
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-column").length, 0);
+  assert.deepEqual(lanes.map(lane => lane.querySelectorAll(".orbit-board-decision-row").length), [2, 1]);
+  const rows = f.view.board.querySelectorAll(".orbit-board-decision-row"); assert.deepEqual(rows.map(row => row.dataset.priority), ["urgent", "none", "none"]);
+  assert.deepEqual(rows.map(row => row.querySelectorAll(".orbit-ui-chip")[0].textContent), ["Voting", "Draft", "Closed"]);
   for (const row of rows) {
-    assert.ok(row.children[0].classList.contains("orbit-board-chip"));
-    assert.ok(row.children[1].classList.contains("orbit-board-row-title"));
-    assert.ok(row.children[2].classList.contains("orbit-board-people"));
+    assert.ok(row.children[0].children[1].classList.contains("orbit-board-row-title"));
+    assert.equal(row.querySelectorAll(".orbit-board-people").length, 1);
   }
   f.cleanup();
 });
@@ -204,20 +208,21 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, false);
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
   assert.ok(markdown.some(call => call.text === editor.value && call.sourcePath === "Notes/Personal.md"));
-  const post = f.view.board.querySelectorAll("button").find(node => node.textContent === "Post comment"); post.emit("click"); await tick();
+  const post = f.view.board.querySelectorAll("button").find(node => node.textContent === "Send"); post.emit("click"); await tick();
   const write = f.writes.find(write => write.kind === "comment"); assert.deepEqual(write.patch, { taskId: item.id, decisionId: "", parentId: root.id, text: "**draft** $\\alpha$", deleted: false });
   assert.equal(editor.value, ""); f.cleanup();
   assert.equal([...f.events.values()].reduce((n, refs) => n + refs.size, 0), 0);
 });
 
-test("shared discussion nests replies, keeps children of deleted comments and guards cycles", async () => {
+test("shared discussion hides legacy deleted comments, promotes their replies and guards cycles", async () => {
   const item = task("Topic"), removed = comment(item.id, "Never render this deleted body", { deleted: true });
   const child = comment(item.id, "Visible reply", { parentId: removed.id, owner: "bob" });
   const a = comment(item.id, "Cycle A"), b = comment(item.id, "Cycle B", { parentId: a.id }); a.values.parentId = b.id;
   const f = await fixture({ tasks: [item], comments: [removed, child, a, b] });
-  const rows = f.view.board.querySelectorAll(".orbit-discussion-comment"); assert.equal(rows.length, 4);
-  assert.equal(rows[1].style.values["--discussion-depth"], 1);
-  assert.equal(rows[1].querySelectorAll("button").some(node => node.dataset.icon === "pencil"), false);
+  const rows = f.view.board.querySelectorAll(".orbit-discussion-comment"); assert.equal(rows.length, 3);
+  assert.ok(rows[0].textContent.includes("Visible reply")); assert.equal(rows[0].style.values["--discussion-depth"], 0);
+  assert.equal(rows[0].querySelectorAll("button").some(node => node.dataset.icon === "pencil"), false);
+  assert.equal(rows[2].style.values["--discussion-depth"], 1);
   assert.equal(f.view.board.textContent.includes("Never render this deleted body"), false);
   assert.equal(f.view.board.textContent.includes("Visible reply"), true); f.cleanup();
 });
@@ -232,26 +237,30 @@ test("discussion rejects missing/conflicted topics, stale own edits, actor switc
   const draft = f.plugin.drafts.get(`task:${item.id}`); assert.equal(draft.editText, "My edit");
   draft.editId = ""; f.plugin.notify(); card = f.view.board.querySelectorAll(".orbit-board-card")[0];
   const composer = card.querySelectorAll(".orbit-discussion-editor")[0].querySelectorAll("textarea")[0]; composer.value = "Keep this draft"; composer.emit("input");
-  const submit = () => f.view.board.querySelectorAll("button").find(node => node.textContent === "Post comment").emit("click");
+  const submit = () => f.view.board.querySelectorAll("button").find(node => node.textContent === "Send").emit("click");
   f.api.refresh = async () => { f.as("bob"); }; submit(); await tick(); assert.equal(f.writes.length, 0);
   f.as("alice"); f.api.refresh = async () => { f.app.plugins.plugins["orbit-identity"].api = { ...f.api }; }; submit(); await tick(); assert.equal(f.writes.length, 0);
   f.app.plugins.plugins["orbit-identity"].api = f.api; f.api.refresh = async () => {}; item.conflicts.title = [{ value: "Other" }]; submit(); await tick(); assert.equal(f.writes.length, 0);
   f.data.task.length = 0; submit(); await tick(); assert.equal(f.writes.length, 0); assert.equal(draft.text, "Keep this draft"); f.cleanup();
 });
 
-test("own comments edit and soft-delete with reviewed heads while retaining replies", async () => {
+test("own comments edit with reviewed heads and are deleted for good after a two-step confirm, replies included", async () => {
   const item = task("Topic"), own = comment(item.id, "Before"), child = comment(item.id, "Child", { parentId: own.id, owner: "bob" });
-  const f = await fixture({ tasks: [item], comments: [own, child] });
+  const f = await fixture({ tasks: [item], comments: [own, child] }), purged = [];
+  f.api.purge = async (kind, id, options) => { purged.push([kind, id, options]); f.data.comment.length = 0; return [`comment/${own.id}`, `comment/${child.id}`]; };
   const firstHeads = [...own.heads];
   const row = () => f.view.board.querySelectorAll(".orbit-discussion-comment")[0];
   icon(row(), "pencil").emit("click");
   let editor = row().querySelectorAll(".orbit-discussion-edit")[0]; const input = editor.querySelectorAll("textarea")[0];
   input.value = "After $x$"; input.emit("input"); editor.querySelectorAll("button").find(node => node.textContent === "Save comment").emit("click"); await tick();
   assert.deepEqual(f.writes[0].options.expectedHeads, firstHeads); assert.equal(own.values.text, "After $x$");
-  icon(row(), "trash-2").emit("click"); await tick();
-  assert.deepEqual(f.writes[1].patch, { deleted: true });
-  assert.equal(row().textContent.includes("After $x$"), false);
-  assert.equal(f.view.board.textContent.includes("Child"), true); assert.equal(icon(row(), "pencil").disabled, true); f.cleanup();
+  const remove = icon(row(), "trash-2"); remove.emit("click"); await tick();
+  // The first click only arms the button and says what goes with it.
+  assert.equal(purged.length, 0); assert.match(remove.attributes["aria-label"], /1 reply/);
+  remove.emit("click"); await tick();
+  assert.deepEqual(purged, [["comment", own.id, { expectedHeads: own.heads }]]); assert.equal(f.writes.length, 1);
+  assert.equal(f.view.board.querySelectorAll(".orbit-discussion-comment").length, 0);
+  assert.equal(f.view.board.textContent.includes("After $x$"), false); assert.equal(f.view.board.textContent.includes("Child"), false); f.cleanup();
 });
 
 test("late async Markdown previews cannot append into a newer draft preview", async () => {
@@ -288,7 +297,7 @@ test("decision discussions write decisionId and posts group by actual topic, inc
   assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 3);
   const decisionThread = f.view.board.querySelectorAll(".orbit-board-thread")[2];
   const input = decisionThread.querySelectorAll("textarea")[0]; input.value = "Decision reply"; input.emit("input");
-  decisionThread.querySelectorAll("button").find(node => node.textContent === "Post comment").emit("click"); await tick();
+  decisionThread.querySelectorAll("button").find(node => node.textContent === "Send").emit("click"); await tick();
   assert.deepEqual(f.writes[0].patch, { taskId: "", decisionId: chosen.id, parentId: "", text: "Decision reply", deleted: false }); f.cleanup();
 });
 
@@ -307,7 +316,8 @@ test("permissions disable individual writes; task relations keep real IDs behind
   const parent = task("Parent"), locked = task("Locked", "todo", { owner: "bob", permission: "owner", parentId: parent.id });
   const f = await fixture({ tasks: [parent, locked] });
   const card = f.view.board.querySelectorAll(".orbit-board-card").find(card => card.dataset.taskId === locked.id);
-  assert.equal(icon(card, "pencil").disabled, true); assert.equal(icon(card, "list-plus").disabled, true); assert.equal(card.draggable, false);
+  const menu = f.view.taskMenu(locked, f.plugin.snapshot()), entry = name => menu.find(item => item.icon === name);
+  assert.equal(entry("pencil").disabled, true); assert.equal(entry("list-plus").disabled, true); assert.equal(card.draggable, false);
   assert.equal(card.querySelectorAll("input")[0].disabled, true);
   const editor = new Board.test.TaskEditorModal(f.plugin, null, { parentId: parent.id }); editor.onOpen();
   assert.equal(editor.controls.parentId.value, parent.id); assert.equal(editor.controls.priority.parentNode.parentNode.parentNode.tagName, "FORM");
@@ -346,8 +356,8 @@ test("document property controls call the optional guarded API with the full sou
 
 test("default Chinese and English option translate Board/discussion templates, not source Markdown", async () => {
   const f = await fixture({ language: "zh-CN" });
-  assert.equal(f.view.tabs.get("tasks").textContent, "任务");
-  assert.equal(f.view.tabs.get("posts").textContent, "讨论");
+  assert.equal(f.view.tabs.get("tasks").children[0].textContent, "任务");
+  assert.equal(f.view.tabs.get("posts").children[0].textContent, "讨论");
   delete f.app.plugins.plugins["orbit-identity"].settings.language;
   assert.equal(Board.test.t("Edit task"), "编辑任务"); assert.equal(Board.test.t("Discussion ({count})", { count: 3 }), "讨论（3）");
   f.app.plugins.plugins["orbit-identity"].settings.language = "en"; assert.equal(Board.test.t("Edit task"), "Edit task");
@@ -370,8 +380,8 @@ test("Posts includes document and orphan topics, source/comment navigation, and 
   f.api.comments = { location: () => ({ status: "attached", path: anchor.path }), revision: () => ({ expectedTopicHeads: root.heads, expectedSourceHash: "a".repeat(64) }), canWrite: () => true, open: async (...args) => opened.push(args) };
   f.view.mode = "posts"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 2);
   f.view.state.filters.assignee = "bob"; f.view.renderData();
-  const row = f.view.board.querySelectorAll(".orbit-board-thread")[0]; assert.ok(row.textContent.includes("Document discussion")); assert.ok(row.textContent.includes("Selected prose"));
-  icon(row, "external-link").emit("click"); await tick(); icon(f.view.board, "arrow-up-right").emit("click"); await tick();
+  const row = f.view.board.querySelectorAll(".orbit-board-thread")[0]; assert.ok(row.textContent.includes("Document")); assert.ok(row.textContent.includes("Selected prose"));
+  icon(row, "panel-right-open").emit("click"); await tick(); row.querySelectorAll(".orbit-board-post-header")[0].emit("click"); await tick();
   assert.deepEqual(opened.map(([topic, options]) => [topic, options?.source]), [[id, undefined], [id, true]]);
   assert.equal(opened[0][1].anchor, row);
   f.view.state.filters.query = "not present"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 0); f.cleanup();
@@ -408,11 +418,11 @@ test("shared document discussion uses explicit topic/parent/source revisions and
   const owner = new Component(); owner.load(); const el = f.app.document.createElement("div"), drafts = new Map();
   const cleanup = Board.test.renderDiscussion(el, { app: f.app, owner, topicKind: "document", topicId: id, sourcePath: "Notes/Prose.md", drafts });
   const input = el.querySelectorAll("textarea")[0]; input.value = "Draft reply"; input.emit("input");
-  el.querySelectorAll("button").find(node => node.textContent === "Post comment").emit("click"); await tick();
+  el.querySelectorAll("button").find(node => node.textContent === "Send").emit("click"); await tick();
   assert.equal(calls[0].topicKind, "document"); assert.equal(calls[0].parentId, id); assert.deepEqual(calls[0].expectedParentHeads, root.heads); assert.equal(calls[0].expectedSourceHash, "a".repeat(64));
   assert.equal(input.value, "Draft reply");
   root.heads = [newId()]; f.as("bob"); cleanup.refresh();
-  assert.equal(el.querySelectorAll("button").find(node => node.textContent === "Post comment").disabled, true);
+  assert.equal(el.querySelectorAll("button").find(node => node.textContent === "Send").disabled, true);
   el.querySelectorAll("button").find(node => node.textContent === "Review latest topic (keep draft)").emit("click");
   assert.equal(input.value, "Draft reply"); assert.deepEqual(drafts.get(`document:${id}`).topicRevision.expectedTopicHeads, root.heads);
   assert.equal(drafts.get(`document:${id}`).actor, "bob"); cleanup(); owner.unload(); f.cleanup();

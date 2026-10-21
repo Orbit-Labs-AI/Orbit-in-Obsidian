@@ -1,23 +1,38 @@
 "use strict";
 
-// Tasks tab: OrbitBoardView methods applied by plugin.js.
+// Tasks tab: OrbitBoardView methods applied by plugin.js. The board layout shows one lane per status (or member), each
+// scrolling on its own; the list layout is one scroll region with sticky group headers. A card body opens its source;
+// details, the comment toggle and the ⋯ menu are quiet hover actions. Moving and reordering are drag and drop.
 const { setIcon } = require("obsidian");
 const { canEdit } = require("../../orbit-collab-core/permissions");
-const { t } = require("../../orbit-collab-core/i18n");
+const { t, language } = require("../../orbit-collab-core/i18n");
 const { STATUSES } = require("./core");
 const {
-  DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, iconButton, input, titleCase, conflicted, same, copy, taskTitle, richText,
-  renderMarkdown, hierarchy, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel,
-  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel,
+  DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
+  renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
+  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin,
 } = require("./ui");
 const { TaskEditorModal } = require("./task-modals");
 
-// Status columns sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
+// Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
 const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
+const SECONDARY_STATUSES = ["backlog", "canceled"];
+const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "gray" };
+const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray" };
+// Clicks on these keep their own behavior and never open the source.
+const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
+
+// Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
+function inGroup(task, field, key) {
+  return field === "assignee" && assigneesOf(task).length ? assigneesOf(task).includes(key) : (task.values[field] || "") === key;
+}
 
 const tasksPanel = {
   groupEntries(snapshot, includeOther = false) {
-    if (this.state.groupBy === "status") return [...CORE_STATUSES, "backlog", "canceled"].map((id) => [id, titleCase(id)]);
+    // Backlog and canceled are lanes only when shown (View options) or filtered for explicitly.
+    if (this.state.groupBy === "status") {
+      return [...STATUSES].filter(id => CORE_STATUSES.includes(id) || this.showSecondary || this.state.filters.status === id).map((id) => [id, titleCase(id)]);
+    }
     const members = memberEntries(snapshot);
     const entries = [["", "Unassigned"], ...members];
     const known = new Set(members.map(([id]) => id));
@@ -27,7 +42,7 @@ const tasksPanel = {
     return entries;
   },
 
-  // Columns on wide leaves, stacked lists on narrow ones, until the header list/board toggle picks a layout.
+  // Lanes on wide leaves, one list on narrow ones, until View options picks a layout (kept per device).
   syncTaskLayout() {
     const layout = this.taskLayout ||= { auto: true, applied: this.layout, wide: false };
     if (this.layout !== layout.applied) layout.auto = false;
@@ -37,7 +52,6 @@ const tasksPanel = {
       this.layout = layout.wide ? "board" : "list";
     }
     layout.applied = this.layout;
-    this.board.classList.toggle("is-list", this.layout === "list");
     const Observer = this.contentEl?.ownerDocument?.defaultView?.ResizeObserver;
     if (this.taskResize || typeof Observer !== "function") return;
     let frame = 0;
@@ -58,31 +72,20 @@ const tasksPanel = {
 
   renderTasks(tasks, snapshot) {
     this.syncTaskLayout();
-    const members = new Set(memberEntries(snapshot).map(([id]) => id)), byStatus = this.state.groupBy === "status";
-    const all = new Map(snapshot.tasks.map(record => [record.id, record]));
+    const lanes = this.layout === "board", field = this.state.groupBy, byStatus = field === "status";
+    this.board.classList.toggle("is-lanes", lanes); this.board.classList.toggle("is-scroll", !lanes); this.board.classList.toggle("is-list", !lanes);
+    if (!lanes && !tasks.length) { element(this.board, "p", "orbit-ui-empty orbit-board-empty", "No tasks match these filters. Clear the search or choose All."); return; }
+    const members = new Set(memberEntries(snapshot).map(([id]) => id)), all = new Map(snapshot.tasks.map(record => [record.id, record])), empty = [];
     for (const [key, label] of this.groupEntries(snapshot, true)) {
-      const other = key === OTHER_ASSIGNEES, fold = `${this.state.groupBy}:${key}`;
-      const groupTasks = tasks.filter(task => other ? hasOnlyUnregisteredAssignees(task, members) : this.state.groupBy === "assignee" && task.assignees?.length ? task.assignees.includes(key) : (task.values[this.state.groupBy] || "") === key);
-      const column = element(this.board, "details", "orbit-board-column");
-      column.dataset.group = key;
-      column.open = this.folded.has(fold) ? !this.folded.get(fold) : byStatus ? CORE_STATUSES.includes(key) : groupTasks.length > 0;
-      column.classList.toggle("is-secondary", byStatus && !CORE_STATUSES.includes(key));
-      column.addEventListener("toggle", () => this.folded.set(fold, !column.open));
-      // A collapsed strip opens from anywhere on it, not only from its rotated header.
-      column.addEventListener("click", (event) => { if (!column.open && !event.target.closest?.("summary")) column.open = true; });
-      const header = element(column, "summary", "orbit-board-column-header");
-      const dot = element(header, "span", "orbit-board-status-dot");
-      dot.dataset.status = byStatus ? key : "assignee";
+      const other = key === OTHER_ASSIGNEES;
+      const groupTasks = tasks.filter(task => other ? hasOnlyUnregisteredAssignees(task, members) : inGroup(task, field, key));
       // Member aliases are user content and are never passed through the catalog.
       const name = byStatus || !key || other ? t(label) : label;
-      element(header, "h3").textContent = name;
-      element(header, "span", "orbit-board-count", groupTasks.length);
-      const add = iconButton(this.plugin, header, "plus", t("Add task to {label}", { label: name }), () => this.openEditor(null, { [this.state.groupBy]: key }));
-      add.addEventListener("click", event => event.preventDefault());
-      add.disabled = !snapshot.canWrite || other;
-      add.hidden = other;
-      const list = element(column, "div", "orbit-board-card-list");
-      // Children render under a parent in the same list; a collapsed parent hides its subtree.
+      // The list shows only groups with tasks; empty ones collapse into one muted line that still accepts drops.
+      if (!lanes && !groupTasks.length) { if (!other) empty.push([key, name]); continue; }
+      if (lanes && other && !groupTasks.length) continue;
+      const { container, body } = lanes ? this.renderLane(key, name, groupTasks.length, other, snapshot) : this.renderGroup(key, name, groupTasks.length, other, snapshot);
+      // Children render under a parent in the same group; a folded parent hides its subtree.
       const ids = new Set(groupTasks.map(record => record.id)), childCount = new Map();
       for (const record of groupTasks) {
         const parentId = record.values.parentId;
@@ -94,43 +97,77 @@ const tasksPanel = {
         hiddenBelow = Infinity;
         const parentId = record.values.parentId;
         const parentTask = depth === 0 && parentId && parentId !== record.id ? all.get(parentId) || null : null;
-        this.renderCard(list, record, groupTasks, groupTasks.indexOf(record), key, snapshot, depth, { children: childCount.get(record.id) || 0, parentTask });
+        this.renderCard(body, record, groupTasks, key, snapshot, depth, { children: childCount.get(record.id) || 0, parentTask });
         if (childCount.get(record.id) && this.folded.get(`children:${record.id}`)) hiddenBelow = depth;
       }
-      if (!groupTasks.length) element(list, "p", "orbit-board-empty", "No matching tasks");
-      column.addEventListener("dragover", (event) => {
-        if (!other && this.plugin.dragged && snapshot.canWrite) { event.preventDefault(); column.classList.add("is-drop-target"); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; }
-      });
-      column.addEventListener("dragleave", (event) => { if (!column.contains(event.relatedTarget)) column.classList.remove("is-drop-target"); });
-      column.addEventListener("drop", (event) => {
-        if (other) return;
-        event.preventDefault();
-        column.classList.remove("is-drop-target");
-        const id = this.plugin.dragged;
-        const expectedHeads = this.plugin.dragHeads;
-        this.plugin.dragged = null;
-        this.plugin.dragHeads = null;
-        if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
-        const card = event.target.closest?.(".orbit-board-card");
-        const over = card ? groupTasks.findIndex((task) => task.id === card.dataset.taskId) : -1;
-        const below = card && event.clientY > card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2;
-        const beforeId = over < 0 ? null : below ? groupTasks.slice(over + 1).find((task) => task.id !== id)?.id || null : groupTasks[over].id;
-        if (beforeId === id) return;
-        void this.runTask("Move task", () => this.move(id, key, beforeId, expectedHeads));
+      if (!groupTasks.length) element(body, "div", "orbit-board-drop-zone", "Drop here");
+      this.acceptDrops(container, body, key, other, snapshot);
+    }
+    if (empty.length) {
+      // One muted line naming the empty groups; each name is also a drop target for its group.
+      const line = element(this.board, "p", "orbit-board-empty-groups");
+      element(line, "span", "orbit-board-empty-groups-label").textContent = t("No tasks: {groups}").split("{groups}")[0];
+      empty.forEach(([key, name], index) => {
+        const target = element(line, "span", "orbit-board-empty-group");
+        target.textContent = `${name}${index < empty.length - 1 ? (language() === "en" ? ", " : "、") : ""}`;
+        target.dataset.group = key;
+        this.acceptDrops(target, null, key, false, snapshot);
       });
     }
   },
 
-  renderCard(parent, task, siblings, index, groupKey, snapshot, depth = 0, { children = 0, parentTask = null } = {}) {
-    const value = task.values, level = Math.min(depth, MAX_DEPTH);
-    const card = element(parent, "article", "orbit-board-card");
+  renderLane(key, name, count, other, snapshot) {
+    const lane = element(this.board, "section", "orbit-board-lane");
+    lane.dataset.group = key;
+    // Named by its heading: Obsidian shows aria-label as a hover tooltip, which a whole lane must not have.
+    const title = this.groupHeader(element(lane, "header", "orbit-board-lane-header"), key, name, count, other, snapshot);
+    title.id = `${this.uid}-lane-${this.board.children.length}`; lane.setAttribute("aria-labelledby", title.id);
+    const body = element(lane, "div", "orbit-board-lane-body"); body.setAttribute("role", "list");
+    return { container: lane, body };
+  },
+
+  renderGroup(key, name, count, other, snapshot) {
+    const fold = `${this.state.groupBy}:${key}`;
+    const group = element(this.board, "details", "orbit-board-group");
+    group.dataset.group = key; group.open = !this.folded.get(fold);
+    group.addEventListener("toggle", () => this.folded.set(fold, !group.open));
+    const header = element(group, "summary", "orbit-board-group-header orbit-board-sticky");
+    header.dataset.focusKey = `group:${fold}`;
+    this.groupHeader(header, key, name, count, other, snapshot);
+    const body = element(group, "div", "orbit-board-group-body"); body.setAttribute("role", "list");
+    return { container: group, body };
+  },
+
+  // Status dot (or the member's avatar), name, count and a quiet "+" that creates a task in this group.
+  groupHeader(header, key, name, count, other, snapshot) {
+    const byStatus = this.state.groupBy === "status";
+    const avatar = !byStatus && key && !other ? this.plugin.provider()?.renderPerson?.(header, key) : null;
+    if (!avatar) element(header, "span", "orbit-board-status-dot").dataset.status = byStatus ? key : "assignee";
+    const title = element(header, "h3", "orbit-board-group-title");
+    title.textContent = name;
+    element(header, "span", "orbit-ui-count", count);
+    element(header, "span", "orbit-board-spacer");
+    const label = t("Add task to {label}", { label: name });
+    const add = button(header, "", event => { event.preventDefault(); this.openEditor(null, { [this.state.groupBy]: key }); }, "orbit-ui-icon-btn mod-small orbit-board-add");
+    setIcon(add, "plus"); add.title = label; add.setAttribute("aria-label", label);
+    add.dataset.focusKey = `add:${this.state.groupBy}:${key}`;
+    add.disabled = !snapshot.canWrite || other;
+    add.hidden = other;
+    return title;
+  },
+
+  renderCard(parent, task, siblings, groupKey, snapshot, depth = 0, { children = 0, parentTask = null } = {}) {
+    const value = task.values, level = Math.min(depth, MAX_DEPTH), writable = snapshot.canWrite && canEdit(task, snapshot.actor);
+    const card = element(parent, "article", "orbit-board-card orbit-ui-card");
     card.dataset.taskId = task.id;
     card.dataset.priority = value.priority || "none";
+    card.dataset.status = value.status || "";
     card.dataset.depth = String(level);
     card.style.setProperty("--orbit-depth", level);
     card.tabIndex = 0;
     card.dataset.focusKey = `${task.id}-card`;
-    const writable = snapshot.canWrite && canEdit(task, snapshot.actor);
+    card.setAttribute("role", "listitem");
+    card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status));
     card.draggable = writable;
     card.addEventListener("dragstart", (event) => {
       if (!writable || !event.dataTransfer || event.target.closest?.("button, input, select, textarea, a, .orbit-discussion")) { event.preventDefault(); return; }
@@ -144,22 +181,17 @@ const tasksPanel = {
       this.plugin.dragged = null;
       this.plugin.dragHeads = null;
       card.classList.remove("is-dragging");
-      for (const column of this.board.querySelectorAll(".is-drop-target")) column.classList.remove("is-drop-target");
+      this.dropLine?.remove();
+      for (const target of this.board.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target");
       this.plugin.notify();
     });
-    // Keyboard on the focused card: Enter opens details; Alt+ArrowUp/Down reorders in Manual rank order.
-    card.addEventListener("keydown", (event) => {
-      if (event.target !== card) return;
-      if (/^Enter$/.test(event.key)) { event.preventDefault(); void this.runTask("Task details", () => this.plugin.openTask(task.id)); return; }
-      if (!event.altKey || !/^Arrow(Up|Down)$/.test(event.key)) return;
-      event.preventDefault();
-      const step = /Up$/.test(event.key) ? -1 : 1;
-      const blocked = !writable ? "You do not have permission to edit this item." : groupKey === OTHER_ASSIGNEES ? "Other assignments is a display group, not a member. Choose a member or Unassigned."
-        : task.source && !task.source.managed ? "Inline tasks follow their source order." : this.state.sortBy !== "rank" ? "Choose Manual rank to reorder" : "";
-      if (blocked) { this.showStatus?.(`${t("Move task")}: ${t(blocked)}`); return; }
-      if (index + step < 0 || index + step >= siblings.length) return;
-      void this.runTask("Move task", () => this.move(task.id, groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
+    // Enter opens like a click; Arrow keys move between cards; Alt+Arrow reorders in Manual order.
+    card.addEventListener("keydown", (event) => this.cardKey(event, card, task, siblings, groupKey, writable));
+    card.addEventListener("click", (event) => {
+      if (event.target.closest?.(INTERACTIVE) || selectionWithin(card)) return;
+      void this.runTask("Open source", () => this.openCard(task));
     });
+    card.addEventListener("contextmenu", (event) => { event.preventDefault(); openMenu(this.plugin, this.taskMenu(task, snapshot), event, card, this); });
     if (!["mention", "request"].includes(task.nativeKind)) {
       const check = input(card, "checkbox", value.status === "done"); check.className = "orbit-board-check"; check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) })); check.disabled = !writable;
       check.dataset.focusKey = `${task.id}-toggle`;
@@ -175,40 +207,29 @@ const tasksPanel = {
     }
     const main = element(card, "div", "orbit-board-card-main");
     if (parentTask) {
-      const crumb = button(main, "", () => { void this.runTask("Task details", () => this.plugin.openTask(parentTask.id)); }, "orbit-board-card-parent");
+      const crumb = button(main, "", () => { void this.runTask("Open source", () => this.openCard(parentTask)); }, "orbit-board-card-parent");
       crumb.textContent = `↳ ${taskTitle(parentTask)}`;
       crumb.title = t("Open parent task");
       crumb.dataset.focusKey = `${task.id}-parent`;
     }
     const title = element(main, "div", "orbit-board-row-title");
     renderMarkdown(this.app, title, richText(task), task.source?.path || value.note, this.cardsOwner);
-    title.addEventListener("click", (event) => {
-      if (event.target.closest?.("a, button, input, .internal-link, .external-link, .tag, .orbit-board-card-actions")) return;
-      void this.runTask("Task details", () => this.plugin.openTask(task.id));
-    });
-    // Hover and focus toolbar over the end of the title: one jump to the source, edit, subtask, decision.
-    const actions = element(title, "div", "orbit-board-card-actions");
-    if (taskLocation(task)) this.taskButton(actions, task, "arrow-up-right", "Open in document", "jump", () => openTaskLocation(this.plugin, task));
-    this.taskButton(actions, task, "pencil", "Edit task", "edit", () => this.openEditor(task)).disabled = !writable;
-    const subtask = this.taskButton(actions, task, "list-plus", "Add subtask", "subtask", () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }));
-    subtask.disabled = !writable;
-    const decision = this.taskButton(actions, task, "vote", value.decisionId ? "View linked decision" : "Propose decision", "decision", () => value.decisionId ? this.plugin.openDecision(value.decisionId) : this.plugin.propose(task.id));
-    decision.disabled = !value.decisionId && !writable;
-    // One compact meta row. Project, cycle, labels, rank, permissions, dependencies and archive state stay in the details view.
-    // The empty-assignee "+" is offered only to people who can assign; it stays subdued until the card is hovered or focused.
+    // One meta line: people, status (member grouping), priority, due date, subtasks, then the comment toggle with its count.
     const meta = element(main, "div", "orbit-board-card-meta");
     const people = this.renderPeople(meta, assigneesOf(task), snapshot, writable ? () => pickAssignees(this.plugin, task, action => this.runTask("Assign members", action)) : null, { limit: 3, placeholder: writable });
     if (this.state.groupBy !== "status") {
-      const status = element(meta, "span", "orbit-board-card-status");
+      const status = element(meta, "span", "orbit-ui-chip orbit-board-card-status"); status.dataset.tone = STATUS_TONES[value.status] || "gray";
       element(status, "span", "orbit-board-status-dot").dataset.status = value.status;
       element(status, "span", "", titleCase(value.status));
     }
-    if (["high", "urgent"].includes(value.priority)) {
-      const label = t("Priority: {priority}", { priority: t(titleCase(value.priority)) });
-      iconLabel(meta, "orbit-board-flag", "flag", label).title = label;
+    if (value.priority && value.priority !== "none") {
+      const priority = chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority] || "gray", { className: "orbit-board-priority" });
+      priority.title = t("Priority: {priority}", { priority: t(titleCase(value.priority)) });
     }
     if (value.due) {
-      const due = iconLabel(meta, "orbit-board-due", "calendar", dueLabel(value.due), false);
+      const due = chip(meta, "", isOverdue(value) ? "red" : "gray", { raw: true, className: "orbit-board-due" });
+      setIcon(element(due, "span", "orbit-board-glyph"), "calendar");
+      element(due, "span", "").textContent = dueLabel(value.due);
       due.title = t("Due {date}", { date: value.due });
       due.classList.toggle("is-overdue", isOverdue(value));
     }
@@ -224,20 +245,142 @@ const tasksPanel = {
     } else if (count) {
       iconLabel(meta, "orbit-board-subtasks", "list-checks", count, false).title = t("{done} of {total} subtasks done", progress);
     }
-    // The comment toggle carries the comment count, so it ends the meta row and stays visible once a task has comments.
     const comment = element(meta, "span", "orbit-board-card-comment");
+    // Hover and focus actions; the comment toggle stays in the meta line so its count is visible at rest.
+    const actions = element(card, "div", "orbit-board-card-actions orbit-ui-card-actions");
     this.discussion(card, task, "task", groupKey, comment);
-    // An unassigned card with nothing else to show reserves no meta row: the "+" and the comment toggle
-    // join the hover/focus toolbar, still reachable by mouse and keyboard. Without Orbit Comments there is no toggle.
+    // An unassigned card with nothing else to show reserves no meta line: its "+" and comment toggle join the actions.
     const toggle = comment.children[0], quiet = !toggle || (toggle.getAttribute?.("aria-expanded") !== "true"
       && !toggle.classList?.contains("has-draft") && toggle.querySelector?.(".orbit-discussion-count")?.hidden !== false);
     if (!toggle) comment.remove();
     if (!assigneesOf(task).length && meta.children.length === (toggle ? 2 : 1) && quiet) { actions.appendChild(people); if (toggle) actions.appendChild(comment); meta.remove(); }
+    this.taskButton(actions, task, "panel-right-open", "Open details", "details", () => this.plugin.openTask(task.id));
+    const more = button(actions, "", (event) => openMenu(this.plugin, this.taskMenu(task, snapshot), event, more, this), "orbit-ui-icon-btn mod-small orbit-board-card-more");
+    setIcon(more, "more-horizontal"); more.title = t("More actions"); more.setAttribute("aria-label", more.title); more.setAttribute("aria-haspopup", "menu");
+    more.dataset.focusKey = `${task.id}-more`;
+  },
+
+  // The card's ⋯ menu (also its context menu). Entries stay listed when disabled, so permissions are visible.
+  taskMenu(task, snapshot) {
+    const value = task.values, writable = snapshot.canWrite && canEdit(task, snapshot.actor);
+    return [
+      { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(task.id) },
+      taskLocation(task) && { title: "Open source", icon: "file-text", action: () => openTaskLocation(this.plugin, task) },
+      "separator",
+      { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
+      { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
+      { title: value.decisionId ? "View linked decision" : "Propose decision", icon: "vote", disabled: !value.decisionId && !writable,
+        action: () => value.decisionId ? this.plugin.openDecision(value.decisionId) : this.plugin.propose(task.id) },
+      { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
+      // Inline todos live in their source line, which has no archive flag.
+      (!task.source || task.source.managed) && "separator",
+      (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
+        disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
+    ].filter(Boolean);
+  },
+
+  async copyTaskLink(task) {
+    const clipboard = this.contentEl?.ownerDocument?.defaultView?.navigator?.clipboard;
+    if (!clipboard) throw new Error("Copying is unavailable here.");
+    await clipboard.writeText(this.plugin.taskLink(task.id));
+    this.showStatus?.(t("Link copied"), "success");
+  },
+
+  async archiveTask(task, archived) {
+    const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
+    if (!current || conflicted(current)) throw new Error("This task is no longer available.");
+    if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+    await api.mutate("task", task.id, { archived }, { expectedHeads: task.heads });
+  },
+
+  // A card opens its source document at the task line; a journal task without one opens its details.
+  openCard(task) {
+    return taskLocation(task) ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
+  },
+
+  cardKey(event, card, task, siblings, groupKey, writable) {
+    if (event.target !== card) return;
+    if (/^Enter$/.test(event.key)) { event.preventDefault(); void this.runTask("Open source", () => this.openCard(task)); return; }
+    const arrow = /^Arrow(Up|Down)$/.exec(event.key);
+    if (!arrow) return;
+    event.preventDefault();
+    const step = /Up$/.test(event.key) ? -1 : 1;
+    if (!event.altKey) {
+      const cards = [...card.parentNode.children].filter(node => node.classList?.contains("orbit-board-card"));
+      cards[cards.indexOf(card) + step]?.focus();
+      return;
+    }
+    const blocked = !writable ? "You do not have permission to edit this item." : groupKey === OTHER_ASSIGNEES ? "Other assignments is a display group, not a member. Choose a member or Unassigned."
+      : task.source && !task.source.managed ? "Inline tasks follow their source order." : "";
+    if (blocked) { this.showStatus?.(t("{field}: {value}", { field: t("Move task"), value: t(blocked) })); return; }
+    if (this.sortFor("tasks") !== "rank") { this.useManualOrder("Switched to Manual order. Press again to move.", true); return; }
+    const index = siblings.indexOf(task);
+    if (index + step < 0 || index + step >= siblings.length) return;
+    this.pendingFocusKey = card.dataset.focusKey;
+    void this.runTask("Move task", () => this.move(task.id, groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
+  },
+
+  // Reordering needs Manual order; switching is kept per device and announced inline.
+  useManualOrder(message, render = false) {
+    this.state.sortBy = "rank";
+    this.savePrefs?.();
+    this.showStatus?.(t(message), "info");
+    if (render) this.renderData();
+  },
+
+  // Lanes and groups accept dragged cards; a line shows where the card lands among the visible cards.
+  acceptDrops(container, body, key, other, snapshot) {
+    if (other) return;
+    const cardsOf = () => body ? [...body.children].filter(node => node.classList?.contains("orbit-board-card") && node.dataset.taskId !== this.plugin.dragged) : [];
+    const slot = (event) => {
+      const cards = cardsOf(), index = cards.findIndex(card => { const box = card.getBoundingClientRect(); return event.clientY < box.top + box.height / 2; });
+      return { cards, index: index < 0 ? cards.length : index };
+    };
+    container.addEventListener("dragover", (event) => {
+      if (!this.plugin.dragged || !snapshot.canWrite) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      container.classList.add("is-drop-target");
+      if (!body || !body.offsetParent) return;
+      const { cards, index } = slot(event), doc = body.ownerDocument;
+      const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
+      if (line.parentNode !== body) body.appendChild(line);
+      const gap = parseFloat(doc.defaultView?.getComputedStyle?.(body).rowGap) || 0, below = cards[index], above = cards[index - 1];
+      // Kept inside the scroll box: above the first card the line would otherwise be clipped.
+      line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
+    });
+    container.addEventListener("dragleave", (event) => {
+      if (container.contains(event.relatedTarget)) return;
+      container.classList.remove("is-drop-target");
+      if (body && this.dropLine?.parentNode === body) this.dropLine.remove();
+    });
+    container.addEventListener("drop", (event) => {
+      event.preventDefault();
+      container.classList.remove("is-drop-target");
+      this.dropLine?.remove();
+      const id = this.plugin.dragged, expectedHeads = this.plugin.dragHeads;
+      this.plugin.dragged = null;
+      this.plugin.dragHeads = null;
+      if (!id || event.dataTransfer?.getData(DRAG_TYPE) !== id) return;
+      const { cards, index } = slot(event);
+      void this.runTask("Move task", () => this.dropTask(id, key, cards[index]?.dataset.taskId || null, expectedHeads));
+    });
+  },
+
+  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
+  dropTask(id, groupKey, beforeId, expectedHeads) {
+    const task = this.plugin.snapshot().tasks.find(record => record.id === id);
+    if (task && inGroup(task, this.state.groupBy, groupKey)) {
+      if (task.source && !task.source.managed) throw new Error("Inline tasks follow their source order.");
+      if (this.sortFor("tasks") !== "rank") this.useManualOrder("Switched to Manual order so cards can be dragged into place.");
+      return this.move(id, groupKey, beforeId, expectedHeads, true);
+    }
+    return this.move(id, groupKey, beforeId, expectedHeads);
   },
 
   // Icon control whose failures appear in this view's status line under the action's own label.
   taskButton(parent, task, icon, label, key, action) {
-    const control = button(parent, "", () => { void this.runTask(label, action, control); }, "orbit-board-icon-button clickable-icon");
+    const control = button(parent, "", () => { void this.runTask(label, action, control); }, "orbit-ui-icon-btn mod-small");
     setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label));
     control.dataset.focusKey = `${task.id}-${key}`;
     return control;
@@ -265,10 +408,10 @@ const tasksPanel = {
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     const field = this.state.groupBy;
     if (field === "status" && !STATUSES.includes(groupKey)) throw new Error("Unknown status column.");
-    if (rankOnly && task.values[field] !== groupKey) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
-    const patch = rankOnly || task.values[field] === groupKey ? {} : { [field]: groupKey };
+    if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status or assignee.");
+    const patch = rankOnly || inGroup(task, field, groupKey) ? {} : { [field]: groupKey };
     if (this.state.sortBy === "rank" && (!task.source || task.source.managed)) {
-      const tasks = this.visibleTasks(snapshot).filter((record) => record.id !== id && (record.values[field] || "") === groupKey);
+      const tasks = this.visibleTasks(snapshot).filter((record) => record.id !== id && inGroup(record, field, groupKey));
       const index = beforeId ? tasks.findIndex((record) => record.id === beforeId) : tasks.length;
       if (index < 0) throw new Error("The target position changed or is filtered out. Retry the move.");
       const value = between(tasks[index - 1], tasks[index]);

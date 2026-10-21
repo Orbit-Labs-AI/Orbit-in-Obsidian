@@ -1,9 +1,83 @@
 # Orbit upgrades: development verification
 
-This is an acceptance record, **not a release or deployment approval**. No live
-shared vault was changed, and no commit, push, release or publication was made.
+This is an acceptance record, **not a release or deployment approval**. Unless a
+section says otherwise, no live shared vault was changed, and no commit, push,
+release or publication was made.
 
-## 2026-10-20: Comments and Notify upgrade
+## 2026-10-21: Suite redesign, true deletion and scanner folding
+
+`yhyfhgs` asked (session teamhub-63) for a redesigned Board (fewer stacked bars,
+clear hierarchy, collapsible long content, internal list scrolling, drag and
+drop instead of move buttons, card body opens the document, `panel-right-open`
+opens details, custom sorting), mentions drawn as identity circles with a
+toggle, redesigned detail dialogs, a redesigned Notify inbox and comments page,
+Markdown and LaTeX in notifications, complete rendering of author-declared
+documents without repeated rows, true deletion of one's own comments and
+decisions, collapsible comments, correct Chinese, and real banners. The behavior
+is described in the plugins' READMEs and in
+[CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) (see "True deletion"
+and the scanner rules).
+
+### Offline checks
+
+Run on 2026-10-21 with Node 26.12.0 from the repository root:
+
+- `node --test Obsidian/orbit-collab-core/test/*.test.cjs
+  Obsidian/orbit-identity/test/*.test.cjs Obsidian/orbit-notify/test/*.test.cjs`:
+  **254 passed, 0 failed**. No test was added. Tests adapted because behavior
+  changed on purpose: `native.test.cjs` and `structural.test.cjs` (prose inside
+  a listed section is no longer a second row), `ui.test.cjs` (decision dialog
+  and creation dialog, Board filter panel and group markup),
+  `board-upgrade.test.cjs` (status lanes, card icons, decision lanes, the
+  comment composer's Send button, true deletion, Discussions cards) and
+  `orbit-identity/test/plugin.test.cjs` (the modal stub gains `modalEl` and
+  `titleEl`).
+- `node Obsidian/orbit-collab-core/build.mjs --check`: all five bundles and the
+  generated `orbit-board/styles.css` are fresh. The package `check` scripts of
+  core, Comments and Notify pass.
+- An ad-hoc in-memory check of `Journal.purge` (not stored in the repository):
+  owner-only refusal, cascade of a decision to its ballots, comments and
+  reactions, a content-free receipt, event files removed, a task linked to the
+  deleted decision still editable, a late event of a deleted record ignored
+  without a diagnostic, writes to a deleted record refused.
+
+### Isolated Obsidian acceptance
+
+Obsidian **1.14.4** on macOS, temporary profiles and HOME, a synthetic Git vault
+with the identities `alice`, `bob` and `carol`, seeded tasks, decisions,
+comments, a meeting note with list mentions, an author-declared note, an
+Excalidraw drawing and a daily summary. Native banners were stubbed except in
+the last check below.
+
+- Each surface was redesigned and checked with before and after screenshots in
+  light and dark themes: Board tabs (status lanes and list, Mentions with
+  identity circles on and off, the complete author-declared note card, Decisions
+  lanes, Discussions with the kind filter), task details and editor, saved view
+  and scan scope dialogs, the decision dialog and blocks, the comments page and
+  margin notes, the Notify inbox, and the Identity dialogs and member pickers.
+- Drag and drop across and within status lanes persisted after a reload; a
+  drag under a non-manual sort switched to manual order with a notice.
+- True deletion: deleting an own document thread removed its five comments,
+  wrote one receipt and removed the card, margin note and underline; deleting
+  an own decision removed it with its ballot and comments and moved its
+  generated reference note to the trash. No placeholder remained.
+- The scanner listed the author-declared note once (its people folded in) plus
+  its two checkbox tasks, and no rows for the Excalidraw drawing.
+- An integrated pass over all surfaces with the final sources.
+- **Real banners.** On the user's Mac, macOS had Obsidian's notifications
+  denied while `Notification.permission` read `granted`: the `usernoted` log
+  showed `authorizationStatus: Denied` and the Notify test banner "presented as
+  none". After the user allowed Obsidian, the test banner was presented as a
+  banner. Then, in an isolated instance without the stub, a commit by `bob`
+  (a comment mentioning `alice` and a page mention) produced two feed rows with
+  delivery `submitted`, and `usernoted` logged both banners as "presented as
+  banner".
+
+### Not verified
+
+Windows, other members' Macs, Focus modes, two-device Obsidian Git sync, IME
+input, performance with large journals and themes other than the default
+light and dark themes.
 
 This round moved the comment service and every discussion UI into Orbit
 Comments (Identity keeps a provider slot), added margin notes, broadcast

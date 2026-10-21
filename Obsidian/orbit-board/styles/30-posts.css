@@ -1,0 +1,41 @@
+/* Discussions ("讨论") tab: one scroll region; a sticky kind filter with counts; kit cards whose thread folds to
+   the latest two comments. The thread itself is styled by Orbit Comments. */
+.orbit-board-posts-bar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; }
+.orbit-board-posts-kinds { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.orbit-board-posts-kinds::-webkit-scrollbar { display: none; }
+.orbit-board-posts-count { color: var(--text-faint); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.orbit-board-posts-kinds > button[aria-pressed="true"] .orbit-board-posts-count { color: var(--text-muted); }
+.orbit-board-posts { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 4px 12px 24px; }
+.orbit-board-posts > .orbit-board-post.orbit-ui-card { width: auto; padding: 12px 14px 8px; border: 1px solid var(--orbit-ui-border); }
+.orbit-board-posts > .orbit-board-post.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
+/* Header: kind chip | title and breadcrumb (the "open document" button) | people and time | details. */
+.orbit-board-post-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: start; gap: 4px 10px; min-width: 0; }
+.orbit-board-post-header.is-link { cursor: pointer; }
+.orbit-board-post-kind { margin-top: 1px; }
+.orbit-board button.orbit-board-post-open {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; min-width: 0; height: auto; padding: 0; margin: 0; border: 0; border-radius: 4px;
+  background: transparent; box-shadow: none; color: inherit; font: inherit; text-align: start; white-space: normal; cursor: pointer;
+}
+.orbit-board button.orbit-board-post-open:disabled { cursor: default; opacity: 1; }
+.orbit-board button.orbit-board-post-open:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-board-post-title .orbit-board-rich { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.45 var(--font-interface); overflow-wrap: anywhere; }
+.orbit-board-post-title .orbit-board-rich > * { display: inline; margin: 0; }
+.orbit-board-post-header.is-link:hover .orbit-board-post-title .orbit-board-rich { text-decoration: underline; text-decoration-color: var(--text-faint); text-underline-offset: 3px; }
+.orbit-board-post-path { overflow: hidden; color: var(--text-faint); font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-board-post-meta { display: flex; align-items: center; gap: 8px; min-height: 22px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orbit-board-post-people { display: inline-flex; align-items: center; }
+.orbit-board-post-people > .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--background-primary); }
+.orbit-board-post-people > .orbit-person + .orbit-person { margin-inline-start: -3px; }
+.orbit-board-post-extra { margin-inline-start: 4px; }
+.orbit-board-post-actions { margin-top: -3px; }
+/* Thread: always open here, folded to the latest comments; its own toggle is not needed. */
+.orbit-board-post-body { min-width: 0; margin-top: 4px; }
+.orbit-board-post .orbit-discussion > .orbit-discussion-toggle { display: none; }
+.orbit-board-post .orbit-discussion-body { margin-top: 2px; padding-top: 4px; border-top: 0; }
+/* Replying starts from the card's own actions, so the thread needs no button at its end. */
+.orbit-board-post .orbit-discussion-start { display: none; }
+@container (max-width: 560px) {
+  .orbit-board-post-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .orbit-board-post-meta { grid-column: 2 / -1; grid-row: 2; }
+}
+/* End Discussions tab */

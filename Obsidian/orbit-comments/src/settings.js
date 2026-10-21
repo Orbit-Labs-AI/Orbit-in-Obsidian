@@ -1,7 +1,9 @@
 "use strict";
 const { t } = require("../../orbit-collab-core/i18n");
 // Device-local preferences in this plugin's data.json; never shared and never written to the journal.
-const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginWidth: 280, showResolved: false });
+// listFilter/listSort are the comments page's state filter and order; the margin's 未解决/全部 toggle is showResolved.
+const LIST_FILTERS = Object.freeze(["open", "resolved", "all"]), LIST_SORTS = Object.freeze(["position", "recent"]);
+const DEFAULT_SETTINGS = Object.freeze({ margin: true, marginWidth: 280, showResolved: false, listFilter: "open", listSort: "position" });
 const MARGIN_WIDTH = Object.freeze({ min: 220, max: 400, step: 10 });
 // Each missing or invalid value falls back to its default; unknown keys are dropped.
 function settingsFrom(data) {
@@ -10,6 +12,8 @@ function settingsFrom(data) {
     margin: typeof source.margin === "boolean" ? source.margin : DEFAULT_SETTINGS.margin,
     marginWidth: Number.isInteger(width) && width >= MARGIN_WIDTH.min && width <= MARGIN_WIDTH.max ? width : DEFAULT_SETTINGS.marginWidth,
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
+    listFilter: LIST_FILTERS.includes(source.listFilter) ? source.listFilter : DEFAULT_SETTINGS.listFilter,
+    listSort: LIST_SORTS.includes(source.listSort) ? source.listSort : DEFAULT_SETTINGS.listSort,
   };
 }
 // Defined on demand: hosts without PluginSettingTab (and offline fixtures) simply get no tab.
@@ -27,7 +31,7 @@ function addSettingsTab(plugin) {
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
         .addSlider(slider => slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value })));
       new Setting(el).setName(t("Show resolved threads"))
-        .setDesc(t("Keep resolved threads as notes in the margin. The sidebar list always shows them."))
+        .setDesc(t("Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter."))
         .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
       el.createEl?.("p", { cls: "setting-item-description", text: t("Stored only on this device, in this plugin's data.json. Keep it out of shared sync.") });
     }
@@ -36,4 +40,4 @@ function addSettingsTab(plugin) {
   plugin.addSettingTab(tab);
   return tab;
 }
-module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, settingsFrom, addSettingsTab };
+module.exports = { DEFAULT_SETTINGS, MARGIN_WIDTH, LIST_FILTERS, LIST_SORTS, settingsFrom, addSettingsTab };

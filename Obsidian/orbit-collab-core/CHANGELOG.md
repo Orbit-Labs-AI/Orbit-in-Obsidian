@@ -4,6 +4,36 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed
+
+- Scanner: inside a listed mention or request container (a document assigned through `orbit_assignees` or a first line of mentions, a section whose heading mentions people, a list item, a quote), prose blocks are no longer listed again; the people they mention join the container's `assignees`. Checkbox tasks, pinned blocks and `#decision` requests are still extracted, and folding never adds people to a task.
+- Scanner titles drop the separator left by a leading mention (`- @alice ：每天…` is titled `每天…`).
+- `discussion.js`: threads fold (new `renderDiscussion` options `collapsed`, `peek` and `foldStyle`; handle methods `compose()` and `fold(bool)` and the getter `isFolded`), `showComposer` defaults to `false`, `maxVisible` remains only as an alias of `peek` with the link style, and replies indent one level. Legacy `deleted: true` comments are never rendered; their live replies take their place, and counts exclude them. Deleting in the UI is true deletion.
+- `notifications.js`: banner previews add a plain-text excerpt of the text (at most 120 characters) to the title (at most 80) through the new `preview` delivery option; `NotificationDelivery` adds `setRead` and `markUnread`.
+- `discussion.js` (with `live-editor.js`, `comment-render.js` and `comment-panel.js`) is now also bundled into Orbit Decisions, which uses its `deleteButton`.
+- `build.mjs`: a plugin with a `styles/` folder (Board) gets `styles.css` generated from `styles/*.css` in file-name order; `--check` verifies it.
+
+### Added
+
+- True deletion: `Journal.purge(kind, id, {expectedHeads})` and Identity's `api.purge` delete your own comment (with its replies and their reactions; a document root takes its whole thread) or decision (with its ballots and discussion). A content-free receipt `Agent/collaboration/purged/<uuid>.json` (`{schema: 1, id, actor, at, entities}`) is written first, then the records' event files are removed from both journal folders. Loading skips every event of a listed record, writes to it are refused, and a task's link to a deleted decision stays inert. Identity rewrites the task comment projection after a task comment is deleted.
+- `CommentsService.remove(id, {expectedHeads})`; the Comments API adds `remove` and `reveal`; `discussion.js` exports the two-step `deleteButton`.
+- `build.mjs --out <dir>` writes development copies (`main.js`, `manifest.json`, `styles.css`) for an isolated test vault without touching repository files.
+- The shared Orbit UI kit (`orbit-ui-*` classes) lives in Identity's `styles.css`; Board, Decisions, Comments and Notify use it.
+- `locales/ui-dialogs.js`, consulted first by `i18n.js`.
+- `renderPerson` sets `data-initials` on every avatar and mention pill.
+- `notifications.js` exports `plainText` and `plainTitle`; `activity.js` exports `lineKey`.
+
+### Fixed
+
+- Excalidraw drawings (`*.excalidraw.md` or front matter with `excalidraw-plugin`) are no longer scanned for tasks or mentions.
+- Package scopes and paths such as `@orbit/sdk` are no longer read as mentions.
+
+### Removed
+
+- Soft deletion from the comment UI. The `deleted` field stays valid for events written by older builds.
+
+### Earlier unreleased changes
+
 - Add broadcast mentions to the protocol: `markdown.js` exports `BROADCAST_TOKENS` and `isBroadcastToken`; `mentionSpans` returns `{login: "", all: true}` broadcast spans for `@all`, `@所有人` and `@everyone`, and `mentions` and `resolveAssignments` expand them to the roster.
 - `CommentsService` is bundled only into Orbit Comments, which registers it in Identity's new provider slot (`api.registerCommentsProvider`); `api.comments` is `null` without it. New workspace events `orbit-identity:loaded`, `orbit-comments:ready` and `orbit-comments:unload`. The Comments API adds `renderDiscussion`, `openDiscussion` and `topics`, which Board and Decisions use for every thread; `renderDiscussion` accepts `onToggle(open)`, and `openDiscussion` results carry `root`. The discussion and composer styles moved from Identity's stylesheet to Orbit Comments'.
 - After a reload or on another device, a document thread binds to the page at its captured path (or its unique `orbit_document_id`) even after the page changed; a range still attaches only to its exact unique quotation with exact context.

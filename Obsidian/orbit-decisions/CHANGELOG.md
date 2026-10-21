@@ -4,6 +4,27 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed
+
+- One-click voting: clicking an option saves your ballot. With multiple choices each toggle saves, and clearing the last choice withdraws; only an Other answer waits for **Save answer**. **Save ballot** is gone.
+- The decision dialog is redesigned: a header with status, deadline and priority chips; options as selectable cards with counts, percentages, bars and voter avatars; the recorded outcome as a highlighted card; the discussion folded to the latest comment; a **Properties** panel; and a sticky footer with the owner's next step (**Start voting**, **End voting and record the outcome**, **Edit outcome**, **Reopen voting**, **Apply to task**). The owner changes **Priority**, **Linked task** and **Permission** in place; **Save owner changes** and the **Advanced** section are gone.
+- **End voting and record the outcome** closes voting and saves the outcome and rationale in one change.
+- The creation dialog starts with Yes / No rows (presets **Yes / No** and **A / B / C / D**, add and remove rows), keeps rarely used fields under **More settings**, and offers **Create draft** and **Create and start voting**.
+- Decision blocks in notes are compact cards (status, question, deadline, votes, outcome, priority) with **Vote** and **Open details**; voting happens in the dialog.
+- **Apply the outcome to the task** is a compact confirmation that states the status change.
+- Open decisions show the status **Voting** (投票中 in Chinese), so they no longer share a label with the task status In progress. The **Decisions** list groups **Active decisions** and **Closed**.
+
+### Added
+
+- **Delete** for the owner (red, two clicks): removes the decision for good, with its ballots, its discussion and their reactions, and moves its unchanged reference note to the trash. Notes of yours that embed the block are kept and show "This decision was deleted."
+- API: `create(defaults)` opens the creation dialog with defaults, and `locate(id)` returns the note that holds a decision. Board uses both for **New decision** and to open a decision's note.
+
+### Removed
+
+- **Save ballot**, **Save owner changes**, **Save as draft**, **Create & insert**, the Custom option preset and the voting controls on note blocks.
+
+### Earlier unreleased changes
+
 - Decision threads come from Orbit Comments. Without it, decision blocks in notes have no comment button and the decision dialog shows "Enable Orbit Comments to read and write comments." Threads refresh when Orbit Comments is enabled, reloaded or disabled; unsent drafts are kept.
 
 - A decision block inside an archived note shows only an **Archived** notice with its question: no voting, owner actions or discussion. The `/decision` suggestion and the insert command refuse archived notes.

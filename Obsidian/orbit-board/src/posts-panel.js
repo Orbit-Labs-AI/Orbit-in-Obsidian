@@ -1,16 +1,18 @@
 "use strict";
 
-// Posts tab: OrbitBoardView methods applied by plugin.js. Topics are partitioned into
-// Tasks / Mentions / Decisions / Documents and sorted by latest activity; each topic body is
-// the shared inline discussion thread. Journal IDs and hashes never reach the visible UI.
-// Topics and threads come from the Orbit Comments API; without it the tab shows one muted line.
+// Discussions tab ("讨论"): OrbitBoardView methods applied by plugin.js. One scroll region of topic cards, newest
+// activity first, under a sticky kind filter (all, tasks, mentions, decisions, documents) with counts. A card is a
+// kit card: kind chip, title, breadcrumb, participants, last activity, and the thread folded to its latest two
+// comments. The card body opens the document; panel-right-open opens details (task, decision) or the comments page.
+// Topics and threads come from the Orbit Comments API; without it the tab shows one muted line. Journal IDs and
+// hashes never reach the visible UI.
 const { t } = require("../../orbit-collab-core/i18n");
 const { element, iconButton, conflicted, friendly, richText, renderMarkdown, errorText, COMMENTS_MISSING, commentsApi, commentsPlaceholder, relativeTime } = require("./ui");
 
-const SECTIONS = [["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
-const BADGES = { task: "Task discussion", mention: "Mention discussion", decision: "Decision discussion", document: "Document discussion" };
-// Latest root threads kept visible per topic; earlier ones fold behind one "show earlier" control.
-const AVATARS = 4, LATEST = 3;
+const KINDS = [["all", "All"], ["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
+const CHIPS = { task: ["Task", "blue"], mention: ["Mention", "purple"], decision: ["Decision", "orange"], document: ["Document", "green"] };
+// Participants shown as avatars; latest comments kept visible while a thread is folded.
+const AVATARS = 4, PEEK = 2;
 const stamp = record => String(record?.history?.at?.(-1)?.at || "");
 const newest = (a, b) => a < b ? 1 : a > b ? -1 : 0;
 
@@ -19,12 +21,13 @@ function sectionOf(topic) {
   if (["mention", "request"].includes(topic.kind) || topic.kind === "task" && ["mention", "request"].includes(topic.record?.nativeKind)) return "mention";
   return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
 }
+// Legacy deleted markers are not activity.
 function lastActivity(topic) {
-  return String(topic.lastActivity || topic.comments.reduce((latest, comment) => stamp(comment) > latest ? stamp(comment) : latest, ""));
+  return String(topic.lastActivity || topic.comments.filter(comment => !comment.values.deleted).reduce((latest, comment) => stamp(comment) > latest ? stamp(comment) : latest, ""));
 }
-// Avatars show who is talking, most recent first; conflicted bodies stay out of the summary.
+// Avatars show who is talking, most recent first; conflicted and deleted bodies stay out of the summary.
 function authorsOf(topic) {
-  const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment)).sort((a, b) => newest(stamp(a), stamp(b)));
+  const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
   return [...new Set(ordered.map(comment => comment.values.owner))];
 }
 function titleOf(topic, path) {
@@ -34,51 +37,58 @@ function titleOf(topic, path) {
   return friendly(richText({ values: { title: topic.title } })).trim() || t("Untitled topic");
 }
 // Breadcrumb: parent folder › file › heading path; the full vault path is too long for a row.
+// A top heading that repeats the file name (the usual H1) adds nothing and is dropped.
 function trail(path, headings = []) {
   const segments = path.replace(/\.md$/i, "").split("/").filter(Boolean).slice(-2);
-  return [...segments, ...headings].map(part => friendly(String(part)).trim()).filter(Boolean).join(" › ");
+  const file = friendly(String(segments.at(-1) || "")).trim(), parts = headings.map(part => friendly(String(part)).trim());
+  if (parts[0] && parts[0] === file) parts.shift();
+  return [...segments.map(part => friendly(String(part)).trim()), ...parts].filter(Boolean).join(" › ");
 }
 
 const postsPanel = {
   renderPosts(snapshot) {
     const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
+    // Layout contract: one scrolling list whose filter bar stays on top.
+    this.board.classList.add("is-scroll"); this.board.classList.remove("is-lanes");
     if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
     // The provider hides threads whose source moved into an archive; their journal entries stay.
     let found;
     try { found = comments.topics({ member: filter, text: this.state.filters.query }) || []; }
-    catch (error) { element(this.board, "p", "orbit-board-empty", errorText(error)); return; }
+    catch (error) { element(this.board, "p", "orbit-ui-empty", errorText(error)); return; }
+    // Discussions have one order, newest activity first ("activity" in the view options).
+    const order = this.sortFor?.("posts") || "activity";
     const topics = found
-      // A topic whose every comment was deleted has nothing left to read.
+      // A topic left with nothing to read (only legacy deleted markers) is not listed.
       .filter(topic => topic.comments?.some(comment => !comment.values.deleted))
       .map(topic => ({ ...topic, topicKind: topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), section: sectionOf(topic), last: lastActivity(topic) }))
-      .sort((a, b) => newest(a.last, b.last));
-    // The relevance member is the shared member filter; "@me" is the current actor.
-    const who = filter === "@me" ? snapshot.actor : filter, alias = snapshot.members.find(member => member.id === who)?.values?.label;
-    element(this.board, "p", "orbit-board-help orbit-board-post-scope", !filter ? t("All discussions · {count} topics", { count: topics.length })
-      : filter === "@unassigned" ? t("Unassigned · {count} topics", { count: topics.length })
-        : t("Related to {member} · {count} topics", { member: alias || (who ? `@${who}` : t("Unknown")), count: topics.length }));
-    for (const [section, label] of SECTIONS) {
-      const items = topics.filter(topic => topic.section === section);
-      if (!items.length) continue;
-      const group = element(this.board, "details", "orbit-board-column orbit-board-post-section");
-      group.open = !this.folded.get(`posts:${section}`);
-      group.addEventListener("toggle", () => this.folded.set(`posts:${section}`, !group.open));
-      const summary = element(group, "summary", "orbit-board-column-header");
-      summary.dataset.focusKey = `posts:${section}`;
-      element(summary, "h3", "", label); element(summary, "span", "orbit-board-count", items.length);
-      for (const topic of items) this.renderPostTopic(group, topic, snapshot, comments);
+      .sort((a, b) => order === "activity" ? newest(a.last, b.last) : 0);
+    const kind = KINDS.some(([value]) => value === this.postsKind) ? this.postsKind : "all";
+    const bar = element(this.board, "div", "orbit-board-sticky orbit-board-posts-bar");
+    const group = element(bar, "div", "orbit-ui-segmented orbit-board-posts-kinds");
+    group.setAttribute("role", "group"); group.setAttribute("aria-label", t("Discussion kind"));
+    for (const [value, label] of KINDS) {
+      const total = value === "all" ? topics.length : topics.filter(topic => topic.section === value).length;
+      const control = element(group, "button", "", label); control.type = "button";
+      element(control, "span", "orbit-board-posts-count", String(total));
+      control.setAttribute("aria-pressed", String(kind === value)); control.dataset.focusKey = `posts-kind:${value}`;
+      control.addEventListener("click", () => { if (this.postsKind === value) return; this.postsKind = value; this.renderData(); });
     }
-    if (!topics.length) element(this.board, "p", "orbit-board-empty", "No discussions match this member or search.");
+    const list = element(this.board, "div", "orbit-board-posts");
+    const shown = kind === "all" ? topics : topics.filter(topic => topic.section === kind);
+    for (const topic of shown) this.renderPostTopic(list, topic, snapshot, comments);
+    if (!shown.length) element(list, "p", "orbit-ui-empty", topics.length ? "No discussions of this kind." : "No discussions match this member or search.");
   },
 
   renderPostTopic(parent, topic, snapshot, comments) {
     const { id, section, topicKind: kind } = topic, path = topic.path ?? (topic.source?.path || topic.originalPath || "");
     const record = kind === "document" || !topic.record ? { id, values: { title: topic.title, note: path }, source: topic.source } : topic.record;
-    const row = element(parent, "article", "orbit-board-thread"), key = `${kind}:${id}`;
-    row.dataset.kind = section;
-    const header = element(row, "div", "orbit-board-post-header");
-    element(header, "span", "orbit-board-chip orbit-board-post-kind", BADGES[section]);
-    const main = element(header, "div", "orbit-board-post-main");
+    const card = element(parent, "article", "orbit-ui-card orbit-board-post orbit-board-thread"), key = `${kind}:${id}`;
+    card.dataset.kind = section;
+    const header = element(card, "div", "orbit-board-post-header");
+    const [label, tone] = CHIPS[section] || CHIPS.task;
+    element(header, "span", "orbit-ui-chip orbit-board-post-kind", label).dataset.tone = tone;
+    // The title and breadcrumb form one button: Enter or a click opens the document, as does a click on the header.
+    const main = element(header, "button", "orbit-board-post-open"); main.type = "button"; main.dataset.focusKey = `${key}-open`;
     renderMarkdown(this.app, element(main, "div", "orbit-board-post-title"), titleOf(topic, path), path, this.cardsOwner);
     // A decision has no source of its own; its linked task's note gives the context.
     const linked = kind === "decision" && topic.record?.values.taskId ? snapshot.tasks.find(task => task.id === topic.record.values.taskId && task.source?.path) : null;
@@ -88,11 +98,11 @@ const postsPanel = {
     const people = element(meta, "span", "orbit-board-post-people"), authors = authorsOf(topic), api = this.plugin.provider();
     for (const login of authors.slice(0, AVATARS)) api?.renderPerson?.(people, login);
     if (authors.length > AVATARS) element(people, "span", "orbit-board-post-extra", `+${authors.length - AVATARS}`);
-    if (topic.last) element(meta, "time", "", relativeTime(topic.last)).setAttribute("datetime", topic.last);
-    const actions = element(header, "div", "orbit-board-post-actions");
-    // The thread toggle carries the comment count; replying happens inline under each comment
-    // or through the thread's own "Write a comment" control at its end.
-    this.postThread(row, record, kind, actions, comments);
+    if (topic.last) {
+      const time = element(meta, "time", "", relativeTime(topic.last)); time.setAttribute("datetime", topic.last);
+      if (Number.isFinite(Date.parse(topic.last))) time.title = new Date(topic.last).toLocaleString();
+    }
+    const actions = element(header, "div", "orbit-ui-card-actions orbit-board-post-actions");
     const live = () => {
       const current = this.plugin.provider();
       if (!current) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
@@ -104,21 +114,33 @@ const postsPanel = {
       if (!current) throw new Error(t(COMMENTS_MISSING));
       return current;
     };
-    const control = (icon, label, suffix, action) => { iconButton(this.plugin, actions, icon, label, action).dataset.focusKey = `${key}-${suffix}`; };
-    if (kind === "document") control("external-link", "Open comment view", "open", () => service().open(id, { anchor: row }));
-    else if (topic.record) control("external-link", kind === "decision" ? "Open decision" : section === "mention" ? "Open mention" : "Open task", "open",
-      () => kind === "decision" ? this.plugin.openDecision(id) : this.plugin.openTask(id));
-    if (kind === "document" && path) control("arrow-up-right", "Open source", "source", () => service().open(id, { source: true }));
-    else if (topic.record?.source?.path) control("arrow-up-right", "Open source", "source", () => live().workspace.openSource(id));
-    else if (linked) control("arrow-up-right", "Open source", "source", () => live().workspace.openSource(linked.id));
-    else if (kind === "task" && topic.record?.values.note) control("arrow-up-right", "Open linked note", "source", () => this.plugin.openNote(topic.record.values.note));
+    // Reply opens the thread's composer at its end (a document thread takes replies; other topics new comments).
+    const thread = this.postThread(card, record, kind, comments);
+    if (typeof thread?.compose === "function") iconButton(this.plugin, actions, "message-square-plus", kind === "document" ? "Reply" : "Write a comment", () => thread.compose()).dataset.focusKey = `${key}-reply`;
+    // Details: the task or decision dialog; a document thread's details are the comments page.
+    const details = kind === "document" ? () => service().open(id, { anchor: card }) : !topic.record ? null
+      : kind === "decision" ? () => this.plugin.openDecision(id) : () => this.plugin.openTask(id);
+    if (details) iconButton(this.plugin, actions, "panel-right-open", "Open details", details).dataset.focusKey = `${key}-details`;
+    // The document: a thread's passage (scrolled and flashed by Orbit Comments), the item's source line, a journal
+    // task's linked note, or a decision's linked task; a decision without one opens its details instead.
+    const source = kind === "document" ? () => (typeof comments.reveal === "function" ? comments.reveal(id) : service().open(id, { source: true }))
+      : topic.record?.source?.path ? () => live().workspace.openSource(id)
+        : linked ? () => live().workspace.openSource(linked.id)
+          : kind === "task" && topic.record?.values.note ? () => this.plugin.openNote(topic.record.values.note)
+            : details;
+    if (source) {
+      header.classList.add("is-link");
+      header.addEventListener("click", event => {
+        // Links inside the title and the action buttons keep their own behavior.
+        if (event.target?.closest?.("a, .orbit-board-post-actions")) return;
+        void this.plugin.run("Open source document", source, main);
+      });
+    } else main.disabled = true;
   },
 
-  // The view's discussion() hook protocol (hosts reused across renders, unused ones disposed
-  // by renderData) plus Posts display options: open by default, latest threads only, and the
-  // composer only on request. Posts keep their own drafts/open state so collapsing a thread on
-  // a task card does not hide it here.
-  postThread(row, record, kind, actions, comments) {
+  // The view's discussion() hook protocol (hosts reused across renders, unused ones disposed by renderData). Posts
+  // keep their own drafts and fold state, so folding a thread here does not change it on a task card.
+  postThread(row, record, kind, comments) {
     row.dataset.orbitTopicId = record.id; row.dataset.orbitTopicKind = kind;
     const key = `${kind}:${record.id}:posts`, sourcePath = record.source?.path || record.values.note || "";
     let entry = this.discussions.get(key);
@@ -127,15 +149,11 @@ const postsPanel = {
       const host = element(row, "div", "orbit-board-discussion-slot orbit-board-post-body");
       this.plugin.postDrafts ||= new Map();
       const cleanup = comments.renderDiscussion(host, { app: this.app || this.plugin.app, owner: this, topicKind: kind, topicId: record.id, sourcePath,
-        drafts: this.plugin.postDrafts, notify: () => this.plugin.notify(), initiallyOpen: true, showComposer: false, maxVisible: LATEST });
+        drafts: this.plugin.postDrafts, notify: () => this.plugin.notify(), initiallyOpen: true, collapsed: true, peek: PEEK, foldStyle: "link" });
       entry = { host, cleanup, sourcePath, api: comments }; this.discussions.set(key, entry);
     } else { row.appendChild(entry.host); entry.cleanup.refresh?.(); }
-    if (entry.cleanup.toggle) {
-      actions.appendChild(entry.cleanup.toggle);
-      entry.cleanup.toggle.dataset.focusKey = `${kind}:${record.id}-comment`;
-      entry.host.classList.add("has-external-toggle");
-    }
     entry.used = true;
+    return entry.cleanup;
   },
 };
 

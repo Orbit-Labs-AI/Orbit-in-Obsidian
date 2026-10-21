@@ -8,6 +8,9 @@ const { validateAnchor } = require("./comment-anchor");
 
 const ROOT = "Agent/collaboration/events";
 const LEGACY_ROOT = ".orbit-collab/events";
+// Deletion receipts: content-free files naming the records whose events were removed for good.
+const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGEABLE = ["comment", "decision"];
 const VERSION = 1;
 const MAX_EVENTS = 10000;
 const MAX_RECORD_EVENTS = 1000;
@@ -152,6 +155,14 @@ function envelope(event) {
   validateFields(event.entity, event.patch);
   ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
 }
+// A receipt lists [entity, entityId] pairs and never their content. Events of a listed record, including
+// late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_EVENTS, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
 function project(kind, id, events) {
   ensure(events.length <= MAX_RECORD_EVENTS, "Record history limit reached (1000 events); export and plan a migration before further edits.");
   const byId = new Map(events.map((event) => [event.id, event]));
@@ -270,6 +281,7 @@ class Journal {
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
     this.records = new Map();
+    this.purged = new Set();
     this.diagnostics = [];
     this.signature = "";
     this.queue = Promise.resolve();
@@ -287,7 +299,25 @@ class Journal {
     const errors = [];
     const records = new Map();
     const events = [];
+    const purged = new Set();
     try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), PURGED_ROOT);
+      if (await this.adapter.exists(PURGED_ROOT)) {
+        const listing = await this.adapter.list(PURGED_ROOT);
+        ensure(!listing.folders.length, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.");
+        for (const path of listing.files.sort()) {
+          if ([`${PURGED_ROOT}/.DS_Store`, `${PURGED_ROOT}/README.md`].includes(path)) continue;
+          try {
+            const file = path.slice(PURGED_ROOT.length + 1);
+            ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+            if (this.adapter.stat) ensure((await this.adapter.stat(path))?.size <= MAX_BYTES * 8, "Deletion receipt is too large.");
+            const receipt = JSON.parse(await this.adapter.read(path));
+            receiptEnvelope(receipt);
+            ensure(file === `${receipt.id}.json`, "Deletion receipt ID does not match filename.");
+            for (const [entity, entityId] of receipt.entities) purged.add(`${entity}/${entityId}`);
+          } catch (error) { errors.push({ path, message: error.message }); }
+        }
+      }
       const eventIds = new Map();
       for (const root of [LEGACY_ROOT, ROOT]) {
         assertPhysicalPath(this.adapter.getBasePath?.(), root, { allowHiddenRoots: [".orbit-collab"] });
@@ -316,6 +346,7 @@ class Journal {
       const groups = new Map();
       for (const event of events) {
         const key = `${event.entity}/${event.entityId}`;
+        if (purged.has(key)) continue;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(event);
       }
@@ -324,11 +355,11 @@ class Journal {
         catch (error) { errors.push({ path: ROOT, message: `${key}: ${error.message}` }); }
       }
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    const signature = stable([events, errors]);
+    const signature = stable([events, errors, [...purged].sort()]);
     this.diagnostics = errors;
     // Retain the last complete snapshot on a partial Git checkout or corruption.
     // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length) { this.records = records; this.eventCount = events.length; }
+    if (!errors.length) { this.records = records; this.eventCount = events.length; this.purged = purged; }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
@@ -341,6 +372,7 @@ class Journal {
       validateFields(kind, patch);
       ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       const previous = this.get(kind, id);
+      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
       if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
       if (expectedHeads !== undefined) {
         ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
@@ -388,7 +420,8 @@ class Journal {
           for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
         };
         values.blockedBy.forEach(checkCycle);
-        if (values.decisionId) requireRecord("decision", values.decisionId);
+        // A link to a deleted decision is inert; it must not lock the task against further edits.
+        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
         const parents = new Set([id]); let parent = values.parentId;
         while (parent) {
           ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
@@ -455,7 +488,70 @@ class Journal {
       return this.get(kind, id);
     });
   }
+  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
+  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
+  purgeTargets(kind, id) {
+    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
+    const thread = (rootId) => {
+      const queue = [rootId];
+      while (queue.length) {
+        const current = queue.shift(); keys.add(`comment/${current}`);
+        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
+      }
+    };
+    if (kind === "comment") {
+      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
+      thread(id);
+    }
+    if (kind === "decision") {
+      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
+      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
+    }
+    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
+    return [...keys];
+  }
+  // True deletion of the actor's own comment or decision: write a content-free receipt, then remove every event
+  // file of the affected records. Returns the deleted keys. Text stays only in Git history, never in the vault.
+  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.load();
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
+      const keys = this.purgeTargets(kind, id);
+      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
+      receiptEnvelope(receipt);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the deletion.");
+      for (const folder of ["Agent", "Agent/collaboration", PURGED_ROOT]) {
+        if (!await this.adapter.exists(folder)) {
+          try { await this.adapter.mkdir(folder); }
+          catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+        }
+      }
+      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
+      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
+      // The receipt goes first: if a removal fails, the receipt still hides every remaining event of these records.
+      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      for (const key of keys) {
+        for (const event of this.records.get(key)?.history || []) {
+          for (const root of [ROOT, LEGACY_ROOT]) {
+            const path = `${root}/${event.id}.json`;
+            assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+            if (await this.adapter.exists(path)) await this.adapter.remove(path);
+          }
+        }
+      }
+      await this.load();
+      return keys;
+    });
+  }
 }
 
 module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, ROOT, LEGACY_ROOT };
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE };

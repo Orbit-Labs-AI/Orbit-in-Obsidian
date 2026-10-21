@@ -7,6 +7,8 @@ const { digest } = require("./markdown");
 const { t } = require("./i18n");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
 const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+// Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less.
+const TITLE_CHARS = 80, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
 const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
@@ -137,6 +139,32 @@ function prune(bucket, rows, now) {
   return changed;
 }
 function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
+// Plain text for OS banners: Markdown syntax goes, code and math keep their literal text ($x$ becomes x), whitespace
+// collapses and the result stays within `limit` characters. Banners cannot render Markdown, so they never show syntax.
+function plainText(markdown, limit = 160) {
+  const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
+  let text = String(markdown ?? "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
+    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
+    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
+    .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
+    .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
+  const page = target => target.replace(/\.md(?=#|$)/i, "").split("/").at(-1).replace(/#\^?/g, " > ");
+  text = text.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, target) => page(target)).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
+    .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|?)+[ \t]*$/gm, " ")
+    .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
+    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s*$)/gm, "$1")
+    .replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]).replace(/\s+/g, " ").trim();
+  const characters = [...text];
+  return characters.length > limit ? `${characters.slice(0, Math.max(1, limit - 1)).join("").trimEnd()}…` : text;
+}
+// A title as one plain line; a separator left at its start (a candidate line "@alice ：…") is dropped.
+const plainTitle = (value, limit = 80) => plainText(value, limit).replace(/^[\s:：,，;；、·.。\-–—]+/u, "");
 // Aliases are user content: they are values of t(), never keys.
 function displayName(login, roster = [], agent = false) {
   const label = login ? roster.find(member => member?.id === login)?.label : "";
@@ -156,8 +184,9 @@ function reminderText(row, name) {
 }
 
 class NotificationDelivery {
-  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""), clock = Date.now }) {
-    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.clock = clock;
+  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
+    preview = async () => "", clock = Date.now }) {
+    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.preview = preview; this.clock = clock;
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -255,6 +284,13 @@ class NotificationDelivery {
       }
       for (const { row } of quiet) bucket.receipts[row.id] = receipt("folded", now);
       if (!banner.length) { if (dirty || quiet.length) await this.persist(next); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
+      // Previews (off by default) also quote the first row's text, read from the live vault before anything is reserved;
+      // an identity change meanwhile leaves every row pending for the next cycle.
+      let excerpt = "";
+      if (next.previews) {
+        try { excerpt = plainText(await this.preview(banner[0].row, banner[0].activity, context), EXCERPT_CHARS); } catch { excerpt = ""; }
+        if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
+      }
       // Reserve BEFORE native delivery: reloads/crashes cannot produce a burst of duplicates. A crash in this
       // small window can lose a banner, not the inbox.
       for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
@@ -267,7 +303,7 @@ class NotificationDelivery {
       };
       if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
       // One native banner per refresh, regardless of batch size. Every row stays in the inbox or the To do list.
-      const first = this.line(banner[0], next, context), id = banner.length === 1 ? banner[0].row.id : null;
+      const first = this.line(banner[0], next, context, excerpt), id = banner.length === 1 ? banner[0].row.id : null;
       const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
       let result;
       try { result = this.notify({ title: "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
@@ -279,13 +315,15 @@ class NotificationDelivery {
       return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
     });
   }
-  // Banner text: the sender and the action only; previews add the page or topic title.
-  line({ activity, row }, state, context) {
+  // Banner text: the sender and the action only; previews add the page or topic title and the start of the text, as
+  // plain text (banners cannot render Markdown or math).
+  line({ activity, row }, state, context, excerpt = "") {
     const name = displayName(row.sender, members(context), row.agent === true && row.kind !== "agent");
     const body = activity ? activityText(row, name) : reminderText(row, name);
     let title = "";
-    if (state.previews) { try { title = String(this.title(row, context) || "").trim(); } catch { title = ""; } }
-    return title ? t("{text}: {title}", { text: body, title }) : body;
+    if (state.previews) { try { title = plainTitle(this.title(row, context) || "", TITLE_CHARS); } catch { title = ""; } }
+    const text = title ? t("{text}: {title}", { text: body, title }) : body;
+    return state.previews && excerpt ? t("{text} — {excerpt}", { text, excerpt }) : text;
   }
   snooze(actor, id, milliseconds, rows, context) {
     return this.serial(async () => {
@@ -306,18 +344,21 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  markRead(actor, ids, context) {
+  // Read state is device-local, like the rest of this file; null marks every row of the actor.
+  setRead(actor, ids, read, context) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
       if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
       const next = clone(this.state), wanted = ids && new Set(ids);
       let changed = 0;
-      for (const row of next.actors[actor]?.inbox || []) if (!row.read && (!wanted || wanted.has(row.id))) { row.read = true; changed++; }
+      for (const row of next.actors[actor]?.inbox || []) if (row.read !== read && (!wanted || wanted.has(row.id))) { row.read = read; changed++; }
       if (changed) await this.persist(next);
       return { changed };
     });
   }
+  markRead(actor, ids, context) { return this.setRead(actor, ids, true, context); }
+  markUnread(actor, ids, context) { if (!Array.isArray(ids)) return Promise.reject(new Error("Invalid notification IDs.")); return this.setRead(actor, ids, false, context); }
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, rowId, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, plainText, plainTitle, rowId, LIMIT, INBOX, KINDS };

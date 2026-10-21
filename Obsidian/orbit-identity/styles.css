@@ -1,248 +1,174 @@
+/* Status bar: avatar and name. A small dot on the avatar flags a missing identity, pending folder work or problems. */
 .orbit-identity-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border-radius: var(--radius-s);
-  cursor: pointer;
-  color: var(--text-muted);
-  transition: background-color 120ms ease, color 120ms ease;
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
+  cursor: pointer; color: var(--text-muted); transition: background-color 120ms ease, color 120ms ease;
+}
+.orbit-identity-status:hover, .orbit-identity-status:focus-visible { color: var(--text-normal); background: var(--background-modifier-hover); }
+.orbit-identity-status:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.orbit-identity-status-person { position: relative; display: inline-flex; }
+.orbit-identity-status-person .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
+.orbit-identity-status:not([data-state="ready"]) .orbit-identity-status-person::after {
+  content: ""; position: absolute; inset-inline-end: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--color-orange); box-shadow: 0 0 0 2px var(--status-bar-background, var(--background-secondary));
+}
+.orbit-identity-status[data-state="error"] { color: var(--text-error); }
+.orbit-identity-status[data-state="error"] .orbit-identity-status-person::after { background: var(--color-red); }
+.orbit-identity-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
+
+/* Identity dialogs use the kit skeleton (.orbit-ui-modal); these rules only lay out their parts. */
+/* The hidden attribute wins over kit display rules (buttons, rows) inside these dialogs and the pickers. */
+.orbit-identity-dialog [hidden], .orbit-member-picker [hidden] { display: none !important; }
+.orbit-identity-dialog .orbit-ui-modal-hero { margin-bottom: 14px; }
+.orbit-identity-dialog .orbit-ui-modal-section { margin-top: 14px; padding-top: 14px; }
+.orbit-ui-modal-hero.orbit-identity-hero { flex-direction: row; align-items: center; gap: 14px; }
+.orbit-identity-hero > .orbit-person.orbit-person-large { width: 48px; height: 48px; min-width: 48px; font-size: 16px; }
+.orbit-identity-hero > .orbit-person-large.orbit-person-cjk { font-size: 20px; }
+.orbit-identity-hero-copy { display: flex; flex: 1 1 auto; flex-direction: column; gap: 5px; min-width: 0; }
+.orbit-identity-hero-title { color: var(--text-normal); font: 650 17px / 1.3 var(--font-interface); overflow-wrap: anywhere; }
+.orbit-person.orbit-identity-placeholder { border: 1px dashed var(--text-faint); background: transparent; color: var(--text-faint); }
+.orbit-identity-placeholder svg { width: 20px; height: 20px; }
+.orbit-identity-lead { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.orbit-identity-muted { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.orbit-identity-banners { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.orbit-identity-banner-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.orbit-identity-banner-fix { color: var(--text-muted); font-size: 12.5px; }
+.orbit-identity-diagnostics, .orbit-identity-conflict-list { margin: 4px 0 0; padding-inline-start: 18px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.orbit-identity-note, .orbit-identity-error { margin-top: 14px; overflow-wrap: anywhere; }
+.orbit-identity-banners:empty, .orbit-identity-note:empty, .orbit-identity-error:empty, .orbit-identity-validation:empty { display: none; }
+/* Reminders (reminders.js) keep this inline error style. */
+.orbit-identity-inline-error { color: var(--text-error); font-size: var(--font-ui-small); line-height: 1.5; overflow-wrap: anywhere; }
+.orbit-identity-inline-error:empty { display: none; }
+
+/* Identity and members. */
+.orbit-identity-section-header { display: flex; align-items: center; gap: 6px; }
+.orbit-identity-members { display: flex; flex-direction: column; gap: 1px; margin: 0 -8px; }
+body button.orbit-identity-member {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 40px; padding: 6px 8px; margin: 0;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
+  color: var(--text-normal); font: inherit; text-align: start; cursor: pointer;
+}
+body button.orbit-identity-member:hover { background: var(--orbit-ui-hover); }
+body button.orbit-identity-member:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-identity-member-copy { display: flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0; }
+.orbit-identity-member-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-identity-member-login { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-identity-empty { color: var(--text-muted); font-size: 13px; }
+.orbit-identity-setup { color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+.orbit-identity-setup > summary { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; cursor: pointer; border-radius: var(--orbit-ui-radius-s); }
+.orbit-identity-setup > summary::-webkit-details-marker { display: none; }
+.orbit-identity-setup > summary::before {
+  content: ""; width: 6px; height: 6px; margin-inline: 2px; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);
+  transform: rotate(-45deg); transition: transform 120ms ease;
+}
+.orbit-identity-setup[open] > summary::before { transform: rotate(45deg); }
+.orbit-identity-setup > summary:hover { color: var(--text-normal); }
+.orbit-identity-setup > summary:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-identity-setup p { margin: 0; }
+.orbit-identity-code { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-radius: var(--orbit-ui-radius-s); background: var(--background-secondary); }
+.orbit-identity-code code { flex: 1 1 auto; min-width: 0; padding: 0; background: none; color: var(--text-normal); font-size: 12px; overflow-wrap: anywhere; }
+.orbit-identity-footnote { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Forms: member card and new note. */
+.orbit-identity-form { display: flex; flex-direction: column; gap: 14px; }
+.orbit-identity-dialog .orbit-ui-field input[type="text"] { height: 34px; padding: 0 10px; font-size: 14px; }
+.orbit-identity-dialog .orbit-ui-field input[aria-invalid="true"] { border-color: var(--text-error); }
+.orbit-identity-validation { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.orbit-identity-validation[data-state="error"] { color: var(--text-error); }
+.orbit-identity-path-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 14px; color: var(--text-muted); font-size: 12px; }
+.orbit-identity-path-value { color: var(--text-normal); font-family: var(--font-monospace); font-size: 12px; overflow-wrap: anywhere; }
+.orbit-identity-chips, .orbit-identity-people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-identity-people-list { display: contents; }
+.orbit-identity-person {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 10px 0 3px;
+  border-radius: 999px; background: var(--orbit-ui-hover); font-size: 13px;
+}
+.orbit-identity-person:has(> button) { padding-inline-end: 2px; }
+.orbit-identity-person > .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-identity-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-identity-person-note { color: var(--text-muted); font-size: 12px; }
+.orbit-identity-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: var(--text-normal); cursor: pointer; }
+.orbit-identity-check input { flex: 0 0 auto; margin: 2px 0 0; }
+
+/* Member profile. */
+.orbit-identity-aliases { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 14px; }
+.orbit-identity-aliases-label { color: var(--text-muted); font-size: 12px; }
+.orbit-identity-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.orbit-identity-stat { padding: 10px 14px; border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); }
+.orbit-identity-stat-value { color: var(--text-normal); font: 650 22px / 1.25 var(--font-interface); font-variant-numeric: tabular-nums; }
+.orbit-identity-stat-label { color: var(--text-muted); font-size: 12px; }
+
+/* Document priority and permissions. */
+.orbit-identity-file { flex-wrap: nowrap; gap: 6px; }
+.orbit-identity-file-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }
+.orbit-identity-file-icon svg { width: 14px; height: 14px; }
+.orbit-identity-policy { align-items: start; row-gap: 14px; }
+.orbit-identity-policy > dt { padding-top: 6px; }
+.orbit-identity-priority > button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.orbit-identity-priority > button[data-priority="none"]::before { display: none; }
+.orbit-identity-priority > button[data-priority="low"]::before { background: var(--color-blue); }
+.orbit-identity-priority > button[data-priority="medium"]::before { background: var(--color-yellow); }
+.orbit-identity-priority > button[data-priority="high"]::before { background: var(--color-orange); }
+.orbit-identity-priority > button[data-priority="urgent"]::before { background: var(--color-red); }
+body .orbit-identity-priority > button:disabled { cursor: default; opacity: .6; }
+.orbit-identity-choices { display: flex; flex: 1 1 100%; flex-direction: column; gap: 6px; }
+.orbit-identity-choice {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--orbit-ui-border);
+  border-radius: var(--orbit-ui-radius-s); cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease;
+}
+.orbit-identity-choice:hover { border-color: var(--orbit-ui-border-strong); }
+.orbit-identity-choice:has(input:checked) { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }
+.orbit-identity-choice:has(input:focus-visible) { box-shadow: var(--orbit-ui-focus); }
+.orbit-identity-choice:has(input:disabled) { cursor: default; }
+.orbit-identity-choice:has(input:disabled):not(:has(input:checked)) { opacity: .6; }
+.orbit-identity-choice input { flex: 0 0 auto; margin: 3px 0 0; }
+.orbit-identity-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.orbit-identity-choice-title { color: var(--text-normal); font-size: 13.5px; font-weight: 500; }
+.orbit-identity-choice-help { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
+
+/* Settings tab. */
+.orbit-identity-settings-state { margin-bottom: 12px; }
+.orbit-identity-settings textarea { min-width: 240px; min-height: 84px; resize: vertical; }
+.orbit-identity-settings-status { margin-top: 6px; color: var(--text-muted); font-size: 12px; }
+.orbit-identity-settings-status:empty { display: none; }
+.orbit-identity-settings-status[data-state="saved"] { color: var(--color-green); }
+.orbit-identity-settings-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
+.orbit-identity-settings-status[data-state="error"] { color: var(--text-error); }
+.orbit-identity-settings-footnote { margin-top: 18px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+
+/* Member pickers (people.js): search on top, a list with its own scroll, and an Apply footer for several members. */
+.modal.orbit-ui-modal.orbit-member-picker { --orbit-ui-modal-width: 440px; }
+/* Anchored near the top like Obsidian's quick switcher, so filtering never makes the dialog jump. */
+.modal-container:has(> .modal.orbit-member-picker) { align-items: flex-start; }
+.modal.orbit-ui-modal.orbit-member-picker { margin-top: min(14vh, 120px); }
+.orbit-member-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.orbit-member-picker input.orbit-member-search { width: 100%; height: 34px; margin: 0; padding: 0 10px; border-radius: var(--orbit-ui-radius-s); font-size: 14px; }
+.orbit-member-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -8px; padding: 2px; overflow-y: auto; }
+.orbit-member-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 8px;
+  border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); cursor: pointer;
+}
+body button.orbit-member-row { height: auto; margin: 0; border: 0; background: transparent; box-shadow: none; font: inherit; text-align: start; }
+.orbit-member-row:hover, body button.orbit-member-row:hover, .orbit-member-row:has(.orbit-member-control:focus-visible) { background: var(--orbit-ui-hover); }
+body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-control:focus-visible) { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-member-row:has(input:checked) { background: hsla(var(--interactive-accent-hsl), .07); }
+/* While typing, the row that Enter picks is highlighted. */
+.orbit-member-picker:has(.orbit-member-search:focus) .orbit-member-row[data-active="true"] { background: var(--orbit-ui-hover); }
+.orbit-member-row input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
+.orbit-member-row-text { display: flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0; }
+.orbit-member-row-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-member-row-login { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-person.orbit-member-none { border: 1px dashed var(--text-faint); background: transparent; color: var(--text-faint); }
+.orbit-member-none svg { width: 14px; height: 14px; }
+.orbit-member-empty { padding: 18px 8px; color: var(--text-muted); font-size: 13px; text-align: center; }
+.orbit-member-error:empty { display: none; }
+.orbit-member-picker .orbit-ui-modal-footer { margin-top: 4px; }
+.orbit-member-count { color: var(--text-muted); font-size: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-identity-status, .orbit-identity-setup > summary::before, .orbit-identity-choice { transition: none; }
 }
 
-.orbit-identity-status:hover,
-.orbit-identity-status:focus-visible {
-  color: var(--text-normal);
-  background: var(--background-modifier-hover);
-}
-
-.orbit-identity-status:focus-visible {
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: 2px;
-}
-
-.orbit-identity-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-faint);
-  flex: 0 0 auto;
-}
-
-.orbit-identity-status[data-state="ready"] .orbit-identity-status-dot {
-  background: var(--color-green);
-}
-
-.orbit-identity-status[data-state="error"] .orbit-identity-status-dot {
-  background: var(--text-error);
-}
-
-.orbit-identity-status[data-state="unavailable"] .orbit-identity-status-dot {
-  background: var(--color-orange);
-}
-
-.orbit-identity-modal {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 4px;
-}
-
-.orbit-identity-modal h2,
-.orbit-identity-modal h3,
-.orbit-identity-modal p {
-  margin: 0;
-}
-
-.orbit-identity-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.orbit-identity-heading h2 {
-  margin-bottom: 6px;
-  font-size: var(--font-ui-large);
-  font-weight: var(--font-semibold);
-}
-
-.orbit-identity-heading-icon,
-.orbit-identity-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  background: var(--background-secondary);
-  color: var(--text-accent);
-}
-
-.orbit-identity-heading-icon {
-  width: 36px;
-  height: 36px;
-}
-
-.orbit-identity-heading-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.orbit-identity-muted {
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  line-height: 1.5;
-}
-
-.orbit-identity-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  background: var(--background-secondary);
-}
-
-.orbit-identity-card strong {
-  display: block;
-  margin-bottom: 4px;
-  overflow-wrap: anywhere;
-}
-
-.orbit-identity-avatar {
-  width: 40px;
-  height: 40px;
-  font-size: var(--font-ui-large);
-  font-weight: var(--font-semibold);
-  background: var(--background-primary);
-}
-
-.orbit-identity-details {
-  display: grid;
-  gap: 6px;
-  font-size: var(--font-ui-small);
-  line-height: 1.5;
-}
-
-.orbit-identity-actions {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.orbit-identity-actions button {
-  min-height: 32px;
-}
-
-.orbit-identity-callout,
-.orbit-identity-conflicts:not(:empty),
-.orbit-identity-diagnostics:not(:empty) {
-  padding: 12px 14px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  background: var(--background-secondary);
-  font-size: var(--font-ui-small);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
-.orbit-identity-diagnostics:not(:empty),
-.orbit-identity-conflicts:not(:empty) {
-  border-inline-start: 3px solid var(--text-error);
-}
-
-.orbit-identity-diagnostics h3 {
-  font-size: var(--font-ui-medium);
-}
-
-.orbit-identity-diagnostics ul {
-  margin: 8px 0;
-  padding-inline-start: 20px;
-}
-
-.orbit-identity-diagnostics:empty,
-.orbit-identity-conflicts:empty,
-.orbit-identity-inline-error:empty {
-  display: none;
-}
-
-.orbit-identity-inline-error {
-  color: var(--text-error);
-  font-size: var(--font-ui-small);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.orbit-identity-setup {
-  padding-top: 12px;
-  border-top: 1px solid var(--background-modifier-border);
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  line-height: 1.6;
-}
-
-.orbit-identity-setup summary {
-  cursor: pointer;
-  color: var(--text-normal);
-}
-
-.orbit-identity-setup p {
-  margin-top: 10px;
-}
-
-.orbit-identity-setup pre,
-.orbit-identity-note-preview {
-  margin: 0;
-  padding: 12px;
-  border-radius: var(--radius-m);
-  background: var(--background-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: var(--font-ui-small);
-}
-
-.orbit-identity-setup pre {
-  margin-top: 10px;
-}
-
-.orbit-identity-modal .setting-item {
-  padding: 10px 0;
-}
-
-.orbit-identity-modal .setting-item-control input[type="text"] {
-  width: min(260px, 100%);
-}
-
-.orbit-identity-settings > .orbit-identity-callout {
-  margin: 16px 0;
-}
-
-.orbit-identity-settings textarea {
-  resize: vertical;
-  min-width: 220px;
-}
-
-.orbit-identity-settings > p:last-child {
-  margin-top: 16px;
-}
-
-@media (max-width: 600px) {
-  .orbit-identity-modal .setting-item {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-
-  .orbit-identity-modal .setting-item-control {
-    justify-content: stretch;
-  }
-
-  .orbit-identity-modal .setting-item-control input[type="text"] {
-    width: 100%;
-  }
-}
-
+/* Person avatars and mention pills, shared by every Orbit plugin. */
 .orbit-person {
   --orbit-person-hue: 215;
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
@@ -260,8 +186,6 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-author-control[hidden] { display: none !important; }
 .orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }
 .orbit-property-person .metadata-property-value { min-height: 30px; }
-.orbit-identity-status-person { display: inline-flex; }
-.orbit-identity-status-person .orbit-person { height: 20px; width: 20px; min-width: 20px; font-size: 8px; }
 /* Member mentions: one pill per member color in Reading view, Live Preview and Source mode. */
 .orbit-mention .orbit-person-mention,
 .cm-content .orbit-mention-live {
@@ -286,9 +210,6 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-person.orbit-person-large { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
 .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
 .orbit-member-option small { color: var(--text-muted); }
-.orbit-member-list { margin: 12px 0; max-height: 55vh; overflow-y: auto; }
-.orbit-identity-avatar { border-radius: 50%; }
-.orbit-identity-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
 
 /* Document priority and permission. */
 .orbit-document-priority { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -302,15 +223,6 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-document-priority[data-priority="urgent"] { color: var(--color-red); font-weight: var(--font-semibold); }
 .orbit-document-priority-lock { display: inline-flex; color: var(--text-muted); }
 .orbit-document-priority-lock svg { width: 12px; height: 12px; }
-.orbit-identity-path { overflow-wrap: anywhere; }
-.orbit-identity-policy .setting-item:first-of-type { border-top: none; }
-.orbit-identity-owner, .orbit-identity-people { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .orbit-identity-status {
-    transition: none;
-  }
-}
 
 /* Broadcast mentions (@all) */
 /* One accent pill in Reading view, Live Preview and Source mode, and the picker's avatar. The body prefix outranks
@@ -325,3 +237,246 @@ body .orbit-person.orbit-mention-all-avatar {
 body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
 body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
 .orbit-mention-all-avatar svg { width: 14px; height: 14px; }
+
+/* ==========================================================================
+   Orbit UI kit, shared by Board, Decisions, Comments and Notify.
+   Identity is loaded whenever any of them runs, so the kit lives here once.
+   Theme-native: only Obsidian variables, no remote assets. Content is the hero
+   (14px, normal color); metadata is secondary (12px, muted); controls are quiet
+   until hovered or focused. Kinds and states use tinted "highlighter" pills.
+   ========================================================================== */
+body {
+  --orbit-ui-radius-s: 6px;
+  --orbit-ui-radius-m: 10px;
+  --orbit-ui-radius-l: 14px;
+  --orbit-ui-border: var(--background-modifier-border);
+  --orbit-ui-border-strong: var(--background-modifier-border-hover);
+  --orbit-ui-surface: var(--background-primary);
+  --orbit-ui-surface-alt: var(--background-secondary);
+  --orbit-ui-hover: var(--background-modifier-hover);
+  --orbit-ui-meta-size: 12px;
+  --orbit-ui-body-size: 14px;
+  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);
+}
+
+/* Buttons: primary (filled accent), default (bordered), quiet (ghost), danger. */
+body button.orbit-ui-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; min-width: 0; padding: 0 12px; margin: 0;
+  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);
+  background: var(--orbit-ui-surface); color: var(--text-normal); box-shadow: none;
+  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+body button.orbit-ui-btn:hover { background: var(--orbit-ui-hover); border-color: var(--orbit-ui-border-strong); }
+body button.orbit-ui-btn:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-ui-btn:disabled, body button.orbit-ui-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+/* The kit's display rules must not defeat the hidden attribute. */
+body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, button.orbit-ui-more, .orbit-ui-chip, .orbit-ui-count, .orbit-ui-banner, .orbit-ui-segmented)[hidden] { display: none; }
+body button.orbit-ui-btn svg { width: 14px; height: 14px; flex: 0 0 auto; }
+body button.orbit-ui-btn.mod-primary { background: var(--interactive-accent); border-color: var(--interactive-accent); color: var(--text-on-accent); }
+body button.orbit-ui-btn.mod-primary:hover { background: var(--interactive-accent-hover); border-color: var(--interactive-accent-hover); }
+body button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); }
+body button.orbit-ui-btn.mod-quiet:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
+body button.orbit-ui-btn.mod-danger { color: var(--text-error); }
+body button.orbit-ui-btn.mod-danger:hover { background: rgba(var(--color-red-rgb), .1); border-color: rgba(var(--color-red-rgb), .35); }
+body button.orbit-ui-btn.mod-small { height: 26px; padding: 0 9px; font-size: 12px; gap: 5px; }
+body button.orbit-ui-btn.mod-small svg { width: 13px; height: 13px; }
+
+/* Icon-only buttons: always name them with aria-label (Obsidian shows it as a tooltip). */
+body button.orbit-ui-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; min-width: 28px; padding: 0; margin: 0;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
+  color: var(--text-muted); cursor: pointer;
+}
+body button.orbit-ui-icon-btn:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
+body button.orbit-ui-icon-btn:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+body button.orbit-ui-icon-btn[aria-pressed="true"], body button.orbit-ui-icon-btn.is-active { color: var(--text-accent); background: hsla(var(--interactive-accent-hsl), .12); }
+body button.orbit-ui-icon-btn svg { width: 16px; height: 16px; }
+body button.orbit-ui-icon-btn.mod-small { width: 24px; height: 24px; min-width: 24px; }
+body button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }
+
+/* Tinted "highlighter" pills for kinds, states and priorities: data-tone picks the color. */
+.orbit-ui-chip {
+  --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120);
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+  height: 20px; padding: 0 8px; border-radius: 999px;
+  background: rgba(var(--orbit-ui-tone), .12); color: rgb(var(--orbit-ui-tone));
+  font: 600 11.5px / 1 var(--font-interface); white-space: nowrap;
+}
+.orbit-ui-chip svg { width: 12px; height: 12px; }
+.orbit-ui-chip[data-tone="gray"], .orbit-ui-chip:not([data-tone]) { background: var(--orbit-ui-hover); color: var(--text-muted); }
+.orbit-ui-chip[data-tone="blue"] { --orbit-ui-tone: var(--color-blue-rgb); }
+.orbit-ui-chip[data-tone="cyan"] { --orbit-ui-tone: var(--color-cyan-rgb); }
+.orbit-ui-chip[data-tone="green"] { --orbit-ui-tone: var(--color-green-rgb); }
+.orbit-ui-chip[data-tone="yellow"] { --orbit-ui-tone: var(--color-yellow-rgb); }
+.orbit-ui-chip[data-tone="orange"] { --orbit-ui-tone: var(--color-orange-rgb); }
+.orbit-ui-chip[data-tone="red"] { --orbit-ui-tone: var(--color-red-rgb); }
+.orbit-ui-chip[data-tone="purple"] { --orbit-ui-tone: var(--color-purple-rgb); }
+.orbit-ui-chip[data-tone="pink"] { --orbit-ui-tone: var(--color-pink-rgb); }
+.orbit-ui-chip[data-tone="accent"] { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }
+.orbit-ui-chip.mod-outline { background: transparent; box-shadow: inset 0 0 0 1px rgba(var(--orbit-ui-tone), .35); }
+
+/* Small counts and the unread dot. */
+.orbit-ui-count {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;
+  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);
+  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;
+}
+.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }
+.orbit-ui-dot { display: inline-block; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--interactive-accent); }
+
+/* Segmented control: tabs inside a view or a dialog, and two-state toggles. */
+.orbit-ui-segmented {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-surface-alt);
+  box-shadow: inset 0 0 0 1px var(--orbit-ui-border);
+}
+body .orbit-ui-segmented > button {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; margin: 0;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
+  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
+}
+body .orbit-ui-segmented > button:hover { color: var(--text-normal); }
+body .orbit-ui-segmented > button:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body .orbit-ui-segmented > button[aria-current="true"], body .orbit-ui-segmented > button[aria-pressed="true"], body .orbit-ui-segmented > button.is-active {
+  background: var(--orbit-ui-surface); color: var(--text-normal); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 0 0 1px var(--orbit-ui-border);
+}
+body .orbit-ui-segmented > button svg { width: 14px; height: 14px; }
+
+/* Toolbars and metadata lines. */
+.orbit-ui-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }
+.orbit-ui-meta > * + *::before { content: "·"; margin-inline-end: 8px; color: var(--text-faint); }
+.orbit-ui-meta > .orbit-ui-chip::before, .orbit-ui-meta > .orbit-person::before, .orbit-ui-meta > .orbit-ui-meta-plain::before { content: none; }
+.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Sections: one disclosure level for groups. Use <details class="orbit-ui-section"> with
+   <summary class="orbit-ui-section-header">, or a plain <section> without a chevron. */
+.orbit-ui-section { margin: 0; }
+.orbit-ui-section + .orbit-ui-section { margin-top: 18px; }
+.orbit-ui-section-header {
+  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 2px; margin-bottom: 8px;
+  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);
+}
+.orbit-ui-section-header::-webkit-details-marker { display: none; }
+details.orbit-ui-section > .orbit-ui-section-header::before {
+  content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-inline: 3px 4px;
+  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);
+  transform: rotate(-45deg); transition: transform 120ms ease;
+}
+details.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: rotate(45deg); }
+.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus); }
+.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }
+.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }
+.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-ui-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* Cards: the unit of content. A card has a header (title + meta), a body (content) and quiet actions. */
+.orbit-ui-card {
+  position: relative; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);
+  background: var(--orbit-ui-surface); transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
+.orbit-ui-card:focus-within { border-color: var(--orbit-ui-border-strong); }
+.orbit-ui-card.is-unread { border-color: hsla(var(--interactive-accent-hsl), .35); background: linear-gradient(hsla(var(--interactive-accent-hsl), .045), hsla(var(--interactive-accent-hsl), .045)), var(--orbit-ui-surface); }
+.orbit-ui-card.is-highlight::before {
+  content: ""; position: absolute; inset-block: 10px; inset-inline-start: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--interactive-accent);
+}
+.orbit-ui-card.is-muted { background: var(--orbit-ui-surface-alt); }
+.orbit-ui-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
+.orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }
+.orbit-ui-card-body { margin-top: 8px; min-width: 0; }
+.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity 120ms ease; }
+.orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }
+@media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }
+
+/* Rendered Markdown inside cards, rows and dialogs: compact but complete (headings, lists, tables, code, callouts, math). */
+.orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }
+.orbit-ui-markdown > :first-child, .orbit-ui-markdown > div > :first-child { margin-top: 0; }
+.orbit-ui-markdown > :last-child, .orbit-ui-markdown > div > :last-child { margin-bottom: 0; }
+/* The body prefix outranks Obsidian's reading-view heading spacing and list indent. */
+body .orbit-ui-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: .45em; }
+body .orbit-ui-markdown :is(h1, h2, h3, h4, h5, h6) { margin: .8em 0 .35em; padding: 0; line-height: 1.35; }
+body .orbit-ui-markdown h1 { font-size: 1.25em; } body .orbit-ui-markdown h2 { font-size: 1.15em; } body .orbit-ui-markdown h3 { font-size: 1.07em; }
+body .orbit-ui-markdown :is(h4, h5, h6) { font-size: 1em; }
+body .orbit-ui-markdown :is(ul, ol) { padding-inline-start: 1.4em; margin-inline-start: 0; }
+body .orbit-ui-markdown li { margin-inline-start: 0; }
+.orbit-ui-markdown pre, .orbit-ui-markdown .math-block, .orbit-ui-markdown mjx-container[display="true"] { max-width: 100%; overflow-x: auto; }
+.orbit-ui-markdown table { display: block; max-width: 100%; overflow-x: auto; }
+.orbit-ui-markdown img { max-width: 100%; height: auto; }
+.orbit-ui-markdown .frontmatter, .orbit-ui-markdown .frontmatter-container, .orbit-ui-markdown .metadata-container { display: none; }
+
+/* Long content: clamp with a soft fade; .is-expanded shows everything. Pair with a quiet "Show more" button. */
+.orbit-ui-clamp { position: relative; max-height: var(--orbit-ui-clamp-height, 13.5em); overflow: hidden; }
+/* A mask, not an overlay, so the fade works on tinted, hovered and unread surfaces alike. */
+.orbit-ui-clamp:not(.is-expanded) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
+}
+.orbit-ui-clamp.is-expanded { max-height: none; overflow: visible; }
+/* Callers add .is-fit when the measured content fits, so short content is never faded. */
+.orbit-ui-clamp.is-fit { -webkit-mask-image: none; mask-image: none; }
+body button.orbit-ui-more {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; margin: 4px 0 0 -6px;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;
+  color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;
+}
+body button.orbit-ui-more:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+body button.orbit-ui-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+
+/* Empty states and status banners. */
+.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }
+.orbit-ui-empty svg { width: 22px; height: 22px; color: var(--text-faint); }
+.orbit-ui-banner {
+  --orbit-ui-tone: var(--color-blue-rgb);
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: var(--orbit-ui-radius-s);
+  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);
+  color: var(--text-normal); font-size: 13px; line-height: 1.45;
+}
+.orbit-ui-banner[data-tone="warning"] { --orbit-ui-tone: var(--color-orange-rgb); }
+.orbit-ui-banner[data-tone="error"] { --orbit-ui-tone: var(--color-red-rgb); }
+.orbit-ui-banner[data-tone="success"] { --orbit-ui-tone: var(--color-green-rgb); }
+.orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }
+
+/* Dialogs: add .orbit-ui-modal to modalEl. Header (title + chips + meta), scrolling body of sections, sticky footer. */
+.modal.orbit-ui-modal {
+  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));
+  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);
+}
+.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }
+.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }
+.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }
+.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }
+.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }
+.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--orbit-ui-border); }
+.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
+.orbit-ui-modal-footer {
+  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);
+}
+.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }
+
+/* Property lists (label column + value column) and form fields. */
+.orbit-ui-props { display: grid; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); gap: 9px 18px; align-items: baseline; margin: 0; }
+.orbit-ui-props > dt { margin: 0; color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
+.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
+.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
+.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }
+.orbit-ui-field input:not([type="checkbox"]):not([type="radio"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
+.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }
+.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px 16px; }
+.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }
+
+@media (prefers-reduced-motion: reduce) {
+  body button.orbit-ui-btn, .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-card-actions { transition: none; }
+}

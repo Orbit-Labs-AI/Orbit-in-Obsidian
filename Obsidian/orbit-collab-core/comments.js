@@ -242,6 +242,26 @@ class CommentsService {
     if (!record || record.values.parentId || typeof resolved !== "boolean" || !Array.isArray(options?.expectedHeads)) throw new Error("Resolve a root comment with explicit expectedHeads.");
     return this.update(id, { resolved }, options);
   }
+  // True deletion of the actor's own comment through Identity: its replies (a document root takes the whole thread)
+  // and their reactions go too, with no placeholder. Bindings and resolved locations of removed roots are dropped
+  // at once, so margins and underlines update without waiting for the next refresh.
+  async remove(id, options = {}) {
+    const record = this.journal.get("comment", id);
+    if (!record) throw new Error("This item no longer exists. Refresh to see the current list.");
+    if (!Array.isArray(options.expectedHeads)) throw new Error("Query the comment and provide expectedHeads.");
+    if (record.values.owner !== this.plugin.getActor()) throw new Error("Only the comment owner can delete it.");
+    if (typeof this.plugin.purge !== "function") throw new Error("Update Orbit Identity to delete comments.");
+    const keys = await this.plugin.purge("comment", id, { expectedHeads: [...options.expectedHeads] });
+    let moved = false;
+    for (const key of Array.isArray(keys) ? keys : []) {
+      if (!String(key).startsWith("comment/")) continue;
+      const removed = String(key).slice("comment/".length), located = this.locations.delete(removed);
+      this.bindings.delete(removed); moved ||= located;
+    }
+    if (moved && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+    this.schedule();
+    return keys;
+  }
   async reattach(id, anchor, options) {
     const root = this.journal.get("comment", id);
     if (!root || root.values.documentId !== id || root.values.parentId) throw new Error("Select a document thread root.");
@@ -338,13 +358,14 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     const title = group.kind === "document" ? record?.values.anchor?.quote || originalPath : record?.values.title;
     const participants = group.kind === "decision" ? [...(record?.values.eligible || []), ...(record?.values.editors || [])]
       : record?.assignees || (record?.values.assignee ? [record.values.assignee] : []);
+    // Legacy tombstones (`deleted`) are not comments: they add no author, activity or count.
     const valid = group.comments.filter(r => !conflict(r)), live = valid.filter(r => !r.values.deleted);
-    const authors = [...new Set(valid.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
+    const authors = [...new Set(live.map(r => r.values.owner).filter(Boolean))], mentioned = new Set();
     for (const comment of live) for (const login of mentions(comment.values.text || "", members)) mentioned.add(login);
     if (group.kind !== "document") for (const login of mentions([record?.values.title, record?.source?.text].filter(value => typeof value === "string").join("\n"), members)) mentioned.add(login);
     const people = new Set([record?.values.owner, ...participants, ...authors, ...mentioned].filter(Boolean));
     const ordered = [...live].sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
-    const lastActivity = valid.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
+    const lastActivity = live.map(touchedAt).reduce((latest, at) => at > latest ? at : latest, "");
     const target = who && who !== "@unassigned" ? who : actor;
     const relevance = !target ? [] : [
       authors.includes(target) && "author", record?.values.owner === target && "owner",

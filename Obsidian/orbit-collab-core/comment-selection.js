@@ -3,12 +3,16 @@ const { rectOf } = require("./comment-panel");
 const { t } = require("./i18n");
 // Does not focus itself. Captured immutable offsets outlive toolbar focus; a
 // subsequent action still verifies the original file/editor/source revision.
+// Loaded lazily: offline tests require this module without the Obsidian host.
+function icon(el, name) { try { require("obsidian").setIcon?.(el, name); } catch { /* No host icons: the label stays. */ } }
 class SelectionToolbar {
   constructor(doc, owner) {
     this.doc = doc; this.control = doc.createElement("button");
     this.control.type = "button"; this.control.className = "orbit-comment-selection"; this.control.hidden = true;
-    this.control.textContent = t("Comment on selection"); this.control.title = t("Comment on selection (Mod+Shift+M)");
-    this.control.setAttribute("aria-label", this.control.title); doc.body.appendChild(this.control);
+    // A small accent pill beside the selection: icon and a short label; the shortcut is in its tooltip.
+    const glyph = doc.createElement("span"); glyph.className = "orbit-comment-selection-icon"; this.control.appendChild(glyph); icon(glyph, "message-square-plus");
+    this.label = doc.createElement("span"); this.label.textContent = t("Comment on selection"); this.control.appendChild(this.label);
+    this.control.setAttribute("aria-label", t("Comment on selection (Mod+Shift+M)")); doc.body.appendChild(this.control);
     this.control.addEventListener("pointerdown", event => event.preventDefault());
     this.control.addEventListener("mousedown", event => event.preventDefault());
     this.control.addEventListener("click", () => this.activate());
@@ -20,7 +24,8 @@ class SelectionToolbar {
   show(snapshot) {
     if (this.disposed) return;
     this.snapshot = snapshot; this.control.hidden = false;
-    this.control.textContent = t(snapshot.refused ? "Use source mode for exact selection" : "Comment on selection");
+    this.label.textContent = t(snapshot.refused ? "Use source mode for exact selection" : "Comment on selection");
+    this.control.classList.toggle("is-refused", Boolean(snapshot.refused));
     this.place();
   }
   place() {

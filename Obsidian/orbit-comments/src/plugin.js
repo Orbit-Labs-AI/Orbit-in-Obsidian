@@ -4,78 +4,105 @@ const { Plugin, ItemView, MarkdownView, MarkdownRenderChild, Notice, setIcon } =
 const { digest, archivedPath } = require("../../orbit-collab-core/markdown");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { CommentsService } = require("../../orbit-collab-core/comments");
-const { renderDiscussion, openDiscussion } = require("../../orbit-collab-core/discussion");
-const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
+const { renderDiscussion, openDiscussion, excerpt } = require("../../orbit-collab-core/discussion");
+const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+const { moveNode } = require("../../orbit-collab-core/comment-panel");
 const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection");
 const { createCommentsExtension } = require("./editor-extension");
 const { trackReadingSelection, sectionTop } = require("./reading-selection");
 const { readingRail } = require("./margin");
-const { settingsFrom, addSettingsTab } = require("./settings");
-const { t, configureI18n } = require("../../orbit-collab-core/i18n");
+const { settingsFrom, addSettingsTab, LIST_FILTERS, LIST_SORTS } = require("./settings");
+const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const VIEW = "orbit-comments";
-// Sidebar kind filter over topics(); mention and request threads are task topics.
-const KINDS = Object.freeze([["all", "All threads"], ["document", "Document threads"], ["task", "Tasks and mentions"], ["decision", "Decision threads"]]);
-const KIND_LABELS = Object.freeze({ task: "Task thread", mention: "Mention thread", request: "Request thread", decision: "Decision thread" });
+// The comments page filters threads by state and sorts them in document order or by latest activity.
+const FILTERS = Object.freeze([["open", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]]);
+const SORTS = Object.freeze([["position", "Document order"], ["recent", "Newest"]]);
+// Threads on items inside the document (tasks, mentions, decisions) carry a highlighter chip; passages quote their text.
+const KIND_CHIPS = Object.freeze({ task: ["Task", "blue"], mention: ["Mention", "purple"], request: ["Request", "cyan"], decision: ["Decision", "orange"] });
 const CHANGED = "Source or identity changed. Capture the passage again.";
+const FLASH_MS = 1700;
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag); el.className = className;
   if (text !== undefined) el.textContent = t(text); parent.appendChild(el); return el;
 }
-function button(parent, label, action) {
-  const el = node(parent, "button", "", label); el.type = "button"; el.addEventListener("click", action); return el;
+function button(parent, label, action, className = "") {
+  const el = node(parent, "button", className, label); el.type = "button"; el.addEventListener("click", action); return el;
 }
+// Icon-only buttons are named by aria-label, which Obsidian shows as their tooltip.
+function iconButton(parent, icon, label, action, className = "") {
+  const el = node(parent, "button", `orbit-ui-icon-btn ${className}`.trim()); el.type = "button";
+  el.setAttribute("aria-label", t(label)); setIcon(el, icon); el.addEventListener("click", action); return el;
+}
+const fileName = path => String(path || "").split("/").pop().replace(/\.md$/i, "");
+const ordered = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
+
+// The document comments page (right sidebar): a fixed header (title, count, filter, new comment, sort, close) over
+// one scrolling list of thread cards. Each card quotes its passage as a highlighter line (whole-document threads show
+// the file chip) and renders the thread expanded. Drafts live in this view until it closes.
 class CommentsView extends ItemView {
   constructor(leaf, plugin) {
-    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.kind = "all"; this.drafts = new Map(); this.threads = new Map(); this.alive = false;
+    super(leaf); this.plugin = plugin; this.path = ""; this.topicId = ""; this.reattachId = "";
+    this.drafts = new Map(); this.threads = new Map(); this.lines = new Map(); this.alive = false;
+    const settings = plugin?.settings || {};
+    this.filter = LIST_FILTERS.includes(settings.listFilter) ? settings.listFilter : "open";
+    this.sort = LIST_SORTS.includes(settings.listSort) ? settings.listSort : "position";
   }
   getViewType() { return VIEW; }
   getDisplayText() { return t("Document comments"); }
   getIcon() { return "messages-square"; }
   async onOpen() {
     this.alive = true; this.contentEl.classList.add("orbit-comments-view");
+    if (!this.path) { try { this.path = this.plugin.activeMarkdown?.()?.file?.path || ""; } catch { this.path = ""; } }
     const header = node(this.contentEl, "header", "orbit-comments-header");
-    node(header, "h3", "", "Document comments");
+    const row = node(header, "div", "orbit-comments-header-row");
+    const title = node(row, "h3", "orbit-comments-title");
+    node(title, "span", "", "Comments"); this.countEl = node(title, "span", "orbit-ui-count");
+    iconButton(row, "message-square-plus", "Comment on the selection or the whole document", () => { void this.plugin.run?.(() => this.plugin.captureActive(true)); });
+    this.sortButton = iconButton(row, "arrow-up-down", "Sort", () => this.sortMenu());
+    iconButton(row, "x", "Close", () => { try { this.leaf?.detach?.(); } catch { /* Already closed. */ } });
     this.pathEl = node(header, "p", "orbit-comments-path");
-    button(header, "All threads", () => { this.path = ""; this.topicId = ""; this.refresh(); });
-    button(header, "Comment on active document", () => { void this.plugin.run(() => this.plugin.captureActive(false)); });
-    this.kindSelect = node(header, "select", "dropdown orbit-comments-kind");
-    for (const [value, label] of KINDS) node(this.kindSelect, "option", "", label).value = value;
-    this.kindSelect.value = this.kind; this.kindSelect.setAttribute("aria-label", t("Thread kind"));
-    this.kindSelect.addEventListener("change", () => { this.kind = this.kindSelect.value; this.refresh(); });
-    this.banner = node(this.contentEl, "p", "orbit-comments-status"); this.banner.setAttribute("role", "status");
-    // Inline in the sidebar (normal flow), shown only while a passage is captured.
-    this.compose = node(this.contentEl, "section", "orbit-comments-compose"); this.compose.hidden = true;
-    this.captureLabel = node(this.compose, "p", "orbit-comments-path");
-    this.quote = node(this.compose, "blockquote", "orbit-comments-quote");
-    this.editor = createLiveEditor(this.app, this.compose, { owner: this, value: "", placeholder: t("Markdown and LaTeX are supported."),
+    setIcon(node(this.pathEl, "span", ""), "file-text"); this.pathText = node(this.pathEl, "span", "");
+    this.filterEl = node(header, "div", "orbit-ui-segmented orbit-comments-filter"); this.filterEl.setAttribute("role", "group");
+    this.filterEl.setAttribute("aria-label", t("Filter"));
+    this.filterButtons = new Map(FILTERS.map(([value, label]) => [value, button(this.filterEl, label, () => this.setFilter(value))]));
+    this.banner = node(this.contentEl, "p", "orbit-ui-banner orbit-comments-status"); this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
+    // Inline (normal flow), shown only while a passage is captured.
+    this.compose = node(this.contentEl, "section", "orbit-ui-card orbit-comments-compose"); this.compose.hidden = true;
+    this.captureLabel = node(this.compose, "p", "orbit-comments-compose-title");
+    this.quote = node(this.compose, "div", "orbit-comments-quote"); this.quoteText = node(this.quote, "span", "orbit-comments-quote-text");
+    this.editor = createLiveEditor(this.app, this.compose, { owner: this, value: "", placeholder: t("Comment… (Markdown and math supported)"),
       sourcePath: () => this.capture?.anchor.path || "", className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
-      onSubmit: () => { if (!this.post.disabled) void this.submit(); }, onEscape: () => this.cancelCapture() });
+      onSubmit: () => { if (!this.post.disabled && !this.reattachId) void this.submit(); }, onEscape: () => this.cancelCapture() });
     const actions = node(this.compose, "div", "orbit-comments-compose-actions");
-    this.post = button(actions, "Post document comment", () => { void this.submit(); }); this.post.classList.add("mod-cta");
-    this.reattach = button(actions, "Attach selected thread to this passage", () => { void this.submit(true); });
-    button(actions, "Cancel capture (keep text)", () => this.cancelCapture());
+    this.hint = node(actions, "span", "orbit-discussion-hint"); this.hint.textContent = SUBMIT_SHORTCUT;
+    button(actions, "Cancel", () => this.cancelCapture(), "orbit-ui-btn mod-quiet mod-small");
+    this.reattach = button(actions, "Attach here", () => { void this.submit(true); }, "orbit-ui-btn mod-primary mod-small");
+    this.post = button(actions, "Send", () => { void this.submit(); }, "orbit-ui-btn mod-primary mod-small");
+    this.post.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+    this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status");
     this.list = node(this.contentEl, "div", "orbit-comments-threads");
     for (const event of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(event, () => this.refresh()));
     this.refresh();
   }
   stage(anchor, api, actor, geometry = null) {
     this.capture = { anchor, api, actor, geometry }; this.failure = "";
-    this.captureLabel.textContent = anchor.path; this.quote.textContent = anchor.quote || t("Whole document");
+    this.quoteText.textContent = anchor.quote ? excerpt(anchor.quote, 600) || anchor.quote : t("Whole document"); this.quote.classList.toggle("is-document", !anchor.quote);
     this.path = anchor.path; this.refresh(); this.editor.refreshPreview(); this.editor.layout();
     try { this.compose.scrollIntoView?.({ block: "nearest" }); } catch { /* Detached view. */ }
-    this.editor.focus();
+    if (this.reattachId) this.reattach.focus?.(); else this.editor.focus();
   }
-  cancelCapture() { this.capture = null; this.failure = ""; this.refresh(); }
+  cancelCapture() { this.capture = null; this.reattachId = ""; this.failure = ""; this.refresh(); }
   showFailure(message) { this.failure = message; this.refresh(); }
   async submit(reattach = false) {
     if (this.busy || !this.capture) return;
-    const capture = this.capture, text = this.editor.getValue();
+    const capture = this.capture, text = this.editor.getValue(), target = reattach ? this.reattachId : "";
+    if (reattach && !target) return;
     this.busy = true; this.refresh();
     try {
       if (!this.alive) throw new Error("Identity or view changed. Recapture the passage; your text is kept.");
-      const result = await this.plugin.postCapture(capture, text, reattach ? this.topicId : "");
+      const result = await this.plugin.postCapture(capture, text, target);
       if (this.alive) {
-        this.failure = ""; this.topicId = result.id;
+        this.failure = ""; this.topicId = result.id; this.reattachId = "";
         if (this.capture === capture) this.capture = null;
         if (!reattach && this.editor.getValue() === text) this.editor.setValue("");
         // The append already succeeded; navigation failure must not invite a duplicate post.
@@ -85,78 +112,143 @@ class CommentsView extends ItemView {
       if (this.alive) this.failure = t("Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
     } finally { this.busy = false; if (this.alive) this.refresh(); }
   }
+  setFilter(value) {
+    if (this.filter === value) return;
+    this.filter = value; this.failure = ""; void this.plugin.updateSettings?.({ listFilter: value }); this.refresh();
+  }
+  setSort(value) {
+    if (this.sort === value) return;
+    this.sort = value; this.failure = ""; void this.plugin.updateSettings?.({ listSort: value }); this.refresh();
+  }
+  sortMenu() {
+    const { Menu } = require("obsidian");
+    if (typeof Menu !== "function") return;
+    const menu = new Menu();
+    for (const [value, label] of SORTS) menu.addItem(item => item.setTitle(t(label)).setChecked(this.sort === value).onClick(() => this.setSort(value)));
+    const rect = this.sortButton.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  }
+  // Reattach a detached thread: the next passage captured in this document goes to this view's composer.
+  startReattach(id) { this.reattachId = this.reattachId === id ? "" : id; this.topicId = this.reattachId || this.topicId; this.refresh(); }
+  // Document order: whole-document threads first, then passages by line (a passage being rechecked keeps its last
+  // known line), then threads whose text moved away. Items inside the document follow their source line.
+  position(topic) {
+    const kind = topic.topicKind || topic.kind, anchor = topic.record?.values?.anchor;
+    if (kind === "document") {
+      if (anchor?.kind === "document") return [0, 0, 0];
+      const line = topic.source?.status === "attached" ? topic.source.line : this.lines.get(topic.id);
+      return Number.isInteger(line) ? [1, line, Number(topic.source?.from ?? anchor?.from ?? 0)] : [2, 0, Number(anchor?.from || 0)];
+    }
+    const line = topic.record?.source?.line;
+    return Number.isInteger(line) ? [1, line, 0] : [2, 0, 0];
+  }
   refresh() {
     if (!this.alive) return;
     const api = this.plugin.provider();
-    this.pathEl.textContent = this.path || t("All threads");
-    if (this.kindSelect.value !== this.kind) this.kindSelect.value = this.kind;
-    this.banner.hidden = Boolean(api) && !this.failure;
+    this.pathText.textContent = this.path ? fileName(this.path) : t("No document open"); this.pathEl.title = this.path;
+    for (const [value, el] of this.filterButtons) el.setAttribute("aria-pressed", String(this.filter === value));
+    const composing = Boolean(this.capture), reattaching = composing && Boolean(this.reattachId);
+    this.banner.hidden = Boolean(api) && (!this.failure || composing);
     this.banner.textContent = this.failure || t("Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.");
-    if (!this.composeStatus) { this.composeStatus = node(this.compose, "p", "orbit-comments-status"); this.composeStatus.setAttribute("role", "status"); }
     this.composeStatus.textContent = this.failure || (!api ? this.banner.textContent : "");
-    this.compose.hidden = !this.capture;
-    this.post.disabled = this.busy || !api || !this.capture || api !== this.capture.api || api.getActor() !== this.capture.actor;
-    const selected = api?.get("comment", this.topicId);
-    this.reattach.hidden = !this.capture || !selected || selected.values.owner !== api?.getActor();
-    this.reattach.disabled = this.post.disabled || !selected || Object.keys(selected.conflicts || {}).length > 0;
+    this.compose.hidden = !composing;
+    this.captureLabel.textContent = t(reattaching ? "Attach the thread to this passage" : "New comment");
+    this.editor.el.hidden = reattaching; this.hint.hidden = reattaching; this.post.hidden = reattaching; this.reattach.hidden = !reattaching;
+    this.post.disabled = this.busy || !api || !composing || api !== this.capture.api || api.getActor() !== this.capture.actor;
+    const selected = this.reattachId ? api?.get("comment", this.reattachId) : null;
+    this.reattach.disabled = this.post.disabled || !selected || selected.values.owner !== api?.getActor() || Object.keys(selected.conflicts || {}).length > 0;
     let topics = [];
-    try { topics = api?.comments.query({ path: this.path })?.filter(topic => this.kind === "all" || (topic.topicKind || topic.kind) === this.kind) || []; }
+    try { topics = this.path ? api?.comments.query({ path: this.path }) || [] : []; }
     catch { this.banner.hidden = false; this.banner.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
+    // A thread with nothing left to read (only legacy deleted markers) is not listed.
+    topics = topics.filter(topic => !Array.isArray(topic.comments) || topic.comments.some(comment => !comment.values?.deleted));
+    for (const topic of topics) if (topic.source?.status === "attached" && Number.isInteger(topic.source.line)) this.lines.set(topic.id, topic.source.line);
+    const open = topics.filter(topic => !topic.resolved).length;
+    this.countEl.textContent = String(open); this.countEl.hidden = !open;
+    const shown = topics.filter(topic => this.filter === "all" || (this.filter === "resolved") === Boolean(topic.resolved));
+    const sorted = this.sort === "recent" ? [...shown].sort((a, b) => String(b.lastActivity || "").localeCompare(String(a.lastActivity || "")))
+      : [...shown].sort((a, b) => ordered(this.position(a), this.position(b)));
     const active = this.contentEl.ownerDocument.activeElement;
     for (const entry of this.threads.values()) entry.used = false;
-    this.empty?.remove();
-    for (const topic of topics) {
+    this.empty?.remove(); this.empty = null;
+    sorted.forEach((topic, index) => {
       const topicKind = topic.topicKind || topic.kind, key = topicKind === "document" ? topic.id : `${topicKind}:${topic.id}`;
       let entry = this.threads.get(key);
       const sourcePath = topic.source?.path || "";
       if (entry && entry.sourcePath !== sourcePath) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); entry = null; }
       if (!entry) { entry = this.thread(topic, topicKind, sourcePath); this.threads.set(key, entry); }
-      entry.used = true; entry.card.hidden = false;
-      if (topicKind === "document") this.describeDocument(entry, topic);
-      else {
-        entry.kindLabel.textContent = t(KIND_LABELS[topic.kind] || KIND_LABELS[topicKind] || KIND_LABELS.task);
-        // Titles are user content; only the missing-topic placeholder is translated.
-        entry.title.textContent = topic.record ? topic.title : t("Unavailable topic");
-        entry.state.textContent = sourcePath || topic.path || "";
-      }
+      entry.used = true;
+      // Move a card only when the order changed: a moved element would lose the focus of a reply being written.
+      if (this.list.children[index] !== entry.card) moveNode(this.list, entry.card, this.list.children[index] || null);
+      try { this.describe(entry, topic, topicKind, api); } catch { /* The thread below still renders. */ }
       entry.cleanup.refresh();
-    }
+    });
     for (const [key, entry] of this.threads) if (!entry.used) { entry.cleanup(); entry.card.remove(); this.threads.delete(key); }
-    if (!topics.length) this.empty = node(this.list, "p", "orbit-comments-status", ["all", "document"].includes(this.kind) ? "No document threads here. Select source text or comment on the whole document." : "No threads of this kind here.");
-    if (active && this.contentEl.contains(active)) active.focus();
+    if (!sorted.length) this.empty = node(this.list, "div", "orbit-ui-empty orbit-comments-empty", !this.path ? "Open a document to see its comments."
+      : !topics.length ? "No comments in this document yet. Select some text and click “Comment” to start." : this.filter === "resolved" ? "No resolved comments." : "No unresolved comments.");
+    if (active && this.contentEl.contains(active) && this.contentEl.ownerDocument.activeElement !== active) active.focus?.({ preventScroll: true });
   }
-  // One card per thread: document threads can be selected for reattachment; task, mention and decision
-  // threads link to their Board card or decision.
+  // One card per thread: the passage (or file, or item) on top, then the expanded thread.
   thread(topic, topicKind, sourcePath) {
-    const card = node(this.list, "article", `orbit-comments-sticky${topicKind === "document" ? "" : " is-topic"}`), entry = { card, sourcePath };
-    if (topicKind === "document") {
-      entry.title = button(card, "Select thread", () => { this.topicId = topic.id; this.refresh(); });
-      entry.quote = node(card, "blockquote", "orbit-comments-quote");
-      entry.state = node(card, "p", "orbit-comments-status");
-      button(card, "Open source", () => { void this.plugin.run(() => this.plugin.provider().comments.open(topic.id, { source: true })); });
-    } else {
-      entry.kindLabel = node(card, "p", "orbit-comments-kind-label");
-      entry.title = node(card, "p", "orbit-comments-topic-title");
-      entry.state = node(card, "p", "orbit-comments-path");
-      button(card, topicKind === "decision" ? "Open decision" : "Open in Board", () => { void this.plugin.run(() => this.plugin.openTopic(topicKind, topic.id)); });
-    }
-    const key = `${topicKind}:${topic.id}`;
-    if (!this.drafts.has(key)) this.drafts.set(key, { text: "", open: false, parentId: "" });
-    entry.cleanup = renderDiscussion(card, { app: this.app, owner: this, topicKind, topicId: topic.id, sourcePath, drafts: this.drafts });
+    const card = node(this.list, "article", "orbit-ui-card orbit-comments-sticky"), entry = { card, sourcePath };
+    card.dataset.kind = topicKind;
+    entry.head = node(card, "div", "orbit-comments-card-head");
+    const body = node(card, "div", "orbit-comments-card-thread");
+    entry.cleanup = renderDiscussion(body, { app: this.app, owner: this, topicKind, topicId: topic.id, sourcePath, drafts: this.drafts, initiallyOpen: true, collapsed: false, peek: 0 });
     return entry;
   }
-  describeDocument(entry, topic) {
-    entry.card.classList.toggle("is-selected", this.topicId === topic.id);
-    entry.title.textContent = topic.source.path || topic.originalPath || t("Unavailable topic");
-    entry.title.setAttribute("aria-pressed", String(this.topicId === topic.id));
-    entry.quote.textContent = topic.record?.values.anchor?.quote || t("Whole document");
-    const states = { attached: "Attached passage", detached: "Detached — source or context changed", ambiguous: "Ambiguous — duplicate source or passage", pending: "Rechecking source…" };
-    entry.state.textContent = `${t(states[topic.source.status] || states.detached)}${topic.resolved ? ` · ${t("Resolved thread")}` : ""}`;
+  describe(entry, topic, kind, api) {
+    const resolved = Boolean(topic.resolved), status = topic.source?.status || "detached", anchor = topic.record?.values?.anchor;
+    const own = Boolean(topic.record?.values?.owner) && topic.record.values.owner === api?.getActor?.();
+    entry.card.classList.toggle("is-resolved", resolved);
+    entry.card.classList.toggle("is-selected", Boolean(this.topicId) && this.topicId === topic.id);
+    const signature = JSON.stringify([kind, topic.kind, topic.title, anchor?.kind, anchor?.quote, topic.source?.path || topic.originalPath, status, resolved, own, Boolean(topic.record), this.reattachId === topic.id, language()]);
+    if (entry.signature === signature) return;
+    entry.signature = signature;
+    const head = entry.head; head.replaceChildren();
+    if (kind === "document") {
+      if (anchor?.kind === "document" || !anchor?.quote) {
+        const file = button(head, undefined, () => this.show(topic), "orbit-ui-chip orbit-comments-file"); file.dataset.tone = "accent";
+        setIcon(node(file, "span", ""), "file-text"); node(file, "span", "").textContent = fileName(topic.source?.path || topic.originalPath || this.path);
+        file.title = t("Whole document");
+      } else {
+        const quote = button(head, undefined, () => this.show(topic), "orbit-comments-quote");
+        // Markdown markers are dropped for reading; the anchor keeps the exact source.
+        node(quote, "span", "orbit-comments-quote-text").textContent = excerpt(anchor.quote, 600) || anchor.quote; quote.title = t("Show in the document");
+      }
+    } else {
+      const [label, tone] = KIND_CHIPS[topic.kind] || KIND_CHIPS[kind] || KIND_CHIPS.task;
+      node(head, "span", "orbit-ui-chip", label).dataset.tone = tone;
+      const quote = button(head, undefined, () => this.show(topic), "orbit-comments-quote is-topic");
+      node(quote, "span", "orbit-comments-quote-text").textContent = topic.record ? excerpt(topic.title, 400) || t("Untitled topic") : t("Unavailable topic");
+      quote.title = t("Show in the document");
+      if (topic.record) iconButton(node(head, "div", "orbit-comments-card-tools"), "panel-right-open", "Open details", () => { void this.plugin.run?.(() => this.plugin.openTopic(kind, topic.id)); }, "mod-small");
+    }
+    if (resolved) node(head, "span", "orbit-ui-chip", "Resolved").dataset.tone = "green";
+    if (kind !== "document" || status === "attached") return;
+    const state = node(head, "p", "orbit-comments-state");
+    if (this.reattachId === topic.id) {
+      node(state, "span", "", "Select the new passage in the document, then click “Comment”.");
+      button(state, "Cancel", () => this.startReattach(topic.id), "orbit-ui-btn mod-quiet mod-small");
+      return;
+    }
+    setIcon(node(state, "span", ""), status === "pending" ? "loader" : "alert-triangle");
+    node(state, "span", "", status === "pending" ? "Checking the source…" : status === "ambiguous" ? "This passage appears more than once in the document." : "The commented text was changed or removed.");
+    if (own && status !== "pending") button(state, "Reattach", () => this.startReattach(topic.id), "orbit-ui-btn mod-small");
+  }
+  // The quote shows the passage in the document (scrolled and briefly flashed); items open at their source line.
+  show(topic) {
+    const kind = topic.topicKind || topic.kind;
+    void this.plugin.run?.(async () => {
+      if (kind === "document") return this.plugin.reveal(topic.id);
+      if (topic.record?.source?.path) return this.plugin.requireProvider().workspace.openSource(topic.id);
+      return this.plugin.openTopic(kind, topic.id);
+    });
   }
   async onClose() {
     this.alive = false; this.editor?.destroy();
     for (const entry of this.threads.values()) entry.cleanup();
-    this.threads.clear(); this.drafts.clear(); this.capture = null; this.contentEl.replaceChildren();
+    this.threads.clear(); this.drafts.clear(); this.capture = null; this.reattachId = ""; this.contentEl.replaceChildren();
   }
 }
 class PassageBubble extends MarkdownRenderChild {
@@ -202,6 +294,8 @@ class OrbitCommentsPlugin extends Plugin {
       if (file?.extension === "md") for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) {
         // Restored workspaces may still contain Obsidian DeferredView instances.
         if (typeof leaf.view?.refresh !== "function") continue;
+        // A pending reattach (and an inline error) belongs to the document it started in.
+        if (leaf.view.path !== file.path && !leaf.view.capture) { leaf.view.reattachId = ""; leaf.view.failure = ""; }
         leaf.view.path = file.path; leaf.view.topicId = ""; leaf.view.refresh();
       }
     }));
@@ -217,6 +311,10 @@ class OrbitCommentsPlugin extends Plugin {
       renderDiscussion: (parent, options) => this.renderDiscussion(parent, options), openDiscussion: options => this.openDiscussion(options),
       capture: request => comments().capture(request), add: request => comments().add(request),
       edit: (id, patch, options) => comments().edit(id, patch, options),
+      // True deletion of your own comment with its replies and reactions (no placeholder remains).
+      remove: (id, options) => comments().remove(id, options),
+      // Opens the document at a thread's passage and briefly flashes it.
+      reveal: topicId => this.reveal(topicId),
       resolve: (id, resolved, options) => comments().resolve(id, resolved, options),
       reattach: (id, anchor, options) => comments().reattach(id, anchor, options),
       react: (id, value, options) => comments().react(id, value, options),
@@ -281,7 +379,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (!this.active) return false;
       const message = t(error?.message || "Comments need attention. Refresh Identity and review diagnostics.");
       const view = this.app.workspace.getLeavesOfType?.(VIEW)?.map(leaf => leaf.view).find(view => view?.alive && typeof view.showFailure === "function");
-      if (view) view.showFailure(message); else new Notice(`${t("Document comments")}: ${message}`);
+      if (view) view.showFailure(message); else new Notice(t("{field}: {value}", { field: t("Document comments"), value: message }));
       return false;
     }
   }
@@ -305,14 +403,38 @@ class OrbitCommentsPlugin extends Plugin {
     if (!leaf) { leaf = this.app.workspace.getRightLeaf(false); if (!leaf) throw new Error("Right sidebar is unavailable."); await leaf.setViewState({ type: VIEW, active: reveal }); }
     await leaf.loadIfDeferred?.();
     if (!this.active || typeof leaf.view?.refresh !== "function") throw new Error("Right sidebar is unavailable.");
-    // A kind filter must not hide the thread being opened.
-    if (topicId && leaf.view.kind && leaf.view.kind !== "document") leaf.view.kind = "all";
-    leaf.view.path = path; leaf.view.topicId = topicId; leaf.view.refresh(); if (reveal) await this.app.workspace.revealLeaf(leaf);
-    if (!topicId) return leaf.view;
-    const thread = leaf.view.threads?.get(topicId)?.cleanup;
+    const view = leaf.view;
+    if (topicId) {
+      // The state filter must not hide the thread being opened (this does not change the saved filter), and the
+      // opened thread shows all of its comments.
+      const resolved = Boolean(api.get("comment", topicId)?.values.resolved);
+      if (view.filter && view.filter !== "all" && (view.filter === "resolved") !== resolved) view.filter = "all";
+      const draft = view.drafts?.get(`document:${topicId}`);
+      if (draft) draft.folded = false;
+    }
+    view.path = path; view.topicId = topicId; view.refresh(); if (reveal) await this.app.workspace.revealLeaf(leaf);
+    if (!topicId) return view;
+    const entry = view.threads?.get(topicId), thread = entry?.cleanup;
     if (!thread) throw new Error("Document thread is unavailable.");
+    try { entry.card?.scrollIntoView?.({ block: "nearest" }); } catch { /* Detached view. */ }
     thread.open({ focus, scroll: true });
     return () => thread.close();
+  }
+  // Opens the document at the thread's passage, then flashes the passage once the leaf has scrolled to it.
+  async reveal(topicId) {
+    const api = this.requireProvider();
+    await api.comments.open(topicId, { source: true });
+    setTimeout(() => this.flashThread(topicId), 180);
+  }
+  flashThread(topicId) {
+    if (!this.active || !topicId) return;
+    this.flashing = { id: topicId, until: Date.now() + FLASH_MS };
+    this.flashCommentEditors?.(topicId);
+    // Reading view: the overlay bars of that thread (redraws while flashing keep the mark, see reading-selection).
+    const docs = new Set(this.app.workspace.getLeavesOfType?.("markdown").map(leaf => leaf.view?.containerEl?.ownerDocument).filter(Boolean));
+    for (const doc of docs) for (const line of doc.body?.querySelectorAll?.(".orbit-comment-reading-line") || []) {
+      if ((line.dataset.orbitTopics || "").split(" ").includes(topicId)) line.classList.add("is-flash");
+    }
   }
   async openTopic(kind, id) {
     const decision = kind === "decision", api = this.app.plugins?.plugins?.[decision ? "orbit-decisions" : "orbit-board"]?.api;
@@ -327,9 +449,11 @@ class OrbitCommentsPlugin extends Plugin {
     if (reattachId) return api.comments.reattach(reattachId, capture.anchor, { expectedSourceHash: capture.anchor.documentHash, expectedHeads: api.get("comment", reattachId)?.heads });
     return api.comments.add({ topicKind: "document", anchor: capture.anchor, text, expectedSourceHash: capture.anchor.documentHash, expectedTopicHeads: [] });
   }
-  // A visible margin takes the new comment as a draft note; otherwise the sidebar composer does.
+  // A visible margin takes the new comment as a draft note; otherwise the sidebar composer does. While the comments
+  // page waits for a passage to reattach a thread to, the capture always goes there.
   async stageCapture(anchor, api, actor, { view = null, kind = "editor", element = null, ref = null, geometry = null } = {}) {
-    for (const rail of this.rails || []) {
+    const reattaching = (this.app.workspace.getLeavesOfType?.(VIEW) || []).some(leaf => leaf.view?.alive && leaf.view.reattachId);
+    if (!reattaching) for (const rail of this.rails || []) {
       if (!rail.shown || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
       if (rail.compose({ anchor, api, actor }, ref)) return rail;
     }
@@ -450,7 +574,7 @@ class OrbitCommentsPlugin extends Plugin {
     this.applySettings();
     // Saves run in order and always write the newest values.
     this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(this.settings) : undefined)
-      .catch(() => { if (this.active) new Notice(`${t("Document comments")}: ${t("Comments settings were not saved.")}`); });
+      .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
   applySettings() {

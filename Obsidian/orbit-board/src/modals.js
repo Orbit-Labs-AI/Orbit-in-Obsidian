@@ -1,10 +1,38 @@
 "use strict";
 
-// BoardModal base class and generic Board dialogs.
-const { Modal, Component } = require("obsidian");
+// BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
+const { Modal, Component, setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { newId } = require("./core");
-const { element, asyncButton, input, property, conflicted, copy, changedFields, assertUnchanged } = require("./ui");
+const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = require("./ui");
+
+// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small.
+function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
+  const node = element(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
+  node.type = "button";
+  if (icon) setIcon?.(element(node, "span", "orbit-board-glyph"), icon);
+  if (label) element(node, "span", "orbit-board-button-label", label);
+  if (title) node.title = t(title);
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
+// Kit form field: a muted label above the control that `build` appends, then optional help.
+function kitField(parent, label, build, { wide = false, help = "", className = "" } = {}) {
+  const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  element(wrap, "span", "orbit-ui-field-label", label);
+  const control = build(wrap);
+  if (help) element(wrap, "span", "orbit-ui-field-help", help);
+  return control;
+}
+
+// Highlighter pill; text is a translation key unless `raw` is set (user content is never translated).
+function chip(parent, text, tone = "gray", raw = false) {
+  const node = element(parent, "span", "orbit-ui-chip");
+  node.textContent = raw ? String(text) : t(text);
+  node.dataset.tone = tone;
+  return node;
+}
 
 class BoardModal extends Modal {
   constructor(plugin) {
@@ -14,13 +42,68 @@ class BoardModal extends Modal {
     this.renderOwner = new Component(); this.renderOwner.load();
   }
 
-  mount(title) {
+  // Kit skeleton: size "wide" | "narrow" | "" (760px). The hero carries the title; sections follow; a sticky footer ends the body.
+  mount(title, size = "") {
     this.disposed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
+    if (size) this.modalEl.classList.add(`mod-${size}`);
     this.contentEl.classList.add("orbit-board-modal");
-    this.modalEl.classList.add("orbit-board-modal-shell");
     this.modalEl.setAttribute("aria-label", t(title));
-    this.heading = element(this.contentEl, "h2", "", title);
+    this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
+    this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
     this.plugin.modals.add(this);
+    this.bindPrimaryKey();
+  }
+
+  // Cmd/Ctrl+Enter runs the footer's primary action. A focused comment composer keeps the shortcut for posting.
+  bindPrimaryKey() {
+    if (this.primaryKeyBound) return;
+    this.primaryKeyBound = true;
+    const run = () => {
+      const active = this.contentEl.ownerDocument?.activeElement;
+      if (active?.closest?.(".orbit-discussion")) return false;
+      if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
+      return true;
+    };
+    // Key names are identifiers, not UI text, so they stay out of the translation catalogs (single quotes).
+    if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
+    else this.modalEl.addEventListener?.("keydown", event => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && run()) event.preventDefault();
+    });
+  }
+
+  // Footer: secondary and destructive actions start, cancel and one primary action end.
+  footer(parent = this.contentEl) {
+    const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
+    const start = element(bar, "div", "orbit-board-dialog-actions");
+    element(bar, "span", "orbit-ui-spacer");
+    const end = element(bar, "div", "orbit-board-dialog-actions");
+    return { bar, start, end };
+  }
+
+  // One status line per dialog: errors from explicit actions and read-only reasons, never a toast.
+  statusLine(parent = this.contentEl) {
+    const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
+    node.setAttribute("role", "status");
+    node.hidden = true;
+    return node;
+  }
+
+  setStatus(node, message, tone = "warning") {
+    if (!node) return;
+    node.textContent = message ? t(message) : "";
+    node.dataset.tone = tone;
+    node.hidden = !message;
+  }
+
+  // Explicit actions report errors in the dialog's status line; `plugin.run` keeps the busy state.
+  attempt(label, action, control) {
+    return this.plugin.run(label, async () => {
+      this.error = "";
+      try { await action(); }
+      catch (error) { this.error = t("{field}: {value}", { field: t(label), value: errorText(error) }); }
+      if (!this.disposed) this.showError?.(this.error);
+    }, control);
   }
 
   watch(callback) {
@@ -49,59 +132,101 @@ class SaveViewModal extends BoardModal {
   }
 
   onOpen() {
-    this.mount("Save a shared view");
-    element(this.contentEl, "p", "orbit-board-help", "Shares the filters, grouping and sort captured when this dialog opened. Include archived is local and is not saved. @me means each reader's own identity.");
-    this.name = input(property(this.contentEl, "View name"), "text", this.previous?.values.name || "");
+    this.mount("Save a shared view", "narrow");
+    element(this.hero, "p", "orbit-board-dialog-lead", "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.");
+    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
+    this.name = kitField(form, "View name", wrap => input(wrap, "text", this.previous?.values.name || ""));
     this.name.required = true;
+    this.name.placeholder = t("For example: Open tasks this week");
     const own = this.previous && this.previous.values.owner === this.plugin.snapshot().actor && !conflicted(this.previous);
-    this.overwrite = input(property(this.contentEl, "Update the selected view", own ? "Only its owner can update it. Leave unchecked to save a copy." : "This view is not editable by you; save a new copy."), "checkbox", false);
+    const row = element(form, "label", "orbit-board-check-row");
+    // Updating applies only while a saved view is selected.
+    row.hidden = !this.previous;
+    this.overwrite = input(row, "checkbox", false);
+    const text = element(row, "span", "orbit-board-check-text");
+    element(text, "span", "", "Update the selected view");
+    element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
     this.overwrite.disabled = !own;
-    this.banner = element(this.contentEl, "p", "orbit-board-banner");
-    this.save = asyncButton(this.plugin, this.contentEl, "Save view", async () => {
-      const api = await this.plugin.readyProvider(true);
-      const name = this.name.value.trim();
-      if (!name) throw new Error("Enter a view name.");
-      const draft = { name, filters: this.state.filters, groupBy: this.state.groupBy, sortBy: this.state.sortBy };
-      let id = newId();
-      let patch = draft;
-      if (this.overwrite.checked) {
-        if (!this.previous) throw new Error("Choose a view to update first.");
-        id = this.previous.id;
-        const current = api.get("view", id);
-        if (!current || current.values.owner !== api.getActor() || conflicted(current)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
-        patch = changedFields(this.previous.values, draft);
-        assertUnchanged(this.previous.values, current.values, Object.keys(patch));
-      }
-      if (Object.keys(patch).length) await api.mutate("view", id, patch);
-      // No toast: the saved view becomes the selected view in the Board header.
-      this.view.selectedViewId = id;
-      this.plugin.notify();
-      this.close();
-    }, "mod-cta");
+    element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
+    this.banner = this.statusLine(form);
+    const { end } = this.footer(form);
+    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    this.save = this.primary = kitButton(end, "Save view", null, { mods: ["primary"] });
+    this.save.type = "submit";
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void this.attempt("Save view", () => this.submit(), this.save);
+    });
     const update = () => {
       const snapshot = this.plugin.snapshot();
-      this.banner.textContent = t(snapshot.canWrite ? "Shared views are visible to all collaborators; names and filters are not private." : snapshot.reason);
+      if (!this.error) this.setStatus(this.banner, snapshot.canWrite ? "" : snapshot.reason);
       this.save.disabled = !snapshot.canWrite || this.save.dataset.busy === "true";
     };
+    this.showError = message => message ? this.setStatus(this.banner, message, "error") : update();
     this.watch(update);
     update();
+    this.name.focus();
+  }
+
+  async submit() {
+    const api = await this.plugin.readyProvider(true);
+    const name = this.name.value.trim();
+    if (!name) throw new Error("Enter a view name.");
+    const draft = { name, filters: this.state.filters, groupBy: this.state.groupBy, sortBy: this.state.sortBy };
+    let id = newId();
+    let patch = draft;
+    if (this.overwrite.checked) {
+      if (!this.previous) throw new Error("Choose a view to update first.");
+      id = this.previous.id;
+      const current = api.get("view", id);
+      if (!current || current.values.owner !== api.getActor() || conflicted(current)) throw new Error("This view is unavailable, conflicted or belongs to another member. Save a copy instead.");
+      patch = changedFields(this.previous.values, draft);
+      assertUnchanged(this.previous.values, current.values, Object.keys(patch));
+    }
+    if (Object.keys(patch).length) await api.mutate("view", id, patch);
+    // No toast: the saved view becomes the selected view in the Board header.
+    this.view.selectedViewId = id;
+    this.plugin.notify();
+    this.close();
   }
 }
 
+// Scan scope (watched folders): one vault-relative folder per line.
 class ScopeModal extends BoardModal {
   onOpen() {
-    this.mount("Watched folders");
+    this.mount("Scan scope", "narrow");
     const service = this.plugin.provider()?.workspace;
-    if (!service) { element(this.contentEl, "p", "", "Update and enable Orbit Identity first."); return; }
-    element(this.contentEl, "p", "orbit-board-help", "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.");
-    const watched = element(property(this.contentEl, "Include folders"), "textarea"); watched.rows = 7; watched.value = service.scope.watchedFolders.join("\n");
-    const excluded = element(property(this.contentEl, "Exclude folders"), "textarea"); excluded.rows = 4; excluded.value = service.scope.excludedFolders.join("\n");
-    asyncButton(this.plugin, this.contentEl, "Save scope and scan", async () => {
-      const api = await this.plugin.readyProvider(true);
-      await api.workspace.configure({ version: 1, watchedFolders: watched.value.split("\n").map(p => p.trim()).filter(Boolean), excludedFolders: excluded.value.split("\n").map(p => p.trim()).filter(Boolean) });
-      this.close();
-    }, "mod-cta");
+    element(this.hero, "p", "orbit-board-dialog-lead", "The Board and notifications read only these folders. Agent/collaboration/tasks is always included; hidden, private and archive folders are always skipped.");
+    this.banner = this.statusLine();
+    if (!service) { this.setStatus(this.banner, "Update and enable Orbit Identity first.", "error"); return; }
+    const form = element(this.contentEl, "form", "orbit-board-dialog-form");
+    const area = (label, help, value, rows, placeholder) => kitField(form, label, wrap => {
+      const node = element(wrap, "textarea", "orbit-board-folder-list");
+      node.rows = rows; node.value = value.join("\n"); node.spellcheck = false;
+      node.placeholder = t(placeholder);
+      return node;
+    }, { help });
+    // The empty folder ("") is the whole vault; it shows as an empty list, and an empty list saves as the whole vault.
+    const whole = service.scope.watchedFolders.includes("");
+    const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
+      whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch");
+    const excluded = area("Exclude folders", "Subfolders to skip inside the included folders.", service.scope.excludedFolders, 3, "One folder per line, for example Projects/Launch");
+    this.showError = message => this.setStatus(this.banner, message, "error");
+    const { end } = this.footer(form);
+    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    const save = this.primary = kitButton(end, "Save and scan", null, { mods: ["primary"] });
+    save.type = "submit";
+    const lines = node => node.value.split("\n").map(path => path.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      void this.attempt("Save and scan", async () => {
+        const api = await this.plugin.readyProvider(true), folders = lines(watched);
+        await api.workspace.configure({ version: 1, watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
+        this.close();
+      }, save);
+    });
+    watched.focus();
   }
 }
 
-module.exports = { BoardModal, SaveViewModal, ScopeModal };
+module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField, chip };

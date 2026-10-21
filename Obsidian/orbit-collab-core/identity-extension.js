@@ -120,6 +120,9 @@ class IdentityExtension {
   ensureMemberFolders(login) { return this.memberFolders.ensure(login); }
   get baselinePath() { return `${this.app.vault.configDir}/plugins/orbit-identity/creation-baseline.json`; }
   allowed(path) { try { this.plugin.validateNotePath(path); return !within(path, STORE); } catch { return false; } }
+  // Mention pills are display only: a render without a source path (decision threads) or a note in the collaboration
+  // store (decision references) still gets them. Hidden, private, archived and excluded paths never do.
+  pillPath(path) { if (!path) return true; try { this.plugin.validateNotePath(path); return true; } catch { return false; } }
   async start() {
     if (this.disposed) return;
     if (this.plugin.settingsTrusted === false) throw new Error(t("Repair local exclusion settings and reload Identity before automatic collaboration starts."));
@@ -395,7 +398,7 @@ class IdentityExtension {
     wrap.appendChild(node);
   }
   renderMentions(root, context) {
-    if (this.disposed || this.plugin.disposed || !this.allowed(context.sourcePath)) return;
+    if (this.disposed || this.plugin.disposed || !this.pillPath(context.sourcePath)) return;
     const doc = root.ownerDocument; const walker = doc.createTreeWalker(root, 4); const nodes = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!node.parentElement?.closest("a, pre, code, button, textarea, script, style, .math, mjx-container, .frontmatter, .orbit-person, .orbit-mention")) nodes.push(node);

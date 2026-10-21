@@ -421,7 +421,8 @@ class WorkspaceService {
       if (!parent || Object.keys(parent.conflicts || {}).length || ["mention", "request"].includes(parent.nativeKind)) throw new Error("Task parent is missing, conflicted, or not a formal task.");
       parentId = parent.source && !parent.source.managed && !parent.source.documentTask ? "" : parent.values.parentId || "";
     }
-    if (values.decisionId) {
+    // A link to a deleted decision is inert; it never blocks edits of the task.
+    if (values.decisionId && !this.plugin.journal.purged?.has(`decision/${values.decisionId}`)) {
       const decision = this.plugin.journal.get("decision", values.decisionId);
       if (!decision || Object.keys(decision.conflicts).length) throw new Error("The linked decision is missing or conflicted.");
     }

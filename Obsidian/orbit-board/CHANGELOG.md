@@ -4,6 +4,34 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed
+
+- The Board view keeps its header fixed and scrolls only its content, in one region per list or lane. The header has two rows: tabs with counts, search, **View options** and **New task**; then members, **My tasks**, removable filter chips, progress, the **Mentions as circles** toggle and **More actions** (⋯: Refresh, Open task Bases, Export visible items to Canvas, Scan scope…, shared views, Save current view…).
+- **View options** holds the layout, grouping, one sort per tab (Tasks: manual order, priority, due date, recently updated, title; Mentions: latest activity, title; Decisions: priority, deadline, recently updated), **Show backlog and canceled**, **Mentions as circles**, property filters and the shared view. These choices are remembered on this device.
+- Tasks: status lanes that scroll on their own, or one list with sticky group headers. Clicking a card opens its source at the task line; **Open details** (panel icon) and **More actions** appear on hover. Drag cards to change status or assignee, or within a lane to reorder them (the Board switches to **Manual order** first). Cards show priority as a chip instead of a colored edge.
+- Mentions & requests: one scrolling list of cards grouped by document under sticky headers. A card shows the complete rendered block behind **Show more**, without repeating the file name in its breadcrumb. A note assigned as a whole is one **Document** card with the complete note behind **Show full document** and a **Contains N tasks** chip; prose inside a listed block no longer appears as extra rows.
+- Decisions: two lanes, **Active decisions** and **Closed**, instead of nested lists. Clicking a card opens the decision's note; **Open details** opens the decision dialog; **+** creates a decision.
+- Posts: one list under a sticky kind filter (All, Tasks, Mentions, Decisions, Documents) instead of four sections; threads show the latest two comments behind **Show all N comments**, and the breadcrumb no longer repeats the file name.
+- Task details: the main column beside a **Properties** panel with inline status, assignee, priority and due-date controls; footer **Open source**, **Copy link** and **Edit**. The task editor shows a large title and description, the core fields in a grid and the rest under **More fields**.
+- Threads on cards and in task details fold to the latest comment behind a one-line summary. Deleting your own comment removes it for good, with its replies.
+
+### Added
+
+- **Mentions as circles** (on by default): every @mention inside the Board shows as a small initials circle in the member's color; turn it off to see full `@names`.
+- `obsidian://orbit-board?…&task=<id>` opens a task's details, and **Copy link** copies such a link.
+- `<config>/plugins/orbit-board/data.json` stores the view options on this device.
+
+### Fixed
+
+- **Scan scope**: an empty **Include folders** field now saves the whole vault (`[""]`); before, it saved `[]`, which scanned nothing.
+- `api.openDiscussion(id)` opens the task details when no card is on screen.
+
+### Removed
+
+- The **Filters** panel and button, the large workspace heading, the standalone header icons, the move and rank buttons on cards, **Open in document** (now **Open source**), and the priority-colored card edges and flags.
+
+### Earlier unreleased changes
+
 - Comments come from Orbit Comments. Without it, cards and rows have no comment button, and task details and Posts show "Enable Orbit Comments to read and write comments." Threads refresh when Orbit Comments is enabled, reloaded or disabled; unsent drafts are kept.
 - A block that mentions `@all`, `@所有人` or `@everyone` appears in Mentions & requests for every member.
 

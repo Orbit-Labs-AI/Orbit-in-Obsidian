@@ -6,9 +6,11 @@ const { editorRail } = require("./margin");
 function createCommentsExtension(plugin) {
   const { ViewPlugin, Decoration } = require("@codemirror/view");
   const { StateEffect } = require("@codemirror/state");
-  const refresh = StateEffect.define(), hover = StateEffect.define();
+  const refresh = StateEffect.define(), hover = StateEffect.define(), flash = StateEffect.define();
   const instances = new Set();
   plugin.refreshCommentEditors = () => { for (const instance of instances) instance.send(refresh.of(null)); };
+  // "Show in the document": center the thread's passage and flash it once in every editor that shows it.
+  plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; instances.add(this); this.decorations = Decoration.none;
@@ -91,11 +93,26 @@ function createCommentsExtension(plugin) {
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
       for (const [topicId, range] of this.anchors) for (const owner of this.owners.get(topicId) || []) ranges.push({ id: `${topicId}:${owner}`, topicId, owner, from: range.from, to: range.to });
-      this.decorations = Decoration.set(stackedRanges(ranges, length).map(segment => {
+      const marks = stackedRanges(ranges, length).map(segment => {
         const topics = [...new Set(segment.marks.map(mark => mark.topicId))];
-        return Decoration.mark({ class: `orbit-comment-underline${this.hovered && topics.includes(this.hovered) ? " is-hovered" : ""}`,
+        const state = `${this.hovered && topics.includes(this.hovered) ? " is-hovered" : ""}${this.flashed && topics.includes(this.flashed) ? " is-flash" : ""}`;
+        return Decoration.mark({ class: `orbit-comment-underline${state}`,
           attributes: { style: underlineStyle(segment.marks), title: segment.marks.map(mark => `@${mark.owner}`).join(", "), "data-orbit-topics": topics.join(" ") } }).range(segment.from, segment.to);
-      }), true);
+      });
+      // A resolved thread has no underline; its passage still flashes when shown from the comments page.
+      const flashed = this.flashed && !(this.owners.get(this.flashed) || []).length && this.anchors.get(this.flashed);
+      if (flashed && flashed.to > flashed.from && flashed.to <= length) marks.push(Decoration.mark({ class: "orbit-comment-underline is-flash", attributes: { "data-orbit-topics": this.flashed } }).range(flashed.from, flashed.to));
+      this.decorations = Decoration.set(marks, true);
+    }
+    flash(topicId) {
+      const range = this.anchors.get(topicId);
+      if (!range || !this.alive) return;
+      clearTimeout(this.flashTimer);
+      const effects = [flash.of(topicId)];
+      try { const { EditorView } = require("@codemirror/view"); if (typeof EditorView?.scrollIntoView === "function") effects.push(EditorView.scrollIntoView(range.from, { y: "center" })); }
+      catch { /* Scrolling stays with the opened line. */ }
+      try { this.view.dispatch({ effects }); } catch { return; }
+      this.flashTimer = setTimeout(() => this.send(flash.of("")), 1700);
     }
     syncRail(context) {
       const wanted = Boolean(context?.main && this.view.scrollDOM && plugin.active !== false && plugin.settings?.margin !== false);
@@ -145,6 +162,7 @@ function createCommentsExtension(plugin) {
       for (const tr of update.transactions) for (const effect of tr.effects) {
         if (effect.is(refresh)) refreshed = true;
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
+        else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
       if (update.docChanged) this.map(update.changes);
       if (refreshed) this.refresh();
@@ -156,7 +174,7 @@ function createCommentsExtension(plugin) {
       // Notes follow document, geometry and viewport changes; plain scrolling moves them with the text.
       if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
     }
-    destroy() { this.alive = false; this.hovered = ""; instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
+    destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
   }, { decorations: value => value.decorations, eventHandlers: {
     pointerup() { this.selection(); }, mouseup() { this.selection(); }, keyup() { this.selection(); },
     mouseover(event) {

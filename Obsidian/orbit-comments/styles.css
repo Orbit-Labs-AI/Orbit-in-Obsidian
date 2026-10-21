@@ -1,31 +1,38 @@
-/* Theme-native source bubbles, exact-range underlines, margin notes and the comments sidebar.
-   Inline discussion threads and the live composer are styled in orbit-identity/styles.css. */
-.orbit-comment-selection { max-width: min(260px, calc(100vw - 16px)); white-space: normal; height: auto; min-height: 30px; box-shadow: var(--shadow-s); }
+/* Orbit Comments: the selection action, exact-range underlines, the comments page (sidebar), margin notes and,
+   at the end, the discussion threads and live composer that every Orbit plugin renders through Comments.
+   Built on the Orbit UI kit (orbit-identity/styles.css): only theme variables, no remote assets. */
+
+/* ==== Selection action and passage marks ==== */
+body button.orbit-comment-selection {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 0 11px 0 9px; margin: 0;
+  border: 0; border-radius: 999px; background: var(--interactive-accent); color: var(--text-on-accent); box-shadow: var(--shadow-s);
+  font: 600 12.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
+}
+body button.orbit-comment-selection:hover { background: var(--interactive-accent-hover); }
+body button.orbit-comment-selection.is-refused { background: var(--background-primary); color: var(--text-muted); box-shadow: var(--shadow-s), inset 0 0 0 1px var(--background-modifier-border); }
+.orbit-comment-selection-icon { display: inline-flex; }
+.orbit-comment-selection-icon svg { width: 14px; height: 14px; }
 .orbit-comment-selection[hidden] { display: none !important; }
 .orbit-comment-selection:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .cm-content .orbit-comment-underline { box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; }
-.cm-content .orbit-comment-underline.is-hovered { border-radius: 2px; background-color: color-mix(in srgb, var(--color-yellow) 28%, transparent); }
+.cm-content .orbit-comment-underline.is-hovered { border-radius: 2px; background-color: rgba(var(--color-yellow-rgb), .28); }
 .orbit-comment-reading-marks { pointer-events: none; position: fixed; inset: 0; z-index: 2; overflow: hidden; }
 .orbit-comment-reading-line { position: fixed; height: 2px; pointer-events: none; }
-.orbit-comment-reading-line.is-hovered { height: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-yellow) 60%, transparent); }
-.orbit-comments-view { padding: 12px; overflow: auto; color: var(--text-normal); }
-.orbit-comments-view [hidden] { display: none !important; }
-.orbit-comments-header { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--background-secondary); }
-.orbit-comments-header h3 { margin: 0 0 8px; }
-.orbit-comments-view :is(.orbit-comments-header, .orbit-comments-sticky, .orbit-comments-compose-actions) > button { max-width: 100%; white-space: normal; height: auto; min-height: 28px; margin: 2px; overflow-wrap: anywhere; }
-.orbit-comments-kind { max-width: 100%; margin: 2px; }
-.orbit-comments-path, .orbit-comments-status { overflow-wrap: anywhere; font-size: var(--font-ui-small); color: var(--text-muted); }
-.orbit-comments-sticky, .orbit-comments-compose { margin: 12px 0; padding: 10px; border: 1px solid var(--background-modifier-border); border-inline-start: 3px solid var(--color-yellow); border-radius: 6px; background: var(--background-primary); }
-.orbit-comments-sticky.is-selected { border-color: var(--interactive-accent); }
-.orbit-comments-sticky.is-topic { border-inline-start-color: var(--interactive-accent); }
-.orbit-comments-kind-label { margin: 0 0 2px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.orbit-comments-topic-title { margin: 0 0 4px; font-weight: var(--font-semibold); overflow-wrap: anywhere; }
-.orbit-comments-compose { display: flex; flex-direction: column; gap: 6px; }
-.orbit-comments-compose > .orbit-comments-path, .orbit-comments-compose > .orbit-comments-quote { margin: 0; }
-.orbit-comments-compose-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.orbit-comments-quote { margin: 8px 0; padding-inline-start: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-ui-small); color: var(--text-muted); }
+.orbit-comment-reading-line.is-hovered { height: 3px; box-shadow: 0 0 0 1px rgba(var(--color-yellow-rgb), .6); }
+/* "Show in the document" briefly flashes the passage. */
+@keyframes orbit-comment-flash { 0%, 40% { background-color: rgba(var(--color-yellow-rgb), .55); } 100% { background-color: rgba(var(--color-yellow-rgb), 0); } }
+@keyframes orbit-comment-flash-line { 0%, 40% { box-shadow: 0 0 0 3px rgba(var(--color-yellow-rgb), .65); } 100% { box-shadow: 0 0 0 0 rgba(var(--color-yellow-rgb), 0); } }
+.cm-content .orbit-comment-underline.is-flash { border-radius: 2px; animation: orbit-comment-flash 1.6s ease-out; }
+.orbit-comment-reading-line.is-flash { height: 3px; animation: orbit-comment-flash-line 1.6s ease-out; }
+
+/* ==== Source bubble and Reading passage action ==== */
 .orbit-comments-source { position: relative; }
-.orbit-comments-bubble { position: absolute; inset-inline-end: 20px; top: 48px; z-index: 3; max-width: 180px; border-radius: 16px; box-shadow: var(--shadow-s); }
+body button.orbit-comments-bubble {
+  position: absolute; inset-inline-end: 20px; top: 48px; z-index: 3; display: inline-flex; align-items: center; height: 28px; max-width: 180px;
+  padding: 0 12px; margin: 0; border: 1px solid var(--background-modifier-border); border-radius: 999px; background: var(--background-primary);
+  box-shadow: var(--shadow-s); color: var(--text-muted); font: 500 12.5px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;
+}
+body button.orbit-comments-bubble:hover { color: var(--text-normal); border-color: var(--background-modifier-border-hover); }
 /* A visible margin header replaces the bubble. */
 .orbit-comments-bubble[hidden] { display: none !important; }
 /* Reading view: the passage action shows only while its section is hovered or focused. */
@@ -33,137 +40,256 @@
 .orbit-comments-section:is(:hover, :focus-within) > .orbit-comments-passage { opacity: .65; }
 .orbit-comments-passage:hover, .orbit-comments-passage:focus-visible { opacity: 1; }
 @media (hover: none) { .orbit-comments-passage { opacity: .65; } }
-.orbit-comments-view :is(.orbit-comments-header, .orbit-comments-sticky, .orbit-comments-compose-actions) > button:focus-visible, .orbit-comments-bubble:focus-visible, .orbit-comments-passage:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.orbit-comments-view .orbit-discussion { margin-top: 8px; }
+.orbit-comments-bubble:focus-visible, .orbit-comments-passage:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+
+/* ==== Comments page: fixed header, own scrolling list of thread cards ==== */
+.orbit-comments-view.view-content { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; color: var(--text-normal); }
+.orbit-comments-view [hidden] { display: none !important; }
+.orbit-comments-header { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--background-modifier-border); }
+.orbit-comments-header-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.orbit-comments-title { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; margin: 0; font: 650 15px / 1.3 var(--font-interface); }
+.orbit-comments-title .orbit-ui-count { font-weight: 600; }
+.orbit-comments-path { display: flex; align-items: center; gap: 5px; min-width: 0; margin: -4px 0 0; color: var(--text-muted); font-size: 12px; }
+.orbit-comments-path > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-comments-path svg { width: 13px; height: 13px; flex: 0 0 auto; color: var(--text-faint); }
+.orbit-comments-filter { align-self: flex-start; max-width: 100%; }
+.orbit-comments-status.orbit-ui-banner { flex: 0 0 auto; margin: 10px 10px 0; }
+.orbit-comments-threads { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 10px 10px 24px; overflow-y: auto; overscroll-behavior: contain; }
+/* Chinese sentences break at punctuation, so a term like 「评论」 stays whole; very narrow panes still wrap anywhere. */
+.orbit-comments-empty { padding-top: 40px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+/* A thread card: the quoted passage (highlighter), then the thread. */
+.orbit-comments-sticky.orbit-ui-card { flex: 0 0 auto; padding: 10px 10px 8px; }
+.orbit-comments-sticky.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); box-shadow: 0 0 0 1px hsla(var(--interactive-accent-hsl), .35); }
+.orbit-comments-sticky.is-resolved { --orbit-ui-clamp-fade: var(--background-secondary); background: var(--background-secondary); }
+.orbit-comments-sticky.is-resolved :is(.orbit-comments-quote, .orbit-discussion-thread) { opacity: .72; }
+.orbit-comments-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; min-width: 0; margin-bottom: 4px; padding-inline: 4px; }
+body button.orbit-comments-quote {
+  display: -webkit-box; flex: 1 1 160px; min-width: 0; height: auto; padding: 0; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-normal); font: 400 13px / 1.6 var(--font-text); text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.orbit-comments-quote-text { padding: 1px 2px; border-radius: 3px; background: rgba(var(--color-yellow-rgb), .24); box-decoration-break: clone; -webkit-box-decoration-break: clone; transition: background-color 120ms ease; }
+body button.orbit-comments-quote:hover .orbit-comments-quote-text { background: rgba(var(--color-yellow-rgb), .42); }
+body button.orbit-comments-quote.is-topic .orbit-comments-quote-text { padding: 0; background: none; font-weight: 600; }
+body button.orbit-comments-quote.is-topic:hover .orbit-comments-quote-text { text-decoration: underline; text-decoration-color: var(--text-faint); }
+body button.orbit-comments-quote:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-comments-file { height: 22px; padding: 0 9px 0 7px; margin: 0; border: 0; box-shadow: none; cursor: pointer; }
+body button.orbit-comments-file:hover { background: hsla(var(--interactive-accent-hsl), .2); }
+.orbit-comments-file > span { overflow: hidden; text-overflow: ellipsis; }
+.orbit-comments-card-tools { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.orbit-comments-state { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.orbit-comments-state svg { width: 13px; height: 13px; color: var(--color-orange); }
+.orbit-comments-sticky .orbit-discussion > .orbit-discussion-toggle { display: none; }
+.orbit-comments-sticky .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }
+/* The card head already says a document thread is resolved. */
+.orbit-comments-sticky[data-kind="document"] .orbit-discussion-badge { display: none; }
+/* A captured passage waiting for its first comment. */
+.orbit-comments-compose.orbit-ui-card { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; max-height: 55%; margin: 10px 10px 0; padding: 10px; overflow-y: auto; border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: 0 0 0 1px hsla(var(--interactive-accent-hsl), .2); }
+.orbit-comments-compose-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
+.orbit-comments-compose .orbit-comments-quote { -webkit-line-clamp: 3; cursor: default; }
+.orbit-comments-compose-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.orbit-comments-compose-actions > .orbit-discussion-hint { margin-inline-end: auto; }
+.orbit-comments-compose .orbit-comments-status { margin: 0; color: var(--text-error); font-size: 12px; }
+.orbit-comments-compose .orbit-comments-status:empty { display: none; }
 
 /* ==== Margin notes: a rail inside the editor or Reading scroller, so notes scroll with the text ==== */
-.orbit-comments-margin { position: absolute; top: 0; left: 0; z-index: 3; box-sizing: border-box; pointer-events: none; color: var(--text-normal); font-family: var(--font-interface); font-size: var(--font-ui-small); line-height: var(--line-height-tight); text-align: start; white-space: normal; }
+.orbit-comments-margin { position: absolute; top: 0; left: 0; z-index: 3; box-sizing: border-box; pointer-events: none; color: var(--text-normal); font-family: var(--font-interface); font-size: 12px; line-height: var(--line-height-tight); text-align: start; white-space: normal; }
 .orbit-comments-margin [hidden] { display: none !important; }
 .orbit-comments-margin :is(.orbit-comments-note-status, .orbit-comments-note-quote, .orbit-discussion-error) { margin: 0; }
 .orbit-comments-margin-host { position: relative; }
 /* Reserve mode: the text column makes room for the rail. */
 .markdown-source-view.mod-cm6.orbit-comments-reserve .cm-scroller .cm-sizer,
 .markdown-reading-view .markdown-preview-view.orbit-comments-reserve .markdown-preview-sizer { margin-inline-end: var(--orbit-comments-reserve, 312px); }
-.orbit-comments-margin-header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 4px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); box-shadow: var(--shadow-s); pointer-events: auto; }
-.orbit-comments-margin-title { margin-inline-end: auto; font-weight: var(--font-semibold); }
-.orbit-comments-margin-tools { display: inline-flex; align-items: center; gap: 2px; }
-.orbit-comments-margin-tools .clickable-icon { padding: 2px; }
-.orbit-comments-margin-resolved { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
-.orbit-comments-margin-resolved input { margin: 0; }
-.orbit-comments-margin .orbit-comments-margin-attention { height: auto; padding: 1px 6px; border: 0; border-radius: 999px; box-shadow: none; background: rgba(var(--color-orange-rgb), .15); color: var(--color-orange); font-size: var(--font-ui-smaller); cursor: pointer; }
-/* A sticky note: theme-tinted paper, the author's color on the start edge, a light shadow. */
-.orbit-comments-note { --orbit-comments-ink: hsl(var(--orbit-person-hue, 45) 60% 50%); position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 6px 10px; border: 1px solid color-mix(in srgb, var(--color-yellow) 30%, var(--background-modifier-border)); border-inline-start: 3px solid var(--orbit-comments-ink); border-radius: var(--radius-s); background: color-mix(in srgb, var(--color-yellow) 14%, var(--background-primary)); box-shadow: var(--shadow-s); pointer-events: auto; cursor: pointer; overflow-wrap: anywhere; }
-.theme-dark .orbit-comments-note { background: color-mix(in srgb, var(--color-yellow) 10%, var(--background-primary)); }
-.orbit-comments-note:hover, .orbit-comments-note.is-hovered { box-shadow: 0 0 0 1px color-mix(in srgb, var(--orbit-comments-ink) 55%, transparent), var(--shadow-s); }
+.orbit-comments-margin-header {
+  position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 5px 5px 5px 10px;
+  border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-primary); box-shadow: var(--shadow-s); pointer-events: auto;
+}
+.orbit-comments-margin-title { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; font: 650 13px / 1.2 var(--font-interface); white-space: nowrap; }
+.orbit-comments-margin-filter.orbit-ui-segmented > button { height: 22px; padding: 0 8px; font-size: 12px; }
+.orbit-comments-margin-tools { display: inline-flex; align-items: center; gap: 0; }
+body .orbit-comments-margin .orbit-comments-margin-attention { flex: 1 0 100%; justify-content: flex-start; height: 20px; padding: 0 8px; margin: 0; border: 0; box-shadow: none; cursor: pointer; }
+/* A note: a compact card; the active one gets an accent edge. */
+.orbit-comments-note {
+  position: absolute; inset-inline: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-primary); box-shadow: var(--shadow-s);
+  pointer-events: auto; cursor: pointer; overflow-wrap: anywhere;
+}
+.orbit-comments-note:hover, .orbit-comments-note.is-hovered { border-color: var(--background-modifier-border-hover); box-shadow: 0 0 0 1px rgba(var(--color-yellow-rgb), .55), var(--shadow-s); }
 .orbit-comments-note:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
-.orbit-comments-note.is-active { outline: 1px solid var(--interactive-accent); }
 .orbit-comments-note:is(.is-expanded, .is-draft) { z-index: 1; cursor: default; box-shadow: var(--shadow-l); }
-.orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .7; }
-@media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease; } }
+.orbit-comments-note.is-active, .orbit-comments-note.is-draft { border-color: hsla(var(--interactive-accent-hsl), .45); box-shadow: inset 3px 0 0 var(--interactive-accent), var(--shadow-l); }
+.orbit-comments-note.is-resolved:not(.is-expanded, :hover) { opacity: .68; }
+@media (prefers-reduced-motion: no-preference) { .orbit-comments-note { transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease; } }
 .orbit-comments-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
-.orbit-comments-note-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
-.orbit-comments-note-author .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 8px; }
-.orbit-comments-note-name { overflow: hidden; color: hsl(var(--orbit-person-hue, 45) 50% 32%); font-weight: var(--font-semibold); text-overflow: ellipsis; white-space: nowrap; }
-.theme-dark .orbit-comments-note-name { color: hsl(var(--orbit-person-hue, 45) 60% 76%); }
-.orbit-comments-note-time { color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; }
-.orbit-comments-note .orbit-comments-note-fold { display: none; margin-inline-start: auto; padding: 2px; }
-.orbit-comments-note.is-expanded .orbit-comments-note-fold { display: inline-flex; }
-/* About four lines of the first comment, rendered Markdown and LaTeX. */
-.orbit-comments-note-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; max-height: calc(6em + 4px); overflow: hidden; line-height: 1.5; }
-.orbit-comments-note-body :is(p, ul, ol, blockquote, pre, table) { margin-block: 0; }
+.orbit-comments-note-author { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.orbit-comments-note-author .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
+.orbit-comments-note-name { overflow: hidden; color: var(--text-normal); font-weight: 600; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-comments-note-time { flex: 0 0 auto; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+/* Collapsed: two lines of the first comment. */
+.orbit-comments-note-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: calc(3em + 2px); overflow: hidden; color: var(--text-normal); font-size: 13px; line-height: 1.5; }
+.orbit-comments-note-body :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) { margin-block: 0; font-size: inherit; }
 .orbit-comments-note-body :is(.math-block, mjx-container[display="true"]) { margin: 0; }
-.orbit-comments-note-status { color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.orbit-comments-note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.orbit-comments-note-status { color: var(--text-muted); font-size: 11.5px; }
+.orbit-comments-note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text-muted); font-size: 11.5px; }
 .orbit-comments-note-foot:empty { display: none; }
-.orbit-comments-note-reaction { display: inline-flex; align-items: center; gap: 2px; }
-.orbit-comments-note-reaction svg { width: 12px; height: 12px; }
-.orbit-comments-note-badge { padding: 0 6px; border-radius: 999px; background: rgba(var(--color-green-rgb), .15); color: var(--color-green); }
-.orbit-comments-note.is-expanded > :is(.orbit-comments-note-body, .orbit-comments-note-status, .orbit-comments-note-foot) { display: none; }
+.orbit-comments-note-replies { display: inline-flex; align-items: center; gap: 4px; }
+.orbit-comments-note-replies svg, .orbit-comments-note-reaction svg { width: 12px; height: 12px; }
+.orbit-comments-note-reaction { display: inline-flex; align-items: center; gap: 3px; }
+.orbit-comments-note-foot .orbit-ui-chip { height: 18px; padding: 0 7px; font-size: 11px; }
+/* Expanded: a slim bar (scope, collapse) above the whole thread. */
+.orbit-comments-note-bar { display: none; align-items: center; gap: 6px; min-width: 0; margin: -2px -4px 0 0; color: var(--text-muted); font-size: 12px; }
+.orbit-comments-note-bar-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-comments-note.is-expanded > :is(.orbit-comments-note-head, .orbit-comments-note-body, .orbit-comments-note-status, .orbit-comments-note-foot) { display: none; }
+.orbit-comments-note.is-expanded > .orbit-comments-note-bar { display: flex; }
 .orbit-comments-note-thread:empty { display: none; }
-.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 520px); overflow: auto; overscroll-behavior: contain; }
+.orbit-comments-note.is-expanded .orbit-comments-note-thread { max-height: min(60vh, 560px); margin-inline: -6px; padding-inline: 2px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 /* The note itself folds the thread, so the discussion's own toggle is not shown here. */
 .orbit-comments-note .orbit-discussion > .orbit-discussion-toggle { display: none; }
+.orbit-comments-note .orbit-discussion { --orbit-discussion-avatar: 20px; --discussion-indent: 24px; }
 .orbit-comments-note .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }
-.orbit-comments-note-quote { max-height: 4.5em; overflow: hidden; padding-inline-start: 8px; border-inline-start: 2px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: pre-wrap; }
-.orbit-comments-note-actions { flex-wrap: wrap; }
+.orbit-comments-note .orbit-discussion-text { font-size: 13px; }
+.orbit-comments-note-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 4.6em; overflow: hidden; color: var(--text-normal); font: 400 12.5px / 1.5 var(--font-text); }
+.orbit-comments-note-quote > span { padding: 1px 2px; border-radius: 3px; background: rgba(var(--color-yellow-rgb), .24); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.orbit-comments-note-quote.is-document > span { padding: 0; background: none; color: var(--text-muted); }
 .orbit-comments-note-marker { display: none; }
 /* Compact mode: small markers at the right edge, comment count in the author's color. */
 .orbit-comments-margin.is-compact .orbit-comments-margin-header { display: none; }
-.orbit-comments-margin.is-compact .orbit-comments-note { padding: 0; border: 0; background: none; box-shadow: none; }
+.orbit-comments-margin.is-compact .orbit-comments-note { --orbit-comments-ink: hsl(var(--orbit-person-hue, 45) 60% 50%); padding: 0; border: 0; background: none; box-shadow: none; }
 .orbit-comments-margin.is-compact .orbit-comments-note > :not(.orbit-comments-note-marker) { display: none; }
 .orbit-comments-margin.is-compact .orbit-comments-note-marker { display: flex; align-items: center; justify-content: center; width: 22px; height: 18px; border-radius: 9px 9px 9px 2px; background: var(--orbit-comments-ink); color: var(--text-on-accent, #fff); font-size: 10px; font-weight: var(--font-semibold); }
-.orbit-comments-margin :is(button, input):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.orbit-comments-margin :is(button, input):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
 
 /* ==== Orbit discussions: BEGIN ====
-   The one stylesheet for inline discussions (Board, Decisions, Comments) and the live Markdown
-   composer. Orbit Comments renders every discussion, so it carries these rules. */
-.orbit-discussion { min-width: 0; color: var(--text-normal); font-size: var(--font-ui-small); }
+   The one stylesheet for inline discussions (Board, Decisions, Comments) and the live Markdown composer.
+   Anatomy: avatar | name, time, edited | rendered text (clamped) | reaction pills; quiet hover actions. */
+.orbit-discussion { --orbit-discussion-avatar: 22px; --discussion-indent: 30px; min-width: 0; color: var(--text-normal); font-size: 13px; }
 .orbit-discussion[hidden], .orbit-discussion [hidden], .orbit-discussion-host:empty { display: none !important; }
-.orbit-discussion-toggle, .orbit-discussion-action { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 24px; min-width: 24px; padding: 0 4px; border: 0; border-radius: var(--radius-s); box-shadow: none; background: transparent; color: var(--text-muted); cursor: pointer; }
-.orbit-discussion-toggle:hover, .orbit-discussion-action:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-.orbit-discussion-toggle svg, .orbit-discussion-action svg { width: 15px; height: 15px; }
+/* Host toggle (icon + count); hosts may move it into their own action row. */
+body button.orbit-discussion-toggle {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; min-width: 24px; padding: 0 5px; margin: 0;
+  border: 0; border-radius: var(--orbit-ui-radius-s, 6px); background: transparent; box-shadow: none; color: var(--text-muted);
+  font: 500 12px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+body button.orbit-discussion-toggle:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+body button.orbit-discussion-toggle:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-discussion-toggle svg { width: 15px; height: 15px; }
 .orbit-discussion > .orbit-discussion-toggle { display: flex; margin-inline-start: auto; }
-.orbit-discussion-toggle[aria-expanded="true"] { color: var(--interactive-accent); }
-.orbit-discussion-count { min-width: 14px; padding: 0 4px; border-radius: 999px; background: var(--background-modifier-hover); color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 15px; font-variant-numeric: tabular-nums; }
+body button.orbit-discussion-toggle[aria-expanded="true"] { color: var(--text-accent); }
 .orbit-discussion-toggle.has-draft::after { content: ""; position: absolute; top: 2px; inset-inline-end: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }
-.orbit-discussion-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
-.orbit-discussion-status, .orbit-discussion-note { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.orbit-discussion-thread { display: flex; flex-direction: column; min-width: 0; }
-/* Flat rows; --discussion-depth (capped at 4) indents replies along a thin thread line. */
-.orbit-discussion-comment { --discussion-indent: 14px; position: relative; min-width: 0; margin-inline-start: calc(var(--discussion-depth, 0) * var(--discussion-indent)); padding: 4px 6px 4px 8px; border-inline-start: 2px solid transparent; overflow-wrap: anywhere; }
-.orbit-discussion-comment.is-reply { border-inline-start-color: var(--background-modifier-border); }
-.orbit-discussion-comment:hover { background: var(--background-modifier-hover); }
-.orbit-discussion-comment.is-reply:hover { border-inline-start-color: hsl(var(--orbit-person-hue) 55% 55%); }
-.orbit-discussion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; line-height: 20px; }
-.orbit-discussion-author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
-.orbit-discussion-author .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 8px; }
-.orbit-discussion-author-name { overflow: hidden; color: hsl(var(--orbit-person-hue) 50% 36%); font-weight: var(--font-semibold); text-overflow: ellipsis; white-space: nowrap; }
-.theme-dark .orbit-discussion-author-name { color: hsl(var(--orbit-person-hue) 60% 74%); }
-.orbit-discussion :is(.orbit-discussion-time, .orbit-discussion-edited, .orbit-discussion-reply-to) { color: var(--text-faint); font-size: var(--font-ui-smaller); white-space: nowrap; }
-.orbit-discussion-badge { padding: 0 6px; border-radius: 999px; background: rgba(var(--color-green-rgb), .15); color: var(--color-green); font-size: var(--font-ui-smaller); }
-.orbit-discussion-reactions { display: inline-flex; gap: 6px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.orbit-discussion-reaction-total { display: inline-flex; align-items: center; gap: 2px; }
-.orbit-discussion-reaction-total.is-own { color: var(--interactive-accent); }
-.orbit-discussion-reaction-total svg { width: 12px; height: 12px; }
-.orbit-discussion-text { margin-top: 2px; padding-inline-start: 23px; }
-.orbit-discussion .markdown-rendered > :first-child, .orbit-discussion .orbit-comment-render > :first-child { margin-top: 0; }
-.orbit-discussion .markdown-rendered > :last-child, .orbit-discussion .orbit-comment-render > :last-child { margin-bottom: 0; }
+.orbit-discussion-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
+.orbit-discussion-status, .orbit-discussion-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.orbit-discussion-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+/* Folded thread: one summary line (avatars, count, first words, last time); "link" style is a quiet text link. */
+body button.orbit-discussion-fold {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-width: 0; height: auto; min-height: 30px; padding: 4px 8px 4px 4px; margin: 0;
+  border: 0; border-radius: var(--orbit-ui-radius-s, 6px); background: transparent; box-shadow: none; color: var(--text-muted);
+  font: 500 12px / 1.35 var(--font-interface); text-align: start; cursor: pointer;
+}
+body button.orbit-discussion-fold:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+body button.orbit-discussion-fold:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-discussion-fold-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }
+.orbit-discussion-fold-icon svg { width: 14px; height: 14px; }
+.orbit-discussion-people { display: inline-flex; flex: 0 0 auto; }
+.orbit-discussion-people > .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--background-primary); }
+.orbit-discussion-people > .orbit-person + .orbit-person { margin-inline-start: -3px; }
+.orbit-discussion-fold-count { flex: 0 0 auto; color: var(--text-normal); font-weight: 600; white-space: nowrap; }
+.orbit-discussion-excerpt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-discussion-fold > .orbit-discussion-time { flex: 0 0 auto; }
+body button.orbit-discussion-fold.is-link { align-self: flex-start; width: auto; min-height: 24px; padding: 0 6px; color: var(--text-accent); }
+body button.orbit-discussion-fold.is-link:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+/* Comments: flat rows; replies indent once (--discussion-depth stays as the capped nesting depth). */
+.orbit-discussion-thread { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.orbit-discussion-comment {
+  position: relative; display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 6px 4px;
+  margin-inline-start: calc(min(var(--discussion-depth, 0), 1) * var(--discussion-indent)); overflow-wrap: anywhere;
+}
+.orbit-discussion-comment.is-reply::before { content: ""; position: absolute; inset-block: -2px; inset-inline-start: calc(var(--orbit-discussion-avatar) / 2 + 3px - var(--discussion-indent)); width: 2px; border-radius: 1px; background: var(--background-modifier-border); }
+.orbit-discussion-comment.is-peek { margin-inline-start: 0; }
+.orbit-discussion-comment.is-peek::before { display: none; }
+.orbit-discussion-avatar { display: flex; flex: 0 0 auto; padding-top: 1px; }
+.orbit-discussion-avatar > .orbit-person { width: var(--orbit-discussion-avatar); height: var(--orbit-discussion-avatar); min-width: var(--orbit-discussion-avatar); font-size: 9px; }
+.orbit-discussion-comment.is-reply:not(.is-peek) .orbit-discussion-avatar > .orbit-person { width: calc(var(--orbit-discussion-avatar) - 2px); height: calc(var(--orbit-discussion-avatar) - 2px); min-width: calc(var(--orbit-discussion-avatar) - 2px); font-size: 8px; }
+.orbit-discussion-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+.orbit-discussion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; line-height: 20px; }
+.orbit-discussion-author-name { overflow: hidden; color: var(--text-normal); font-weight: 600; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-discussion :is(.orbit-discussion-time, .orbit-discussion-edited, .orbit-discussion-reply-to) { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
+.orbit-discussion-reply-to { display: none; }
+.orbit-discussion-comment:is(.is-deep, .is-peek) .orbit-discussion-reply-to { display: inline; }
+.orbit-discussion-meta > .orbit-discussion-badge { height: 18px; padding: 0 7px; font-size: 11px; }
+.orbit-discussion-text { --orbit-ui-clamp-height: 9.6em; }
+.orbit-discussion-text .orbit-comment-render > :first-child { margin-top: 0; }
+.orbit-discussion-text .orbit-comment-render > :last-child { margin-bottom: 0; }
 .orbit-discussion :is(pre, table, .math-block) { max-width: 100%; overflow: auto; }
-/* Hover-revealed icon actions; always shown on touch screens and while focused. */
-.orbit-discussion-actions { position: absolute; top: 2px; inset-inline-end: 4px; z-index: 1; display: flex; align-items: center; gap: 1px; padding: 1px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); box-shadow: var(--shadow-s); opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+body button.orbit-discussion-more-text { align-self: flex-start; margin-top: 0; }
+/* Reaction totals as small pills; the hover bar adds a reaction. */
+.orbit-discussion-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+body button.orbit-discussion-reaction {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; margin: 0; border: 1px solid var(--background-modifier-border);
+  border-radius: 999px; background: var(--background-primary); box-shadow: none; color: var(--text-muted);
+  font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+body button.orbit-discussion-reaction:hover { border-color: var(--background-modifier-border-hover); color: var(--text-normal); }
+body button.orbit-discussion-reaction.is-own { border-color: hsla(var(--interactive-accent-hsl), .4); background: hsla(var(--interactive-accent-hsl), .1); color: var(--text-accent); }
+body button.orbit-discussion-reaction:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-discussion-reaction-icon { display: inline-flex; }
+.orbit-discussion-reaction-icon svg { width: 12px; height: 12px; }
+/* Quiet hover actions; always shown on touch screens and while focused. */
+.orbit-discussion-actions {
+  position: absolute; top: 3px; inset-inline-end: 2px; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 2px;
+  border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s);
+  opacity: 0; pointer-events: none; transition: opacity 120ms ease;
+}
 .orbit-discussion-comment:hover > .orbit-discussion-actions, .orbit-discussion-actions:focus-within { opacity: 1; pointer-events: auto; }
-.orbit-comment-reaction[aria-pressed="true"] { color: var(--interactive-accent); }
-@media (hover: none) { .orbit-discussion-actions { position: static; justify-content: flex-end; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
-.orbit-discussion-editor { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.orbit-discussion-comment > .orbit-discussion-editor { margin-block: 6px 2px; margin-inline-start: var(--discussion-indent); }
-.orbit-discussion-context, .orbit-discussion-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.orbit-discussion-stale { padding: 2px 8px; border-inline-start: 2px solid var(--text-warning); }
-.orbit-discussion :is(.orbit-discussion-review, .orbit-discussion-more, .orbit-discussion-start) { height: auto; padding: 1px 6px; border: 0; box-shadow: none; background: transparent; color: var(--text-accent); font-size: var(--font-ui-smaller); cursor: pointer; }
-.orbit-discussion :is(.orbit-discussion-review, .orbit-discussion-more, .orbit-discussion-start):hover { text-decoration: underline; }
-.orbit-discussion :is(.orbit-discussion-more, .orbit-discussion-start) { align-self: flex-start; }
-.orbit-discussion-submit { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.orbit-discussion-submit button { height: 26px; padding: 0 10px; font-size: var(--font-ui-small); }
-.orbit-discussion-hint { color: var(--text-faint); font-size: var(--font-ui-smaller); }
-.orbit-discussion-error { margin: 0; color: var(--text-error); font-size: var(--font-ui-smaller); }
-.orbit-discussion-edit { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+body button.orbit-discussion-action[aria-pressed="true"] { color: var(--text-accent); }
+body button.orbit-discussion-action.mod-delete:hover { background: rgba(var(--color-red-rgb), .12); color: var(--text-error); }
+/* Armed delete: solid red with its confirmation text; the other actions step aside. */
+body button.orbit-discussion-action.mod-delete.is-armed { gap: 5px; width: auto; max-width: 100%; padding: 0 8px; background: var(--color-red); color: #fff; font: 600 12px / 1.2 var(--font-interface); white-space: normal; text-align: start; }
+body button.orbit-discussion-action.mod-delete.is-armed:hover { background: var(--color-red); color: #fff; filter: brightness(1.06); }
+body button.orbit-discussion-action.mod-delete.is-armed svg { flex: 0 0 auto; }
+.orbit-discussion-actions:has(.is-armed) > :not(.is-armed) { display: none; }
+@media (hover: none) { .orbit-discussion-actions { position: static; align-self: flex-start; border: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; } }
+/* "Show N more replies" sits where the folded replies are. */
+body button.orbit-discussion-replies {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; margin: 0 0 0 var(--discussion-indent);
+  border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;
+}
+body button.orbit-discussion-replies:hover { background: hsla(var(--interactive-accent-hsl), .1); }
+body button.orbit-discussion-replies:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-discussion-replies-icon { display: inline-flex; color: var(--text-faint); }
+.orbit-discussion-replies-icon svg { width: 14px; height: 14px; }
+body button.orbit-discussion-start { align-self: flex-start; margin-top: 2px; }
+.orbit-discussion-start-icon { display: inline-flex; }
+/* Composer: appears inline only while replying or adding. */
+.orbit-discussion-editor { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 4px; }
+.orbit-discussion-main > .orbit-discussion-editor { margin-top: 8px; }
+.orbit-discussion-context, .orbit-discussion-stale { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text-muted); font-size: 12px; }
+.orbit-discussion-stale { padding: 4px 8px; border-radius: 6px; background: rgba(var(--color-orange-rgb), .08); box-shadow: inset 2px 0 0 rgba(var(--color-orange-rgb), .7); }
+.orbit-discussion-submit { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.orbit-discussion-hint { margin-inline-end: auto; color: var(--text-faint); font-size: 11.5px; }
+.orbit-discussion-error { margin: 0; color: var(--text-error); font-size: 12px; line-height: 1.45; }
+.orbit-discussion-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .orbit-discussion-version { padding: 6px 8px; border-inline-start: 2px solid var(--text-warning); }
-.orbit-discussion :is(button, input):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.orbit-discussion :is(input):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .orbit-discussion button:disabled { opacity: .5; cursor: not-allowed; }
 /* Live Markdown composer: the host's embedded editor (Live Preview) or the textarea fallback. */
-.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-primary); }
-.orbit-live-editor:focus-within { border-color: var(--interactive-accent); }
+.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
 .orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
 .orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: 4.5em; max-height: min(45vh, 360px); background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 6px 8px; overflow: auto; font-size: var(--font-ui-medium); line-height: 1.5; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
 .orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
 .orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
 .orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: 3em; padding: 0; }
 .orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
-.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: 4.5em; max-height: 45vh; padding: 6px 8px; border: 0; border-radius: var(--radius-s); box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: var(--font-ui-medium); line-height: 1.5; }
+.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: 4.5em; max-height: 45vh; padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
 .orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
-.orbit-live-editor-preview { padding: 6px 8px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: var(--font-ui-small); }
+.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
 .orbit-live-editor-preview .orbit-comment-render > :first-child { margin-top: 0; }
 .orbit-live-editor-preview .orbit-comment-render > :last-child { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .orbit-discussion-actions, .orbit-live-editor, .orbit-comments-quote-text, .orbit-comments-passage { transition: none; }
+  .cm-content .orbit-comment-underline.is-flash { animation: none; background-color: rgba(var(--color-yellow-rgb), .4); }
+  .orbit-comment-reading-line.is-flash { animation: none; box-shadow: 0 0 0 3px rgba(var(--color-yellow-rgb), .5); }
+}
 /* Transitional: comment-panel.js still exports anchoredPanel; discussions no longer use it. */
 .orbit-comment-panel { box-sizing: border-box; padding: 12px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-l); color: var(--text-normal); font-family: var(--font-interface); }
 .orbit-comment-panel[hidden], .orbit-comment-panel [hidden] { display: none !important; }

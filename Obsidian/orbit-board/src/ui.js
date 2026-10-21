@@ -1,7 +1,7 @@
 "use strict";
 
 // Shared Board constants and DOM/format helpers used by several panels and modals.
-const { MarkdownRenderer, setIcon } = require("obsidian");
+const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t } = require("../../orbit-collab-core/i18n");
 const { PRIORITIES } = require("./core");
@@ -46,9 +46,9 @@ function asyncButton(plugin, parent, text, action, className = "") {
   return node;
 }
 
-function iconButton(plugin, parent, icon, label, action) {
+function iconButton(plugin, parent, icon, label, action, className = "") {
   // The label names the action in inline errors (label, colon, message); the button itself shows only the icon.
-  const control = button(parent, "", () => { void plugin.run(label, action, control); }, "orbit-board-icon-button clickable-icon");
+  const control = button(parent, "", () => { void plugin.run(label, action, control); }, `orbit-board-icon-button clickable-icon${className ? ` ${className}` : ""}`);
   setIcon(control, icon); control.title = t(label); control.setAttribute("aria-label", t(label)); return control;
 }
 
@@ -146,10 +146,20 @@ function richText(record, full = false) {
 }
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
-  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).catch(() => {
+  void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).then(() => tidyMentions(target), () => {
     target.textContent = t("Preview unavailable. Open the source to read this content.");
   });
   return target;
+}
+// Chinese text puts no space before full-width punctuation: "@Alice ：" reads "@Alice：", and a mention drawn as a
+// circle never leaves an orphaned gap before "：". Only whitespace next to a rendered mention pill changes.
+const FULL_WIDTH_AFTER = /^\s+(?=[：，。；、！？）】」』])/u, FULL_WIDTH_BEFORE = /(?<=[（【「『])\s+$/u;
+function tidyMentions(root) {
+  for (const mention of root?.querySelectorAll?.(".orbit-mention") || []) {
+    const next = mention.nextSibling, previous = mention.previousSibling;
+    if (next?.nodeType === 3 && FULL_WIDTH_AFTER.test(next.textContent)) next.textContent = next.textContent.replace(FULL_WIDTH_AFTER, "");
+    if (previous?.nodeType === 3 && FULL_WIDTH_BEFORE.test(previous.textContent)) previous.textContent = previous.textContent.replace(FULL_WIDTH_BEFORE, "");
+  }
 }
 function recordEntries(records, fallback) {
   const entries = [...records].sort((a, b) => a.id.localeCompare(b.id));
@@ -243,7 +253,8 @@ function matches(task, state, actor) {
   }
   if (f.label && !(value.labels || []).includes(f.label)) return false;
   const query = f.query.trim().toLocaleLowerCase();
-  return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, ...(value.labels || [])]
+  // The source path is searchable too, so a document's name or path finds the tasks written in it.
+  return !query || [task.id, value.title, value.description, value.assignee, value.project, value.cycle, task.source?.path, value.note, ...(value.labels || [])]
     .some((part) => String(part || "").toLocaleLowerCase().includes(query));
 }
 
@@ -251,13 +262,22 @@ function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
 }
 
-function compareTasks(sortBy) {
+// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI language.
+function compareTasks(sortBy, updatedAt) {
+  const titles = sortBy === "title" ? collator() : null;
   return (a, b) => {
     let order = 0;
     if (sortBy === "priority") order = PRIORITIES.indexOf(b.values.priority) - PRIORITIES.indexOf(a.values.priority);
     if (sortBy === "due") order = (a.values.due || "9999-99-99").localeCompare(b.values.due || "9999-99-99");
+    if (sortBy === "updated" && updatedAt) order = updatedAt(b) - updatedAt(a);
+    if (titles) order = titles.compare(friendly(a.values.title), friendly(b.values.title));
     return order || rank(a) - rank(b) || a.id.localeCompare(b.id);
   };
+}
+// Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
+function collator() {
+  try { return new Intl.Collator(language() === "en" ? "en" : "zh-CN", { numeric: true, sensitivity: "base" }); }
+  catch { return { compare: (a, b) => String(a).localeCompare(String(b)) }; }
 }
 
 function between(before, after) {
@@ -395,3 +415,40 @@ function relativeTime(at, now = Date.now()) {
   catch { return new Date(time).toLocaleString(); }
 }
 Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder, relativeTime });
+
+// Board UI kit helpers: tinted chips, overflow menus and click-versus-selection checks.
+// A highlighter pill; text is translated unless raw (user content such as member names or values).
+function chip(parent, text, tone = "gray", { raw = false, className = "" } = {}) {
+  const node = element(parent, "span", `orbit-ui-chip${className ? ` ${className}` : ""}`);
+  if (raw) node.textContent = String(text ?? ""); else node.textContent = t(String(text ?? ""));
+  node.dataset.tone = tone; return node;
+}
+// Entries: { title, icon, action, disabled, checked, warning, label } or "separator"; `label` shows user text as is.
+// Opens at the pointer, or under the anchor when the keyboard activated it. Failures go to the view's status line.
+function openMenu(plugin, entries, event, anchor, view = null) {
+  if (typeof Menu !== "function") return null;
+  const menu = new Menu();
+  let separated = true;
+  for (const entry of entries) {
+    if (entry === "separator") { if (!separated) menu.addSeparator(); separated = true; continue; }
+    separated = false;
+    menu.addItem(item => {
+      item.setTitle(entry.label ?? t(entry.title));
+      if (entry.icon) item.setIcon(entry.icon);
+      if (entry.checked !== undefined) item.setChecked?.(Boolean(entry.checked));
+      if (entry.disabled) item.setDisabled?.(true);
+      if (entry.warning) item.setWarning?.(true);
+      item.onClick(() => { if (!entry.disabled) void plugin.run(entry.title, entry.action, null, view); });
+    });
+  }
+  const box = anchor?.getBoundingClientRect?.();
+  if (event && event.detail !== 0 && (event.clientX || event.clientY)) menu.showAtMouseEvent(event);
+  else if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, anchor.ownerDocument);
+  return menu;
+}
+// A click that ends a text selection inside the node is reading, not navigation.
+function selectionWithin(node) {
+  const selection = node?.ownerDocument?.getSelection?.();
+  return Boolean(selection && !selection.isCollapsed && node.contains(selection.anchorNode));
+}
+Object.assign(module.exports, { chip, openMenu, selectionWithin, tidyMentions, collator });

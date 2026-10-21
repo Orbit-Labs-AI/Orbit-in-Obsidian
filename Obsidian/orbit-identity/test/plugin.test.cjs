@@ -92,7 +92,7 @@ function fixture(options = {}) {
     unload() { this.onunload(); for (const cleanup of this.cleanups) cleanup(); }
   }
   class HostModal {
-    constructor(app) { this.app = app; this.contentEl = new Element(); }
+    constructor(app) { this.app = app; this.contentEl = new Element(); this.modalEl = new Element(); this.titleEl = new Element(); }
     open() { state.modals.push(this); this.onOpen(); }
     close() { this.onClose(); }
   }

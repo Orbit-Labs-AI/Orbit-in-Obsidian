@@ -4,6 +4,26 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed
+
+- Every Identity dialog uses the suite's new dialog layout: a header, sections with small titles, problems as banners with the fix in one line, errors inside the dialog and a footer with one primary button (Cmd/Ctrl+Enter).
+- **Identity and members** (formerly the status overview) shows your identity card with the Git email state (**Recognized** / **Not set up**), the member list with **You** and **Not joined** chips (a row opens that member's profile), the setup steps with **Copy command**, **Refresh identity** and the primary **Edit my alias**. The status bar opens it while something needs attention.
+- **My member card** checks the alias as you type and shows the message under the field; earlier aliases are read-only chips, and **Save** stays disabled until something changed. When a folder rename has to wait, the card says the alias was saved and why.
+- **Member profile** shows other names, **Open tasks** and **Mentions** counts, **Open task list** and **View on the board**. It opens from the member list and from a mention when Board is unavailable.
+- **New attributed note** asks for a title, a folder (with suggestions) and authors instead of a path, checks the destination as you type and adds the chosen co-authors right after creating the note.
+- **Document priority and permission**: priority as a segmented control, permissions as three explained choices (**Team can edit**, **Participants only**, **Only the owner**), editors only for **Participants only**; **Save** stays disabled until something changed. The status-bar badge's tooltip reads "Priority: … · Permissions: …", and clicking the badge opens the dialog.
+- Member pickers: a search field on top; rows with avatar, alias and `@login`; a **Not joined** chip for roster-only members; checkboxes and **Apply** when choosing several. Arrow keys move, Space toggles and Enter applies. A picker stays open while saving and shows a refusal inline, and the multi picker keeps selected logins that are not in the roster.
+- Settings are grouped under Identity, New notes, Reminders and Privacy. **Save** in the **Save settings** row stores the preferences and replaces **Save preferences**; the row says whether changes are unsaved or saved.
+- The status-bar item shows your avatar, with a dot when the identity is missing, folders are pending or something needs attention.
+
+### Added
+
+- `api.purge(kind, id, {expectedHeads})` deletes your own comment (with its replies and their reactions) or decision (with its ballots and discussion) for good, writes a content-free receipt in `Agent/collaboration/purged/` and returns the removed `kind/id` keys. Deleting a task comment rewrites that task's comment list in its member task document at once.
+- The shared **Orbit UI kit** lives in Identity's stylesheet: buttons, icon buttons, tinted chips, counts, segmented controls, sections, cards, the rendered-Markdown container, clamped text, banners, the dialog layout, property lists and form fields. Board, Decisions, Comments and Notify use it.
+- `renderPerson` sets `data-initials` on every avatar and mention pill.
+
+### Earlier unreleased changes
+
 - Mention everyone with `@all`, `@所有人` or `@everyone` (any case, also `@{all}`): it mentions and assigns every member, like mentioning each of them.
 - The `@` picker has an **@All** row (`@所有人` in Chinese) with a people icon and the hint "Notify every member"; choosing it inserts `@all`. It comes first for `@` alone or a complete word such as `@all`; for a partial word such as `@al`, members whose names start with it come first, so Enter never broadcasts by accident.
 - `@` completion now also works in Orbit comment composers.

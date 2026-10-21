@@ -42,8 +42,9 @@ async function legacyTask(f, title) {
 test("scan native todos, nested todos, mentions and requests, not code/YAML/email", () => {
   const raw = `---\n{"orbit_author":"alice"}\n---\n# Heading @ignored\n- [ ] Deliver @Bob 📅 2027-01-02\n    - [x] Nested @alice\nPlease review @alice and @bob.\n\n#decision Choose a route @bob\n\n\`\`\`md\n- [ ] Example @ignored\n\`\`\`\nEmail a@b.example and \`@ignored\`\n`;
   const result = md.scanMarkdown("Notes/work.md", raw, parseYaml);
-  assert.deepEqual(result.map(r => r.nativeKind), ["mention", "todo", "todo", "mention", "request"]);
-  assert.equal(result[0].source.structure, "heading");
+  // The paragraph inside the listed section is not listed again; its people join the section.
+  assert.deepEqual(result.map(r => r.nativeKind), ["mention", "todo", "todo", "request"]);
+  assert.equal(result[0].source.structure, "heading"); assert.deepEqual(result[0].assignees, ["ignored", "alice", "bob"]);
   assert.deepEqual(result[1].assignees, ["ignored", "bob"]); assert.equal(result[1].values.due, "2027-01-02");
   assert.equal(result[1].values.title, "Deliver 📅 2027-01-02"); assert.equal(result[2].values.status, "done");
   assert.ok(!result.some(record => record.values.title.startsWith("Email"))); // Heading ownership, not email/inline-code detection.

@@ -506,4 +506,5 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
 }
 
-module.exports = { planBatch, analyzeBatch, rowId };
+// lineKey lets the inbox find a mention row's line again by its ID after edits above it.
+module.exports = { planBatch, analyzeBatch, rowId, lineKey };

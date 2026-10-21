@@ -1,19 +1,24 @@
 "use strict";
 
-const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, setIcon } = require("obsidian");
+const { Plugin, Modal, Component, MarkdownView, MarkdownRenderer, MarkdownRenderChild, Notice, EditorSuggest, TFile, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { STORE, lineContext, safePath, archivedPath } = require("../../orbit-collab-core/markdown");
 const { newId, validLogin, parseDecisionBlock, tallyDecision } = require("./core");
+// The two-step red delete of the comment threads, so deleting a decision looks and behaves the same.
+const { deleteButton } = require("../../orbit-collab-core/discussion");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
+// Pickers list "no priority" first, then the most urgent.
+const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
+const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 const STATUS_LABELS = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
 const PERMISSION_LABELS = { team: "Team", participants: "Participants and editors", owner: "Owner only" };
 const PRESETS = {
-  abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] },
   yesno: { labels: ["Yes", "No"], ids: ["yes", "no"] },
+  abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] },
   custom: { labels: ["First option", "Second option"] },
 };
 
@@ -32,16 +37,41 @@ function button(parent, text, action, className) {
   return node;
 }
 
-function field(parent, title, description, tag = "input") {
-  const label = element(parent, "label", undefined, "orbit-decisions-field");
-  element(label, "span", t(title), "orbit-decisions-label");
-  if (description) element(label, "span", t(description), "orbit-decisions-help");
-  return element(label, tag);
+// Kit text button with an optional lucide icon; mods: primary, quiet, danger, small. `setLabel` keeps the icon.
+function kitButton(parent, label, action, { icon = "", mods = [] } = {}) {
+  const node = element(parent, "button", undefined, ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
+  node.type = "button";
+  if (icon && typeof setIcon === "function") setIcon(element(node, "span", undefined, "orbit-decisions-glyph"), icon);
+  node.labelEl = element(node, "span", t(label), "orbit-decisions-button-label");
+  if (action) node.addEventListener("click", action);
+  return node;
 }
 
-function advancedSection(parent) {
-  const section = element(parent, "details", undefined, "orbit-decisions-advanced");
-  element(section, "summary", t("Advanced"));
+function setLabel(node, text) {
+  if (node.labelEl) node.labelEl.textContent = text; else node.textContent = text;
+}
+
+function chip(parent, text, tone = "gray", className = "") {
+  const node = element(parent, "span", text, `orbit-ui-chip${className ? ` ${className}` : ""}`);
+  node.dataset.tone = tone;
+  return node;
+}
+
+// Kit field: muted label, the control, then optional help.
+function field(parent, title, description, tag = "input") {
+  const label = element(parent, "label", undefined, "orbit-ui-field orbit-decisions-field");
+  element(label, "span", t(title), "orbit-ui-field-label");
+  // Obsidian's dropdown class draws the chevron on selects.
+  const control = element(label, tag, undefined, tag === "select" ? "dropdown" : undefined);
+  if (description) element(label, "span", t(description), "orbit-ui-field-help");
+  return control;
+}
+
+// One collapsed kit section for rarely needed tools.
+function advancedSection(parent, title = "More") {
+  const section = element(parent, "details", undefined, "orbit-ui-section orbit-decisions-advanced");
+  const summary = element(section, "summary", undefined, "orbit-ui-section-header");
+  element(summary, "span", t(title), "orbit-ui-section-title");
   return section;
 }
 
@@ -66,13 +96,12 @@ function uniqueId(prefix) {
   return `${prefix}-${uniqueCounter}`;
 }
 
-// Icon-only controls carry the accessible name. Containers never get aria-label,
-// because Obsidian shows aria-label as a hover tooltip.
+// Icon-only controls carry the accessible name, which Obsidian also shows as the tooltip. Containers never get
+// aria-label, because Obsidian shows aria-label as a hover tooltip.
 function iconButton(parent, icon, label, action, className = "") {
-  const node = element(parent, "button", undefined, `clickable-icon orbit-decisions-icon ${className}`.trim());
+  const node = element(parent, "button", undefined, `orbit-ui-icon-btn mod-small orbit-decisions-icon ${className}`.trim());
   node.type = "button";
-  node.title = t(label);
-  node.setAttribute("aria-label", node.title);
+  node.setAttribute("aria-label", t(label));
   if (typeof setIcon === "function") setIcon(node, icon);
   node.addEventListener("click", (event) => { event?.stopPropagation?.(); action(event); });
   return node;
@@ -106,6 +135,14 @@ function personName(api, login) {
   try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch (_) { return login; }
 }
 
+// Avatar plus display name.
+function person(parent, api, login) {
+  const node = element(parent, "span", undefined, "orbit-decisions-person");
+  api?.renderPerson?.(node, login);
+  element(node, "span", personName(api, login), "orbit-decisions-person-name");
+  return node;
+}
+
 function hasConflicts(record) {
   return Object.keys(record?.conflicts || {}).length > 0;
 }
@@ -124,6 +161,50 @@ function errorMessage(error) {
 
 function notifyError(error) {
   new Notice(t("Orbit Decisions: {message}", { message: errorMessage(error) }));
+}
+
+function dateLabel(value, withTime = true) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return String(value || "");
+  const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  try { return date.toLocaleString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}), ...year }); }
+  catch (_) { return date.toLocaleString(); }
+}
+
+// Draft / Voting / Closed (草稿 / 投票中 / 已结束). A vote past its deadline reads "Deadline reached" until its owner ends it.
+function decisionState(values, { stale = false, conflict = false, closed = false } = {}) {
+  if (stale) return { state: "unavailable", label: "Unavailable", tone: "gray" };
+  if (conflict) return { state: "unavailable", label: "Conflict", tone: "red" };
+  if (values.status === "draft") return { state: "draft", label: "Draft", tone: "gray" };
+  if (values.status === "closed") return { state: "closed", label: "Closed", tone: "green" };
+  return closed ? { state: "closed", label: "Deadline reached", tone: "orange" } : { state: "open", label: "Voting", tone: "accent" };
+}
+
+// Identity keeps deletion receipts; a purged decision reads "deleted" rather than "not found".
+function purgedDecision(app, id) {
+  try { return Boolean(app.plugins?.plugins?.["orbit-identity"]?.journal?.purged?.has?.(`decision/${id}`)); } catch (_) { return false; }
+}
+
+// The ballots and discussion comments that a purge removes together with the decision.
+function cascadeCounts(api, id) {
+  try {
+    const ballots = api.list("ballot").filter(ballot => ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)).length;
+    const comments = api.list("comment"), ids = new Set(comments.filter(comment => comment.values.decisionId === id).map(comment => comment.id));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const comment of comments) if (!ids.has(comment.id) && ids.has(comment.values.parentId)) { ids.add(comment.id); grew = true; }
+    }
+    return { ballots, comments: ids.size };
+  } catch (_) { return { ballots: 0, comments: 0 }; }
+}
+
+// The armed delete text, phrased like the comment threads' ("…, N replies will be deleted too").
+function armedText({ ballots, comments }) {
+  const parts = [
+    ballots ? t(ballots === 1 ? "1 ballot" : "{count} ballots", { count: ballots }) : "",
+    comments ? t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) : "",
+  ].filter(Boolean);
+  return parts.length ? t("Click again to delete. {items} will be deleted too.", { items: parts.join(t(" and ")) }) : t("Click again to delete");
 }
 
 // Render display-only Markdown; raw HTML is text, never injected into the DOM.
@@ -223,6 +304,13 @@ function decisionBlock(id) {
   return `\`\`\`orbit-decision\n${JSON.stringify({ id })}\n\`\`\``;
 }
 
+const REFERENCE_HEADING = "# Decision proposal";
+// A reference note may go to the trash only while it holds nothing but its properties, the generated heading and the block.
+function generatedReference(text, id) {
+  const body = String(text || "").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim();
+  return body.replace(/\s+/g, " ") === `${REFERENCE_HEADING}\n\n${decisionBlock(id)}`.replace(/\s+/g, " ");
+}
+
 function tasksFor(api) {
   const tasks = (api?.list("task") || []).filter(task => !hasConflicts(task))
     .map(task => ({ id: task.id, title: task.values.title || t("Untitled task"),
@@ -244,7 +332,7 @@ function tasksFor(api) {
 }
 
 function fillTasks(select, tasks, selected) {
-  const key = JSON.stringify([tasks, selected]);
+  const key = JSON.stringify([tasks, selected, language()]);
   if (select.dataset.tasks === key) return;
   select.dataset.tasks = key;
   select.replaceChildren();
@@ -262,15 +350,16 @@ function checkTask(api, id) {
   if (!task || hasConflicts(task)) throw new Error("Choose an existing, conflict-free task, or remove the task link.");
 }
 
-// A decision block inside an archived note (Archive segment or Obsidian's Excluded files) stays inert: one notice with
+// A decision block inside an archived note (Archive segment or Obsidian's Excluded files) stays inert: one muted card with
 // the question as plain text, no ballot, owner actions or discussion. The live decision itself is unchanged.
 function renderArchivedBlock(container, decision) {
-  const root = element(container, "section", undefined, "orbit-decisions-card");
+  const root = element(container, "section", undefined, "orbit-ui-card is-muted orbit-decisions-card");
   root.dataset.state = "archived";
-  const header = element(root, "header", undefined, "orbit-decisions-header");
-  element(header, "span", t("Archived"), "orbit-decisions-status").dataset.state = "archived";
-  element(element(header, "div", undefined, "orbit-decisions-heading"), "div", decision?.values.title || t("Decision"), "orbit-decisions-question");
-  element(root, "p", t("This note is archived. Its decision block is read-only here: no voting, owner actions or comments."), "orbit-decisions-banner");
+  const header = element(root, "div", undefined, "orbit-ui-card-header");
+  chip(header, t("Archived"), "gray", "orbit-decisions-status").dataset.state = "archived";
+  const heading = element(header, "div", undefined, "orbit-ui-card-heading");
+  element(heading, "div", decision?.values.title || t("Decision"), "orbit-ui-card-title orbit-decisions-question");
+  element(heading, "div", t("This note is archived. Its decision block is read-only here: no voting, owner actions or comments."), "orbit-ui-meta");
   return root;
 }
 
@@ -283,24 +372,28 @@ function showConflicts(container, record, api = null) {
     element(details, "h5", t({ title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters", quorum: "Quorum", closesAt: "Deadline", status: "Status", outcome: "Outcome", rationale: "Outcome rationale", owner: "Owner", decisionId: "Decision reference", taskId: "Task reference", choices: "Choices", otherText: "Other response", withdrawn: "Withdrawn", priority: "Priority", permission: "Permission", editors: "Editors" }[name] || name));
     for (const variant of variants) {
       const row = element(details, "div", undefined, "orbit-decisions-conflict-value");
-      element(row, "span", `@${personName(api, variant.actor)} · ${variant.at}`, "orbit-decisions-help");
+      element(row, "span", `@${personName(api, variant.actor)} · ${variant.at}`, "orbit-ui-field-help");
       element(row, "pre", ["decisionId", "taskId"].includes(name) ? t("Reference differs; review the original record.") : typeof variant.value === "string" ? variant.value : JSON.stringify(variant.value));
     }
   }
 }
 
+// The decision view used by the dialog: hero, a main column (outcome, context, ballot, results, discussion, More) and a
+// properties panel, with owner actions in a sticky footer. Note blocks use the compact DecisionCardChild instead.
 class DecisionRenderChild extends MarkdownRenderChild {
-  // `dialog`: the decision dialog shows a muted line instead of the thread while Orbit Comments is absent.
-  constructor(containerEl, plugin, id, sourcePath = "", { dialog = false } = {}) {
+  // `dialog` marks the instance a decision dialog hosts; `close` closes that dialog (after deletion, or to open the note).
+  constructor(containerEl, plugin, id, sourcePath = "", { dialog = false, close = null } = {}) {
     super(containerEl);
     this.plugin = plugin;
     this.id = id;
     this.sourcePath = sourcePath;
     this.dialog = dialog;
+    this.closeDialog = close;
     this.drafts = new Map();
     this.discussionDrafts = new Map();
     this.busy = false;
     this.alive = false;
+    this.concluding = null;
   }
 
   onload() {
@@ -311,7 +404,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.plugin.renderers.delete(this);
       clearTimeout(this.deadlineTimer);
       this.closeDiscussion();
-      this.discussionEl?.remove();
       clearMarkdown(this, this.root);
       this.root?.remove();
     });
@@ -320,63 +412,133 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
     }
     this.refresh();
+    // The document button appears once the decision's note is known.
+    void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
+      this.documentPath = found || null;
+      if (this.alive && this.documentButton) this.documentButton.hidden = !found;
+    }).catch(() => {});
   }
 
   buildShell() {
     this.shellLanguage = language();
     this.titleId ||= uniqueId("orbit-decision-title");
-    this.root = element(this.containerEl, "section", undefined, "orbit-decisions-card");
+    const root = this.root = element(this.containerEl, "section", undefined, "orbit-decisions-view");
     // Named by the visible question; a container aria-label would become a hover tooltip.
-    this.root.setAttribute("aria-labelledby", this.titleId);
-    // One centered line: status chip | question | priority label | icon actions.
-    const header = element(this.root, "header", undefined, "orbit-decisions-header");
-    this.statusEl = element(header, "span", "", "orbit-decisions-status");
-    const heading = element(header, "div", undefined, "orbit-decisions-heading");
-    this.titleEl = element(heading, "div", t("Loading decision"), "orbit-decisions-question");
+    root.setAttribute("aria-labelledby", this.titleId);
+    const hero = element(root, "header", undefined, "orbit-ui-modal-hero orbit-decisions-hero");
+    this.titleEl = element(hero, "div", t("Loading decision"), "orbit-decisions-question");
     this.titleEl.id = this.titleId;
     this.titleEl.setAttribute("role", "heading");
-    this.titleEl.setAttribute("aria-level", "3");
-    this.priorityEl = element(header, "span", "", "orbit-decisions-priority");
-    this.priorityEl.hidden = true;
-    this.headerActions = element(header, "div", undefined, "orbit-decisions-header-actions");
-    this.bannerEl = element(this.root, "div", "", "orbit-decisions-banner");
+    this.titleEl.setAttribute("aria-level", "2");
+    const chips = element(hero, "div", undefined, "orbit-decisions-chips");
+    this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
+    this.deadlineEl = chip(chips, "", "gray", "orbit-decisions-deadline");
+    this.priorityEl = chip(chips, "", "gray", "orbit-decisions-priority");
+    this.deadlineEl.hidden = this.priorityEl.hidden = true;
+    this.metaEl = element(hero, "div", undefined, "orbit-ui-meta orbit-decisions-meta");
+    this.bannerEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-banner");
+    this.bannerEl.dataset.tone = "warning";
     this.bannerEl.setAttribute("role", "status");
-    this.content = element(this.root, "div");
+    const layout = element(root, "div", undefined, "orbit-decisions-layout");
+    this.content = element(layout, "div", undefined, "orbit-decisions-main");
+    this.sideEl = element(layout, "aside", undefined, "orbit-decisions-side");
     this.outcomeEl = element(this.content, "div", undefined, "orbit-decisions-outcome");
+    this.contextEl = element(this.content, "section", undefined, "orbit-decisions-context");
     this.ballotEl = element(this.content, "section", undefined, "orbit-decisions-ballot");
-    this.otherResults = element(this.content, "section", undefined, "orbit-decisions-other-results");
     this.tallyEl = element(this.content, "div", undefined, "orbit-decisions-tally");
-    this.advanced = advancedSection(this.root);
+    this.otherResults = element(this.content, "section", undefined, "orbit-decisions-other-results");
+    this.ownerEl = element(this.content, "section", undefined, "orbit-decisions-owner");
+    this.ownerEl.hidden = true;
+    this.ownerStatus = feedbackLine(this.content);
+    const thread = element(this.content, "section", undefined, "orbit-decisions-thread");
+    const head = element(thread, "div", undefined, "orbit-decisions-section-header");
+    element(head, "h3", t("Discussion"), "orbit-ui-modal-section-title");
+    this.headerActions = element(head, "div", undefined, "orbit-decisions-section-actions");
+    // The thread and composer open inline in the decision view; never a floating or modal card.
+    this.discussionEl = element(thread, "div", undefined, "orbit-decisions-discussion");
+    this.advanced = advancedSection(this.content);
     const tools = element(this.advanced, "div", undefined, "orbit-decisions-toolbar");
-    this.referenceButton = button(tools, "Copy reference", () => this.plugin.guard(async () => {
+    this.referenceButton = kitButton(tools, "Copy reference", () => this.plugin.guard(async () => {
       await this.plugin.copy(decisionBlock(this.id));
       report(this.toolStatus, t("Copied decision reference."));
-    }, this.toolStatus));
+    }, this.toolStatus), { icon: "copy", mods: ["small"] });
     this.referenceButton.title = t("Copy the Markdown decision reference");
-    this.refreshButton = button(tools, "Refresh", () => this.plugin.guard(async () => {
+    this.refreshButton = kitButton(tools, "Refresh", () => this.plugin.guard(async () => {
       const api = provider(this.plugin.app);
       if (!api) throw new Error("Enable Orbit Identity with API v1, then refresh again.");
       try { await api.refresh(); } finally { this.refresh(); }
-    }, this.toolStatus));
-    this.taskButton = button(tools, "Open linked task", () => this.plugin.guard(async () => {
+    }, this.toolStatus), { icon: "refresh-cw", mods: ["small"] });
+    this.taskButton = kitButton(tools, "Open linked task", () => this.plugin.guard(async () => {
       const taskId = provider(this.plugin.app)?.get("decision", this.id)?.values.taskId;
       if (!taskId) throw new Error("This decision has no available task link. Refresh its journal first.");
       const api = boardProvider(this.plugin.app);
       if (!api) throw new Error("Enable Orbit Board with API v1 to open the linked task.");
       await api.openTask(taskId);
-    }, this.toolStatus));
+    }, this.toolStatus), { icon: "list-checks", mods: ["small"] });
     this.toolStatus = feedbackLine(this.advanced);
-    this.factsEl = element(this.advanced, "dl", undefined, "orbit-decisions-facts");
     this.definitionConflicts = element(this.advanced, "div");
     this.ballotDetails = element(this.advanced, "div");
-    this.ownerEl = element(this.advanced, "section", undefined, "orbit-decisions-owner");
-    // The thread and composer open inline, directly under the card; never a floating or modal card.
-    this.discussionEl = element(this.containerEl, "section", undefined, "orbit-decisions-discussion");
+    this.activityEl = element(this.advanced, "ol", undefined, "orbit-decisions-activity");
+    this.factsEl = element(this.sideEl, "dl", undefined, "orbit-ui-props orbit-decisions-facts");
+    this.buildFooter(root);
     this.mountDiscussion(true);
   }
 
-  // Orbit Comments renders the thread. Without it a note card has no comment control and the dialog one muted line;
-  // `force` remounts after a new or unloading Comments instance, whose predecessor's threads are gone.
+  // Footer: delete (owner) and navigation start; the owner's next step ends it.
+  buildFooter(root) {
+    this.footerEl = element(root, "footer", undefined, "orbit-ui-modal-footer orbit-decisions-footer");
+    const start = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
+    element(this.footerEl, "span", undefined, "orbit-ui-spacer");
+    const end = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
+    this.deleteSlot = element(start, "span", undefined, "orbit-decisions-delete");
+    this.renderDeleteButton(t("Click again to delete"));
+    this.documentButton = kitButton(start, "Open source", () => this.plugin.guard(async () => {
+      if (!await this.plugin.openDocument(this.id)) throw new Error("This decision is not in any note yet.");
+      this.closeDialog?.();
+    }, this.ownerStatus), { icon: "file-text", mods: ["quiet"] });
+    this.documentButton.hidden = !this.documentPath;
+    this.applyButton = kitButton(end, "Apply to task", () => new ApplyOutcomeModal(this.plugin, this.id).open(), { icon: "list-checks" });
+    this.reviseButton = kitButton(end, "Edit outcome", () => this.openOutcomeForm("outcome"));
+    this.closeButton = kitButton(end, "Start voting", () => {
+      if (this.lastDecision?.values.status === "open") { this.openOutcomeForm("conclude"); return; }
+      void this.plugin.guard(() => this.saveOwner("open"), this.ownerStatus);
+    }, { mods: ["primary"] });
+  }
+
+  // The shared two-step delete (discussion.js). Its armed text names what goes with the decision, so it is
+  // rebuilt when those counts change, never while armed.
+  renderDeleteButton(label) {
+    if (this.deleteButton && (this.deleteLabel === label || this.deleteButton.classList.contains("is-armed"))) return;
+    this.deleteLabel = label;
+    this.deleteSlot.replaceChildren();
+    this.deleteButton = deleteButton(this.deleteSlot, label, () => this.plugin.guard(() => this.deleteDecision(), this.ownerStatus));
+  }
+
+  // The outcome form opens inline and scrolls fully into view, its confirm button included.
+  openOutcomeForm(mode) {
+    this.concluding = mode;
+    this.refresh();
+    this.outcomeInput?.focus?.({ preventScroll: true });
+    this.ownerEl?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  // Cmd/Ctrl+Enter in the dialog: confirm the open outcome form, else the footer's primary step.
+  runPrimary() {
+    const active = this.root?.ownerDocument?.activeElement;
+    if (active?.closest?.(".orbit-discussion")) return;
+    if (active === this.otherInput) { if (!this.saveButton.disabled) this.saveButton.click(); return; }
+    const target = this.concluding ? this.ownerSaveButton : [this.applyButton, this.closeButton].find(node => node && !node.hidden && node.classList.contains("mod-primary"));
+    if (target && !target.hidden && !target.disabled) target.click();
+  }
+
+  focusBallot() {
+    const first = [...(this.optionElements?.values() || [])].map(view => view.control).find(control => !control.disabled);
+    first?.focus?.();
+    this.ballotEl?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  // Orbit Comments renders the thread. Without it the dialog shows one muted line; `force` remounts after a new or
+  // unloading Comments instance, whose predecessor's threads are gone.
   mountDiscussion(force = false) {
     if (!this.discussionEl) return;
     const api = commentsApi(this.plugin.app);
@@ -385,14 +547,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.discussionEl.replaceChildren();
     this.discussionApi = api;
     if (!api) {
-      if (this.dialog) element(this.discussionEl, "p", t(COMMENTS_MISSING), "orbit-decisions-comments-missing");
+      element(this.discussionEl, "p", t(COMMENTS_MISSING), "orbit-decisions-comments-missing");
       return;
     }
+    // Open, but folded to the latest comment behind a one-line summary.
     this.discussionCleanup = api.renderDiscussion(this.discussionEl, {
       app: this.plugin.app, owner: this, topicKind: "decision", topicId: this.id,
-      sourcePath: this.sourcePath, drafts: this.discussionDrafts, notify: () => this.refresh(),
+      sourcePath: this.sourcePath, drafts: this.discussionDrafts, notify: () => this.refresh(), initiallyOpen: true,
+      collapsed: true, peek: 1, foldStyle: "summary",
     });
-    // The comment button joins the header's icon actions; the component keeps its handler and cleanup.
+    // The count toggle joins the section header; the component keeps its handler and cleanup.
     if (this.discussionCleanup?.toggle) this.headerActions.appendChild(this.discussionCleanup.toggle);
   }
 
@@ -409,11 +573,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
         this.closeDiscussion();
         clearMarkdown(this, this.root);
         this.root.remove();
-        this.discussionEl.remove();
-        this.definitionKey = null;
-        this.definitionConflictRevision = null;
-        this.outcomeInput = null;
-        this.outcomeOptions = null;
+        Object.assign(this, { definitionKey: null, definitionConflictRevision: null, outcomeInput: null, outcomeOptions: null, factCells: null, outcomeKey: null, contextKey: null, metaKey: null, deleteButton: null, deleteLabel: null });
         this.buildShell();
         this.advanced.open = advancedOpen;
       }
@@ -422,12 +582,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.canEdit = false;
       this.canManage = false;
       this.bannerEl.hidden = false;
-      this.bannerEl.textContent = t("Read-only: {message} Use Advanced > Refresh after repairing the journal.", { message: errorMessage(error) });
+      this.bannerEl.dataset.tone = "error";
+      this.bannerEl.textContent = t("Read-only: {message} Use More > Refresh after repairing the journal.", { message: errorMessage(error) });
       this.statusEl.textContent = t("Unavailable");
       this.root.dataset.state = "unavailable";
       this.statusEl.dataset.state = "unavailable";
-      // Reading the thread stays possible; its own component guards writes.
-      const keep = [this.refreshButton, this.referenceButton, this.taskButton, this.discussionCleanup?.toggle];
+      this.statusEl.dataset.tone = "gray";
+      // Reading the thread and navigating stay possible; their own components guard writes.
+      const keep = [this.refreshButton, this.referenceButton, this.taskButton, this.documentButton, this.discussionCleanup?.toggle];
       for (const control of this.root.querySelectorAll("button, input, textarea, select")) {
         if (!keep.includes(control)) control.disabled = true;
       }
@@ -435,31 +597,31 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 
   refreshState() {
-    const api = provider(this.plugin.app);
+    const app = this.plugin.app, api = provider(app);
     const liveDecision = api?.get("decision", this.id);
     const decision = liveDecision || this.lastDecision;
     const stale = !api || !liveDecision;
     const diagnostics = api?.errors() || [];
+    const deleted = Boolean(api) && !liveDecision && purgedDecision(app, this.id);
     // Keep the last actor's draft visible (but disabled) through provider reloads.
     this.actor = api ? api.getActor() || null : this.actor || null;
     this.canEdit = false;
     this.canManage = false;
     this.taskButton.hidden = !decision?.values.taskId;
-    this.taskButton.title = t(boardProvider(this.plugin.app) ? "Open in Orbit Board" : "Requires Orbit Board with API v1");
-    this.content.hidden = !decision;
-    renderMarkdown(this, this.titleEl, decision?.values.title || t("Decision unavailable"), this.plugin.app, this.sourcePath);
-    this.discussionEl.hidden = !decision;
+    this.taskButton.title = t(boardProvider(app) ? "Open in Orbit Board" : "Requires Orbit Board with API v1");
+    this.content.hidden = this.sideEl.hidden = !decision;
+    renderMarkdown(this, this.titleEl, decision?.values.title || t(deleted ? "This decision was deleted." : "Decision unavailable"), app, this.sourcePath);
     this.mountDiscussion();
     this.discussionCleanup?.refresh?.();
     this.root.dataset.priority = "none";
     this.root.dataset.state = "unavailable";
-    delete this.root.dataset.category;
-    this.priorityEl.hidden = true;
+    this.priorityEl.hidden = this.deadlineEl.hidden = true;
     this.bannerEl.hidden = false;
+    this.bannerEl.dataset.tone = "warning";
     if (!api) {
       this.bannerEl.textContent = t("Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.");
     } else if (!liveDecision) {
-      this.bannerEl.textContent = t("Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.");
+      this.bannerEl.textContent = t(deleted ? "This decision was deleted." : "Decision not found. Sync the shared Agent/collaboration/events/ files with your usual Git workflow, then use Refresh. No replacement is created automatically.");
     } else if (diagnostics.length) {
       this.bannerEl.textContent = t("Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.", { count: diagnostics.length });
     } else if (hasConflicts(decision)) {
@@ -469,64 +631,185 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
     if (!decision) {
       this.statusEl.textContent = t("Unavailable");
+      this.statusEl.dataset.state = "unavailable";
+      this.footerEl.hidden = true;
       return;
     }
+    this.footerEl.hidden = false;
     this.lastDecision = decision;
     this.decisionRevision = revision(decision);
     const values = decision.values;
     const conflict = hasConflicts(decision);
     const tally = !stale && !conflict ? tallyDecision(decision, api.list("ballot")) :
       { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true };
-    this.statusEl.textContent = t(stale ? "Unavailable" : conflict ? "Conflict" :
-      values.status === "draft" ? "Draft" : values.status === "closed" ? "Closed" : tally.closed ? "Deadline reached" : "Open");
-    this.statusEl.dataset.state = stale || conflict ? "unavailable" : values.status === "draft" ? "draft" : tally.closed ? "closed" : "open";
-    this.root.dataset.state = this.statusEl.dataset.state;
-    // Category follows the recorded status: draft and open are "open", closed is muted.
-    this.root.dataset.category = values.status === "closed" ? "closed" : "open";
+    const state = decisionState(values, { stale, conflict, closed: tally.closed });
+    this.statusEl.textContent = t(state.label);
+    this.statusEl.dataset.state = state.state;
+    this.statusEl.dataset.tone = state.tone;
+    this.root.dataset.state = state.state;
     const priority = priorityOf(values);
     this.root.dataset.priority = priority;
-    this.priorityEl.dataset.priority = priority;
     this.priorityEl.textContent = priority === "none" ? "" : t(PRIORITY_LABELS[priority]);
-    this.priorityEl.hidden = priority === "none";
-    this.factsEl.replaceChildren();
-    const facts = [
-      ["Owner", values.owner ? personName(api, values.owner) : t("Unknown")],
-      ["Voting", t(values.mode === "multiple" ? "Multiple choices" : "Single choice")],
-      ["Eligible voters", values.eligible?.length ? values.eligible.map(login => personName(api, login)).join(", ") : t("All identified members")],
-      ["Quorum", `${values.quorum ?? "—"}${stale || conflict ? "" : t(tally.quorumMet ? " · met" : " · not met")}`],
-      ["Deadline", values.closesAt ? new Date(values.closesAt).toLocaleString(language()) : t("None")],
-      ["Priority", t(PRIORITY_LABELS[values.priority || "none"] || "None")],
-      ["Permission", t(PERMISSION_LABELS[values.permission || "team"] || "Unavailable")],
-    ];
-    for (const [label, value] of facts) { element(this.factsEl, "dt", t(label)); element(this.factsEl, "dd", value); }
-    if (this.definitionConflictRevision !== this.decisionRevision) {
-      showConflicts(this.definitionConflicts, decision, api);
-      this.definitionConflictRevision = this.decisionRevision;
+    this.priorityEl.dataset.tone = PRIORITY_TONES[priority] || "gray";
+    this.priorityEl.hidden = priority === "none" || values.status === "closed";
+    if (values.closesAt) {
+      const past = Date.parse(values.closesAt) <= Date.now();
+      this.deadlineEl.textContent = t(past ? "Ended {date}" : "Closes {date}", { date: dateLabel(values.closesAt) });
+      this.deadlineEl.dataset.tone = past && values.status === "open" ? "orange" : "gray";
+      this.deadlineEl.hidden = values.status === "closed";
     }
-    clearMarkdown(this, this.outcomeEl);
-    this.outcomeEl.replaceChildren();
-    const selectedOutcome = values.options?.find((item) => item.id === values.outcome);
-    this.outcomeEl.hidden = !values.outcome;
-    if (values.outcome) {
-      element(this.outcomeEl, "strong", t("Outcome"));
-      const outcome = element(this.outcomeEl, "div");
-      renderMarkdown(this, outcome, selectedOutcome?.label || t(values.outcome === "other" ? "Other" : "Unavailable outcome"), this.plugin.app, this.sourcePath);
-      if (values.rationale) renderMarkdown(this, element(this.outcomeEl, "div"), values.rationale, this.plugin.app, this.sourcePath);
-    }
-    this.tallyEl.textContent = stale || conflict ? t("Tally unavailable") :
-      t("{count} voted", { count: tally.voters }) + (tally.excluded ? t(" · {count} excluded — review Advanced", { count: tally.excluded }) : "");
     const allowed = !values.eligible?.length || values.eligible.includes(this.actor);
     const writable = !stale && !conflict && !diagnostics.length && Boolean(this.actor);
     this.canEdit = writable && allowed && !tally.closed && !this.busy;
     this.canManage = writable && values.owner === this.actor && !this.busy;
+    this.renderMeta(values, api, decision);
+    this.renderFacts(values, api, stale || conflict);
+    if (this.definitionConflictRevision !== this.decisionRevision) {
+      showConflicts(this.definitionConflicts, decision, api);
+      this.definitionConflictRevision = this.decisionRevision;
+      this.renderActivity(decision, api);
+    }
+    this.renderOutcome(values);
+    this.renderTally(values, tally, stale || conflict, api);
     const own = this.actor && api ? api.get("ballot", `${this.id}--${this.actor}`) : null;
     this.ownRevision = revision(own);
     this.updateDraft(own);
     if (Array.isArray(values.options) && values.options.length >= 2) this.ensureBallot(values);
     if (this.ballotHeading) this.updateBallot(values, tally, own, { stale, conflict, allowed, diagnostics });
     this.renderOther(tally);
-    this.updateOwner(values, api, stale || conflict);
+    this.updateOwner(values, api, stale || conflict, tally);
     this.scheduleDeadline(values.closesAt, values.status);
+  }
+
+  // Who proposed it and when.
+  renderMeta(values, api, decision) {
+    const key = JSON.stringify([values.owner, decision.history?.[0]?.at, language()]);
+    if (this.metaKey === key) return;
+    this.metaKey = key;
+    this.metaEl.replaceChildren();
+    if (values.owner) {
+      api?.renderPerson?.(this.metaEl, values.owner);
+      element(this.metaEl, "span", t("Proposed by {name}", { name: personName(api, values.owner) }), "orbit-ui-meta-plain");
+    }
+    const created = decision.history?.[0]?.at;
+    if (created) element(this.metaEl, "span", dateLabel(created, false));
+  }
+
+  // Properties panel: plain values for everyone; the owner edits priority, linked task and permission in place.
+  renderFacts(values, api, unavailable) {
+    if (!this.factCells) {
+      this.factCells = {};
+      for (const [key, label] of [["owner", "Owner"], ["mode", "Voting mode"], ["eligible", "Eligible voters"], ["quorum", "Quorum"], ["deadline", "Deadline"],
+        ["priority", "Priority"], ["taskId", "Linked task"], ["permission", "Permission"]]) {
+        element(this.factsEl, "dt", t(label));
+        const cell = element(this.factsEl, "dd");
+        this.factCells[key] = { cell, text: element(cell, "span", "", "orbit-decisions-fact") };
+      }
+      const pick = (key, build) => {
+        const control = element(this.factCells[key].cell, "select", undefined, "dropdown orbit-decisions-prop-select");
+        control.setAttribute("aria-label", t({ priority: "Priority", taskId: "Linked task", permission: "Permission" }[key]));
+        build(control);
+        control.addEventListener("change", () => this.plugin.guard(() => this.saveOwnerField(key, control.value), this.ownerStatus));
+        return control;
+      };
+      this.priorityInput = pick("priority", control => { for (const value of PRIORITY_ORDER) option(control, value, t(PRIORITY_LABELS[value])); });
+      this.taskInput = pick("taskId", () => {});
+      this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
+    }
+    const cells = this.factCells, owner = Boolean(this.actor) && values.owner === this.actor;
+    const setText = (key, text) => { cells[key].text.textContent = text; };
+    cells.owner.text.replaceChildren();
+    if (values.owner) person(cells.owner.text, api, values.owner); else setText("owner", t("Unknown"));
+    setText("mode", t(values.mode === "multiple" ? "Multiple choices" : "Single choice") + (values.allowOther ? t(" · Other allowed") : ""));
+    cells.eligible.text.replaceChildren();
+    if (values.eligible?.length) for (const login of values.eligible) api?.renderPerson?.(cells.eligible.text, login);
+    else setText("eligible", t("All identified members"));
+    setText("quorum", values.quorum ? t("{count} voters", { count: values.quorum }) : t("No minimum"));
+    setText("deadline", values.closesAt ? dateLabel(values.closesAt) : t("No deadline"));
+    const linked = values.taskId ? tasksFor(api).find(task => task.id === values.taskId)?.title || t("Linked task unavailable") : t("None");
+    setText("priority", t(PRIORITY_LABELS[priorityOf(values)]));
+    setText("taskId", linked);
+    setText("permission", t(PERMISSION_LABELS[values.permission || "team"] || "Unavailable"));
+    for (const [key, control] of [["priority", this.priorityInput], ["taskId", this.taskInput], ["permission", this.permissionInput]]) {
+      cells[key].text.hidden = owner;
+      control.hidden = !owner;
+      control.disabled = !this.canManage || unavailable;
+    }
+    if (owner) {
+      fillTasks(this.taskInput, tasksFor(api), values.taskId || "");
+      const active = this.root.ownerDocument?.activeElement;
+      if (active !== this.priorityInput) this.priorityInput.value = priorityOf(values);
+      if (active !== this.permissionInput) this.permissionInput.value = values.permission || "team";
+    }
+  }
+
+  // The recorded outcome is a green card; the rationale shows inside it once closed, else as context above the ballot.
+  renderOutcome(values) {
+    const selected = values.options?.find((item) => item.id === values.outcome);
+    const outcomeKey = JSON.stringify([values.outcome, values.rationale, selected?.label, language()]);
+    if (this.outcomeKey !== outcomeKey) {
+      this.outcomeKey = outcomeKey;
+      clearMarkdown(this, this.outcomeEl);
+      this.outcomeEl.replaceChildren();
+      if (values.outcome) {
+        const head = element(this.outcomeEl, "div", undefined, "orbit-decisions-outcome-head");
+        if (typeof setIcon === "function") setIcon(element(head, "span", undefined, "orbit-decisions-glyph"), "check-circle-2");
+        element(head, "strong", t("Outcome"));
+        renderMarkdown(this, element(this.outcomeEl, "div", undefined, "orbit-decisions-outcome-label"), selected?.label || t(values.outcome === "other" ? "Other" : "Unavailable outcome"), this.plugin.app, this.sourcePath);
+        if (values.rationale) renderMarkdown(this, element(this.outcomeEl, "div", undefined, "orbit-decisions-outcome-rationale"), values.rationale, this.plugin.app, this.sourcePath);
+      }
+    }
+    this.outcomeEl.hidden = !values.outcome;
+    const contextKey = JSON.stringify([values.outcome ? "" : values.rationale, language()]);
+    if (this.contextKey !== contextKey) {
+      this.contextKey = contextKey;
+      clearMarkdown(this, this.contextEl);
+      this.contextEl.replaceChildren();
+      if (values.rationale && !values.outcome) {
+        element(this.contextEl, "h3", t("Context"), "orbit-ui-modal-section-title");
+        renderMarkdown(this, element(this.contextEl, "div", undefined, "orbit-ui-markdown"), values.rationale, this.plugin.app, this.sourcePath);
+      }
+    }
+    this.contextEl.hidden = !values.rationale || Boolean(values.outcome);
+  }
+
+  // Quorum progress: counted voters against the quorum and the eligible total.
+  renderTally(values, tally, unavailable, api) {
+    this.tallyEl.replaceChildren();
+    // A draft has no votes yet; its progress line would only be noise.
+    this.tallyEl.hidden = values.status === "draft";
+    if (unavailable) { element(this.tallyEl, "span", t("Tally unavailable"), "orbit-decisions-tally-text"); return; }
+    const total = values.eligible?.length || 0;
+    const line = element(this.tallyEl, "div", undefined, "orbit-decisions-tally-line");
+    element(line, "span", total ? t("{count} of {total} voted", { count: tally.voters, total }) : t("{count} voted", { count: tally.voters }), "orbit-decisions-tally-text");
+    if (values.quorum) {
+      element(line, "span", t("Quorum: {count}", { count: values.quorum }), "orbit-decisions-tally-text");
+      chip(line, t(tally.quorumMet ? "Met" : "Not met"), tally.quorumMet ? "green" : "gray");
+    }
+    const withdrawn = api.list("ballot").filter(ballot => (ballot.values.decisionId === this.id || ballot.id.startsWith(`${this.id}--`)) && ballot.values.withdrawn && !hasConflicts(ballot)).length;
+    const excluded = Math.max(0, tally.excluded - withdrawn);
+    if (excluded) element(line, "span", t("{count} not counted; review More", { count: excluded }), "orbit-decisions-tally-text is-warning");
+    const bar = element(this.tallyEl, "div", undefined, "orbit-decisions-progress");
+    bar.setAttribute("aria-hidden", "true");
+    const goal = Math.max(values.quorum || 0, total, 1);
+    element(bar, "span", undefined, "orbit-decisions-progress-fill").style.width = `${Math.min(100, Math.round(tally.voters / goal * 100))}%`;
+  }
+
+  // History of the definition: created, voting started, ended, outcome recorded, settings changed.
+  renderActivity(decision, api) {
+    this.activityEl.replaceChildren();
+    const events = decision.history || [];
+    if (!events.length) return;
+    element(this.activityEl, "li", t("Activity"), "orbit-decisions-activity-title");
+    for (const [index, event] of events.entries()) {
+      const fields = Object.keys(event.patch || {});
+      const text = !index ? "Created the decision" : event.patch?.status === "open" ? "Started voting" : event.patch?.status === "closed" ? (fields.includes("outcome") ? "Ended voting and recorded the outcome" : "Ended voting")
+        : fields.includes("outcome") ? "Recorded the outcome" : "Changed the settings";
+      const row = element(this.activityEl, "li", undefined, "orbit-decisions-activity-row");
+      api?.renderPerson?.(row, event.actor);
+      element(row, "span", `${personName(api, event.actor)} · ${t(text)}`);
+      element(row, "time", dateLabel(event.at), "orbit-decisions-activity-time");
+    }
   }
 
   scheduleDeadline(deadline, status) {
@@ -542,7 +825,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     let draft = this.drafts.get(this.actor);
     if (!draft || (!draft.dirty && draft.revision !== this.ownRevision)) {
       draft = {
-        choices: new Set(own?.values.choices || []),
+        choices: new Set(own?.values.withdrawn ? [] : own?.values.choices || []),
         otherText: own?.values.otherText || "",
         dirty: false,
         resolve: false,
@@ -558,6 +841,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.draft = draft;
   }
 
+  // Option cards: radio or checkbox semantics, a large hit area, live counts and a thin result bar.
   ensureBallot(values) {
     const key = JSON.stringify([values.options, values.allowOther, values.mode, language()]);
     if (this.definitionKey === key) return;
@@ -565,37 +849,46 @@ class DecisionRenderChild extends MarkdownRenderChild {
     clearMarkdown(this, this.ballotEl);
     this.ballotEl.replaceChildren();
     this.ballotDetails.replaceChildren();
-    this.ballotHeading = element(this.ballotEl, "h4", t("Your ballot"), "orbit-decisions-sr-only");
+    const header = element(this.ballotEl, "div", undefined, "orbit-decisions-section-header");
+    this.ballotHeading = element(header, "h3", t("Options"), "orbit-ui-modal-section-title");
     this.ballotHeading.id = uniqueId("orbit-decision-ballot");
-    this.ballotHelp = element(this.ballotEl, "p", "", "orbit-decisions-help");
+    this.ballotHelp = element(header, "span", "", "orbit-decisions-ballot-help");
+    const single = values.mode !== "multiple";
     const grid = element(this.ballotEl, "div", undefined, "orbit-decisions-options");
-    grid.setAttribute("role", "group");
+    grid.setAttribute("role", single ? "radiogroup" : "group");
     grid.setAttribute("aria-labelledby", this.ballotHeading.id);
+    // Arrow keys move between options, like a native radio group.
+    grid.addEventListener("keydown", (event) => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      const controls = [...this.optionElements.values()].map(view => view.control);
+      const index = controls.indexOf(event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      controls[(index + (event.key === "ArrowDown" ? 1 : controls.length - 1)) % controls.length].focus();
+    });
     this.optionElements = new Map();
     const options = [...values.options, ...(values.allowOther ? [{ id: "other", label: t("Other") }] : [])];
     for (const item of options) {
-      const card = element(grid, "div", undefined, "orbit-decisions-option-card");
-      const control = button(card, "", () => {
-        if (!this.canEdit || !this.draft) return;
-        if (values.mode === "single") this.draft.choices = new Set([item.id]);
-        else if (this.draft.choices.has(item.id)) this.draft.choices.delete(item.id);
-        else this.draft.choices.add(item.id);
-        this.draft.dirty = true;
-        this.refresh();
-      }, "orbit-decisions-option");
+      const control = button(grid, "", () => this.choose(item.id, values), "orbit-decisions-option");
+      control.setAttribute("role", single ? "radio" : "checkbox");
+      element(control, "span", undefined, "orbit-decisions-option-mark");
       const label = element(control, "div", undefined, "orbit-decisions-option-label");
-      // The ballot button owns interaction; rendered links must not nest active controls.
+      // The option button owns interaction; rendered links must not nest active controls.
       // Its name comes from the visible label, so no duplicate hover tooltip appears.
       label.id = uniqueId("orbit-decision-option");
       label.setAttribute("inert", "");
       control.setAttribute("aria-labelledby", label.id);
       renderMarkdown(this, label, item.label, this.plugin.app, this.sourcePath);
-      const count = element(control, "span", "0", "orbit-decisions-count");
-      const voters = element(card, "div", "", "orbit-decisions-voters");
-      this.optionElements.set(item.id, { control, count, voters, label });
+      const stats = element(control, "span", undefined, "orbit-decisions-option-stats");
+      const voters = element(stats, "span", "", "orbit-decisions-voters");
+      const count = element(stats, "span", "0", "orbit-decisions-count");
+      const share = element(stats, "span", "", "orbit-decisions-share");
+      const bar = element(control, "span", undefined, "orbit-decisions-bar");
+      const fill = element(bar, "span", undefined, "orbit-decisions-bar-fill");
+      this.optionElements.set(item.id, { control, count, share, fill, voters, label });
     }
-    this.otherField = element(this.ballotEl, "div");
-    this.otherInput = field(this.otherField, "Your response", "Shared with your ballot.", "textarea");
+    this.otherField = element(this.ballotEl, "div", undefined, "orbit-decisions-other");
+    this.otherInput = field(this.otherField, "Your answer", "Shared with your ballot.", "textarea");
     this.otherInput.rows = 3;
     this.otherInput.addEventListener("input", () => {
       if (!this.draft) return;
@@ -603,6 +896,17 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.draft.dirty = true;
       this.updateDirtyLabel();
     });
+    this.otherInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); event.stopPropagation?.(); if (!this.saveButton.disabled) this.saveButton.click(); }
+    });
+    this.ballotActions = element(this.otherField, "div", undefined, "orbit-decisions-actions");
+    this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.plugin.guard(() => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"] });
+    this.dirtyLabel = element(this.ballotActions, "span", "", "orbit-decisions-draft-status");
+    this.dirtyLabel.setAttribute("role", "status");
+    const yours = element(this.ballotEl, "div", undefined, "orbit-decisions-your-vote");
+    this.ballotSaved = element(yours, "span", "", "orbit-decisions-your-vote-text");
+    this.withdrawButton = kitButton(yours, "Withdraw", () => this.plugin.guard(() => this.saveBallot(true), this.ballotStatus), { mods: ["quiet", "small"] });
+    this.ballotStatus = feedbackLine(this.ballotEl);
     this.ownConflictEl = element(this.ballotDetails, "div");
     this.ownConflictRevision = undefined;
     this.resolveField = element(this.ballotDetails, "div");
@@ -612,44 +916,63 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.draft.resolve = this.resolveCheck.checked;
       this.refresh();
     });
-    this.dirtyLabel = element(this.ballotEl, "p", "", "orbit-decisions-draft-status");
-    this.dirtyLabel.setAttribute("role", "status");
-    this.ballotActions = element(this.ballotEl, "div", undefined, "orbit-decisions-actions");
-    this.saveButton = button(this.ballotActions, "Save ballot", () => this.plugin.guard(() => this.saveBallot(false), this.ballotStatus), "mod-cta");
-    this.ballotStatus = feedbackLine(this.ballotEl);
-    this.ballotSaved = element(this.ballotDetails, "p", "", "orbit-decisions-help");
-    this.withdrawButton = button(this.ballotDetails, "Withdraw ballot", () => this.plugin.guard(() => this.saveBallot(true), this.ballotStatus));
+  }
+
+  // Voting needs no extra confirm: a choice saves at once. "Other" waits for its written answer.
+  choose(id, values) {
+    if (!this.canEdit || !this.draft || this.busy) return;
+    const choices = new Set(this.draft.choices);
+    if (values.mode === "single") {
+      if (choices.size === 1 && choices.has(id) && !(id === "other" && !this.draft.otherText.trim())) return;
+      choices.clear(); choices.add(id);
+    } else if (choices.has(id)) choices.delete(id);
+    else choices.add(id);
+    this.draft.choices = choices;
+    this.draft.dirty = true;
+    if (choices.has("other") && !this.draft.otherText.trim()) {
+      this.refresh();
+      this.otherInput?.focus();
+      return;
+    }
+    return this.plugin.guard(() => this.saveBallot(!choices.size), this.ballotStatus);
   }
 
   updateDirtyLabel() {
     if (!this.dirtyLabel) return;
     this.dirtyLabel.textContent = this.draft?.dirty ?
-      t(this.draft.revision !== this.ownRevision ? "Unsaved draft kept. Your saved ballot changed elsewhere; review Advanced before replacing it." : "Unsaved ballot") : "";
-    this.dirtyLabel.hidden = !this.draft?.dirty;
+      t(this.draft.revision !== this.ownRevision ? "Unsaved answer kept. Your saved ballot changed elsewhere; review it before replacing it." : "Not saved yet") : "";
+    this.dirtyLabel.hidden = !this.draft?.dirty || !this.draft?.choices.has("other");
   }
 
   updateBallot(values, tally, own, state) {
-    this.ballotHeading.textContent = t("Your ballot");
+    const multiple = values.mode === "multiple";
     this.ballotHelp.textContent = t(state.stale ? "Provider unavailable. Any local draft is kept in this view." :
       state.conflict || state.diagnostics.length ? "Voting is read-only until the journal is repaired." :
+      values.status === "draft" ? values.owner === this.actor ? "Voting has not started. Start it when the options are ready." : "Voting has not started yet." :
+      tally.closed ? "Voting has ended." :
       !this.actor ? "Refresh your Git identity in Orbit Identity to cast your own ballot." :
       !state.allowed ? "You are not in this decision's eligible logins. Results remain visible." :
-      values.status === "draft" ? values.owner === this.actor ? "Open voting in Advanced when ready." : "Waiting for the owner to open voting." :
-      hasConflicts(own) ? "Your ballot has conflicts. Review Advanced before saving." : "");
-    this.ballotHelp.hidden = !this.ballotHelp.textContent;
-    this.ballotActions.hidden = state.stale || state.conflict || !this.actor || !state.allowed || tally.closed;
+      hasConflicts(own) ? "Your ballot has conflicts. Review More before saving." :
+      multiple ? "Multiple choice · each click saves" : "Single choice · a click saves your vote");
+    const leading = Math.max(0, ...Object.values(tally.counts || {}));
     for (const [id, view] of this.optionElements) {
       const selected = Boolean(this.draft?.choices.has(id));
+      const count = tally.counts[id] || 0;
       view.control.disabled = !this.canEdit;
-      view.control.setAttribute("aria-pressed", String(selected));
+      view.control.setAttribute("aria-checked", String(selected));
       view.control.classList.toggle("is-selected", selected);
-      view.count.textContent = state.stale || state.conflict ? "—" : String(tally.counts[id] || 0);
+      view.control.classList.toggle("is-leading", count > 0 && count === leading);
+      view.control.classList.toggle("is-outcome", values.status === "closed" && values.outcome === id);
+      view.count.textContent = state.stale || state.conflict ? "—" : String(count);
+      const share = tally.voters ? Math.round(count / tally.voters * 100) : 0;
+      view.share.textContent = state.stale || state.conflict || !tally.voters ? "" : `${share}%`;
+      view.fill.style.width = `${share}%`;
       view.voters.replaceChildren();
       const voters = tally.ballots.filter(ballot => ballot.choices.includes(id));
       view.voters.hidden = voters.length === 0;
       for (const ballot of voters) provider(this.plugin.app)?.renderPerson?.(view.voters, ballot.actor);
     }
-    this.otherField.hidden = !values.allowOther || !this.draft?.choices.has("other");
+    this.otherField.hidden = !values.allowOther || !this.draft?.choices.has("other") || !this.canEdit;
     if (this.otherInput.value !== (this.draft?.otherText || "")) this.otherInput.value = this.draft?.otherText || "";
     this.otherInput.disabled = !this.canEdit;
     if (this.ownConflictRevision !== `${this.actor}:${this.ownRevision}`) {
@@ -661,18 +984,20 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.resolveField.hidden = !conflict;
     this.resolveCheck.checked = Boolean(this.draft?.resolve);
     this.resolveCheck.disabled = !this.canEdit || !resolvable;
-    this.saveButton.textContent = t(conflict ? "Resolve & save ballot" : own && !own.values.withdrawn ? "Update ballot" : "Save ballot");
-    this.withdrawButton.textContent = t(conflict ? "Resolve & withdraw" : "Withdraw ballot");
+    setLabel(this.saveButton, t(conflict ? "Resolve & save ballot" : "Save answer"));
+    setLabel(this.withdrawButton, t(conflict ? "Resolve & withdraw" : "Withdraw"));
     const resolutionReady = !conflict || (resolvable && this.draft?.resolve);
     this.saveButton.disabled = !this.canEdit || !resolutionReady;
     this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !resolutionReady;
-    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true);
+    this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || tally.closed;
+    const label = id => id === "other" ? t("Other") : values.options?.find((item) => item.id === id)?.label || t("Unavailable option");
     this.ballotSaved.textContent = conflict ? t(resolvable ?
-      "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution above." :
+      "Your conflicted ballot is excluded. Choose a complete replacement or explicitly withdraw it, then confirm resolution in More." :
       "This ballot has unsupported conflicting fields. It is read-only; repair the journal before saving.") :
       own?.values.withdrawn ? t("Your ballot was withdrawn. History is preserved.") :
-      own ? t("Your saved ballot: {choices}", { choices: (own.values.choices || []).map((id) => id === "other" ? t("Other") : values.options?.find((item) => item.id === id)?.label || t("Unavailable option")).join(", ") || t("None") }) : "";
-    this.ballotSaved.hidden = !this.ballotSaved.textContent;
+      own ? t("You voted: {choices}", { choices: (own.values.choices || []).map(label).join(t(", ")) || t("None") }) :
+      this.canEdit ? t("You have not voted yet.") : "";
+    this.ballotSaved.parentNode.hidden = !this.ballotSaved.textContent;
     this.updateDirtyLabel();
   }
 
@@ -681,39 +1006,31 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const responses = tally.ballots.filter((ballot) => ballot.choices.includes("other"));
     this.otherResults.hidden = responses.length === 0;
     if (!responses.length) return;
-    element(this.otherResults, "h4", t("Other responses"));
+    element(this.otherResults, "h3", t("Other answers"), "orbit-ui-modal-section-title");
     for (const response of responses) {
       const card = element(this.otherResults, "article", undefined, "orbit-decisions-response");
-      const author = element(card, "strong", "", "orbit-decisions-response-author");
-      provider(this.plugin.app)?.renderPerson?.(author, response.actor);
+      person(card, provider(this.plugin.app), response.actor);
       element(card, "p", response.otherText, "orbit-decisions-prose");
     }
   }
 
-  updateOwner(values, api, unavailable) {
-    this.ownerEl.hidden = !this.actor || values.owner !== this.actor;
-    if (this.ownerEl.hidden) return;
+  // Owner actions: start voting, end it and record the outcome (inline form), edit the outcome, apply it, delete.
+  updateOwner(values, api, unavailable, tally) {
+    const owner = Boolean(this.actor) && values.owner === this.actor;
     if (!this.ownerDraft || (!this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision)) {
-      this.ownerDraft = {
-        outcome: values.outcome || "", rationale: values.rationale || "", taskId: values.taskId || "", priority: values.priority || "none", permission: values.permission || "team",
-        dirty: false, dirtyFields: new Set(), revision: this.decisionRevision,
-      };
+      this.ownerDraft = { outcome: values.outcome || "", rationale: values.rationale || "", dirty: false, dirtyFields: new Set(), revision: this.decisionRevision };
     }
-    for (const name of ["outcome", "rationale", "taskId", "priority", "permission"]) {
-      if (!this.ownerDraft.dirtyFields.has(name)) this.ownerDraft[name] = values[name] || (name === "priority" ? "none" : name === "permission" ? "team" : "");
+    for (const name of ["outcome", "rationale"]) {
+      if (!this.ownerDraft.dirtyFields.has(name)) this.ownerDraft[name] = values[name] || "";
     }
     if (!this.outcomeInput) {
-      element(this.ownerEl, "p", t("Only the owner can open or close voting and record an outcome. Counts never choose the outcome."), "orbit-decisions-help");
-      this.closeButton = button(this.ownerEl, "Close voting", () => this.plugin.guard(() => this.saveOwner(true), this.ownerStatus));
-      this.outcomeInput = field(this.ownerEl, "Explicit outcome", "Choose deliberately; quorum and counts are advisory.", "select");
-      this.rationaleInput = field(this.ownerEl, "Outcome rationale", "A transparent explanation, not an automatic summary.", "textarea");
+      element(this.ownerEl, "h3", t("Record the outcome"), "orbit-ui-modal-section-title");
+      element(this.ownerEl, "p", t("Counts never choose the outcome. Pick it yourself; quorum is advisory."), "orbit-ui-field-help");
+      this.outcomeInput = field(this.ownerEl, "Outcome", undefined, "select");
+      this.leadingEl = element(this.ownerEl, "p", "", "orbit-ui-field-help orbit-decisions-leading");
+      this.rationaleInput = field(this.ownerEl, "Rationale", "Optional. Markdown is supported.", "textarea");
       this.rationaleInput.rows = 3;
-      this.taskInput = field(this.ownerEl, "Linked board task", "Links this decision to an existing task; it does not modify that task.", "select");
-      this.priorityInput = field(this.ownerEl, "Priority", "Only the owner can change priority. This does not change the voting definition.", "select");
-      for (const priority of PRIORITIES) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
-      this.permissionInput = field(this.ownerEl, "Permission", undefined, "select");
-      for (const [permission, label] of Object.entries(PERMISSION_LABELS)) option(this.permissionInput, permission, t(label));
-      for (const [control, key] of [[this.outcomeInput, "outcome"], [this.rationaleInput, "rationale"], [this.taskInput, "taskId"], [this.priorityInput, "priority"], [this.permissionInput, "permission"]]) {
+      for (const [control, key] of [[this.outcomeInput, "outcome"], [this.rationaleInput, "rationale"]]) {
         control.addEventListener(control === this.rationaleInput ? "input" : "change", () => {
           this.ownerDraft[key] = control.value;
           this.ownerDraft.dirty = true;
@@ -721,14 +1038,13 @@ class DecisionRenderChild extends MarkdownRenderChild {
           this.updateOwnerDraftLabel();
         });
       }
-      this.ownerDraftLabel = element(this.ownerEl, "p", "", "orbit-decisions-draft-status");
-      this.ownerSaveButton = button(this.ownerEl, "Save owner changes", () => this.plugin.guard(() => this.saveOwner(false), this.ownerStatus), "mod-cta");
-      this.ownerStatus = feedbackLine(this.ownerEl);
-      this.applyButton = button(this.ownerEl, "Review task changes from this outcome", () => new ApplyOutcomeModal(this.plugin, this.id).open());
+      const actions = element(this.ownerEl, "div", undefined, "orbit-decisions-actions");
+      this.ownerDraftLabel = element(actions, "span", "", "orbit-decisions-draft-status");
+      element(actions, "span", undefined, "orbit-ui-spacer");
+      kitButton(actions, "Cancel", () => { this.concluding = null; this.ownerDraft = null; this.refresh(); }, { mods: ["quiet", "small"] });
+      this.ownerSaveButton = kitButton(actions, "End voting", () => this.plugin.guard(() => this.saveOwner(this.concluding === "outcome" ? "outcome" : "conclude"), this.ownerStatus), { mods: ["primary", "small"] });
     }
-    this.applyButton.hidden = values.status !== "closed" || !values.outcome || !values.taskId;
-    this.applyButton.disabled = !this.canManage || unavailable;
-    const outcomeOptions = JSON.stringify([values.options, values.allowOther]);
+    const outcomeOptions = JSON.stringify([values.options, values.allowOther, language()]);
     if (this.outcomeOptions !== outcomeOptions) {
       this.outcomeInput.replaceChildren();
       option(this.outcomeInput, "", t("No recorded outcome"));
@@ -736,23 +1052,40 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (values.allowOther) option(this.outcomeInput, "other", t("Other"));
       this.outcomeOptions = outcomeOptions;
     }
-    this.priorityInput.value = this.ownerDraft.priority;
-    this.permissionInput.value = this.ownerDraft.permission;
+    // Ending applies to an open vote and revising to a closed one; a status change elsewhere folds the form.
+    if (this.concluding === "conclude" && values.status !== "open") this.concluding = null;
+    if (this.concluding === "outcome" && values.status !== "closed") this.concluding = null;
+    this.ownerEl.hidden = !owner || !this.concluding;
     this.outcomeInput.value = this.ownerDraft.outcome;
     if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
-    fillTasks(this.taskInput, tasksFor(api), this.ownerDraft.taskId);
-    this.closeButton.textContent = t(values.status === "draft" ? "Open voting after review" : values.status === "closed" ? "Reopen voting" : "Close voting");
-    for (const control of [this.closeButton, this.outcomeInput, this.rationaleInput, this.taskInput, this.priorityInput, this.permissionInput, this.ownerSaveButton]) {
-      control.disabled = !this.canManage || unavailable;
-    }
+    const top = Math.max(0, ...Object.values(tally.counts || {}));
+    const leaders = top ? Object.keys(tally.counts).filter(id => tally.counts[id] === top).map(id => id === "other" ? t("Other") : values.options?.find(item => item.id === id)?.label || id) : [];
+    this.leadingEl.textContent = leaders.length ? t("Most votes: {options}", { options: leaders.join(t(", ")) }) : "";
+    this.leadingEl.hidden = !leaders.length;
+    setLabel(this.ownerSaveButton, t(this.concluding === "outcome" ? "Save outcome" : "End voting"));
+    for (const control of [this.outcomeInput, this.rationaleInput, this.ownerSaveButton]) control.disabled = !this.canManage || unavailable;
+    // Footer: the owner's next step is the one primary action.
+    const status = values.status;
+    if (owner && api) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
+    this.deleteButton.hidden = !owner;
+    this.deleteButton.disabled = !this.canManage;
+    this.closeButton.hidden = !owner || Boolean(this.concluding);
+    setLabel(this.closeButton, t(status === "draft" ? "Start voting" : status === "closed" ? "Reopen voting" : "End voting and record the outcome"));
+    this.closeButton.classList.toggle("mod-primary", status !== "closed");
+    this.closeButton.classList.toggle("mod-quiet", status === "closed");
+    this.closeButton.disabled = !this.canManage || unavailable;
+    this.reviseButton.hidden = !owner || status !== "closed" || Boolean(this.concluding);
+    this.reviseButton.disabled = !this.canManage || unavailable;
+    this.applyButton.hidden = !owner || status !== "closed" || !values.outcome || !values.taskId || Boolean(this.concluding);
+    this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
+    this.applyButton.disabled = !this.canManage || unavailable;
     this.updateOwnerDraftLabel();
   }
 
   updateOwnerDraftLabel() {
-    this.ownerDraftLabel.textContent = this.ownerDraft.dirty ?
-      t(this.ownerDraft.revision !== this.decisionRevision ? "Unsaved owner changes kept. The saved decision changed elsewhere; review before saving." : "Unsaved owner changes.") :
-      "";
-    this.ownerDraftLabel.hidden = !this.ownerDraft.dirty;
+    this.ownerDraftLabel.textContent = this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision ?
+      t("Unsaved changes kept. The decision changed elsewhere; review it before saving.") : "";
+    this.ownerDraftLabel.hidden = !this.ownerDraftLabel.textContent;
   }
 
   async saveBallot(withdrawn) {
@@ -785,18 +1118,19 @@ class DecisionRenderChild extends MarkdownRenderChild {
       }
       await api.mutate("ballot", `${this.id}--${actor}`, patch, { resolve: conflicted && resolve });
       this.drafts.delete(actor);
-      report(this.ballotStatus, t(withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your ballot was saved."));
+      report(this.ballotStatus, t(withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved."));
     } finally {
       this.busy = false;
       this.refresh();
     }
   }
 
-  async saveOwner(toggleStatus) {
+  // Owner writes: "open" starts or reopens voting, "conclude" ends it with the chosen outcome, "outcome" revises it.
+  async saveOwner(mode) {
     if (!this.canManage || this.busy) return;
     const actor = this.actor;
     const expected = this.decisionRevision;
-    const draft = { ...this.ownerDraft, dirtyFields: new Set(this.ownerDraft.dirtyFields) };
+    const draft = { ...this.ownerDraft };
     this.busy = true;
     this.refresh();
     try {
@@ -806,45 +1140,224 @@ class DecisionRenderChild extends MarkdownRenderChild {
       if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       const patch = {};
-      if (toggleStatus) patch.status = decision.values.status === "open" ? "closed" : "open";
-      else {
-        if (draft.dirtyFields.has("taskId") && draft.taskId !== (decision.values.taskId || "")) checkTask(api, draft.taskId);
-        for (const name of draft.dirtyFields) {
-          if (draft[name] !== (decision.values[name] || (name === "priority" ? "none" : name === "permission" ? "team" : ""))) patch[name] = draft[name];
-        }
-      }
+      if (mode === "open") patch.status = "open";
+      if (mode === "conclude") patch.status = "closed";
+      if (mode !== "open") for (const name of ["outcome", "rationale"]) if (draft[name] !== (decision.values[name] || "")) patch[name] = draft[name];
       if (!Object.keys(patch).length) {
+        this.concluding = null;
         this.ownerDraft = null;
         report(this.ownerStatus, t("No owner changes to save."), "info");
         return;
       }
       await api.mutate("decision", this.id, patch, { expectedHeads: decision.heads });
-      if (!toggleStatus) this.ownerDraft = null;
-      report(this.ownerStatus, t(toggleStatus ? patch.status === "closed" ? "Voting closed. No outcome was selected automatically." : "Voting reopened. The original deadline still applies." : "Owner changes saved."));
+      if (mode !== "open") { this.ownerDraft = null; this.concluding = null; }
+      report(this.ownerStatus, t(mode === "open" ? decision.values.status === "closed" ? "Voting reopened. The original deadline still applies." : "Voting started."
+        : mode === "conclude" ? "Voting ended." : "Outcome saved."));
     } finally {
       this.busy = false;
       this.refresh();
     }
   }
+
+  // Inline property edits by the owner save at once against the displayed revision.
+  async saveOwnerField(name, value) {
+    if (!this.canManage || this.busy) return;
+    const actor = this.actor;
+    const expected = this.decisionRevision;
+    this.busy = true;
+    this.refresh();
+    try {
+      const api = await freshIdentity(this.plugin.app, actor);
+      if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
+      const decision = api.get("decision", this.id);
+      if (!decision || decision.values.owner !== actor || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
+      if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
+      if (name === "taskId" && value) checkTask(api, value);
+      if ((decision.values[name] || { priority: "none", permission: "team" }[name] || "") === value) return;
+      await api.mutate("decision", this.id, { [name]: value }, { expectedHeads: decision.heads });
+      report(this.ownerStatus, t("Saved."));
+    } finally {
+      this.busy = false;
+      this.refresh();
+    }
+  }
+
+  // True deletion through Identity; the dialog closes afterwards and every view of it disappears.
+  async deleteDecision() {
+    if (!this.canManage || this.busy) return;
+    const actor = this.actor;
+    const expected = this.decisionRevision;
+    this.busy = true;
+    this.refresh();
+    try {
+      const api = await freshIdentity(this.plugin.app, actor);
+      if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before deleting. Nothing was deleted.");
+      const decision = api.get("decision", this.id);
+      if (!decision || decision.values.owner !== actor) throw new Error("Only the owner can delete this decision.");
+      if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
+      await this.plugin.deleteDecision(this.id, decision.heads);
+      this.closeDialog?.();
+    } finally {
+      this.busy = false;
+      if (this.alive) this.refresh();
+    }
+  }
+}
+
+// The decision block inside a note: a compact card (status, question, counts, Vote and Open details). A decision that
+// no longer exists leaves one muted line.
+class DecisionCardChild extends MarkdownRenderChild {
+  constructor(containerEl, plugin, id, sourcePath = "") {
+    super(containerEl);
+    this.plugin = plugin;
+    this.id = id;
+    this.sourcePath = sourcePath;
+    this.discussionDrafts = new Map();
+    this.alive = false;
+  }
+
+  onload() {
+    this.alive = true;
+    this.plugin.renderers.add(this);
+    this.register(() => {
+      this.alive = false;
+      this.plugin.renderers.delete(this);
+      clearTimeout(this.deadlineTimer);
+      this.closeDiscussion();
+      clearMarkdown(this, this.root);
+      for (const node of [this.root, this.missingEl, this.discussionEl]) node?.remove();
+    });
+    this.buildShell();
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed"]) {
+      this.registerEvent(this.plugin.app.workspace.on(event, () => this.refresh()));
+    }
+    this.refresh();
+  }
+
+  buildShell() {
+    this.shellLanguage = language();
+    this.titleId ||= uniqueId("orbit-decision-title");
+    this.root = element(this.containerEl, "section", undefined, "orbit-ui-card orbit-decisions-card");
+    this.root.setAttribute("aria-labelledby", this.titleId);
+    const header = element(this.root, "div", undefined, "orbit-ui-card-header");
+    this.statusEl = chip(header, "", "gray", "orbit-decisions-status");
+    const heading = element(header, "div", undefined, "orbit-ui-card-heading");
+    this.titleEl = element(heading, "div", t("Loading decision"), "orbit-ui-card-title orbit-decisions-question");
+    this.titleEl.id = this.titleId;
+    this.titleEl.setAttribute("role", "heading");
+    this.titleEl.setAttribute("aria-level", "3");
+    this.metaEl = element(heading, "div", undefined, "orbit-ui-meta orbit-decisions-card-meta");
+    this.headerActions = element(header, "div", undefined, "orbit-ui-card-actions");
+    const footer = element(this.root, "div", undefined, "orbit-decisions-card-footer");
+    this.voteButton = kitButton(footer, "Vote", () => this.open({ ballot: true }), { icon: "vote", mods: ["primary", "small"] });
+    this.detailsButton = kitButton(footer, "Open details", () => this.open(), { icon: "panel-right-open", mods: ["quiet", "small"] });
+    this.missingEl = element(this.containerEl, "p", "", "orbit-decisions-missing");
+    this.missingEl.hidden = true;
+    // The thread and composer open inline, directly under the card.
+    this.discussionEl = element(this.containerEl, "section", undefined, "orbit-decisions-discussion");
+    this.mountDiscussion(true);
+  }
+
+  open(options = {}) {
+    return this.plugin.guard(() => this.plugin.openDecision(this.id, options));
+  }
+
+  mountDiscussion(force = false) {
+    if (!this.discussionEl) return;
+    const api = commentsApi(this.plugin.app);
+    if (!force && api === this.discussionApi) return;
+    this.closeDiscussion();
+    this.discussionEl.replaceChildren();
+    this.discussionApi = api;
+    if (!api) return;
+    this.discussionCleanup = api.renderDiscussion(this.discussionEl, {
+      app: this.plugin.app, owner: this, topicKind: "decision", topicId: this.id,
+      sourcePath: this.sourcePath, drafts: this.discussionDrafts, notify: () => this.refresh(),
+    });
+    if (this.discussionCleanup?.toggle) this.headerActions.appendChild(this.discussionCleanup.toggle);
+  }
+
+  closeDiscussion() {
+    this.discussionCleanup?.();
+    this.discussionCleanup = null;
+  }
+
+  refresh() {
+    if (!this.alive) return;
+    if (this.shellLanguage !== language()) {
+      this.closeDiscussion();
+      clearMarkdown(this, this.root);
+      for (const node of [this.root, this.missingEl, this.discussionEl]) node.remove();
+      this.buildShell();
+    }
+    const app = this.plugin.app, api = provider(app);
+    let decision = null, ballots = [];
+    try { decision = api?.get("decision", this.id) || null; ballots = decision ? api.list("ballot") : []; } catch (_) { decision = null; }
+    this.root.hidden = this.discussionEl.hidden = !decision;
+    this.missingEl.hidden = Boolean(decision);
+    if (!decision) {
+      this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable" : "This decision was deleted.");
+      return;
+    }
+    const values = decision.values, conflict = hasConflicts(decision);
+    let tally = null;
+    try { tally = conflict ? null : tallyDecision(decision, ballots); } catch (_) { tally = null; }
+    const state = decisionState(values, { conflict, closed: tally?.closed });
+    renderMarkdown(this, this.titleEl, values.title || t("Decision"), app, this.sourcePath);
+    this.statusEl.textContent = t(state.label);
+    this.statusEl.dataset.tone = state.tone;
+    this.statusEl.dataset.state = state.state;
+    this.root.dataset.state = state.state;
+    this.root.classList.toggle("is-muted", values.status === "closed");
+    this.metaEl.replaceChildren();
+    if (values.closesAt && values.status !== "closed") element(this.metaEl, "span", t(Date.parse(values.closesAt) <= Date.now() ? "Ended {date}" : "Closes {date}", { date: dateLabel(values.closesAt) }));
+    if (tally && values.status !== "draft") {
+      const total = values.eligible?.length || 0;
+      element(this.metaEl, "span", total ? t("{count} of {total} voted", { count: tally.voters, total }) : t("{count} voted", { count: tally.voters }));
+    }
+    if (values.status === "closed" && values.outcome) {
+      const label = values.options?.find(item => item.id === values.outcome)?.label || t(values.outcome === "other" ? "Other" : "Unavailable outcome");
+      chip(this.metaEl, t("Outcome: {label}", { label }), "green");
+    }
+    const priority = priorityOf(values);
+    if (priority !== "none" && values.status !== "closed") chip(this.metaEl, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority]);
+    const actor = api.getActor(), own = actor ? api.get("ballot", `${this.id}--${actor}`) : null;
+    const canVote = Boolean(tally) && !tally.closed && Boolean(actor) && !api.errors().length && (!values.eligible?.length || values.eligible.includes(actor));
+    this.voteButton.hidden = !canVote;
+    // Only a vote still to cast is the card's primary action.
+    const voted = Boolean(own) && !own.values.withdrawn;
+    setLabel(this.voteButton, t(voted ? "Change vote" : "Vote"));
+    this.voteButton.classList.toggle("mod-primary", !voted);
+    this.mountDiscussion();
+    this.discussionCleanup?.refresh?.();
+    clearTimeout(this.deadlineTimer);
+    const remaining = Date.parse(values.closesAt) - Date.now();
+    if (values.status === "open" && remaining > 0) this.deadlineTimer = setTimeout(() => this.refresh(), Math.min(remaining + 25, 2147483647));
+  }
 }
 
 class DecisionModal extends Modal {
-  constructor(plugin, id, { discussion = false } = {}) {
+  constructor(plugin, id, { discussion = false, ballot = false } = {}) {
     super(plugin.app);
     this.plugin = plugin;
     this.id = id;
     this.discussion = discussion;
+    this.ballot = ballot;
   }
 
   onOpen() {
     this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-decisions-modal", "orbit-decisions-reader-modal");
-    this.titleEl.hidden = true;
-    this.child = new DecisionRenderChild(this.contentEl, this.plugin, this.id, "", { dialog: true });
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-decisions-modal", "orbit-decisions-reader-modal");
+    if (this.titleEl) this.titleEl.hidden = true;
+    this.contentEl.classList.add("orbit-decisions-dialog");
+    this.child = new DecisionRenderChild(this.contentEl, this.plugin, this.id, "", { dialog: true, close: () => this.close() });
     this.child.load();
-    // Named by the visible question. Comments stay inline under the card in this dialog.
+    // Named by the visible question. Comments stay inline in this dialog.
     if (this.child.titleId) this.modalEl.setAttribute("aria-labelledby", this.child.titleId);
-    if (this.discussion) this.child.discussionCleanup?.open?.();
+    if (this.discussion) this.child.discussionCleanup?.open?.({ scroll: true });
+    if (this.ballot) this.child.focusBallot?.();
+    // Key names are identifiers, not UI text.
+    if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { this.child?.runPrimary?.(); return false; });
   }
 
   onClose() {
@@ -854,6 +1367,7 @@ class DecisionModal extends Modal {
   }
 }
 
+// Browse decisions: active and closed groups of rows; a row opens the decision. Opening by pasted reference stays secondary.
 class OpenDecisionModal extends Modal {
   constructor(plugin, initial = "") {
     super(plugin.app);
@@ -863,30 +1377,33 @@ class OpenDecisionModal extends Modal {
 
   onOpen() {
     this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-decisions-modal", "orbit-decisions-list-modal");
-    this.titleEl.textContent = t("Decisions");
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", "orbit-decisions-list-modal");
+    if (this.titleEl) this.titleEl.hidden = true;
+    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
+    element(hero, "h2", t("Decisions"), "orbit-decisions-dialog-title");
+    this.countEl = element(hero, "p", "", "orbit-ui-meta");
     this.markdownOwner = new Component();
     this.markdownOwner.load();
     this.feedback = feedbackLine(this.contentEl);
     this.listEl = element(this.contentEl, "div", undefined, "orbit-decisions-list");
     // Pasting a reference stays available but secondary; the list never fills in raw IDs.
-    const advanced = advancedSection(this.contentEl);
+    const advanced = advancedSection(this.contentEl, "Open by reference");
     advanced.open = Boolean(this.initial);
     const input = field(advanced, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea");
     input.rows = 3;
     input.value = this.initial;
-    button(advanced, "Open decision", () => this.plugin.guard(() => {
+    kitButton(advanced, "Open decision", () => this.plugin.guard(() => {
       const id = referenceId(input.value);
       this.close();
       this.plugin.openDecision(id);
-    }, this.feedback), "mod-cta");
+    }, this.feedback), { mods: ["small"] });
     this.refs = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed"]
       .map((name) => this.app.workspace?.on?.(name, () => this.renderList())).filter(Boolean);
     this.renderList();
     if (this.initial) input.focus();
   }
 
-  // Open (draft, open) and Closed categories; each status list is collapsible and counted.
+  // Active (draft and voting) and closed groups, one level, counted; closed starts folded.
   renderList() {
     if (!this.listEl) return;
     const api = provider(this.app);
@@ -897,58 +1414,43 @@ class OpenDecisionModal extends Modal {
     this.signature = signature;
     clearMarkdown(this.markdownOwner, this.listEl);
     this.listEl.replaceChildren();
-    if (!api) { element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-help"); return; }
-    if (!records.length) { element(this.listEl, "p", t("No decisions yet."), "orbit-decisions-help"); return; }
-    const groups = { draft: [], open: [], closed: [] };
-    for (const record of records) groups[record.values?.status === "closed" ? "closed" : record.values?.status === "draft" ? "draft" : "open"].push(record);
+    this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
+    if (!api) { element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
+    if (!records.length) { element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
+    const active = records.filter(record => record.values?.status !== "closed"), closed = records.filter(record => record.values?.status === "closed");
     const order = (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)]
       || String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
-    for (const list of Object.values(groups)) list.sort(order);
     const state = this.plugin.listState ||= new Map();
-    const section = (parent, key, label, count, className, defaultOpen) => {
-      const details = element(parent, "details", undefined, className);
+    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false]]) {
+      const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
       details.open = state.has(key) ? state.get(key) : defaultOpen;
       details.addEventListener("toggle", () => state.set(key, details.open));
-      const summary = element(details, "summary");
-      element(summary, "span", label, "orbit-decisions-list-label");
-      element(summary, "span", String(count), "orbit-decisions-list-count");
-      return details;
-    };
-    const open = section(this.listEl, "category:open", t("Open decisions"), groups.draft.length + groups.open.length, "orbit-decisions-category", true);
-    open.dataset.category = "open";
-    for (const status of ["draft", "open"]) {
-      if (!groups[status].length) continue;
-      const group = section(open, `status:${status}`, t(status === "draft" ? "Draft" : "Open"), groups[status].length, "orbit-decisions-group", true);
-      group.dataset.status = status;
-      const rows = element(group, "div", undefined, "orbit-decisions-rows");
-      for (const record of groups[status]) this.renderRow(rows, record, api);
+      const summary = element(details, "summary", undefined, "orbit-ui-section-header");
+      element(summary, "span", t(label), "orbit-ui-section-title");
+      element(summary, "span", String(list.length), "orbit-ui-count");
+      const rows = element(details, "div", undefined, "orbit-decisions-rows");
+      for (const record of list.sort(order)) this.renderRow(rows, record, api);
+      if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
     }
-    if (!groups.draft.length && !groups.open.length) element(open, "p", t("No open decisions."), "orbit-decisions-help");
-    const closed = section(this.listEl, "category:closed", t("Closed decisions"), groups.closed.length, "orbit-decisions-category", false);
-    closed.dataset.category = "closed";
-    const rows = element(closed, "div", undefined, "orbit-decisions-rows");
-    for (const record of groups.closed) this.renderRow(rows, record, api);
   }
 
-  // Single-line grid: status chip | title | priority | people | icon actions.
+  // Row: status chip | title | priority | people | quiet actions. The whole row opens the decision.
   renderRow(parent, record, api) {
     const values = record.values || {};
     const conflict = hasConflicts(record);
-    const priority = priorityOf(values);
-    const status = values.status === "closed" ? "closed" : values.status === "draft" ? "draft" : "open";
-    const deadline = status === "open" && values.closesAt && Date.parse(values.closesAt) <= Date.now();
+    const deadline = values.status === "open" && values.closesAt && Date.parse(values.closesAt) <= Date.now();
+    const state = decisionState(values, { conflict, closed: deadline });
     const row = element(parent, "div", undefined, "orbit-decisions-row");
-    row.dataset.state = status;
-    row.dataset.priority = priority;
-    const chip = element(row, "span", t(conflict ? "Conflict" : status === "draft" ? "Draft" : status === "closed" ? "Closed" : deadline ? "Deadline reached" : "Open"), "orbit-decisions-status");
-    chip.dataset.state = conflict ? "unavailable" : deadline ? "closed" : status;
+    row.dataset.state = state.state;
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    chip(row, t(state.label), state.tone, "orbit-decisions-status");
     const title = element(row, "div", undefined, "orbit-decisions-row-title");
     // Rendered links must not act inside the row; the row and its icons own interaction.
     title.setAttribute("inert", "");
     renderMarkdown(this.markdownOwner, title, values.title || t("Conflicted decision"), this.app);
-    const label = element(row, "span", priority === "none" ? "" : t(PRIORITY_LABELS[priority]), "orbit-decisions-priority");
-    label.dataset.priority = priority;
-    label.hidden = priority === "none";
+    const priority = priorityOf(values);
+    if (priority !== "none" && values.status !== "closed") chip(row, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority], "orbit-decisions-priority");
     const people = element(row, "div", undefined, "orbit-decisions-people");
     const logins = [...new Set([values.owner, ...(values.eligible || [])].filter(Boolean))];
     for (const login of logins.slice(0, 3)) api.renderPerson?.(people, login);
@@ -960,8 +1462,8 @@ class OpenDecisionModal extends Modal {
       await this.plugin.copy(decisionBlock(record.id));
       report(this.feedback, t("Copied decision reference."));
     }, this.feedback));
-    iconButton(actions, "arrow-up-right", "Open decision", () => open());
     row.addEventListener("click", () => open());
+    row.addEventListener("keydown", (event) => { if ((event.key === "Enter" || event.key === " ") && event.target === row) { event.preventDefault(); open(); } });
   }
 
   onClose() {
@@ -1004,7 +1506,14 @@ class DecisionSlashSuggest extends EditorSuggest {
     return { start: { line: cursor.line, ch: before.indexOf("/") }, end: cursor, query: match[1] || "" };
   }
   getSuggestions() { return [t("Insert decision / vote")]; }
-  renderSuggestion(value, el) { el.createDiv({ text: value }); el.createEl("small", { text: t("Member choices, attributed ballots and personal Other responses") }); }
+  renderSuggestion(value, el) {
+    el.addClass?.("orbit-decisions-suggestion");
+    const icon = element(el, "span", undefined, "orbit-decisions-suggestion-icon");
+    if (typeof setIcon === "function") setIcon(icon, "vote");
+    const text = element(el, "div", undefined, "orbit-decisions-suggestion-text");
+    element(text, "div", value, "orbit-decisions-suggestion-title");
+    element(text, "small", t("A named team vote with a recorded outcome"), "orbit-decisions-suggestion-note");
+  }
   selectSuggestion() {
     const context = this.context; if (!context) return;
     void this.plugin.guard(() => {
@@ -1018,32 +1527,55 @@ class DecisionSlashSuggest extends EditorSuggest {
   }
 }
 
+// A compact confirm dialog that states exactly which task field changes.
 class ApplyOutcomeModal extends Modal {
   constructor(plugin, id) { super(plugin.app); this.plugin = plugin; this.id = id; }
   onOpen() {
-    this.plugin.modals.add(this); this.titleEl.textContent = t("Apply a recorded outcome");
+    this.plugin.modals.add(this);
+    this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-decisions-modal", "orbit-decisions-apply-modal");
+    if (this.titleEl) this.titleEl.hidden = true;
     this.markdownOwner = new Component(); this.markdownOwner.load();
+    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
+    element(hero, "h2", t("Apply the outcome to the task"), "orbit-decisions-dialog-title");
     const api = provider(this.app), decision = api?.get("decision", this.id), task = api?.get("task", decision?.values.taskId);
-    if (!decision || !task) { element(this.contentEl, "p", t("Linked task unavailable; refresh before applying anything.")); return; }
-    element(this.contentEl, "p", t("Choose the task change explicitly. Voting and quorum never move work automatically. The source edit and its history will be shared."), "orbit-decisions-banner");
+    if (!decision || !task) { element(this.contentEl, "p", t("Linked task unavailable; refresh before applying anything."), "orbit-decisions-empty"); return; }
+    const card = element(this.contentEl, "div", undefined, "orbit-decisions-outcome");
+    const head = element(card, "div", undefined, "orbit-decisions-outcome-head");
+    element(head, "strong", t("Outcome"));
     const outcome = decision.values.options?.find(option => option.id === decision.values.outcome)?.label || t(decision.values.outcome === "other" ? "Other" : "Unavailable outcome");
-    element(this.contentEl, "strong", t("Outcome"));
-    renderMarkdown(this.markdownOwner, element(this.contentEl, "div"), outcome, this.app);
-    if (decision.values.rationale) renderMarkdown(this.markdownOwner, element(this.contentEl, "div"), decision.values.rationale, this.app);
-    element(this.contentEl, "p", task.values.title);
-    const status = field(this.contentEl, "Task status", "", "select");
+    renderMarkdown(this.markdownOwner, element(card, "div", undefined, "orbit-decisions-outcome-label"), outcome, this.app);
+    if (decision.values.rationale) renderMarkdown(this.markdownOwner, element(card, "div", undefined, "orbit-decisions-outcome-rationale"), decision.values.rationale, this.app);
+    const section = element(this.contentEl, "section", undefined, "orbit-decisions-apply");
+    element(section, "h3", t("Task"), "orbit-ui-modal-section-title");
+    element(section, "p", task.values.title, "orbit-decisions-apply-task");
+    const status = field(section, "New status", undefined, "select");
     for (const value of Object.keys(STATUS_LABELS)) option(status, value, t(STATUS_LABELS[value]));
     status.value = task.values.status;
+    const change = element(section, "p", "", "orbit-decisions-change");
+    element(section, "p", t("Voting and quorum never move work automatically. The change and its history are shared with the team."), "orbit-ui-field-help");
     const feedback = feedbackLine(this.contentEl);
-    button(this.contentEl, "Confirm and update linked task", () => this.plugin.guard(async () => {
+    const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
+    element(footer, "span", undefined, "orbit-ui-spacer");
+    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
+    const confirm = kitButton(footer, "Update the task", () => this.plugin.guard(async () => {
       if (status.value === task.values.status) throw new Error("Choose a different status, or cancel without changing the task.");
       await this.plugin.request({ operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value }, expectedHeads: decision.heads, expectedTaskHeads: task.heads });
       this.close();
-    }, feedback), "mod-cta");
+    }, feedback), { mods: ["primary"] });
+    // The exact change, stated before confirming.
+    const describe = () => {
+      const same = status.value === task.values.status;
+      change.textContent = same ? t("Choose the task's new status.") : t("Status: {from} → {to}", { from: t(STATUS_LABELS[task.values.status] || task.values.status), to: t(STATUS_LABELS[status.value]) });
+      change.classList.toggle("is-change", !same);
+      confirm.disabled = same;
+    };
+    status.addEventListener("change", describe);
+    describe();
   }
   onClose() { this.markdownOwner?.unload(); this.plugin.modals.delete(this); this.contentEl.replaceChildren(); }
 }
 
+// New decision: question, editable option rows, voting rules, voters, deadline, priority and context. Drafts first.
 class CreateDecisionModal extends Modal {
   constructor(plugin, source, actor, defaults = {}) {
     super(plugin.app);
@@ -1056,65 +1588,155 @@ class CreateDecisionModal extends Modal {
   onOpen() {
     this.opened = true;
     this.plugin.modals.add(this);
-    this.modalEl.classList.add("orbit-decisions-modal");
-    this.titleEl.textContent = t("Create a decision");
-    this.titleInput = field(this.contentEl, "Question");
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-decisions-modal", "orbit-decisions-create-modal");
+    if (this.titleEl) this.titleEl.hidden = true;
+    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
+    element(hero, "h2", t(this.defaults.taskId ? "Propose a decision" : "New decision"), "orbit-decisions-dialog-title");
+    const where = this.source?.path ? t("Inserted into {path}", { path: this.source.path.replace(/\.md$/i, "") })
+      : this.defaults.taskId ? t("Linked to the task “{title}”", { title: this.defaults.title || t("Untitled task") }) : "";
+    if (where) element(hero, "p", where, "orbit-ui-meta");
+    const form = this.form = element(this.contentEl, "form", undefined, "orbit-decisions-form");
+    this.titleInput = element(form, "input", undefined, "orbit-decisions-title-input");
+    this.titleInput.type = "text";
+    this.titleInput.setAttribute("aria-label", t("Question"));
     this.titleInput.placeholder = t("What needs to be decided?");
     this.titleInput.value = this.defaults.title || "";
-    this.optionsInput = field(this.contentEl, "Options", "One per line. Change presets in Advanced.", "textarea");
-    this.optionsInput.rows = 4;
-    this.optionsInput.value = PRESETS.abcd.labels.join("\n");
-    this.priorityInput = field(this.contentEl, "Priority", "Open decisions show a priority border.", "select");
-    for (const priority of PRIORITIES) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
-    this.priorityInput.value = this.defaults.priority || "none";
-    const advanced = advancedSection(this.contentEl);
-    this.permissionInput = field(advanced, "Permission", undefined, "select");
-    for (const [permission, label] of Object.entries(PERMISSION_LABELS)) option(this.permissionInput, permission, t(label));
-    this.permissionInput.value = this.defaults.permission || "team";
-    element(advanced, "p", t("The question, options and voting rules cannot change after creation."), "orbit-decisions-help");
-    element(advanced, "p", t("Save to {path}", { path: this.source?.path || `${STORE}/decisions/` }), "orbit-decisions-help");
-    this.presetInput = field(advanced, "Options preset", "Choose Custom for 2–20 options.", "select");
-    option(this.presetInput, "abcd", "A / B / C / D");
-    option(this.presetInput, "yesno", t("Yes / No"));
-    option(this.presetInput, "custom", t("Custom"));
-    this.presetInput.addEventListener("change", () => {
-      this.optionsInput.value = PRESETS[this.presetInput.value].labels.map(label => t(label)).join("\n");
+    // Enter moves on to the options instead of creating a decision with the default ones.
+    this.titleInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); this.rows[0]?.focus(); }
     });
-    this.modeInput = field(advanced, "Voting mode", "A single-choice ballot picks exactly one; multiple-choice picks one or more.", "select");
+    this.buildOptions(form);
+    const grid = element(form, "div", undefined, "orbit-ui-form-grid orbit-decisions-create-grid");
+    this.modeInput = field(grid, "Voting mode", undefined, "select");
     option(this.modeInput, "single", t("Single choice"));
     option(this.modeInput, "multiple", t("Multiple choices"));
-    this.otherInput = checkbox(advanced, "Allow Other with a written response", true);
+    this.modeInput.addEventListener("change", () => this.markOptions());
+    this.deadlineInput = field(grid, "Deadline", "Optional. Reopening never extends it.");
+    this.deadlineInput.type = "datetime-local";
+    this.priorityInput = field(grid, "Priority", undefined, "select");
+    for (const priority of PRIORITY_ORDER) option(this.priorityInput, priority, t(PRIORITY_LABELS[priority]));
+    this.priorityInput.value = this.defaults.priority || "none";
     this.eligible = [...(this.defaults.eligible || [])];
-    const participants = element(advanced, "div", undefined, "orbit-decisions-participants");
+    const voters = element(grid, "div", undefined, "orbit-ui-field is-wide orbit-decisions-participants");
+    element(voters, "span", t("Eligible voters"), "orbit-ui-field-label");
+    const people = element(voters, "div", undefined, "orbit-decisions-voter-picker");
     const renderParticipants = () => {
-      participants.replaceChildren();
-      element(participants, "span", t(this.eligible.length ? "Invited members" : "All identified members"), "orbit-decisions-label");
+      people.replaceChildren();
       const api = provider(this.app);
-      for (const login of this.eligible.length ? this.eligible : [""]) api?.renderPerson?.(participants, login, { onClick: () => api.pickMembers(this.eligible, selected => { this.eligible = selected; renderParticipants(); }) });
+      const pick = () => api?.pickMembers?.(this.eligible, selected => { this.eligible = selected; renderParticipants(); });
+      for (const login of this.eligible) person(people, api, login);
+      if (!this.eligible.length) element(people, "span", t("All identified members can vote"), "orbit-decisions-voter-hint");
+      kitButton(people, this.eligible.length ? "Change" : "Choose voters", pick, { icon: "users", mods: ["small"] });
     };
     renderParticipants();
-    this.draftInput = checkbox(advanced, "Save as draft; open voting after review", Boolean(this.defaults.draft));
-    this.quorumInput = field(advanced, "Quorum", "Minimum counted voters, not selections. Zero means no minimum. This never finalizes the outcome.");
+    this.rationaleInput = field(form, "Context", "Optional. Background that helps people vote; Markdown is supported.", "textarea");
+    this.rationaleInput.rows = 3;
+    this.rationaleInput.placeholder = t("Why this decision, and what each option means");
+    const advanced = advancedSection(form, "More settings");
+    const more = element(advanced, "div", undefined, "orbit-ui-form-grid");
+    this.quorumInput = field(more, "Quorum", "Minimum counted voters. Zero means no minimum; it never decides the outcome.");
     this.quorumInput.type = "number";
     this.quorumInput.min = "0";
     this.quorumInput.step = "1";
     this.quorumInput.value = "1";
-    this.deadlineInput = field(advanced, "Voting deadline", "Optional local date/time, stored as an ISO timestamp. Reopening cannot extend it.");
-    this.deadlineInput.type = "datetime-local";
-    this.taskInput = field(advanced, "Linked task", "Optional. Linking does not change the task.", "select");
+    this.taskInput = field(more, "Linked task", "Linking does not change the task.", "select");
     fillTasks(this.taskInput, tasksFor(provider(this.app)), this.defaults.taskId || "");
-    this.feedback = feedbackLine(this.contentEl);
-    const actions = element(this.contentEl, "div", undefined, "orbit-decisions-actions");
-    this.createButton = button(actions, this.source ? "Create & insert" : "Create proposal", () => this.plugin.guard(() => this.create(), this.feedback), "mod-cta");
-    button(actions, "Cancel", () => this.close());
+    this.permissionInput = field(more, "Permission", undefined, "select");
+    for (const [permission, label] of Object.entries(PERMISSION_LABELS)) option(this.permissionInput, permission, t(label));
+    this.permissionInput.value = this.defaults.permission || "team";
+    this.otherInput = checkbox(advanced, "Allow Other with a written answer", true);
+    this.otherInput.addEventListener("change", () => this.markOptions());
+    element(advanced, "p", t("The question, options and voting rules cannot change after creation."), "orbit-ui-field-help");
+    this.feedback = feedbackLine(form);
+    const footer = element(form, "footer", undefined, "orbit-ui-modal-footer");
+    element(footer, "span", undefined, "orbit-ui-spacer");
+    kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
+    this.openButton = kitButton(footer, "Create and start voting", () => this.submit(true));
+    this.createButton = kitButton(footer, "Create draft", null, { mods: ["primary"] });
+    this.createButton.type = "submit";
+    form.addEventListener("submit", (event) => { event.preventDefault(); this.submit(false); });
+    if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { this.submit(false); return false; });
     this.titleInput.focus();
+  }
+
+  // Option rows: Enter adds a row below, Backspace in an empty row removes it; presets replace all rows.
+  buildOptions(form) {
+    const section = element(form, "div", undefined, "orbit-ui-field orbit-decisions-option-editor");
+    const head = element(section, "div", undefined, "orbit-decisions-section-header");
+    element(head, "span", t("Options"), "orbit-ui-field-label");
+    element(head, "span", undefined, "orbit-ui-spacer");
+    const presets = element(head, "div", undefined, "orbit-decisions-presets");
+    this.optionList = element(section, "div", undefined, "orbit-decisions-option-rows");
+    this.addOptionButton = kitButton(section, "Add option", () => { this.addRow(""); this.rows.at(-1)?.focus(); }, { icon: "plus", mods: ["quiet", "small"] });
+    this.rows = [];
+    this.presetInput = { value: "yesno" };
+    const self = this;
+    // definition() reads the rows as newline-separated text, the format the earlier textarea used.
+    this.optionsInput = {
+      get value() { return self.rows.map(row => row.value).join("\n"); },
+      set value(text) { self.setRows(String(text).split(/\r?\n/)); },
+    };
+    for (const [name, label] of [["yesno", "Yes / No"], ["abcd", "A / B / C / D"]]) {
+      kitButton(presets, label, () => { this.presetInput.value = name; this.setRows(PRESETS[name].labels.map(text => t(text))); this.rows[0]?.focus(); }, { mods: ["quiet", "small"] });
+    }
+    this.setRows(PRESETS.yesno.labels.map(text => t(text)));
+  }
+
+  setRows(labels) {
+    this.optionList.replaceChildren();
+    this.rows = [];
+    for (const label of labels.length ? labels : ["", ""]) this.addRow(label);
+  }
+
+  addRow(value, after = null) {
+    if (this.rows.length >= 20) return null;
+    const row = element(this.optionList, "div", undefined, "orbit-decisions-option-row");
+    element(row, "span", undefined, "orbit-decisions-option-mark");
+    const input = element(row, "input");
+    input.type = "text";
+    input.value = value;
+    const remove = iconButton(row, "x", "Remove option", () => {
+      if (this.rows.length <= 2) return;
+      const index = this.rows.indexOf(input);
+      this.rows.splice(index, 1); row.remove();
+      this.rows[Math.max(0, index - 1)]?.focus();
+      this.markOptions();
+    });
+    remove.tabIndex = -1;
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing && !(event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        this.addRow("", input)?.focus();
+      } else if (event.key === "Backspace" && !input.value && this.rows.length > 2) {
+        event.preventDefault();
+        remove.click();
+      }
+    });
+    if (after && after.parentNode?.nextSibling) this.optionList.insertBefore(row, after.parentNode.nextSibling);
+    const index = after ? this.rows.indexOf(after) + 1 : this.rows.length;
+    this.rows.splice(index, 0, input);
+    this.markOptions();
+    return input;
+  }
+
+  // Row placeholders, the radio/checkbox marks and the add button follow the current rules.
+  markOptions() {
+    const multiple = this.modeInput?.value === "multiple";
+    this.optionList?.classList.toggle("is-multiple", multiple);
+    this.rows.forEach((input, index) => {
+      input.placeholder = t("Option {number}", { number: index + 1 });
+      input.setAttribute("aria-label", t("Option {number}", { number: index + 1 }));
+      input.parentNode.querySelector?.(".orbit-decisions-icon")?.toggleAttribute?.("disabled", this.rows.length <= 2);
+    });
+    if (this.addOptionButton) this.addOptionButton.disabled = this.rows.length >= 20;
   }
 
   definition() {
     const labels = this.optionsInput.value.split(/\r?\n/).map((label) => label.trim()).filter(Boolean);
-    const preset = PRESETS[this.presetInput.value];
     if (labels.length < 2 || labels.length > 20) throw new Error("A decision needs 2–20 option labels.");
-    if (preset.ids && labels.length !== preset.ids.length) throw new Error("Keep the preset's number of options, or choose Custom in Advanced.");
+    // Preset IDs apply while the preset's option count is unchanged; otherwise options are numbered.
+    const preset = PRESETS[this.presetInput?.value] || PRESETS.custom;
+    const ids = preset.ids && labels.length === preset.ids.length ? preset.ids : null;
     const title = this.titleInput.value.trim();
     if (!title) throw new Error("Enter a decision title.");
     const eligible = [...new Set(this.eligible)];
@@ -1122,14 +1744,21 @@ class CreateDecisionModal extends Modal {
     const quorum = Number(this.quorumInput.value);
     if (!this.quorumInput.value.trim() || !Number.isSafeInteger(quorum) || quorum < 0) throw new Error("Quorum must be a nonnegative whole number.");
     const closesAt = this.deadlineInput.value ? new Date(this.deadlineInput.value).toISOString() : "";
+    const status = this.openNow ? "open" : this.draftInput ? (this.draftInput.checked ? "draft" : "open") : "draft";
     return {
       title,
-      options: labels.map((label, index) => ({ id: preset.ids?.[index] || `option-${index + 1}`, label })),
+      options: labels.map((label, index) => ({ id: ids?.[index] || `option-${index + 1}`, label })),
       mode: this.modeInput.value,
       allowOther: this.otherInput.checked,
       eligible, quorum, closesAt, priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
-      status: this.draftInput.checked ? "draft" : "open", outcome: "", rationale: "", taskId: this.taskInput.value,
+      status, outcome: "", rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
     };
+  }
+
+  submit(open) {
+    if (this.busy || this.createdId) return;
+    this.openNow = open;
+    void this.plugin.guard(() => this.create(), this.feedback);
   }
 
   async create() {
@@ -1137,8 +1766,9 @@ class CreateDecisionModal extends Modal {
     const definition = this.definition();
     this.source?.assertCurrent();
     this.busy = true;
-    this.createButton.disabled = true;
-    for (const control of this.contentEl.querySelectorAll("input, textarea, select")) control.disabled = true;
+    const controls = [...this.contentEl.querySelectorAll("input, textarea, select, button")].filter(control => !control.disabled);
+    for (const control of controls) control.disabled = true;
+    this.createButton.setAttribute("aria-busy", "true");
     try {
       const api = await freshIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
@@ -1165,30 +1795,32 @@ class CreateDecisionModal extends Modal {
       }
     } finally {
       this.busy = false;
-      if (this.opened && !this.createdId) {
-        this.createButton.disabled = false;
-        for (const control of this.contentEl.querySelectorAll("input, textarea, select")) control.disabled = false;
-      }
+      this.createButton?.removeAttribute?.("aria-busy");
+      if (this.opened && !this.createdId) for (const control of controls) control.disabled = false;
     }
   }
 
   showCreatedReference(id, error) {
     this.contentEl.replaceChildren();
-    element(this.contentEl, "p", t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: errorMessage(error) }), "orbit-decisions-banner");
+    const hero = element(this.contentEl, "header", undefined, "orbit-ui-modal-hero");
+    element(hero, "h2", t("Decision created"), "orbit-decisions-dialog-title");
+    const banner = element(this.contentEl, "p", t("Decision created successfully. {message} Copy this reference into the intended note; do not create a duplicate.", { message: errorMessage(error) }), "orbit-ui-banner");
+    banner.dataset.tone = "warning";
     const feedback = feedbackLine(this.contentEl);
-    const actions = element(this.contentEl, "div", undefined, "orbit-decisions-actions");
     // The raw block stays collapsed; it is only for manual copying when the clipboard fails.
-    const advanced = advancedSection(this.contentEl);
+    const advanced = advancedSection(this.contentEl, "Reference");
     const block = field(advanced, "Created decision reference", "Only the reference belongs in Markdown. The immutable definition is already in the journal.", "textarea");
     block.rows = 4;
     block.readOnly = true;
     block.value = decisionBlock(id);
-    const copy = button(actions, "Copy block", () => this.plugin.guard(async () => {
+    const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
+    element(footer, "span", undefined, "orbit-ui-spacer");
+    kitButton(footer, "Close", () => this.close(), { mods: ["quiet"] });
+    kitButton(footer, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
+    const copy = kitButton(footer, "Copy block", () => this.plugin.guard(async () => {
       try { await this.plugin.copy(decisionBlock(id)); } catch (failure) { advanced.open = true; throw failure; }
       report(feedback, t("Copied decision reference."));
-    }, feedback), "mod-cta");
-    button(actions, "Open decision", () => this.plugin.guard(() => { this.close(); this.plugin.openDecision(id); }, feedback));
-    button(actions, "Close", () => this.close());
+    }, feedback), { icon: "copy", mods: ["primary"] });
     copy.focus();
   }
 
@@ -1210,6 +1842,10 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       openDecision: (id, options) => this.guard(() => this.openDecision(id, options)),
       openDiscussion: (id, options) => this.openDiscussion(id, options),
       proposeFromTask: id => this.proposeFromTask(id),
+      // New decision without a note; it gets a reference note like a proposal.
+      create: defaults => this.create(defaults),
+      // The note that holds a decision ({ path, line }) or null.
+      locate: id => this.locate(id),
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };
@@ -1221,9 +1857,9 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
       try {
         const id = blockId(source);
         if (archivedPath(context.sourcePath, this.app)) { renderArchivedBlock(container, provider(this.app)?.get("decision", id)); return; }
-        context.addChild(new DecisionRenderChild(container, this, id, context.sourcePath));
+        context.addChild(new DecisionCardChild(container, this, id, context.sourcePath));
       } catch (error) {
-        element(container, "p", t("Invalid orbit-decision block: {message}", { message: errorMessage(error) }), "orbit-decisions-banner");
+        element(container, "p", t("Invalid orbit-decision block: {message}", { message: errorMessage(error) }), "orbit-decisions-missing");
       }
     });
     this.addCommand({
@@ -1252,8 +1888,53 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
     const api = requireIdentity(this.app); await api.workspace.ensureStore();
     const path = `${STORE}/decisions/${id}.md`;
     if (await this.app.vault.adapter.exists(path)) return path;
-    await api.workspace.createDocument(path, `---\nworkspace: agent\n---\n\n# Decision proposal\n\n${decisionBlock(id)}\n`);
+    await api.workspace.createDocument(path, `---\nworkspace: agent\n---\n\n${REFERENCE_HEADING}\n\n${decisionBlock(id)}\n`);
     return path;
+  }
+
+  async create(defaults = {}) {
+    const api = await freshIdentity(this.app);
+    new CreateDecisionModal(this, null, api.getActor(), defaults).open();
+  }
+
+  // The decision's generated reference note, else the first note outside archives that embeds its block.
+  async locate(id) {
+    const reference = `${STORE}/decisions/${id}.md`;
+    if (this.app.vault.getAbstractFileByPath(reference) instanceof TFile) return { path: reference, line: 0 };
+    const needle = JSON.stringify({ id });
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!safePath(file.path) || archivedPath(file.path, this.app)) continue;
+      // Only notes with code blocks can hold a decision block; the metadata cache spares reading the rest.
+      const sections = this.app.metadataCache.getFileCache(file)?.sections;
+      if (sections && !sections.some(section => section.type === "code")) continue;
+      const text = await this.app.vault.cachedRead(file);
+      const index = text.indexOf(needle);
+      // The line of the fence opener, just above the JSON reference.
+      if (index >= 0) return { path: file.path, line: Math.max(0, text.slice(0, index).split("\n").length - 2) };
+    }
+    return null;
+  }
+
+  async openDocument(id) {
+    const found = await this.locate(id);
+    const file = found && this.app.vault.getAbstractFileByPath(found.path);
+    if (!(file instanceof TFile)) return false;
+    await this.app.workspace.getLeaf(false).openFile(file, found.line > 0 ? { eState: { line: found.line } } : {});
+    return true;
+  }
+
+  // True deletion of the actor's own decision with its ballots and discussion (Identity purge), then its generated
+  // reference note goes to the trash. A user note that merely embeds the block is never touched.
+  async deleteDecision(id, expectedHeads) {
+    const api = requireIdentity(this.app);
+    if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
+    const keys = await api.purge("decision", id, { expectedHeads });
+    const file = this.app.vault.getAbstractFileByPath(`${STORE}/decisions/${id}.md`);
+    if (file instanceof TFile) {
+      try { if (generatedReference(await this.app.vault.read(file), id)) await this.app.fileManager.trashFile(file); }
+      catch (error) { new Notice(t("The decision was deleted, but its note could not be moved to the trash: {message}", { message: errorMessage(error) })); }
+    }
+    return keys;
   }
 
   async proposeFromTask(id) {
@@ -1329,7 +2010,7 @@ module.exports = class OrbitDecisionsPlugin extends Plugin {
 
   openDecision(id, options = {}) {
     if (!this.active) throw new Error("Orbit Decisions is disabled. Enable it and try again.");
-    new DecisionModal(this, blockId(JSON.stringify({ id })), { discussion: options?.discussion === true }).open();
+    new DecisionModal(this, blockId(JSON.stringify({ id })), { discussion: options?.discussion === true, ballot: options?.ballot === true }).open();
     return true;
   }
 

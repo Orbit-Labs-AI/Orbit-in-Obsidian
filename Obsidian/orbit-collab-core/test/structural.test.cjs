@@ -57,9 +57,13 @@ test("document assignments produce a rich root and are inherited without inventi
 test("blockquotes and nested ordered lists retain quote syntax and inherited people", () => {
   const items = scan("# Work @alice\n\n> Review @bob\n>\n> 1. First\n>    1. Nested\n>\n> $$\n> x+y\n> $$\n\n# End");
   const quote = items.find(item => item.source.structure === "blockquote");
-  assert.deepEqual(items.map(item => item.source.structure), ["heading", "blockquote"]); // The quote's first line assigns the whole quote.
-  assert.ok(quote.source.text.includes("> x+y")); assert.deepEqual(quote.assignees, ["alice", "bob"]);
-  assert.equal(quote.parentId, items[0].id); assert.ok(quote.source.text.includes(">    1. Nested"));
+  // The quote sits inside a listed section, so the section carries its text and people instead of a second row.
+  assert.deepEqual(items.map(item => item.source.structure), ["heading"]); assert.equal(quote, undefined);
+  assert.ok(items[0].source.text.includes("> x+y")); assert.deepEqual(items[0].assignees, ["alice", "bob"]);
+  assert.ok(items[0].source.text.includes(">    1. Nested"));
+  // Without a listed section, the quote's first line still assigns the whole quote.
+  const alone = scan("> Review @bob\n>\n> 1. First\n>    1. Nested");
+  assert.deepEqual(alone.map(item => item.source.structure), ["blockquote"]); assert.ok(alone[0].source.text.includes(">    1. Nested"));
 });
 
 test("rich paragraph rendering keeps display math and fences without treating their text as assignments", () => {
