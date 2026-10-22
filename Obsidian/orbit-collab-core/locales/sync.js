@@ -148,4 +148,15 @@ module.exports = {
   "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
   "@{login} is editing": "@{login} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
+  // Follow-up: own other device's presence, team layout at startup only.
+  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
+  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
+  "Editing on your other device": "你在另一台设备上正在编辑",
+  "Apply team layout": "应用团队布局",
+  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
+  "Apply now": "立即应用",
+  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
+  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
+  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
+  "There is no team layout yet.": "还没有团队布局。",
 };

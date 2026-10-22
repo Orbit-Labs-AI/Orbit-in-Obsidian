@@ -28,6 +28,8 @@
 .orbit-sync-panel-title { margin: 2px 0 4px; font-size: var(--font-ui-large); line-height: 1.3; }
 .orbit-sync-panel-facts { margin: 0; }
 .orbit-sync-panel-section { margin-top: 20px; }
+.orbit-sync-panel-notice { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 6px 10px; border-radius: var(--orbit-ui-radius-s, 6px); background: var(--orbit-ui-surface-alt, var(--background-secondary)); }
+.orbit-sync-panel-notice .orbit-ui-meta { flex: 1 1 auto; }
 .orbit-sync-panel-section-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
 .orbit-sync-panel-cards { display: flex; flex-direction: column; gap: 10px; }
 .orbit-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }

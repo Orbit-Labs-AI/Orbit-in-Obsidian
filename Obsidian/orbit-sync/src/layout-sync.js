@@ -2,8 +2,8 @@
 
 // Team layout and per-account tabs (CONTRACT "Team configuration and layout").
 // - The maintainer's sidebars (`left`, `right`, `left-ribbon` of workspace.getLayout(), volatile view state such as search
-//   queries stripped) are the team layout in tools/obsidian/layout.json. Maintainer devices write it after the person
-//   changed the sidebars; every desktop device applies it at startup and when it changes, only while idle.
+//   queries stripped) are the team layout in tools/obsidian/layout.json. Maintainer devices write it when the sidebars
+//   change; every desktop device applies it at startup. A change during a session waits for the next start or a click.
 // - The main area (open tabs) is per account: saved in account state (namespace "workspace", key "main") and applied at
 //   startup when another device of the same account saved a newer one.
 // Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
@@ -11,7 +11,10 @@
 
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
-const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000, RETRY_MS = 3000;
+const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
+// The account's tabs are read only at another device's start, so they are saved at most this often (each save is a
+// synced commit), and when the window loses focus or the plugin unloads.
+const MAIN_EVERY_MS = 120000;
 const APPLIED_KEY = "orbit-sync-workspace-applied";
 // View state that follows the person's current note or a search, not the arrangement.
 const VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
@@ -88,19 +91,24 @@ function stripMain(main, exists = null) {
 class LayoutSync {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
-    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.retryTimer = null; this.pendingTeam = false; this.stopped = false;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.stopped = false;
   }
   get config() { return this.plugin.configSync; }
   get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
 
   start() {
-    this.startedAt = Date.now();
+    this.startedAt = Date.now(); this.mainSavedAt = 0; this.mainDirty = false;
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
+    this.onBlur = () => { if (this.mainDirty) this.saveMain(this.state); };
+    window.addEventListener("blur", this.onBlur);
   }
   stop() {
+    // Best effort, never blocking: the pending tabs go into account state, whose dispose writes them in the background.
+    try { if (this.mainDirty) this.saveMain(this.state); } catch { /* Unloading. */ }
     this.stopped = true;
     if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
-    window.clearTimeout(this.captureTimer); window.clearTimeout(this.retryTimer);
+    if (this.onBlur) window.removeEventListener("blur", this.onBlur);
+    window.clearTimeout(this.captureTimer); window.clearTimeout(this.mainTimer);
     const state = this.state; this.state = null;
     if (state) void state.dispose();
   }
@@ -146,12 +154,27 @@ class LayoutSync {
         }
       }
     }
+    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (and on blur and unload).
+    const state = await this.accountState().catch(() => null);
+    if (!state || this.stopped) return;
+    this.mainDirty = true;
+    const wait = this.mainSavedAt + MAIN_EVERY_MS - Date.now();
+    if (wait <= 0) this.saveMain(state);
+    else if (!this.mainTimer) this.mainTimer = window.setTimeout(() => { this.mainTimer = null; if (this.mainDirty) this.saveMain(this.state); }, wait);
+  }
+  // Writes the current main area to account state when it differs from the saved one (synchronous: no await, so it
+  // also works while unloading).
+  saveMain(state) {
+    if (!state || state.disposed) return false;
+    let layout;
+    try { layout = this.app.workspace.getLayout(); } catch { return false; }
+    this.mainDirty = false;
     const main = stripMain(layout?.main);
-    const state = main ? await this.accountState().catch(() => null) : null;
-    if (state && JSON.stringify(state.get("main")?.main ?? null) !== JSON.stringify(main)) {
-      state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
-      this.markApplied(state.stamp("main"));
-    }
+    if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
+    this.mainSavedAt = Date.now();
+    state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
+    this.markApplied(state.stamp("main"));
+    return true;
   }
   appliedAt() { try { return Number(this.app.loadLocalStorage?.(APPLIED_KEY)) || 0; } catch { return 0; } }
   markApplied(at) { try { this.app.saveLocalStorage?.(APPLIED_KEY, String(at || 0)); } catch { /* A convenience only. */ } }
@@ -173,27 +196,35 @@ class LayoutSync {
       if (this.idleAtStart()) { await this.apply(team, main ? { main, active: entry.value.active } : null); return; }
       await new Promise(resolve => window.setTimeout(resolve, 500));
     }
-    // The person started working: the tabs stay as they are; the team sidebars wait for an idle moment.
-    if (team) this.teamChanged();
+    // The person started working: the tabs stay as they are; the panel offers the team sidebars.
+    if (team) void this.teamChanged();
   }
   // At startup the person has not typed yet: only modals, drags and drafts count.
   idleAtStart() {
     if (this.app.dragManager?.draggable || document.querySelector(".modal-container")) return false;
     return Date.now() - (this.config?.lastInput || 0) > 1500;
   }
-  // tools/obsidian/layout.json changed (pulled, or restored): applied at the next idle moment.
-  teamChanged() {
+  // tools/obsidian/layout.json changed during the session (pulled, or restored). It is not applied live: rebuilding the
+  // layout resets the open editors' undo history. It applies at the next start; the status panel says so and offers
+  // "Apply now" (also the command "Apply team layout").
+  async teamChanged() {
     if (this.stopped || !this.desktop) return;
-    this.pendingTeam = true;
-    window.clearTimeout(this.retryTimer);
-    this.retryTimer = window.setTimeout(() => { void this.applyTeamWhenIdle(); }, RETRY_MS);
+    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    let current = null;
+    try { current = this.app.workspace.getLayout(); } catch { /* No layout yet. */ }
+    const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
+    if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
   }
-  async applyTeamWhenIdle() {
-    if (this.stopped || !this.pendingTeam) return;
-    if (!this.idle()) { this.teamChanged(); return; }
-    this.pendingTeam = false;
-    const team = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-    if (team) await this.apply(team, null);
+  // On the person's request: no drag, draft or sync cycle may be running (their click is the input, so no idle wait).
+  async applyTeamNow() {
+    if (this.stopped || !this.desktop) throw new Error("The team layout applies on desktop devices only.");
+    if (this.app.dragManager?.draggable || this.config?.hasDrafts?.()) throw new Error("Finish what you are editing, then apply the team layout.");
+    const status = this.plugin.api?.status?.();
+    if (status?.running || status?.state === "syncing") throw new Error("Wait for the sync to finish, then apply the team layout.");
+    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    if (!team) throw new Error("There is no team layout yet.");
+    await this.apply(team, null);
+    this.pendingTeam = false; this.plugin.render?.();
   }
   // One changeLayout with the given sidebars and main area; nothing happens when both already match.
   async apply(team, account) {

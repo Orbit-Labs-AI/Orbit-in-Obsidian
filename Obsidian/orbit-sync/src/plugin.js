@@ -58,6 +58,8 @@ class SyncPanel extends Modal {
     node(facts, "span", info.at ? t("Last synced {time}", { time: new Date(info.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : t("Not yet"));
     if (info.ahead) node(facts, "span", t("{count} commits to push", { count: info.ahead }));
     if (info.paused) node(facts, "span", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
+    this.errorEl = root.ownerDocument.createElement("p"); this.errorEl.className = "orbit-sync-error"; this.errorEl.setAttribute("role", "alert");
+    const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
     const section = (label, count) => {
       const box = node(root, "section", undefined, "orbit-sync-panel-section");
       const head = node(box, "h3", label, "orbit-sync-panel-section-title");
@@ -78,6 +80,11 @@ class SyncPanel extends Modal {
       const box = section(t("Set aside as copies"), info.setAside.length), list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of info.setAside) { const row = node(list, "li"); node(row, "span", item.copy.split("/").pop(), "orbit-sync-list-path"); node(row, "span", item.path, "orbit-sync-list-reason"); }
     }
+    if (plugin.layoutSync?.pendingTeam) {
+      const line = node(root, "div", undefined, "orbit-sync-panel-notice");
+      node(line, "span", t("Team layout updated · applies at the next start"), "orbit-ui-meta");
+      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
+    }
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) {
       const box = section(t("Team settings"));
@@ -90,10 +97,9 @@ class SyncPanel extends Modal {
       node(details, "summary", t("Last error"));
       node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
-    this.errorEl = node(root, "p", "", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
+    this.errorEl.textContent = ""; root.appendChild(this.errorEl);
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     node(footer, "span", undefined, "orbit-ui-spacer");
-    const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
     if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
     if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
     else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
@@ -149,6 +155,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.addCommand({ id: "pause-sync", name: t("Pause sync"), callback: () => { void this.run(() => this.pause(0)); } });
     this.addCommand({ id: "resume-sync", name: t("Resume sync"), callback: () => { void this.run(() => this.resume()); } });
     this.addCommand({ id: "open-status", name: t("Show sync status"), callback: () => this.openPanel() });
+    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => { void this.run(() => this.layoutSync.applyTeamNow()); } });
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
       resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
@@ -285,7 +292,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!git || !before) return;
     const text = await git.text([...LOG_ARGS, `${before}..HEAD`], { ok: [0, 128] });
     const members = this.identity()?.getMembers?.() || [], self = this.identity()?.getActor?.() || this.configSync?.login || "";
-    if (this.presence.ingest(parseLog(text), { login: commit => loginOf(commit.email, commit.name, members), self, now: Date.now() })) this.renderPresence();
+    if (this.presence.ingest(parseLog(text), { login: commit => loginOf(commit.email, commit.name, members), self, now: Date.now(), own: this.tracker.ownSessions() })) this.renderPresence();
   }
 
   // ---- Editing sessions (sender) and presence (receiver) ----
@@ -321,6 +328,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (!list.length) return "";
     if (list.length > 1) return t("{count} people are editing", { count: list.length });
     const [item] = list;
+    if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
     return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
   }
   // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
@@ -341,7 +349,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       pill.replaceChildren();
       node(pill, "span", undefined, "orbit-sync-presence-dot");
-      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : t("@{login} is editing", { login: list[0].login }));
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{login} is editing", { login: list[0].login }));
       pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }

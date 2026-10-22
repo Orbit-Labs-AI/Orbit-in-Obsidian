@@ -52,6 +52,8 @@ class EditingTracker {
   }
   // After a commit: ended sessions of committed paths are done.
   committed(paths) { const done = new Set(paths || []); this.ended = this.ended.filter(item => !done.has(item.path)); }
+  // Session IDs this device started (live and ended), so its own commits never show as presence.
+  ownSessions() { this.mine ||= new Set(); for (const item of [...this.live.values(), ...this.ended]) this.mine.add(item.session); return this.mine; }
 }
 
 // `git log` output for parseLog: one record per commit, then the paths it changed (core.quotepath=false).
@@ -71,18 +73,19 @@ function parseLog(text) {
 
 class PresenceBoard {
   constructor() { this.editing = new Map(); this.touched = new Map(); }
-  // commits: parseLog output; login(commit) names the author; self: this device's login (its own commits are skipped).
-  ingest(commits, { login, self = "", now }) {
+  // commits: parseLog output (commits another device pushed); login(commit) names the author; self: this account's
+  // login, whose other devices count too (flagged `self`); own: session IDs this device started (never shown).
+  ingest(commits, { login, self = "", now, own = null }) {
     const me = String(self || "").toLowerCase();
     let changed = false;
     for (const commit of commits || []) {
       const who = login(commit);
-      if (!who || String(who).toLowerCase() === me) continue;
+      if (!who || commit.sessions.some(item => own?.has?.(item.session))) continue;
       const fresh = commit.at >= now - STALE_MS, first = new Map();
       for (const item of commit.sessions) if (!first.has(item.path)) first.set(item.path, item);
       for (const path of new Set([...commit.paths, ...first.keys()])) {
         const people = this.editing.get(path) || new Map(), item = first.get(path);
-        if (item && fresh) people.set(who, { login: who, section: item.section, session: item.session, at: now, commitAt: commit.at });
+        if (item && fresh) people.set(who, { login: who, self: String(who).toLowerCase() === me, section: item.section, session: item.session, at: now, commitAt: commit.at });
         else people.delete(who); // A commit without a session for this note: that member's editing there ended.
         if (people.size) this.editing.set(path, people); else this.editing.delete(path);
         if (commit.at >= now - HOT_WINDOW_MS) this.touched.set(path, { login: who, at: now });
@@ -100,7 +103,7 @@ class PresenceBoard {
     if (!people) return [];
     for (const [who, item] of [...people]) if (now - item.at > PRESENCE_MS) people.delete(who);
     if (!people.size) { this.editing.delete(path); return []; }
-    return [...people.values()].sort((a, b) => b.at - a.at).map(({ login, section, at }) => ({ login, section, at }));
+    return [...people.values()].sort((a, b) => b.at - a.at).map(({ login, self, section, at }) => ({ login, section, at, ...(self ? { self: true } : {}) }));
   }
   // Whether another member changed or is editing `path` recently enough to fetch faster.
   hot(path, now) {
