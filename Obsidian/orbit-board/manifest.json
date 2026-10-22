@@ -1,0 +1,10 @@
+{
+  "id": "orbit-board",
+  "name": "Orbit Board",
+  "version": "0.0.2",
+  "minAppVersion": "1.5.0",
+  "description": "A compact member-aware Markdown workspace with native tasks, progress, watched folders and optional Bases views.",
+  "author": "Orbit Labs contributors",
+  "authorUrl": "https://github.com/Orbit-Labs-AI",
+  "isDesktopOnly": true
+}

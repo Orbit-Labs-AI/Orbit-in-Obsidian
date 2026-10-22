@@ -11,6 +11,7 @@
 | Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
 | pi-notify | `pi-notify` | `Pi/pi-notify` | New tool; first release 0.0.1 |
 | Rich Markdown (richmd) | `rich-markdown` | `Pi/rich-markdown` | Last documented local predecessor 0.0.3; import available 0.0.4 snapshot |
+| Orbit collaboration suite | `orbit-collab` | `Obsidian/orbit-collab-core` (suite version) and the plugins `Obsidian/orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync` | Core, Identity, Board and Decisions in use as 0.0.2 before the first release (baseline 0.0.1); Comments, Notify and Sync new (baseline 0.0.0) |
 
 Use one checkout of `Orbit-Labs-AI/Orbit-Tools`, named `Orbit-Tools`; no other organization repository is required. Before switching branches, commit completed work or explicitly preserve unfinished changes. Never discard another agent's edits. Do not mix unpublished code from other tool branches, merge those branches into each other, force-push or delete their histories. Shared repository rules may accompany a tool release; do not include another tool's source changes.
 
@@ -26,10 +27,11 @@ Agents may increment **only the last component, exactly once per routine release
 - WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
 - Tweet Card, Pi Metrics, pi-notify and Split Explorer: first `0.0.1`, then `0.0.2`.
 - Rich Markdown: import the available `0.0.4` snapshot, then `0.0.5`. The baseline `0.0.3` is its last documented local predecessor, not a Git release. Preserve 0.0.1–0.0.3 as documented history only; do not fabricate old snapshots, dates or tags. See [import provenance](../Pi/rich-markdown/docs/provenance.md).
+- Orbit collaboration suite: first `0.0.2` (the core's version, tag `orbit-collab-v0.0.2`), then `0.0.3`. The six plugins ship together; each keeps its own version and rises by at most one patch per suite release, and a plugin whose version changes needs its own dated changelog sections.
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 
-Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's and Split Explorer's package and Obsidian manifest; Gateway's and Rich Markdown's package and both root versions in their lockfiles. Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
+Keep all version manifests synchronized: Translator's package and Claude plugin; Tweet Card's and Split Explorer's package and Obsidian manifest; Gateway's and Rich Markdown's package and both root versions in their lockfiles; the suite core's package and each suite plugin's package and Obsidian manifest. Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
 
 ## Release checks
 
@@ -43,7 +45,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Use the appropriate branch/test commands for other tools. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux with Pi SDK/TUI exactly 1.3.0; missing SDK/Translator fixtures fail rather than skip. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
+Use the appropriate branch/test commands for other tools. The Orbit collaboration suite uses `pnpm --dir Obsidian/orbit-collab-core test` (which runs `build.mjs --check`) and `node --test Obsidian/orbit-notify/test/*.test.cjs`; its GitHub Release attaches each plugin's built files. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux with Pi SDK/TUI exactly 1.3.0; missing SDK/Translator fixtures fail rather than skip. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
 
 The policy rejects mixed-tool releases, unknown tool paths/branches, unchanged/downgraded/skipped-patch/prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against current main, so an independent release does not pick up another branch's changes or reuse a stale version.
 

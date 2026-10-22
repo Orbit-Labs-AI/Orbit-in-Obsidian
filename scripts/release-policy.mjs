@@ -13,7 +13,19 @@ export const TOOLS = {
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
+  // One suite: six Obsidian plugins built from one shared core and released together
+  // under the core's version. Each plugin keeps its own version (baseline per plugin).
+  // Core, Identity, Board and Decisions were in use as 0.0.2 before their first release.
+  'orbit-collab': {
+    directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json'],
+    plugins: {
+      'Obsidian/orbit-identity': '0.0.1', 'Obsidian/orbit-board': '0.0.1', 'Obsidian/orbit-decisions': '0.0.1',
+      'Obsidian/orbit-comments': '0.0.0', 'Obsidian/orbit-notify': '0.0.0', 'Obsidian/orbit-sync': '0.0.0',
+    },
+  },
 };
+
+const ownsPath = (tool, file) => [tool.directory, ...Object.keys(tool.plugins ?? {})].some(directory => file.startsWith(`${directory}/`));
 
 export function parseVersion(version) {
   if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
@@ -51,13 +63,13 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
   const baseSha = resolve(base), headSha = resolve(head);
   const common = git('merge-base', baseSha, headSha);
   const files = git('diff', '--name-only', '--no-renames', '-z', common, headSha).split('\0').filter(Boolean);
-  const changed = Object.entries(TOOLS).filter(([, tool]) => files.some(file => file.startsWith(`${tool.directory}/`)));
+  const changed = Object.entries(TOOLS).filter(([, tool]) => files.some(file => ownsPath(tool, file)));
   if (changed.length !== 1) throw new Error(`A release must change exactly one tool; found ${changed.length}`);
   const [name, tool] = changed[0];
   if (branch !== tool.branch) throw new Error(`${name} releases must come from ${tool.branch}, not ${branch}`);
   const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*)$/;
   for (const file of files) {
-    if (!file.startsWith(`${tool.directory}/`) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
+    if (!ownsPath(tool, file) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
   }
   const read = (ref, file, optional = false) => {
     try { return git('show', `${ref}:${file}`); }
@@ -75,14 +87,31 @@ export function validateRelease({ base, head = 'HEAD', branch, approvals = [], t
       throw new Error(`package-lock.json packages[""] must match ${version}`);
     }
   }
-  for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
-    const changelog = `${tool.directory}/${file}`;
-    if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
-    releaseNotes(read(headSha, changelog), version);
-  }
+  const requireNotes = (directory, release) => {
+    for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+      const changelog = `${directory}/${file}`;
+      if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
+      releaseNotes(read(headSha, changelog), release);
+    }
+  };
+  requireNotes(tool.directory, version);
+  // A suite plugin keeps its version or raises it by one patch, with its own dated notes.
+  const plugins = Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
+    const oldPlugin = read(baseSha, `${directory}/package.json`, true);
+    const previous = oldPlugin ? JSON.parse(oldPlugin).version : baseline;
+    const current = JSON.parse(read(headSha, `${directory}/package.json`)).version;
+    if (current !== previous) {
+      checkVersion(path.basename(directory), previous, current, approvals);
+      requireNotes(directory, current);
+    }
+    if (JSON.parse(read(headSha, `${directory}/manifest.json`)).version !== current) {
+      throw new Error(`${directory}/manifest.json must match ${current}`);
+    }
+    return { directory, before: previous, version: current };
+  });
   const expectedTag = `${name}-v${version}`;
   if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);
-  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha };
+  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha, ...(tool.plugins ? { plugins } : {}) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

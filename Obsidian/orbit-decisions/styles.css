@@ -1,0 +1,456 @@
+/* Orbit Decisions: the decision dialog, the decision card in notes, browse/create/apply dialogs.
+   Built on the shared Orbit UI kit (orbit-identity/styles.css); only layout details live here. */
+:is(.orbit-decisions-modal, .orbit-decisions-card, .orbit-decisions-discussion) [hidden] { display: none !important; }
+.orbit-decisions-card[hidden], .orbit-decisions-missing[hidden], .orbit-decisions-discussion[hidden] { display: none !important; }
+
+/* Dialog shell: the hero inside the content replaces Obsidian's title bar; the close button keeps its corner. */
+.modal.orbit-decisions-modal > :is(.modal-header, .modal-title) { display: none; }
+.modal.orbit-decisions-modal > :is(.modal-close-button, .modal-header-button) { position: absolute; top: 14px; inset-inline-end: 14px; z-index: 2; }
+.modal.orbit-decisions-modal > .modal-content { padding-top: 20px; }
+.orbit-decisions-modal .orbit-ui-modal-hero { padding-inline-end: 36px; }
+.orbit-decisions-dialog-title { margin: 0; color: var(--text-normal); font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.modal.orbit-decisions-modal.mod-narrow .orbit-decisions-dialog-title { font-size: 17px; }
+.orbit-decisions-modal .orbit-ui-btn .orbit-decisions-glyph, .orbit-decisions-card .orbit-ui-btn .orbit-decisions-glyph { display: inline-flex; }
+.orbit-decisions-modal :is(button, input, textarea, select, summary):focus-visible,
+.orbit-decisions-card :is(button, input, textarea, select, summary):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+
+/* Rendered Markdown: display only, compact. */
+.orbit-decisions-markdown { min-width: 0; font: inherit; line-height: inherit; overflow-wrap: anywhere; }
+.orbit-decisions-markdown > :first-child { margin-top: 0; }
+.orbit-decisions-markdown > :last-child { margin-bottom: 0; }
+.orbit-decisions-markdown p { margin: .35em 0; }
+.orbit-decisions-markdown :is(img, video, svg) { max-width: 100%; }
+.orbit-decisions-markdown pre { overflow-x: auto; }
+.orbit-decisions-markdown :is(ul, ol) { padding-inline-start: 1.4em; }
+
+/* Decision view (dialog): hero, main column and properties panel, sticky footer. */
+.orbit-decisions-dialog { container-type: inline-size; }
+.orbit-decisions-question { margin: 0; color: var(--text-normal); font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.orbit-decisions-question .orbit-decisions-markdown :is(p, h1, h2, h3, h4, h5, h6) { margin: 0; font: inherit; }
+.orbit-decisions-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-decisions-meta:empty { display: none; }
+.orbit-decisions-meta .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
+/* Who proposed it and when, then the quiet Change history entry at the line's end. */
+.orbit-decisions-hero-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.orbit-decisions-hero-line > .orbit-ui-btn { margin-inline-start: auto; margin-inline-end: -9px; }
+.orbit-decisions-banner { margin: 0 0 16px; }
+/* The same layout and rhythm as task details: a 280px properties panel; in the main column blocks follow 16px apart and
+   titled sections after the first start below a rule, 16px above and below it. */
+.orbit-decisions-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+.orbit-decisions-main { display: flex; flex-direction: column; min-width: 0; }
+.orbit-decisions-main > :not([hidden]) ~ * { margin-top: var(--orbit-ui-section-gap); }
+.orbit-decisions-main > :not([hidden]) ~ :is(.orbit-decisions-ballot, .orbit-decisions-thread, .orbit-decisions-advanced) { padding-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }
+.orbit-decisions-main > :not([hidden]) ~ .orbit-decisions-tally { margin-top: 12px; }
+.orbit-decisions-side { position: sticky; top: 0; min-width: 0; padding: var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-alt); }
+@container (max-width: 720px) {
+  .orbit-decisions-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .orbit-decisions-side { position: static; }
+}
+.orbit-decisions-section-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 26px; margin-bottom: 8px; }
+.orbit-decisions-section-header > .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-decisions-section-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.orbit-decisions-ballot-help { margin-inline-start: auto; color: var(--text-muted); font-size: 12px; }
+
+/* The recorded outcome: a green card. */
+.orbit-decisions-outcome { padding: var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: rgba(var(--color-green-rgb), .1); box-shadow: inset 0 0 0 1px rgba(var(--color-green-rgb), .3); }
+.orbit-decisions-outcome-head { display: flex; align-items: center; gap: 6px; color: rgb(var(--color-green-rgb)); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
+.orbit-decisions-outcome-head strong { font-weight: inherit; }
+.orbit-decisions-outcome-head svg { width: 15px; height: 15px; }
+.orbit-decisions-outcome-label { margin-top: 6px; color: var(--text-normal); font: 650 16px / 1.4 var(--font-interface); }
+.orbit-decisions-outcome-rationale { margin-top: 6px; color: var(--text-normal); font-size: 14px; line-height: 1.6; }
+.orbit-decisions-outcome-note { color: var(--text-muted); font-weight: 500; letter-spacing: 0; }
+/* A multiple-choice result: the final counts, most votes first. */
+.orbit-decisions-result-counts { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.orbit-decisions-result-row { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.orbit-decisions-result-label { flex: 1 1 auto; min-width: 0; color: var(--text-normal); font: 600 14px / 1.45 var(--font-interface); }
+.orbit-decisions-result-label .orbit-decisions-markdown :is(p, h1, h2, h3, h4, h5, h6) { margin: 0; font: inherit; }
+.orbit-decisions-result-count { flex: none; color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+/* Context: background for voters; its owner edits it in place. */
+.orbit-decisions-context > .orbit-decisions-section-header { margin-bottom: 4px; }
+.orbit-decisions-context > .orbit-decisions-section-header > .orbit-ui-btn { margin-inline-start: auto; margin-inline-end: -9px; }
+.orbit-decisions-context-body { min-width: 0; }
+.orbit-decisions-context-editor { display: flex; flex-direction: column; gap: 8px; }
+.orbit-decisions-modal textarea.orbit-decisions-context-input { width: 100%; min-height: 96px; resize: vertical; font-size: 14px; line-height: 1.55; }
+.orbit-decisions-context-editor > .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }
+
+/* Option cards: radio or checkbox semantics, large hit area, live counts and a thin result bar. */
+.orbit-decisions-options { display: flex; flex-direction: column; gap: 8px; }
+.orbit-decisions-modal button.orbit-decisions-option {
+  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  width: 100%; height: auto; min-height: 50px; padding: calc(var(--orbit-ui-inset) - 1px) calc(var(--orbit-ui-inset) - 1px) calc(var(--orbit-ui-inset) + 1px); margin: 0; overflow: hidden;
+  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface); box-shadow: none;
+  color: var(--text-normal); font: 500 14px / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.orbit-decisions-modal button.orbit-decisions-option:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }
+.orbit-decisions-modal button.orbit-decisions-option.is-selected { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .07); }
+.orbit-decisions-modal button.orbit-decisions-option:disabled { opacity: 1; cursor: default; }
+.orbit-decisions-option-mark { box-sizing: border-box; width: 16px; height: 16px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface); }
+.orbit-decisions-options[role="group"] .orbit-decisions-option-mark { border-radius: 4px; }
+.orbit-decisions-option.is-selected .orbit-decisions-option-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }
+.orbit-decisions-options[role="group"] .orbit-decisions-option.is-selected .orbit-decisions-option-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }
+.orbit-decisions-option:disabled:not(.is-selected) .orbit-decisions-option-mark { border-style: dashed; }
+/* The recorded outcome of a closed decision stands out in green among the options. */
+.orbit-decisions-modal button.orbit-decisions-option.is-outcome { border-color: rgba(var(--color-green-rgb), .6); background: rgba(var(--color-green-rgb), .06); }
+.orbit-decisions-option.is-outcome .orbit-decisions-option-mark { border-style: solid; border-color: rgb(var(--color-green-rgb)); background: rgb(var(--color-green-rgb)); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }
+.orbit-decisions-option-label { min-width: 0; overflow-wrap: anywhere; }
+.orbit-decisions-option-stats { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.orbit-decisions-count { color: var(--text-normal); font-weight: 650; font-size: 13px; }
+.orbit-decisions-share { min-width: 3.2ch; text-align: end; }
+.orbit-decisions-share:empty { display: none; }
+.orbit-decisions-voters { display: inline-flex; align-items: center; padding-inline-start: 2px; }
+/* A light overlap with a surface ring keeps the initials readable. */
+.orbit-decisions-voters .orbit-person { width: 20px; height: 20px; min-width: 20px; margin-inline-start: -2px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }
+.orbit-decisions-bar { position: absolute; inset-inline: 0; bottom: 0; height: 3px; }
+.orbit-decisions-bar-fill { display: block; width: 0; height: 100%; border-radius: 0 3px 3px 0; background: hsla(var(--interactive-accent-hsl), .45); transition: width 200ms ease; }
+.orbit-decisions-option.is-leading .orbit-decisions-bar-fill { background: var(--interactive-accent); }
+.orbit-decisions-other { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.orbit-decisions-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.orbit-decisions-draft-status { color: var(--text-muted); font-size: 12px; }
+.orbit-decisions-your-vote { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 10px; color: var(--text-muted); font-size: 13px; }
+
+/* Quorum progress line. */
+.orbit-decisions-tally { display: flex; flex-direction: column; gap: 8px; }
+.orbit-decisions-tally-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.orbit-decisions-tally-text.is-warning { color: var(--text-warning); }
+.orbit-decisions-progress { height: 4px; overflow: hidden; border-radius: 999px; background: var(--orbit-ui-hover); }
+.orbit-decisions-progress-fill { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--interactive-accent); transition: width 200ms ease; }
+
+/* Other answers, written by voters. */
+.orbit-decisions-other-results { display: flex; flex-direction: column; gap: 8px; }
+.orbit-decisions-response { display: flex; flex-direction: column; gap: 4px; padding: 8px var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-alt); }
+.orbit-decisions-prose { margin: 0; color: var(--text-normal); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The owner's box inside the dialog: the tie-break choice. */
+.orbit-decisions-owner { display: flex; flex-direction: column; gap: 12px; padding: var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: hsla(var(--interactive-accent-hsl), .05); box-shadow: inset 0 0 0 1px hsla(var(--interactive-accent-hsl), .35); }
+.orbit-decisions-owner > .orbit-ui-field-help { margin: -6px 0 0; }
+.orbit-decisions-owner > .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }
+/* The owner's tie-break: one button per tied option (its label rendered, inert), Cancel at the row's end. */
+.orbit-decisions-tie-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.orbit-decisions-tie-options > .orbit-ui-spacer { flex: 1 1 auto; }
+body .orbit-decisions-tie-options button.orbit-ui-btn { height: auto; min-height: 30px; padding-block: 4px; white-space: normal; text-align: start; }
+.orbit-decisions-tie-options .orbit-decisions-markdown :is(p, h1, h2, h3, h4, h5, h6) { margin: 0; font: inherit; }
+/* Why End voting is refused right now, beside the button. */
+.orbit-decisions-end-reason { color: var(--text-muted); font-size: 12.5px; line-height: 1.4; }
+.orbit-decisions-feedback { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
+.orbit-decisions-feedback[data-kind="success"] { color: var(--text-success, var(--text-muted)); }
+.orbit-decisions-feedback[data-kind="error"] { color: var(--text-error); }
+
+/* Properties panel: the kit's property list (one label column; each label centers on its value's first line). Values
+   for everyone; quiet in-place pickers for the owner, which hang their padding so values share one edge. */
+.orbit-decisions-fact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+.orbit-decisions-fact > .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-decisions-person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-normal); font-size: 13px; }
+.orbit-decisions-person .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
+.orbit-decisions-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-decisions-modal select.orbit-decisions-prop-select {
+  width: auto; max-width: 100%; height: 28px; min-height: 0; padding: 0 26px 0 8px; margin: 0 0 0 -9px;
+  border: 1px solid transparent; border-radius: var(--orbit-ui-radius-s); background-color: transparent; box-shadow: none;
+  color: var(--text-normal); font: 500 13px / 1 var(--font-interface); cursor: pointer;
+}
+.orbit-decisions-modal select.orbit-decisions-prop-select:hover:not(:disabled) { background-color: var(--orbit-ui-hover); }
+/* Obsidian's dropdown chevron appears only on hover and focus, so values read as values. */
+.orbit-decisions-modal select.orbit-decisions-prop-select:not(:hover):not(:focus-visible) { background-image: none; }
+.orbit-decisions-modal select.orbit-decisions-prop-select:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-modal select.orbit-decisions-prop-select:disabled { opacity: 1; cursor: default; background-image: none; }
+
+/* Discussion and the collapsed "More" section. */
+.orbit-decisions-discussion { box-sizing: border-box; min-width: 0; width: 100%; font-family: var(--font-interface); }
+/* In the dialog the section title heads the thread, as in task details; cards in notes keep the thread's own rule. */
+.orbit-decisions-thread .orbit-discussion-body { margin-top: 0; padding-top: 0; border-top: 0; }
+.orbit-decisions-comments-missing { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.orbit-decisions-list-modal .orbit-decisions-advanced, .orbit-decisions-form .orbit-decisions-advanced { padding-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }
+.orbit-decisions-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.orbit-decisions-conflicts { margin: 8px 0; padding: 8px var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-surface-alt); font-size: 13px; }
+.orbit-decisions-conflicts > summary { color: var(--text-warning); cursor: pointer; }
+.orbit-decisions-conflicts h5 { margin: 10px 0 4px; font-size: 13px; }
+.orbit-decisions-conflict-value pre { max-height: 200px; margin: 4px 0 10px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+.orbit-decisions-check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; color: var(--text-normal); font-size: 13px; line-height: 1.45; cursor: pointer; }
+.orbit-decisions-check > input { flex: none; margin: 2px 0 0; }
+
+/* Footer: the comment threads' two-step delete (discussion.js), a red trash that arms on the first click.
+   The armed look repeats Orbit Comments' rule so it holds while that plugin is off. */
+.orbit-decisions-footer-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The start group holds quiet controls: each hangs its padding (a wider gap keeps 8px between them), so whichever starts
+   a line, its icon sits on the column edge. An armed delete is a filled pill and starts on the edge itself. */
+.orbit-decisions-footer > .orbit-decisions-footer-group:first-child { column-gap: 20px; }
+.orbit-decisions-footer > .orbit-decisions-footer-group:first-child > .orbit-ui-btn.mod-quiet { margin-inline-start: -12px; }
+.orbit-decisions-footer > .orbit-decisions-footer-group:first-child > .orbit-decisions-delete:has(> button:not(.is-armed)) { margin-inline-start: -8px; }
+.orbit-decisions-delete { display: inline-flex; }
+/* Without a visible delete button the slot takes no place (and no gap) in the footer. */
+.orbit-decisions-delete:not(:has(> button:not([hidden]))) { display: none; }
+body .orbit-decisions-footer button.orbit-discussion-action.mod-delete { width: 30px; height: 30px; min-width: 30px; color: var(--text-error); }
+body .orbit-decisions-footer button.orbit-discussion-action.mod-delete:hover { background: rgba(var(--color-red-rgb), .12); color: var(--text-error); }
+body .orbit-decisions-footer button.orbit-discussion-action.mod-delete.is-armed {
+  gap: 6px; width: auto; padding: 0 10px; background: rgb(var(--color-red-rgb)); color: #fff; font: 600 12.5px / 1.2 var(--font-interface); white-space: normal;
+}
+body .orbit-decisions-footer button.orbit-discussion-action.mod-delete.is-armed:hover { background: rgb(var(--color-red-rgb)); color: #fff; filter: brightness(1.06); }
+.orbit-decisions-footer .orbit-discussion-armed[hidden] { display: none; }
+
+/* The decision card inside notes: compact; the thread opens right under it. */
+.markdown-rendered .block-language-orbit-decision { max-width: 100%; padding: 0; }
+.orbit-decisions-card { margin: 8px 0; font-family: var(--font-interface); line-height: 1.45; }
+.orbit-decisions-card .orbit-ui-card-header { align-items: flex-start; }
+.orbit-decisions-card .orbit-decisions-status { margin-top: 1px; }
+.orbit-decisions-card .orbit-ui-card-title.orbit-decisions-question { font: 600 14px / 1.45 var(--font-interface); letter-spacing: 0; }
+.orbit-decisions-card .orbit-decisions-question .orbit-decisions-markdown :is(p, h1, h2, h3, h4, h5, h6) { margin: 0; font: inherit; }
+.orbit-decisions-card .orbit-ui-card-heading { gap: 3px; }
+.orbit-decisions-card .orbit-ui-meta:empty { display: none; }
+.orbit-decisions-card-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.orbit-decisions-card.is-muted .orbit-decisions-question { color: var(--text-muted); }
+.orbit-decisions-missing { margin: 6px 0; color: var(--text-faint); font-family: var(--font-interface); font-size: 13px; }
+.orbit-decisions-missing.is-loading { color: var(--text-muted); }
+.orbit-decisions-card-warning { color: var(--text-warning); }
+/* The card's thread opens right under the card in the note (the dialog's thread keeps the section rhythm). */
+section.orbit-decisions-discussion:has(.orbit-discussion.is-open) { margin: -2px 0 12px; }
+
+/* Browse dialog: one level of groups and single-line rows. */
+.orbit-decisions-list { display: flex; flex-direction: column; gap: 16px; margin-bottom: 16px; }
+.orbit-decisions-rows { display: flex; flex-direction: column; gap: 2px; margin-inline: -8px; }
+.orbit-decisions-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s); cursor: pointer; }
+.orbit-decisions-row:hover { background: var(--orbit-ui-hover); }
+.orbit-decisions-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-normal); font-size: 14px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-decisions-row-title :is(.orbit-decisions-markdown, p, div, span, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6, mjx-container) { display: inline; margin: 0; padding: 0; font-size: inherit; }
+.orbit-decisions-row[data-state="closed"] .orbit-decisions-row-title { color: var(--text-muted); }
+.orbit-decisions-people { display: flex; align-items: center; padding-inline-start: 2px; }
+.orbit-decisions-people .orbit-person { width: 22px; height: 22px; min-width: 22px; margin-inline-start: -2px; font-size: 9px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }
+.orbit-decisions-more { padding-inline-start: 4px; color: var(--text-muted); font-size: 12px; }
+.orbit-decisions-row-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity 120ms ease; }
+.orbit-decisions-row:is(:hover, :focus-within) .orbit-decisions-row-actions { opacity: 1; }
+@media (hover: none) { .orbit-decisions-row-actions { opacity: 1; } }
+.orbit-decisions-empty { margin: 4px 0 8px; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.orbit-decisions-list-modal .orbit-decisions-advanced { margin-top: 0; }
+/* Settled decisions in history packs load from one quiet full-width row at the end of the list. */
+body button.orbit-ui-btn.orbit-decisions-older { justify-content: flex-start; width: calc(100% + 16px); margin: -8px -8px 0; }
+.orbit-decisions-older .orbit-decisions-glyph { display: inline-flex; color: var(--text-faint); }
+.orbit-decisions-list-modal .orbit-decisions-advanced .orbit-ui-btn { margin-top: 8px; }
+
+/* Create dialog: question, option rows, rules, voters, context; drafts first. */
+.orbit-decisions-form { display: flex; flex-direction: column; gap: 16px; }
+.orbit-decisions-modal input.orbit-decisions-title-input {
+  width: 100%; height: auto; padding: 6px 0 8px; margin: 0; border: 0; border-bottom: 1px solid var(--orbit-ui-border); border-radius: 0;
+  background: transparent; box-shadow: none; color: var(--text-normal); font: 600 18px / 1.4 var(--font-interface);
+}
+.orbit-decisions-modal input.orbit-decisions-title-input:focus { border-bottom-color: var(--interactive-accent); box-shadow: none; }
+.orbit-decisions-option-editor { gap: 8px; }
+.orbit-decisions-option-editor > .orbit-decisions-section-header { margin-bottom: 0; }
+.orbit-decisions-presets { display: flex; gap: 2px; }
+.orbit-decisions-option-rows { display: flex; flex-direction: column; gap: 6px; }
+.orbit-decisions-option-row { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 calc(var(--orbit-ui-inset) - 1px); border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-surface); }
+.orbit-decisions-option-row:focus-within { border-color: hsla(var(--interactive-accent-hsl), .7); }
+.orbit-decisions-option-row > .orbit-decisions-option-mark { flex: none; width: 14px; height: 14px; }
+.orbit-decisions-option-rows.is-multiple .orbit-decisions-option-mark { border-radius: 4px; }
+.orbit-decisions-modal .orbit-decisions-option-row > input { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; font-size: 14px; }
+.orbit-decisions-modal .orbit-decisions-option-row > input:focus { box-shadow: none; }
+.orbit-decisions-option-editor > .orbit-ui-btn { align-self: flex-start; }
+.orbit-decisions-create-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+/* Form selects look like the text and date fields beside them. */
+.orbit-decisions-modal .orbit-ui-field select.dropdown {
+  height: 32px; border: 1px solid var(--background-modifier-border); background-color: var(--background-modifier-form-field); box-shadow: none; font-size: 13px;
+}
+.orbit-decisions-modal .orbit-ui-field select.dropdown:hover:not(:disabled) { border-color: var(--background-modifier-border-hover); }
+.orbit-decisions-voter-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 32px; }
+.orbit-decisions-voter-hint { color: var(--text-muted); font-size: 13px; }
+.orbit-decisions-form .orbit-decisions-advanced > .orbit-ui-form-grid { margin-top: 8px; }
+.orbit-decisions-form .orbit-decisions-advanced > .orbit-ui-field-help { margin: 0; }
+.orbit-decisions-form .orbit-decisions-advanced > :not(summary) + :not(summary) { margin-top: 12px; }
+/* While folded, the More settings header names what differs from the defaults. */
+.orbit-decisions-settings-summary { min-width: 0; margin-inline-start: 4px; overflow: hidden; color: var(--text-muted); font: 400 12px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
+.orbit-decisions-advanced[open] .orbit-decisions-settings-summary { display: none; }
+/* Deadline: the date picker field and an optional time. */
+.orbit-decisions-deadline-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.orbit-decisions-deadline-row > .orbit-ui-date-field { flex: 1 1 auto; }
+.orbit-decisions-modal input.orbit-decisions-time-input { flex: 0 0 76px; width: 76px; height: 32px; padding: 0 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.orbit-decisions-deadline-row > .orbit-ui-date-field { min-width: 0; padding-inline: 8px; }
+
+/* Apply dialog: the exact task change, stated before confirming. */
+.orbit-decisions-apply { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.orbit-decisions-apply-task { margin: -4px 0 0; color: var(--text-normal); font: 600 14px / 1.45 var(--font-interface); }
+.orbit-decisions-change { margin: 0; padding: 8px var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-surface-alt); color: var(--text-muted); font-size: 13px; }
+.orbit-decisions-change.is-change { background: hsla(var(--interactive-accent-hsl), .08); color: var(--text-normal); font-weight: 600; }
+.orbit-decisions-apply > .orbit-ui-field-help { margin: 0; }
+
+/* Slash suggestion. */
+.orbit-decisions-suggestion { display: flex; align-items: center; gap: 10px; }
+.orbit-decisions-suggestion-icon { display: inline-flex; color: var(--text-accent); }
+.orbit-decisions-suggestion-icon svg { width: 18px; height: 18px; }
+.orbit-decisions-suggestion-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.orbit-decisions-suggestion-note { color: var(--text-muted); font-size: 12px; }
+
+/* Review decisions: the reviewed page with its state, the steps the options do not cover, and its trajectory. */
+.orbit-decisions-review { display: flex; flex-direction: column; gap: 8px; padding: var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-alt); }
+.orbit-decisions-review-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.orbit-decisions-review-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.orbit-decisions-review-row > .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-decisions-modal button.orbit-decisions-review-page {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: auto; min-height: 28px; padding: 2px 6px; margin: 0 0 0 -6px;
+  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none; color: var(--text-normal);
+  font: 600 14px / 1.4 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;
+}
+.orbit-decisions-modal button.orbit-decisions-review-page:hover { background: var(--orbit-ui-hover); }
+.orbit-decisions-review-page .orbit-decisions-glyph { display: inline-flex; color: var(--text-muted); }
+.orbit-decisions-review-page .orbit-decisions-glyph svg { width: 15px; height: 15px; }
+.orbit-decisions-review-title { min-width: 0; overflow-wrap: anywhere; }
+.orbit-decisions-review .orbit-decisions-feedback:not([hidden]) { margin-top: 2px; }
+
+/* Archived: one muted line above the read-only dialog or in the note's card. discussion.js keeps the thread readable
+   without its composer or comment actions; the journal refuses those writes anyway. */
+.orbit-decisions-archived-banner { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin: 0 0 16px; color: var(--text-muted); }
+.orbit-decisions-archived-note { color: var(--text-muted); }
+:is(.orbit-decisions-view, .orbit-decisions-discussion)[data-archived="true"] .orbit-discussion-reaction { pointer-events: none; }
+
+/* Undo after a deletion, inside an Obsidian notice; and a non-blocking note in the create dialog. */
+.orbit-decisions-undo-notice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+body button.orbit-decisions-undo {
+  height: 24px; padding: 0 10px; margin: 0; border: 1px solid currentColor; border-radius: var(--orbit-ui-radius-s, 6px);
+  background: transparent; box-shadow: none; color: inherit; font: 600 12px / 1 var(--font-interface); cursor: pointer;
+}
+body button.orbit-decisions-undo:hover { background: rgba(127, 127, 127, .15); }
+body button.orbit-decisions-undo:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-create-note { margin-top: 2px; }
+
+/* Quick vote (/投票 and Turn into a vote): a compact popover at the cursor, below dialogs and above the editor; the date
+   picker opens above it. Question, options one per line, then deadline, More settings… and Start voting. */
+.orbit-decisions-quick {
+  position: fixed; z-index: var(--layer-popover, 40); display: flex; flex-direction: column; gap: 8px; box-sizing: border-box;
+  width: 380px; max-width: calc(100vw - 16px); padding: 12px; border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);
+  background: var(--background-primary); box-shadow: var(--shadow-l); color: var(--text-normal); font-family: var(--font-interface);
+  animation: orbit-decisions-quick-in 120ms ease-out;
+}
+@keyframes orbit-decisions-quick-in { from { opacity: 0; transform: translateY(-4px); } }
+.orbit-decisions-quick [hidden] { display: none !important; }
+.orbit-decisions-quick-head { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
+.orbit-decisions-quick-icon { display: inline-flex; color: var(--text-accent); }
+.orbit-decisions-quick-icon svg { width: 14px; height: 14px; }
+body .orbit-decisions-quick input.orbit-decisions-quick-question {
+  width: 100%; height: auto; padding: 4px 0 6px; margin: 0; border: 0; border-bottom: 1px solid var(--orbit-ui-border); border-radius: 0;
+  background: transparent; box-shadow: none; color: var(--text-normal); font: 600 15px / 1.4 var(--font-interface);
+}
+body .orbit-decisions-quick input.orbit-decisions-quick-question:focus { border-bottom-color: var(--interactive-accent); box-shadow: none; }
+body .orbit-decisions-quick textarea.orbit-decisions-quick-options {
+  width: 100%; min-height: 0; padding: 6px calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s);
+  font: 400 14px / 1.5 var(--font-interface); resize: none;
+}
+body .orbit-decisions-quick textarea.orbit-decisions-quick-options:focus { border-color: hsla(var(--interactive-accent-hsl), .6); box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-quick-count { margin-top: -4px; color: var(--text-faint); font-size: 12px; text-align: end; font-variant-numeric: tabular-nums; }
+.orbit-decisions-quick-footer { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.orbit-decisions-quick-footer > .orbit-ui-spacer { flex: 1 1 auto; }
+body .orbit-decisions-quick-footer > button.orbit-ui-date-field.mod-quiet { flex: 0 1 auto; margin-inline-start: -8px; }
+.orbit-decisions-quick-keys { margin-inline-end: 4px; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+.orbit-decisions-quick :is(button, input, textarea):focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+.orbit-decisions-quick .orbit-decisions-feedback { margin: 0; }
+
+/* Decision history (trajectory.js decisionTimeline): a recorded result fills the step green, ballots take the voter's
+   hue, and an archived step is dashed. The shared trajectory styles live in Identity's "Reviews (shared)" section. */
+.orbit-trajectory-square[data-step="closed"][data-result] { fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }
+.orbit-trajectory-square[data-step="opened"] { fill: color-mix(in srgb, var(--orbit-trajectory-color) 35%, var(--orbit-trajectory-surface)); }
+.orbit-trajectory-square[data-step="archived"] { stroke-dasharray: 2.5 2; stroke: var(--text-faint); }
+.orbit-trajectory-diamond[data-choice="ballot"] { fill: var(--orbit-trajectory-color); }
+/* A computed step (the vote's deadline rules; nobody wrote it) is a faint dashed clock in no member's hue. */
+.orbit-trajectory-clock { fill: var(--orbit-trajectory-surface); stroke: var(--text-faint); stroke-width: 1.5; stroke-dasharray: 2.2 1.6; }
+.orbit-trajectory-hand { fill: none; stroke: var(--text-faint); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Field controls (2026-10-22): the linked task is the shared task picker (a chip and one quiet button); context, the
+   Other answer and the new decision's context are Live Preview editors (styled by live-editor.js). */
+.orbit-decisions-task-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
+.orbit-decisions-facts .orbit-decisions-task-picker { margin-inline-start: -2px; }
+.orbit-decisions-modal .orbit-live-editor.orbit-decisions-context-input, .orbit-decisions-modal .orbit-live-editor.orbit-decisions-other-input,
+.orbit-decisions-modal .orbit-live-editor.orbit-decisions-create-context { width: 100%; }
+
+/* Decision format 2 (2026-10-22). Editing the vote: the edit takes the main column's place; the properties panel, the
+   other sections and the footer's controls step aside for Cancel and Save changes. */
+.orbit-decisions-view.is-editing .orbit-decisions-main > :not(.orbit-decisions-edit),
+.orbit-decisions-view.is-editing .orbit-decisions-side,
+.orbit-decisions-view.is-editing .orbit-decisions-hero-line > .orbit-ui-btn,
+.orbit-decisions-view.is-editing .orbit-decisions-footer > .orbit-decisions-footer-group:not(.orbit-decisions-edit-actions) { display: none !important; }
+.orbit-decisions-view.is-editing .orbit-decisions-layout { grid-template-columns: minmax(0, 1fr); }
+.orbit-decisions-edit { display: flex; flex-direction: column; gap: 16px; }
+.orbit-decisions-edit > .orbit-decisions-check { margin: -4px 0 0; }
+.orbit-decisions-edit-title { margin-block: -2px 2px; }
+/* A row drags by its handle; the drop place shows as an accent line above or below the row under the pointer. */
+.orbit-decisions-drag { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; color: var(--text-faint); cursor: grab; touch-action: none; }
+.orbit-decisions-drag svg { width: 14px; height: 14px; }
+.orbit-decisions-option-row:is(:hover, :focus-within) > .orbit-decisions-drag { color: var(--text-muted); }
+.orbit-decisions-option-row.is-dragging { opacity: .45; }
+.orbit-decisions-option-row[data-drop="before"] { box-shadow: 0 -2px 0 var(--interactive-accent); }
+.orbit-decisions-option-row[data-drop="after"] { box-shadow: 0 2px 0 var(--interactive-accent); }
+/* What saving does: a quiet box above the footer, warnings for the ballots it voids. */
+.orbit-decisions-edit-effects { display: flex; flex-direction: column; gap: 6px; padding: 10px var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-surface-alt); }
+.orbit-decisions-edit-effects-title { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }
+.orbit-decisions-edit-effects-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-inline-start: var(--orbit-ui-list-indent, 1.25em); color: var(--text-normal); font-size: 13px; line-height: 1.5; }
+.orbit-decisions-edit-effects-list > li[data-tone="warning"] { color: var(--text-warning); }
+.orbit-decisions-edit-effects-list > li[data-tone="muted"] { margin-inline-start: calc(-1 * var(--orbit-ui-list-indent, 1.25em)); color: var(--text-muted); list-style: none; }
+.orbit-decisions-edit-stale { margin: 0; color: var(--text-warning); font-size: 12.5px; line-height: 1.45; }
+.orbit-decisions-edit > .orbit-decisions-feedback:not([hidden]) { margin-top: -8px; }
+/* Before format 2: one quiet line under the properties. */
+.orbit-decisions-edit-hint { margin: 10px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+
+/* Ballots after an edit: one row per voter whose ballot predates the edit or is void, with its mark and reason. */
+.orbit-decisions-main > :not([hidden]) ~ .orbit-decisions-votes { margin-top: 12px; }
+.orbit-decisions-votes > .orbit-decisions-section-header { margin-bottom: 2px; }
+.orbit-decisions-vote-rows { display: flex; flex-direction: column; gap: 2px; }
+.orbit-decisions-vote-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 30px; }
+.orbit-decisions-vote-choices { min-width: 0; color: var(--text-normal); font-size: 13px; overflow-wrap: anywhere; }
+.orbit-decisions-vote-row[data-state="void"] .orbit-decisions-vote-choices { color: var(--text-muted); text-decoration: line-through; }
+.orbit-decisions-vote-note { color: var(--text-muted); font-size: 12px; }
+/* A counted ballot cast before the latest edit: its avatar has a dashed ring until its voter confirms it. */
+.orbit-decisions-voters .orbit-person.is-pre-edit { outline: 1.5px dashed rgb(var(--color-orange-rgb)); outline-offset: 1px; }
+.orbit-decisions-your-vote-text.is-warning { color: var(--text-warning); }
+
+/* The tie-breaker's choice for another member's tied vote, in the owner box's frame; then one line naming the choice. */
+.orbit-decisions-tiebreak > .orbit-ui-field-help { margin: -6px 0 0; }
+.orbit-decisions-tiebreak-note { margin: 0; color: var(--text-normal); font-size: 13px; line-height: 1.5; }
+
+/* Superseded by a newer decision: an info line at the top, the newer one's title opens it. */
+.orbit-decisions-superseded { align-items: center; margin: 0 0 16px; }
+.orbit-decisions-superseded > .orbit-decisions-glyph { display: inline-flex; color: rgb(var(--orbit-ui-tone)); }
+.orbit-decisions-superseded > .orbit-decisions-glyph svg { width: 16px; height: 16px; }
+.orbit-decisions-superseded-text { min-width: 0; overflow-wrap: anywhere; }
+.orbit-decisions-modal button.orbit-decisions-inline-link {
+  display: inline; height: auto; padding: 0; margin: 0; border: 0; background: none; box-shadow: none; color: var(--text-accent);
+  font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 2px; white-space: normal; cursor: pointer;
+}
+.orbit-decisions-modal button.orbit-decisions-inline-link:focus-visible { border-radius: 3px; }
+.orbit-decisions-superseded-note { color: var(--text-muted); }
+
+/* Links: one row each, its kind or relation as a tinted pill, the title (opens it), where it is or its state, and ×. */
+.orbit-decisions-main > :not([hidden]) ~ .orbit-decisions-links { padding-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }
+.orbit-decisions-links .orbit-decisions-section-header > .orbit-decisions-link-add { margin-inline-start: auto; margin-inline-end: -9px; }
+.orbit-decisions-link-rows { display: flex; flex-direction: column; gap: 2px; margin-inline: -6px; }
+.orbit-decisions-link-rows > .orbit-decisions-empty { margin: 0 6px; }
+.orbit-decisions-link-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 6px; border-radius: var(--orbit-ui-radius-s); }
+.orbit-decisions-link-row:hover { background: var(--orbit-ui-hover); }
+.orbit-decisions-link-kind, .orbit-decisions-link-status { flex: none; }
+.orbit-decisions-link-title { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-normal); font-size: 14px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-decisions-modal button.orbit-decisions-link-title { display: block; height: auto; padding: 0; margin: 0; border: 0; background: none; box-shadow: none; font: inherit; text-align: start; cursor: pointer; }
+.orbit-decisions-modal button.orbit-decisions-link-title:hover { color: var(--text-accent); }
+.orbit-decisions-modal button.orbit-decisions-link-title:focus-visible { border-radius: 3px; }
+.orbit-decisions-link-title.is-missing { color: var(--text-faint); }
+.orbit-decisions-link-meta { flex: 0 1 auto; max-width: 40%; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-decisions-link-remove { flex: none; opacity: 0; transition: opacity 120ms ease; }
+.orbit-decisions-link-spacer { flex: none; width: 24px; }
+.orbit-decisions-link-row:is(:hover, :focus-within) .orbit-decisions-link-remove { opacity: 1; }
+@media (hover: none) { .orbit-decisions-link-remove { opacity: 1; } }
+
+/* Resolve conflicts (two of the owner's devices changed the vote at once): one row per conflicting field, its label in
+   the property column and its versions as a segmented choice, then what the votes say and the two actions. */
+.orbit-decisions-repair-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.orbit-decisions-repair-label { flex: none; width: var(--orbit-ui-label-width); color: var(--text-muted); font-size: 13px; }
+.orbit-decisions-repair-choices { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
+body .orbit-decisions-repair-choices > button { height: auto; min-height: 26px; white-space: normal; text-align: start; }
+.orbit-decisions-repair-note { margin: 0; color: var(--text-muted); font-size: 13px; }
+.orbit-decisions-repair .orbit-decisions-actions { display: flex; align-items: center; gap: 8px; }
+.orbit-decisions-repair .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }
+/* Reopening after the deadline (decision format 2): the new deadline (date picker and time), then the two actions. */
+.orbit-decisions-reopen-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.orbit-decisions-reopen-time { width: auto; min-width: 7em; }
+.orbit-decisions-reopen .orbit-decisions-actions { display: flex; align-items: center; gap: 8px; }
+.orbit-decisions-reopen .orbit-decisions-actions > .orbit-ui-spacer { flex: 1 1 auto; }
+/* What a vote still waits for (a tie-break; a deadline moved or passed while nobody or too few voted), next to its state. */
+.orbit-decisions-row > .orbit-decisions-state-note { flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-decisions-modal button.orbit-decisions-option, .orbit-decisions-bar-fill, .orbit-decisions-progress-fill, .orbit-decisions-row-actions, .orbit-decisions-link-remove { transition: none; }
+  .orbit-decisions-quick { animation: none; }
+}

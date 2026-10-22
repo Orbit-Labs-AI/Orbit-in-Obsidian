@@ -1,0 +1,509 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { test } = require("node:test");
+const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+
+// Host and protocol stubs exercise the adapter only. They do not replace shared
+// core tests, Git fixtures, a real build, or desktop Obsidian acceptance checks.
+const source = fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8");
+
+class Element {
+  constructor(options = {}) {
+    this.children = [];
+    this.dataset = {};
+    this.attributes = {};
+    this.handlers = {};
+    this.text = options.text || "";
+    this.hidden = false;
+    this.style = { setProperty() {} };
+    this.ownerDocument = { createElement: () => new Element() };
+  }
+  appendChild(node) { this.children.push(node); return node; }
+  addClass() {}
+  setAttribute(key, value) { this.attributes[key] = value; }
+  setText(text) { this.text = text; }
+  empty() { this.children = []; this.text = ""; }
+  remove() { this.removed = true; }
+  addEventListener(name, handler) { this.handlers[name] = handler; }
+  removeEventListener(name) { delete this.handlers[name]; }
+  createEl(tag, options) { const el = new Element(options); el.tag = tag; this.children.push(el); return el; }
+  createDiv(options) { return this.createEl("div", options); }
+  createSpan(options) { return this.createEl("span", options); }
+}
+
+class Control {
+  constructor() { this.inputEl = new Element(); }
+  setValue(value) { this.value = value; return this; }
+  setPlaceholder() { return this; }
+  addOption() { return this; }
+  setButtonText(value) { this.text = value; return this; }
+  setDisabled(value) { this.disabled = value; return this; }
+  setCta() { return this; }
+  onChange(handler) { this.change = handler; return this; }
+  onClick(handler) { this.click = handler; return this; }
+}
+
+class Setting {
+  constructor(parent) { this.settingEl = parent.createDiv(); this.controls = []; parent.settings = [...(parent.settings || []), this]; }
+  setName(name) { this.name = name; return this; }
+  setDesc() { return this; }
+  addControl(callback) { const control = new Control(); this.controls.push(control); callback(control); return this; }
+  addText(callback) { return this.addControl(callback); }
+  addTextArea(callback) { return this.addControl(callback); }
+  addButton(callback) { return this.addControl(callback); }
+  addToggle(callback) { return this.addControl(callback); }
+  addDropdown(callback) { return this.addControl(callback); }
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function fixture(options = {}) {
+  const state = {
+    login: options.login === undefined ? "octocat" : options.login,
+    identityReads: 0, notices: [], triggers: [], subscriptions: new Map(), intervals: new Map(),
+    journalErrors: [], refreshes: 0, activeRefreshes: 0, maxRefreshes: 0,
+    writes: [], created: [], existsCalls: [], settingsWrites: [], modals: [], files: new Map(),
+    diskPaths: new Set(), reads: 0,
+  };
+  const window = new Element();
+  window.setInterval = (callback, delay) => { const id = state.intervals.size + 1; state.intervals.set(id, { callback, delay }); return id; };
+  window.clearInterval = (id) => state.intervals.delete(id);
+  class TFolder { constructor(folderPath) { this.path = folderPath; } }
+  state.files.set("Notes", new TFolder("Notes"));
+  class HostPlugin {
+    constructor() { this.cleanups = []; this.commands = []; }
+    async loadData() { if (options.loadError) throw new Error("Cannot read local settings"); return { language: "en", ...(options.settings || {}) }; }
+    async saveData(data) { if (state.saveFailure) throw new Error("Disk full"); state.settingsWrites.push(data); }
+    registerInterval(id) { this.cleanups.push(() => window.clearInterval(id)); }
+    registerDomEvent(element, name, handler) { element.addEventListener(name, handler); this.cleanups.push(() => element.removeEventListener(name, handler)); }
+    registerEvent(ref) { this.cleanups.push(() => this.app.workspace.offref(ref)); }
+    addCommand(command) { this.commands.push(command); }
+    addStatusBarItem() { return new Element(); }
+    addSettingTab(tab) { this.tab = tab; }
+    unload() { this.onunload(); for (const cleanup of this.cleanups) cleanup(); }
+  }
+  class HostModal {
+    constructor(app) { this.app = app; this.contentEl = new Element(); this.modalEl = new Element(); this.titleEl = new Element(); }
+    open() { state.modals.push(this); this.onOpen(); }
+    close() { this.onClose(); }
+  }
+  class Journal {
+    constructor(config) { this.config = config; state.journal = this; this.records = new Map(); }
+    async refresh() {
+      state.refreshes++;
+      state.activeRefreshes++;
+      state.maxRefreshes = Math.max(state.maxRefreshes, state.activeRefreshes);
+      try {
+        if (state.refreshHook) await state.refreshHook();
+        if (state.refreshFailure) throw new Error("Journal read failed");
+      } finally { state.activeRefreshes--; }
+    }
+    list(kind) { return [...this.records.values()].filter((record) => record.kind === kind); }
+    get(kind, id) { return this.records.get(`${kind}/${id}`) || null; }
+    errors() { return state.journalErrors; }
+    async mutate(kind, id, patch, opts) {
+      if (state.mutationHook) await state.mutationHook();
+      if (state.mutationFailure) throw new Error("Journal append failed");
+      const record = { kind, id, values: { ...patch }, heads: [], conflicts: {}, history: [] };
+      state.writes.push({ kind, id, patch, opts, actor: this.config.actor() });
+      this.records.set(`${kind}/${id}`, record);
+      this.config.onChange();
+      return record;
+    }
+  }
+  const obsidian = {
+    Plugin: HostPlugin, Modal: HostModal, Setting, TFolder, setIcon() {},
+    EditorSuggest: class {}, FuzzySuggestModal: class {}, MarkdownView: class {}, TFile: class {},
+    PluginSettingTab: class { constructor(app) { this.app = app; this.containerEl = new Element(); } },
+    Notice: class { constructor(message) { state.notices.push(message); } },
+  };
+  const core = {
+    Journal,
+    async readIdentity(base) {
+      assert.equal(base, "/synthetic/vault");
+      state.identityReads++;
+      if (state.identityFailure) throw new Error("Git identity read failed");
+      if (state.identityHook) await state.identityHook();
+      return state.login;
+    },
+    validLogin: (login) => typeof login === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(login) && login.length <= 39,
+    safeNotePath: (notePath) => notePath !== "core-denied.md",
+  };
+  const module = { exports: {} };
+  const sandbox = vm.createContext({ window, console });
+  const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
+  factory((name) => {
+    if (name === "obsidian") return obsidian;
+    if (name === "./core") return core;
+    if (name.startsWith("../../orbit-collab-core/")) return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core });
+    throw new Error(`Unexpected runtime import: ${name}`);
+  }, module, module.exports);
+  const plugin = new module.exports();
+  plugin.app = {
+    plugins: { plugins: { "orbit-identity": plugin } },
+    metadataCache: { isUserIgnored: (notePath) => notePath.startsWith("Ignored/") },
+    vault: {
+      adapter: {
+        getBasePath: () => "/synthetic/vault",
+        async exists(notePath) { state.existsCalls.push(notePath); return state.diskPaths.has(notePath); },
+      },
+      getAbstractFileByPath: (notePath) => state.files.get(notePath) || null,
+      async create(notePath, contents) {
+        if (state.files.has(notePath) || state.diskPaths.has(notePath)) throw new Error("File already exists");
+        if (state.createFailure) throw new Error("Cannot create note");
+        const file = { path: notePath };
+        state.created.push({ path: notePath, contents });
+        state.files.set(notePath, file);
+        return file;
+      },
+      read() { state.reads++; throw new Error("Existing notes must never be read"); },
+      on() { throw new Error("Native workspace hooks must wait for layout readiness in this adapter fixture"); },
+      modify() { throw new Error("Existing notes must never be modified"); },
+    },
+    workspace: {
+      onLayoutReady(callback) { state.layoutReady = callback; },
+      on(name, callback) { const ref = { name, callback }; state.subscriptions.set(ref, true); return ref; },
+      offref(ref) { state.subscriptions.delete(ref); },
+      trigger(name) { state.triggers.push({ name, actor: plugin.getActor(), api: plugin.api }); },
+      getLeaf() { return { async openFile(file) { state.opened = file; } }; },
+    },
+  };
+  return { plugin, state, window, TFolder };
+}
+
+async function loaded(options) {
+  const setup = fixture(options);
+  await setup.plugin.onload();
+  await setup.plugin.refresh();
+  return setup;
+}
+
+test("publishes contract v1 API without writes before layout-ready, and polls every five seconds", async (t) => {
+  const { plugin, state, window } = await loaded();
+  t.after(() => plugin.unload());
+  assert.equal(plugin.api.version, 1);
+  assert.equal(plugin.api.getActor(), "octocat");
+  assert.equal(state.identityReads, 1);
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.created.length, 0);
+  assert.equal(state.reads, 0);
+  assert.equal(state.intervals.values().next().value.delay, 5000);
+  assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(), ["file-menu"]);
+  state.intervals.values().next().value.callback();
+  await plugin.refresh();
+  assert.equal(state.identityReads, 1, "the five-second poll reads the journal, not Git");
+  state.login = "new-login";
+  window.handlers.focus();
+  await plugin.refresh();
+  assert.equal(plugin.api.getActor(), "new-login");
+  assert.equal(state.identityReads, 2);
+  assert.equal(plugin.statusEl.dataset.state, "ready");
+});
+
+test("refresh coalesces API/poll callers and focus queues at most one Git follow-up", async (t) => {
+  const { plugin, state, window } = await loaded();
+  t.after(() => plugin.unload());
+  const gate = deferred();
+  const started = deferred();
+  const before = state.refreshes;
+  state.refreshHook = async () => { started.resolve(); await gate.promise; };
+  const first = plugin.api.refresh();
+  await started.promise;
+  const second = plugin.api.refresh();
+  assert.equal(first, second);
+  window.handlers.focus();
+  window.handlers.focus();
+  assert.equal(state.activeRefreshes, 1);
+  gate.resolve();
+  await first;
+  assert.equal(state.maxRefreshes, 1);
+  assert.equal(state.refreshes, before + 2);
+  assert.equal(state.identityReads, 2);
+});
+
+test("poll refresh waits for an in-flight mutation and its core refresh-before-append", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  const gate = deferred();
+  const started = deferred();
+  state.mutationHook = async () => { started.resolve(); await gate.promise; };
+  const writing = plugin.api.mutate("member", "octocat", { label: "Octocat" });
+  await started.promise;
+  const before = state.refreshes;
+  const polling = plugin.api.refresh();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(state.refreshes, before, "poll must not enter the journal while a write is pending");
+  gate.resolve();
+  await Promise.all([writing, polling]);
+  assert.equal(state.refreshes, before + 1);
+  assert.equal(state.writes.length, 1);
+});
+
+test("API diagnostics stay live and invalid records fail closed visibly", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  const api = plugin.api;
+  assert.equal(api.errors().length, 0);
+  state.journalErrors = [{ path: ".orbit-collab/events/bad.json", message: "Invalid event" }];
+  assert.equal(api.errors().length, 1);
+  state.triggers.length = 0;
+  await assert.rejects(api.refresh(), /diagnostic/);
+  assert.equal(plugin.statusEl.dataset.state, "error");
+  assert.ok(state.triggers.some((entry) => entry.name === "orbit-identity:changed"), "failed refreshes notify consumers even without a core onChange");
+  await assert.rejects(api.mutate("member", "octocat", { label: "Octocat" }), /diagnostic/);
+  assert.equal(state.writes.length, 0);
+  state.journalErrors = [];
+  await api.refresh();
+  assert.equal(api.errors().length, 0);
+  assert.equal(plugin.statusEl.dataset.state, "ready");
+});
+
+test("identity is never inferred from a label or a non-noreply fallback", async (t) => {
+  const { plugin, state } = await loaded({ login: null });
+  t.after(() => plugin.unload());
+  assert.equal(plugin.api.getActor(), null);
+  assert.equal(plugin.statusEl.dataset.state, "unavailable");
+  await assert.rejects(plugin.api.mutate("member", "octocat", { label: "Octocat" }), /noreply/);
+  for (const login of ["Octocat", "not-an-email@example.invalid", undefined]) {
+    state.login = login;
+    await assert.rejects(plugin.refresh({ identity: true }), /valid lowercase/);
+    assert.equal(plugin.api.getActor(), null);
+  }
+  state.login = "octocat";
+  await plugin.refresh({ identity: true });
+  state.identityFailure = true;
+  await assert.rejects(plugin.refresh({ identity: true }), /Git identity read failed/);
+  assert.equal(plugin.api.getActor(), null);
+  assert.equal(plugin.statusEl.dataset.state, "error");
+  assert.equal(state.writes.length, 0);
+});
+
+test("unload removes API, timers, handlers and dialogs, and announces unavailability", async () => {
+  const { plugin, state, window } = await loaded();
+  const oldApi = plugin.api;
+  plugin.openOverview();
+  const dialog = state.modals.at(-1);
+  assert.equal(plugin.listeners.size, 1);
+  plugin.unload();
+  assert.equal(plugin.api, undefined);
+  assert.equal(oldApi.getActor(), null);
+  assert.equal(state.intervals.size, 0);
+  assert.equal(state.subscriptions.size, 0);
+  assert.equal(window.handlers.focus, undefined);
+  assert.equal(plugin.listeners.size, 0);
+  assert.equal(dialog.closed, true);
+  assert.equal(plugin.statusEl.removed, true);
+  assert.equal(state.triggers.at(-1).name, "orbit-identity:changed");
+  assert.equal(state.triggers.at(-1).api, undefined);
+  await assert.rejects(oldApi.refresh(), /unavailable/);
+  await assert.rejects(oldApi.mutate("member", "octocat", { label: "Octocat" }), /unavailable/);
+});
+
+test("an in-flight refresh cannot resurrect identity after unload", async () => {
+  const { plugin, state } = await loaded();
+  const gate = deferred();
+  const started = deferred();
+  state.identityHook = async () => { started.resolve(); await gate.promise; };
+  const refreshing = plugin.refresh({ identity: true });
+  await started.promise;
+  plugin.unload();
+  const triggerCount = state.triggers.length;
+  gate.resolve();
+  await assert.rejects(refreshing, /unavailable/);
+  assert.equal(plugin.getActor(), null);
+  assert.equal(state.triggers.length, triggerCount);
+});
+
+test("safe attributed creation is one create with no note reads, rewrites or journal writes", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  assert.equal(plugin.settings.enableFolderAttribution, false);
+  const file = await plugin.createAttributedNote("Notes/New note.md", "octocat");
+  assert.equal(file.path, "Notes/New note.md");
+  const now = new Date();
+  const added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor: ["octocat"]\norbit_owner: "octocat"\n---\n\n`);
+  assert.equal(state.reads, 0);
+  assert.equal(state.writes.length, 0);
+  await assert.rejects(plugin.createAttributedNote("Notes/New note.md", "octocat"), /already exists/);
+  state.diskPaths.add("Not indexed.md");
+  await assert.rejects(plugin.createAttributedNote("Not indexed.md", "octocat"), /already exists/);
+  await assert.rejects(plugin.createAttributedNote("Missing/Note.md", "octocat"), /folder must already exist/);
+  assert.equal(state.created.length, 1);
+});
+
+test("rejects unsafe, excluded and non-Markdown paths before any vault lookup", async (t) => {
+  const { plugin, state } = await loaded({ settings: { excludedFolders: ["Restricted", "Research/Personal"] } });
+  t.after(() => plugin.unload());
+  const blocked = [
+    "/absolute.md", "../escape.md", "Notes/../escape.md", "./note.md", "C:/note.md", "Notes\\note.md",
+    "Notes//note.md", "Notes/ note.md", "Notes /note.md", "note.md ", "Notes/Note.md\n", "Note.txt",
+    ".obsidian/note.md", ".git/note.md", "Notes/.hidden/note.md", "Archive/note.md", "Notes/archive/note.md",
+    "private/note.md", "私有/note.md", "归档/note.md", "Restricted/note.md", "research/personal/note.md",
+    "Ignored/note.md", "core-denied.md",
+  ];
+  for (const notePath of blocked) {
+    await assert.rejects(plugin.createAttributedNote(notePath, "octocat"), undefined, notePath);
+  }
+  assert.equal(state.existsCalls.length, 0);
+  assert.equal(state.created.length, 0);
+  assert.equal(state.reads, 0);
+  assert.equal(plugin.validateNotePath("Notes/Unicode 你好.md"), "Notes/Unicode 你好.md");
+});
+
+test("identity changes, pending creates, and write errors never fall back to another author", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  state.login = "another-login";
+  await assert.rejects(plugin.createAttributedNote("Note.md", "octocat"), /identity changed/);
+  assert.equal(state.created.length, 0);
+  const gate = deferred();
+  state.identityHook = () => gate.promise;
+  const first = plugin.createAttributedNote("Note.md", "another-login");
+  await assert.rejects(plugin.createAttributedNote("Other.md", "another-login"), /Another attributed note/);
+  gate.resolve();
+  await first;
+  state.identityHook = null;
+  state.createFailure = true;
+  await assert.rejects(plugin.createAttributedNote("Other.md", "another-login"), /Cannot create/);
+  assert.equal(plugin.noteCreationPending, false);
+  assert.equal(state.created.length, 1);
+});
+
+test("canceling a note dialog during identity refresh does not create a note", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  const gate = deferred();
+  const started = deferred();
+  state.identityHook = async () => { started.resolve(); await gate.promise; };
+  plugin.openNewNote("Notes");
+  const modal = state.modals.at(-1);
+  const submitting = modal.submit();
+  await started.promise;
+  modal.close();
+  gate.resolve();
+  await submitting;
+  assert.equal(state.created.length, 0);
+  assert.equal(plugin.noteCreationPending, false);
+});
+
+test("folder attribution requires opt-in and an explicit folder-menu click", async (t) => {
+  const { plugin, state, TFolder } = await loaded();
+  t.after(() => plugin.unload());
+  const handler = [...state.subscriptions.keys()].find(ref => ref.name === "file-menu").callback;
+  const items = [];
+  const menu = { addItem(callback) {
+    const item = { setTitle(title) { this.title = title; return this; }, setIcon() { return this; }, onClick(callback) { this.click = callback; return this; } };
+    callback(item); items.push(item);
+  } };
+  handler(menu, new TFolder("Notes"));
+  assert.equal(items.length, 0);
+  await plugin.savePreferences({ ...plugin.settings, enableFolderAttribution: true });
+  handler(menu, new TFolder("Archive"));
+  handler(menu, { path: "Notes/Existing.md" });
+  assert.equal(items.length, 0);
+  handler(menu, new TFolder("Notes"));
+  assert.equal(items.length, 1);
+  assert.equal(state.created.length, 0);
+  items[0].click();
+  assert.equal(state.modals.at(-1).path, "Notes/Untitled.md");
+  assert.equal(state.created.length, 0);
+});
+
+test("member publication changes only the own label and conflicts require explicit resolution", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  state.journal.records.set("member/octocat", {
+    kind: "member", id: "octocat", values: {},
+    conflicts: { label: [{ value: "Old label", actor: "octocat", at: "2026-01-01T00:00:00Z" }] },
+  });
+  plugin.openMemberCard();
+  const modal = state.modals.at(-1);
+  modal.label = "New public label";
+  await modal.submit();
+  assert.equal(state.writes.length, 0);
+  assert.match(modal.errorEl.text, /explicitly enable resolution/);
+  assert.equal(modal.label, "New public label", "refresh must preserve an unsaved draft");
+  modal.resolve = true;
+  await modal.submit();
+  assert.equal(state.writes.length, 1);
+  assert.equal(state.writes[0].kind, "member");
+  assert.equal(state.writes[0].id, "octocat");
+  assert.deepEqual(Object.keys(state.writes[0].patch), ["label", "aliases"]);
+  assert.deepEqual([...state.writes[0].patch.aliases], ["Old label"]);
+  assert.equal(state.writes[0].patch.label, "New public label");
+  assert.equal(state.writes[0].opts.resolve, true);
+  assert.equal(modal.closed, true);
+  assert.ok(state.triggers.some((entry) => entry.name === "orbit-collab:changed"));
+});
+
+test("member resolution consent is invalidated when new conflict history arrives", async (t) => {
+  const { plugin, state } = await loaded();
+  t.after(() => plugin.unload());
+  const member = { kind: "member", id: "octocat", values: {}, heads: ["first-head"],
+    conflicts: { label: [{ value: "Old", actor: "octocat", at: "2026-01-01T00:00:00Z" }] } };
+  state.journal.records.set("member/octocat", member);
+  plugin.openMemberCard(); const modal = state.modals.at(-1);
+  modal.label = "Replacement"; modal.resolve = true;
+  state.refreshHook = async () => {
+    member.heads = ["new-head"];
+    member.conflicts.label.push({ value: "New remote value", actor: "octocat", at: "2026-01-02T00:00:00Z" });
+    state.refreshHook = null;
+  };
+  await modal.submit();
+  assert.equal(state.writes.length, 0); assert.equal(modal.resolve, false);
+  assert.match(modal.errorEl.text, /changed/); assert.equal(modal.label, "Replacement");
+});
+
+test("settings stay local, validate exclusions, and fail visibly without enabling an unsaved option", async (t) => {
+  const { plugin, state } = await loaded({ loadError: true });
+  t.after(() => plugin.unload());
+  assert.match(plugin.settingsError, /Cannot read/);
+  assert.equal(plugin.settings.enableFolderAttribution, false);
+  assert.equal(state.settingsWrites.length, 0);
+  await assert.rejects(plugin.savePreferences({ ...plugin.settings, excludedFolders: ["../outside"] }), /上级路径跳转/);
+  state.saveFailure = true;
+  await assert.rejects(plugin.savePreferences({ ...plugin.settings, enableFolderAttribution: true }), /Disk full/);
+  assert.equal(plugin.settings.enableFolderAttribution, false);
+  assert.match(plugin.settingsError, /未保存/);
+  state.saveFailure = false;
+  await plugin.savePreferences({ ...plugin.settings, enableFolderAttribution: true });
+  assert.equal(plugin.settingsError, "");
+  assert.equal(state.settingsWrites.length, 1);
+  assert.equal(state.writes.length, 0);
+  assert.deepEqual(Object.keys(state.settingsWrites[0]).sort(), ["autoAttributeNewNotes", "defaultFolder", "enableFolderAttribution", "excludedFolders", "language", "remindersEnabled"]);
+});
+
+test("guarded missing native task updates never turn into creates", async (t) => {
+  const { plugin, state } = await loaded(); t.after(() => plugin.unload());
+  const id = "0be1c180-e617-4bbc-ae89-a89372c03e0f";
+  await assert.rejects(plugin.api.mutate("task", id, { title: "Do not recreate" }, { expectedHeads: ["old-document-hash"] }), /disappeared/);
+  await assert.rejects(plugin.api.request({ operation: "task.update", id, patch: { title: "Do not recreate" }, expectedHeads: [] }), /no longer exists/);
+  assert.equal(state.created.length, 0); assert.equal(state.writes.length, 0);
+});
+
+test("public identity refresh forwards the explicit Git refresh option", async (t) => {
+  const { plugin, state } = await loaded(); t.after(() => plugin.unload());
+  state.login = "bob"; await plugin.api.refresh({ identity: true }); assert.equal(plugin.api.getActor(), "bob");
+  state.login = null; await plugin.api.refresh({ identity: true }); assert.equal(plugin.api.getActor(), null);
+});
+
+test("merged roster distinguishes registry suggestions from actual self-join records", async (t) => {
+  const { plugin, state } = await loaded(); t.after(() => plugin.unload());
+  plugin.workspaceService.roster = [{ id: "octocat", label: "Octocat", source: "roster" }, { id: "bob", label: "Bob", source: "roster" }];
+  state.journal.records.set("member/octocat", { kind: "member", id: "octocat", values: { label: "My label" }, conflicts: {} });
+  const members = plugin.api.getMembers();
+  assert.equal(members.find(m => m.id === "octocat").joined, true);
+  assert.equal(members.find(m => m.id === "bob").joined, false);
+  assert.equal(state.writes.length, 0);
+});

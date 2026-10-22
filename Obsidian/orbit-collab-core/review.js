@@ -1,0 +1,191 @@
+"use strict";
+// Review of agent pages. The state lives in the page's front matter (orbit_review) and on its first body line, the red
+// "Agent 撰写" banner, so people and agents read the same signal. A review decision in the journal records each
+// reviewer's verdict; the history joins that decision with the page's Git commits and its document comments.
+const { TFile, parseYaml } = require("obsidian");
+const { archivedPath, splitFrontmatter } = require("./markdown");
+const { newId } = require("./core");
+const { canEdit } = require("./permissions");
+const { documentPolicy } = require("./document-metadata");
+const { GitHistory, gitBinary } = require("./git-history");
+const { t } = require("./i18n");
+const { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
+
+function titleOf(path) { return String(path).split("/").at(-1).replace(/\.md$/i, ""); }
+
+class ReviewService {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queues = new Map(); }
+
+  allowed(path) {
+    try { this.plugin.validateNotePath(path); } catch { return false; }
+    return !archivedPath(path, this.app) && (this.plugin.workspaceService?.allowedSource?.(path) ?? true);
+  }
+  file(path) {
+    const file = typeof path === "string" ? this.app.vault.getAbstractFileByPath(path) : null;
+    if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path)) throw new Error(t("This page is not available for review."));
+    return file;
+  }
+  describe(file, frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter) {
+    const info = reviewState(frontmatter);
+    if (!info) return null;
+    const actor = this.plugin.getActor();
+    // A revision may be reported by the page's authors or by anyone the page lets edit (team-editable by default).
+    const canReview = Boolean(actor) && info.reviewers.includes(actor), canRevise = Boolean(actor) && (info.authors.includes(actor) || canEdit(documentPolicy(frontmatter || {}, "team"), actor));
+    return { path: file.path, title: titleOf(file.path), ...info, updated: file.stat?.mtime || 0, canReview, canRevise,
+      next: MOVES[info.state].filter(to => VERDICTS.includes(to) ? canReview : canRevise) };
+  }
+  // Every agent page under review (or approved) in the scanned scope, newest change first.
+  list() {
+    const rows = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      if (frontmatter?.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers") || !this.allowed(file.path)) continue;
+      const row = this.describe(file, frontmatter);
+      if (row) rows.push(row);
+    }
+    return rows.sort((a, b) => b.updated - a.updated || a.path.localeCompare(b.path));
+  }
+  get(path) { return this.describe(this.file(path)); }
+
+  // Moves a review one step. Verdicts first update the review decision (created on the first verdict) and the
+  // reviewer's ballot; then the front matter and the banner change. expected guards against a stale screen.
+  transition(path, to, { expected } = {}) {
+    const previous = this.queues.get(path) || Promise.resolve();
+    const run = previous.catch(() => {}).then(() => this.step(path, to, expected));
+    this.queues.set(path, run);
+    return run;
+  }
+  async step(path, to, expected) {
+    const actor = this.plugin.getActor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    const file = this.file(path), info = this.describe(file);
+    if (!info) throw new Error(t("This page is not under review."));
+    if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
+    if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
+    if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
+    const decisionId = VERDICTS.includes(to) ? await this.verdict(info, to, actor) : info.decisionId;
+    await this.app.fileManager.processFrontMatter(file, frontmatter => {
+      frontmatter.orbit_review = to;
+      // A reported revision and a reopened approval each start a new round.
+      if (to === "revised" || to === "pending") frontmatter.orbit_review_round = info.round + 1;
+      if (decisionId) frontmatter.orbit_review_decision = decisionId;
+      if (to === "approved") delete frontmatter.status; else frontmatter.status = "review";
+    });
+    await this.app.vault.process(file, raw => withBanner(raw, bannerLine(to, info.reviewers, actor)));
+    this.app.workspace.trigger("orbit-reviews:changed", file.path);
+    this.app.workspace.trigger("orbit-collab:changed");
+    return { ...info, state: to, decisionId, next: MOVES[to] };
+  }
+  // The page's review decision, created when missing (a request for review, or the first verdict) and recorded in
+  // the page's front matter so every device links the same decision.
+  ensureDecision(path) {
+    const previous = this.queues.get(path) || Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      const file = this.file(path), info = this.describe(file);
+      if (!info) throw new Error(t("This page is not under review."));
+      const decision = await this.decisionFor(info);
+      if (decision.id !== info.decisionId) await this.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter.orbit_review_decision = decision.id; });
+      this.app.workspace.trigger("orbit-reviews:changed", file.path);
+      return { ...info, decisionId: decision.id };
+    });
+    this.queues.set(path, run);
+    return run;
+  }
+  // A settled review decision may wait in a history pack: load it (with its ballots) before reading it, so a review
+  // reopened months later keeps its decision and trajectory instead of starting a new one.
+  async thawDecision(id) {
+    const api = this.plugin.api;
+    if (id && api?.isCold?.("decision", id)) await api.thaw({ keys: [`decision/${id}`] });
+  }
+  async decisionFor(info) {
+    await this.thawDecision(info.decisionId);
+    // A deleted or archived review decision takes no more verdicts; the page gets a new one.
+    const api = this.plugin.api, existing = info.decisionId ? api.get("decision", info.decisionId) : null;
+    if (existing && !existing.archived) {
+      if (Object.keys(existing.conflicts || {}).length) throw new Error(t("The review decision has conflicts. Resolve them in the decision first."));
+      return existing;
+    }
+    const id = newId(), link = info.path.replace(/\.md$/i, "");
+    return api.mutate("decision", id, { title: `审阅：${info.title}`.slice(0, 300), options: OPTIONS.map(option => ({ ...option })), mode: "single",
+      allowOther: false, eligible: info.reviewers, quorum: 1, closesAt: "", status: "open", outcome: "", rationale: `审阅 [[${link}|${info.title}]]`, taskId: "", priority: "none" },
+    { expectedHeads: [] });
+  }
+  async verdict(info, to, actor) {
+    const api = this.plugin.api;
+    let decision = await this.decisionFor(info);
+    if (decision.values.status !== "open") {
+      // A closed review decision reopens only through its owner; another reviewer's verdict still moves the page.
+      if (to === "approved" && decision.values.outcome === "approve") return decision.id;
+      if (decision.values.owner !== actor) return decision.id;
+      decision = await api.mutate("decision", decision.id, { status: "open", outcome: "" }, { expectedHeads: decision.heads });
+    }
+    if (to === "pending") return decision.id;
+    const choice = to === "approved" ? "approve" : "revise", ballotId = `${decision.id}--${actor}`, ballot = api.get("ballot", ballotId);
+    // Every verdict is a ballot event, also one that repeats the reviewer's earlier verdict, so each round shows in the history.
+    await api.mutate("ballot", ballotId, { decisionId: decision.id, choices: [choice], otherText: "", withdrawn: false }, { expectedHeads: ballot?.heads || [] });
+    if (to === "approved" && decision.values.owner === actor) {
+      const current = api.get("decision", decision.id);
+      await api.mutate("decision", decision.id, { status: "closed", outcome: "approve" }, { expectedHeads: current.heads });
+    }
+    return decision.id;
+  }
+
+  // The review history, oldest first: commits of the page (with the review state each one left behind), verdicts and
+  // decision steps from the journal, and document comments anchored in the page. lanes orders the people involved:
+  // writers and agents first, reviewers last.
+  async timeline(path) {
+    const file = this.file(path), info = this.describe(file), events = [], notes = [];
+    const api = this.plugin.api;
+    let git = null;
+    try {
+      const root = this.app.vault.adapter.getBasePath?.();
+      git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+      if (!(await git.available())) throw new Error(t("The vault is not a Git repository with commits."));
+      const commits = (await git.fileLog(file.path, 80)).reverse();
+      const texts = await git.blobs(commits.filter(commit => commit.path).map(commit => `${commit.sha}:${commit.path}`));
+      let previous = "";
+      for (const commit of commits) {
+        const text = texts.get(`${commit.sha}:${commit.path}`)?.text;
+        let state = previous;
+        if (typeof text === "string") { try { state = reviewState(splitFrontmatter(text, parseYaml).properties)?.state || ""; } catch { state = previous; } }
+        events.push({ type: "commit", at: commit.at, actor: commit.login || "", email: commit.login ? "" : commit.email, sha: commit.sha, subject: commit.subject,
+          added: commit.added, removed: commit.removed, assisted: commit.assisted, path: commit.path });
+        if (state !== previous) events.push({ type: "state", at: commit.at, actor: commit.login || "", from: previous, to: state, sha: commit.sha });
+        previous = state;
+      }
+    } catch (error) { notes.push(error.message); }
+    finally { try { git?.dispose(); } catch { /* Already closed. */ } }
+    try { await this.thawDecision(info?.decisionId); } catch (error) { notes.push(error.message); }
+    const decision = info?.decisionId ? api.get("decision", info.decisionId) : null;
+    if (decision) {
+      for (const event of decision.history || []) {
+        const patch = event.patch || {};
+        if (!event.parents?.length) events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "created" });
+        else if (patch.status === "closed") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "closed", outcome: patch.outcome || decision.values.outcome || "" });
+        else if (patch.status === "open") events.push({ type: "decision", at: Date.parse(event.at) || 0, actor: event.actor, step: "reopened" });
+      }
+      for (const ballot of api.list("ballot").filter(record => record.values.decisionId === decision.id)) {
+        for (const event of ballot.history || []) {
+          if (!Object.hasOwn(event.patch || {}, "choices") && !Object.hasOwn(event.patch || {}, "withdrawn")) continue;
+          const choice = event.patch.withdrawn ? "" : (event.patch.choices || ballot.values.choices || [])[0] || "";
+          events.push({ type: "verdict", at: Date.parse(event.at) || 0, actor: event.actor, choice });
+        }
+      }
+    }
+    const comments = api.list("comment"), roots = new Map(comments.filter(record => record.values.documentId === record.id).map(record => [record.id, record]));
+    for (const record of comments) {
+      const root = roots.get(record.values.documentId);
+      if (!root || root.values.anchor?.path !== file.path || record.values.deleted) continue;
+      const first = record.history?.[0];
+      events.push({ type: "comment", at: Date.parse(first?.at || "") || 0, actor: record.values.owner, id: record.id, reply: Boolean(record.values.parentId),
+        text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
+    }
+    // Stable by time: within one second (Git's precision) each commit keeps its own state change right after it.
+    events.sort((a, b) => a.at - b.at);
+    // Reviewers always get a lane, even before their first verdict.
+    const reviewers = info?.reviewers || [], seen = [...new Set(events.map(event => event.actor).filter(Boolean))];
+    return { path: file.path, title: titleOf(file.path), review: info, events, lanes: [...seen.filter(login => !reviewers.includes(login)), ...reviewers], notes };
+  }
+}
+
+module.exports = { ReviewService, reviewState, bannerLine, withBanner, REVIEW_STATES: STATES, REVIEW_MOVES: MOVES, REVIEW_MARKER: MARKER };

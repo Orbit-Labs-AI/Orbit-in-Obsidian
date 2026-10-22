@@ -1,0 +1,1241 @@
+"use strict";
+
+// Task editor and detail dialogs on the kit skeleton: a compact create/edit form (also the "Convert to task" dialog for
+// mentions and requests) and a Linear-style two-column details view.
+const { Component, Notice, setIcon } = require("obsidian");
+const { canEdit, PERMISSIONS } = require("../../orbit-collab-core/permissions");
+const { t } = require("../../orbit-collab-core/i18n");
+const { dateField } = require("../../orbit-collab-core/date-picker");
+const { createLiveEditor } = require("../../orbit-collab-core/live-editor");
+const { flashElement } = require("../../orbit-collab-core/reveal");
+const {
+  pickTasks, pickDecision, pickNotes, taskItem, statusChip, taskStatus, chipList, relationList, tokenField, comboField, frequencyField, formatFrequency,
+} = require("../../orbit-collab-core/pickers");
+const { observedItem, stable } = require("../../orbit-collab-core/history-store");
+const { STATUSES, newId, safeNotePath } = require("./core");
+const {
+  VIEW_TYPE, TASK_FIELDS, PERMISSION_LABELS, DEFAULT_TASK, element, button, input, select, titleCase, conflicted, same, copy,
+  short, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown, fieldLabel, fieldValue, canWriteTask, nextRank,
+  changedFields, assertUnchanged, renderConflicts, assigneesOf, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation,
+  pickAssignees, commentsApi, commentsPlaceholder, relativeTime, dateTime, localDay, options, collator,
+} = require("./ui");
+const { BoardModal, kitButton, kitField, chip } = require("./modals");
+const { breadcrumb, fileName } = require("./mentions-panel");
+const { coldRecord, retryCold, linkedDecisions, decisionState } = require("./decisions-panel");
+
+// Data-format default from Identity's member folders; shown only as the save destination hint.
+const MEMBER_ROOT = "团队/成员与分工";
+// Pickers list "no priority" first, then the most urgent.
+const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
+const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
+const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
+// Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
+// because the device that wrote it leaves the task out of its next observation.
+const ACTIVITY = {
+  "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
+  "tasks-api-toggle-completed": "Changed completion", "source-edit-completed": "Edited the source text", "native-bases-reconcile-completed": "Changed completion",
+  "apply-decision-completed": "Applied a decision outcome", "pin-source-completed": "Pinned the source block",
+};
+// Observations are described from what changed for this task (observedChange); old records carry whole documents.
+const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
+
+// Keys that both projections hold and that differ. A key only one side has is no change: builds before 2026-10-20
+// did not write every field yet.
+const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
+// What one observation says about the task, or null when nothing worth recording changed for it: older builds
+// recorded every item of a document whenever line numbers or hashes moved. Rows are worded passively, because the
+// observer only saw the change. An item without a stable identity gets a new ID when edited, so its appearance or
+// removal is not shown (newer builds no longer record it).
+function observedChange(entry, id) {
+  const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
+  const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
+  if (!before && !after) return null;
+  const key = stable([before, after]);
+  if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
+  if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
+  if (!after) return { key, text: "Removed from the source" };
+  const item = differing(before, after), source = differing(before.source, after.source), changed = new Set(differing(before.values, after.values));
+  if (!item.length && !source.length && !changed.size) return null;
+  if (item.includes("assignees")) changed.add("assignee");
+  if (item.includes("parentId")) changed.add("parentId");
+  // A scanned item's note is its own path, so a move is not a new linked note.
+  const moved = source.includes("path");
+  if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
+  const fields = TASK_FIELDS.filter(field => changed.has(field));
+  if (fields.length) return { key, fields };
+  if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
+  return { key, text: source.includes("text") ? "The source text changed" : "The source document changed" };
+}
+// Observed rows show an eye, not the observer's avatar: the observer's device only recorded the change.
+function observerMark(row, login, api) {
+  const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
+  setIcon(mark, "eye"); mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
+}
+// Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
+// once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
+function observedRows(audit, id) {
+  const rows = [];
+  for (const entry of audit.filter(item => OBSERVATIONS.has(item.action)).sort((a, b) => a.at.localeCompare(b.at))) {
+    const change = observedChange(entry, id);
+    if (!change || rows.at(-1)?.key === change.key || (entry.action === "initial-index" && rows.length)) continue;
+    rows.push({ ...change, at: entry.at, actor: entry.observedBy || "", observed: true });
+  }
+  return rows.reverse();
+}
+
+// Fields a conversion (workspace.promote) may set; relations, permissions, related documents and rank start empty.
+const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
+// Inline todo lines keep their original Markdown: title, completion and people only.
+const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
+const MAX_LINKS = 20;
+const NOT_TASKS = ["mention", "request"];
+const PROJECT_ROOT = "项目";
+let panelSerial = 0;
+
+// New tasks are due one week from today unless the caller sets a date.
+function inWeek() { const date = new Date(); date.setDate(date.getDate() + 7); return localDay(date); }
+
+// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
+// not the task's own source.
+function documentLinks(record) {
+  if (record?.source?.personal) return [...(record.values.links || [])];
+  const note = record?.values?.note;
+  return note && note !== record.source?.path ? [note] : [];
+}
+const noteName = path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""));
+// Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
+const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
+
+// Status choices: the six workflow statuses and Archived. Archived is stored as `archived: true` beside the status, so
+// installed builds keep reading it; choosing another status clears it. Inline todo lines only toggle todo and done.
+function statusChoices({ inline = false, archivable = true, current = "" } = {}) {
+  const ids = inline ? ["todo", "done"] : [...STATUSES, ...(archivable ? ["archived"] : [])];
+  if (current && !ids.includes(current)) ids.push(current);
+  return ids.map(id => [id, titleCase(id)]);
+}
+// Tasks that pickers offer: never mentions or requests.
+const realTasks = snapshot => snapshot.tasks.filter(task => !NOT_TASKS.includes(task.nativeKind));
+// A task's subtasks at any depth; none of them can become its parent.
+function descendants(id, tasks) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const parent = pending.pop();
+    for (const task of tasks) if (task.values.parentId === parent && !found.has(task.id) && task.id !== id) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
+// Tasks that wait for `id`, directly or through others; one of them as a prerequisite of `id` would close a cycle.
+function dependents(id, tasks) {
+  const found = new Set(), pending = [id];
+  while (pending.length) {
+    const blocker = pending.pop();
+    for (const task of tasks) if ((task.values.blockedBy || []).includes(blocker) && !found.has(task.id) && task.id !== id) { found.add(task.id); pending.push(task.id); }
+  }
+  return found;
+}
+// Labels and projects already in use, so pickers suggest them; projects also list the top-level folders of 项目/.
+function usedLabels(snapshot) { return [...new Set(snapshot.tasks.filter(task => !conflicted(task)).flatMap(task => task.values.labels || []))].sort(); }
+function usedProjects(plugin, snapshot) {
+  const folders = (plugin.app.vault?.getAbstractFileByPath?.(PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
+  return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
+}
+// A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
+function kitBlock(parent, label, build, { wide = false, className = "" } = {}) {
+  const wrap = element(parent, "div", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
+  const name = element(wrap, "span", "orbit-ui-field-label", label);
+  name.id = `orbit-board-field-${++panelSerial}`;
+  wrap.setAttribute("role", "group"); wrap.setAttribute("aria-labelledby", name.id);
+  build(wrap);
+  return wrap;
+}
+// Opens a note in a new tab, so a dialog and its unsaved inputs stay.
+async function openNoteTab(plugin, path) {
+  const file = plugin.app.vault.getAbstractFileByPath(path);
+  if (!file || typeof file.extension !== "string") throw new Error("The linked Markdown note does not exist. No file was created.");
+  await plugin.app.workspace.getLeaf("tab").openFile(file, { active: false });
+}
+// A task as one picker row or relation row: status chip, plain title and where it lives.
+function taskRow(record, id) {
+  if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
+  return { ...taskItem(record), chip: statusChip(record) };
+}
+
+// Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
+// keeps the reader's choice across re-renders.
+function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
+  const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
+  const body = renderMarkdown(app, clamp, text, sourcePath, owner);
+  const more = button(parent, "Show more", null, "orbit-ui-more");
+  more.hidden = true;
+  // Compare with the clamp height itself: nested Markdown margins overflow a few pixels even in short text.
+  const measure = () => {
+    clamp.classList.remove("is-expanded");
+    const limit = parseFloat(clamp.ownerDocument.defaultView?.getComputedStyle?.(clamp).maxHeight) || clamp.clientHeight || 0;
+    const long = (body.scrollHeight || 0) > limit + 8;
+    more.hidden = !long;
+    clamp.classList.toggle("is-expanded", !long || state.expanded);
+    more.textContent = t(state.expanded ? "Show less" : "Show more");
+    more.setAttribute("aria-expanded", String(state.expanded));
+  };
+  more.addEventListener("click", () => { state.expanded = !state.expanded; measure(); });
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(body);
+    owner.register(() => observer.disconnect());
+  }
+  return clamp;
+}
+
+// Avatar plus display name as one control (a button when it opens a picker).
+function personChip(plugin, parent, login, onClick) {
+  const node = onClick ? button(parent, "", onClick, "orbit-board-person-chip") : element(parent, "span", "orbit-board-person-chip");
+  plugin.provider()?.renderPerson?.(node, login);
+  const name = element(node, "span", "orbit-board-person-name");
+  name.textContent = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
+  return node;
+}
+
+// options.convert: a mention or request to convert ("Convert to task" mode; options.done receives the created task or null).
+// Every field is the control its function needs: Live Preview description, status with Archived, member picker, date
+// picker, related documents as chips, label chips, a project combobox, a recurrence control, single task and decision
+// pickers and a prerequisites module. A field the task's storage cannot hold is not shown at all.
+class TaskEditorModal extends BoardModal {
+  constructor(plugin, record = null, defaults = {}, options = {}) {
+    super(plugin);
+    this.record = record ? copy(record) : null;
+    this.id = record?.id || newId();
+    this.defaults = defaults;
+    this.options = options;
+    this.candidate = options.convert ? copy(options.convert) : null;
+    this.done = options.done || null;
+    this.saving = false;
+    this.error = "";
+  }
+
+  onOpen() {
+    this.render();
+    this.watch(() => this.updateLive());
+  }
+
+  // Which fields this task's storage holds: a conversion sets only CONVERT_FIELDS, an inline todo line only
+  // INLINE_FIELDS; member task notes and new tasks link several documents, journal tasks one, other sources none.
+  supports(field) {
+    if (this.candidate) return CONVERT_FIELDS.has(field);
+    if (this.inline) return INLINE_FIELDS.has(field);
+    // Related documents: a list in member task notes and new tasks; one note in journal tasks and older task notes; none
+    // for document tasks, whose document is the task.
+    if (field === "links") return !this.record || !this.record.source || (this.record.source.managed && !this.record.source.documentTask);
+    return true;
+  }
+
+  render() {
+    this.contentEl.replaceChildren();
+    if (this.editorOwner) this.renderOwner.removeChild(this.editorOwner);
+    this.editorOwner = new Component(); this.renderOwner.addChild(this.editorOwner);
+    const convert = Boolean(this.candidate), record = this.record;
+    this.inline = Boolean(record?.source && !record.source.managed && !record.source.documentTask);
+    this.mount(convert ? "Convert to task" : record ? (conflicted(record) ? "Resolve task conflicts" : "Edit task") : this.defaults.parentId ? "New subtask" : "New task");
+    this.contentEl.classList.add("orbit-board-task-editor");
+    const snapshot = this.plugin.snapshot();
+    this.base = copy(record?.values || {});
+    // A new task starts due one week out; a reminder stays next to the field until the person changes or confirms it.
+    this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
+    const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: nextRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
+    const parentTask = !record && this.defaults.parentId ? snapshot.tasks.find(task => task.id === this.defaults.parentId) : null;
+    if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
+    if (convert) this.renderSourceLink();
+    this.selectedAssignees = [...(record?.assignees || (!record && initial.assignees) || (initial.assignee ? [initial.assignee] : []))];
+    this.conflictBase = copy(record?.conflicts || {});
+    this.fields = {};
+    this.wraps = {};
+    this.resolutions = {};
+    // Values held outside a visible control: status and Archived share one control; rank, the journal note and the
+    // related documents have no field of their own.
+    this.statusValue = initial.status || "todo";
+    this.archivedValue = Boolean(initial.archived);
+    this.rankValue = initial.rank;
+    this.links = record ? documentLinks(record) : [];
+    this.initialLinks = [...this.links];
+    this.blockedBy = [...(initial.blockedBy || [])];
+    this.live = this.statusLine();
+    this.latest = element(this.contentEl, "details", "orbit-board-latest");
+    element(this.latest, "summary", "", "Latest saved values (your inputs below are not replaced)");
+    this.latestBody = element(this.latest, "dl", "orbit-ui-props");
+    const reload = this.reload = kitButton(this.contentEl, "Replace inputs with latest", () => { void this.attempt("Replace inputs with latest", async () => {
+      const api = await this.plugin.readyProvider();
+      const latest = api.get("task", this.id);
+      if (!latest) throw new Error("This task is no longer available.");
+      if (this.disposed) return;
+      this.record = copy(latest);
+      this.render();
+    }, reload); }, { icon: "refresh-cw", mods: ["small"] });
+    reload.classList.add("orbit-board-reload");
+    reload.title = t("Explicitly discard this editor's unsaved inputs and load the latest saved task");
+    if (convert) { this.quote = element(this.contentEl, "section", "orbit-board-convert-quote"); this.renderQuote(); }
+    const form = this.form = element(this.contentEl, "form", "orbit-board-form");
+    const editable = this.editable = snapshot.canWrite && (!record || canWriteTask(record, snapshot.actor, true));
+    // Title and description read like the top of a document; the property grid follows.
+    const main = element(form, "div", "orbit-board-editor-main");
+    const titleWrap = element(main, "label", "orbit-board-editor-title");
+    element(titleWrap, "span", "orbit-board-sr-only", "Title");
+    const title = input(titleWrap, "text", initial.title);
+    title.required = true; title.placeholder = t("Task title");
+    title.addEventListener("input", () => this.touch("title"));
+    this.field("title", () => title.value, value => { title.value = value ?? ""; }, title);
+    if (this.supports("description")) {
+      const wrap = this.wraps.description = element(main, "div", "orbit-board-editor-description");
+      element(wrap, "span", "orbit-board-sr-only", "Description");
+      // Live Preview while typing (Markdown, LaTeX and embeds render in place); Mod+Enter saves, Escape closes.
+      const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
+        sourcePath: () => record?.source?.path || this.candidate?.source?.path || "", className: "orbit-board-description-editor", maxHeight: "360px", minHeight: "5.5em",
+        onChange: () => this.touch("description"), onSubmit: () => this.primary?.click(), onEscape: () => this.close() });
+      this.field("description", () => editor.getValue(), value => editor.setValue(value ?? ""), editor.el);
+      this.descriptionEditor = editor;
+    } else this.field("description", () => initial.description || "", () => {});
+    // Core properties: status, assignees, priority, due date and related documents.
+    let grid = element(form, "div", "orbit-ui-form-grid orbit-board-editor-grid");
+    const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue));
+    status.classList.add("dropdown");
+    status.addEventListener("change", () => {
+      if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
+      else { this.archivedValue = false; this.statusValue = status.value; this.touch("status"); this.touch("archived"); }
+      this.updateDestination();
+      // Re-render the due date: a done or canceled task is never shown as overdue.
+      if (this.dueField) this.dueField.value = this.dueField.value;
+    });
+    this.wraps.status = status.parentNode;
+    const showStatus = () => { status.value = this.archivedValue && this.supports("archived") ? "archived" : this.statusValue; };
+    this.field("status", () => this.statusValue, value => { this.statusValue = value || "todo"; showStatus(); }, status);
+    this.field("archived", () => this.archivedValue, value => { this.archivedValue = Boolean(value); showStatus(); });
+    this.wraps.assignee = kitBlock(grid, "Assigned to", wrap => {
+      const avatars = element(element(wrap, "div", "orbit-board-editor-people"), "span", "orbit-board-people");
+      const renderPeople = () => {
+        avatars.replaceChildren();
+        const choose = () => {
+          const current = this.plugin.provider();
+          const chosen = selected => { this.selectedAssignees = selected; renderPeople(); this.updateDestination(); this.touch("assignee"); };
+          if (record && !record.source) current?.pickMember(login => chosen(login ? [login] : []), true);
+          else current?.pickMembers(this.selectedAssignees, chosen);
+        };
+        for (const id of this.selectedAssignees.length ? this.selectedAssignees : [""]) personChip(this.plugin, avatars, id, editable ? choose : null);
+      };
+      renderPeople();
+      this.renderAssignees = renderPeople;
+    });
+    this.field("assignee", () => this.selectedAssignees[0] || "", value => { this.selectedAssignees = value ? [value] : []; this.renderAssignees?.(); this.updateDestination(); });
+    if (this.supports("priority")) {
+      const priority = kitField(grid, "Priority", wrap => select(wrap, PRIORITY_ORDER.map(id => [id, titleCase(id)]), initial.priority || "none"));
+      priority.classList.add("dropdown");
+      priority.addEventListener("change", () => this.touch("priority"));
+      this.field("priority", () => priority.value, value => options(priority, PRIORITY_ORDER.map(id => [id, titleCase(id)]), value || "none"), priority);
+    } else this.field("priority", () => initial.priority || "none", () => {});
+    if (this.supports("due")) {
+      kitBlock(grid, "Due date", wrap => {
+        // Commits only on an explicit choice in the picker; its `value` reads like the other controls.
+        this.dueField = dateField(wrap, { value: initial.due, label: t("Due date"), placeholder: t("Set due date"), onChange: () => { this.confirmDue(); this.touch("due"); },
+          overdue: date => date < localDay() && !["done", "canceled"].includes(this.statusValue) });
+      });
+      const due = this.dueField;
+      this.field("due", () => due.value, value => { due.value = value ?? ""; }, due);
+      if (this.dueSuggested) {
+        due.dataset.suggested = "true";
+        const hint = this.dueHint = element(due.parentNode, "span", "orbit-board-due-hint");
+        element(hint, "span", "orbit-ui-dot");
+        element(hint, "span", "", "Due in one week by default; change it if needed.");
+        // Opening the picker confirms the default as much as changing it does.
+        due.addEventListener("click", () => this.confirmDue());
+      }
+    } else this.field("due", () => initial.due || "", () => {});
+    // Related documents: chips that open the note (in a new tab, so this dialog stays) and × to remove; "Link document"
+    // adds several at once. A journal task holds one document.
+    this.singleDoc = Boolean(record && !record.source?.personal);
+    if (this.supports("links")) {
+      this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true });
+      this.renderDocs();
+    }
+    this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", value => { if (this.singleDoc) { this.links = value ? [value] : []; this.renderDocs(); } });
+    this.destination = element(form, "p", "orbit-board-destination");
+    // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
+    const more = element(form, "details", "orbit-ui-section orbit-board-more");
+    const moreSummary = element(more, "summary", "orbit-ui-section-header");
+    element(moreSummary, "span", "orbit-ui-section-title", "More fields");
+    const moreHint = element(moreSummary, "span", "orbit-board-more-hint");
+    grid = element(more, "div", "orbit-ui-form-grid orbit-board-editor-more");
+    if (this.supports("labels")) {
+      kitBlock(grid, "Labels", wrap => {
+        const labels = tokenField(wrap, { value: initial.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
+          onChange: () => this.touch("labels") });
+        this.field("labels", () => labels.value, value => { labels.value = value || []; }, labels);
+      }, { wide: true });
+    } else this.field("labels", () => initial.labels || [], () => {});
+    if (this.supports("project")) {
+      kitBlock(grid, "Project", wrap => {
+        const project = comboField(wrap, { value: initial.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
+          createLabel: "New project “{name}”", onChange: () => this.touch("project") });
+        this.field("project", () => project.value, value => { project.value = value ?? ""; }, project);
+      });
+    } else this.field("project", () => initial.project || "", () => {});
+    if (this.supports("cycle")) {
+      kitBlock(grid, "Cycle", wrap => {
+        const cycle = frequencyField(wrap, { value: initial.cycle || "", label: t("Cycle"), onChange: () => this.touch("cycle") });
+        this.field("cycle", () => cycle.value, value => { cycle.value = value ?? ""; }, cycle);
+      });
+    } else this.field("cycle", () => initial.cycle || "", () => {});
+    if (this.supports("parentId")) {
+      this.parentValue = initial.parentId || "";
+      this.wraps.parentId = kitBlock(grid, "Parent task", wrap => { this.parentBox = wrap; });
+      this.renderParent();
+    }
+    this.field("parentId", () => this.supports("parentId") ? this.parentValue : initial.parentId || "", value => { this.parentValue = value || ""; this.renderParent(); });
+    if (this.supports("decisionId")) {
+      this.decisionValue = initial.decisionId || "";
+      this.wraps.decisionId = kitBlock(grid, "Linked decision", wrap => { this.decisionBox = wrap; });
+      this.renderDecision();
+    }
+    this.field("decisionId", () => this.supports("decisionId") ? this.decisionValue : initial.decisionId || "", value => { this.decisionValue = value || ""; this.renderDecision(); });
+    if (this.supports("blockedBy")) {
+      this.wraps.blockedBy = kitBlock(grid, "Blocked by", wrap => { this.blockedBox = wrap; }, { wide: true });
+      this.renderBlocked();
+    }
+    this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
+    // Permissions are the owner's choice; others never see a disabled control.
+    const owner = !record || record.values.owner === snapshot.actor;
+    if (this.supports("permission") && owner) {
+      const permission = kitField(grid, "Permissions", wrap => select(wrap, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), initial.permission || "team"));
+      permission.classList.add("dropdown");
+      permission.title = t("Local collaboration rules, not a repository access control.");
+      permission.addEventListener("change", () => this.touch("permission"));
+      this.field("permission", () => permission.value, value => options(permission, PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value || "team"), permission);
+    } else this.field("permission", () => initial.permission || "team", () => {});
+    this.field("rank", () => this.rankValue, value => { this.rankValue = value; });
+    more.hidden = !grid.children.length;
+    const filled = ["labels", "project", "cycle", "parentId", "decisionId", "blockedBy"].filter(field => this.supports(field) && [].concat(initial[field] || []).length);
+    moreHint.textContent = filled.map(fieldLabel).join(t(", "));
+    if (record?.source?.documentTask) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", "Document tasks edit frontmatter only. Review status and original prose are preserved.");
+    else if (this.inline) element(form, "p", "orbit-ui-field-help orbit-board-editor-note", "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.");
+    if (!editable) this.lock();
+    this.initialControls = Object.fromEntries(TASK_FIELDS.map(field => [field, copy(this.rawField(field) ?? null)]));
+    const conflictKeys = Object.keys(this.conflictBase);
+    this.unsupported = conflictKeys.filter(key => !TASK_FIELDS.includes(key));
+    more.open = conflictKeys.some(key => !["title", "description", "status", "assignee", "priority", "due", "archived", "note"].includes(key));
+    if (conflictKeys.length) {
+      const region = element(form, "section", "orbit-ui-modal-section orbit-board-resolution");
+      element(region, "h3", "orbit-ui-modal-section-title", "Choose every conflicting field explicitly");
+      element(region, "p", "orbit-ui-field-help", "Pick a recorded version or confirm your edited value. All versions remain in history.");
+      renderConflicts(region, record, snapshot);
+      const choices = element(region, "div", "orbit-ui-form-grid");
+      for (const field of conflictKeys.filter(key => TASK_FIELDS.includes(key))) {
+        const candidates = this.conflictBase[field];
+        const pick = kitField(choices, fieldLabel(field), wrap => select(wrap, [
+          ["", "Choose a resolution…"],
+          ...candidates.map((candidate, index) => [String(index), `@${candidate.actor} · ${short(fieldValue(field, candidate.value, snapshot), 80)}`]),
+          ["edited", "Use my edited value above"],
+        ], ""));
+        pick.required = true;
+        pick.addEventListener("change", () => {
+          if (pick.value !== "" && pick.value !== "edited") { this.resolving = true; try { this.setField(field, candidates[Number(pick.value)].value); } finally { this.resolving = false; } }
+        });
+        this.resolutions[field] = pick;
+      }
+    }
+    this.updateDestination();
+    const { end } = this.footer(form);
+    kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
+    this.save = this.primary = kitButton(end, conflictKeys.length ? "Resolve and save" : record ? "Save" : "Create task", null, { mods: ["primary"] });
+    this.save.type = "submit";
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!this.saving) void this.attempt(convert ? "Convert to task" : "Save task", () => convert ? this.convert() : this.submit(), this.save);
+    });
+    this.updateLive();
+    title.focus();
+  }
+
+  // One entry per task field: read and write the control's value, so drafts, conflicts and reloads treat every
+  // control alike whatever it looks like.
+  field(name, get, set, el = null) { this.fields[name] = { get, set, el }; }
+  rawField(field) { return this.fields[field]?.get(); }
+  setField(field, value) { this.fields[field]?.set(value); }
+  // An edit of a conflicting field marks its resolution as "use my edited value".
+  touch(field) {
+    if (this.resolving) return;
+    const pick = this.resolutions?.[field];
+    if (pick && pick.value !== "") pick.value = "edited";
+  }
+  // Read-only: every control is disabled and the pickers show plain values.
+  lock() {
+    for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
+    this.locked = true;
+    for (const render of [this.renderDocs, this.renderParent, this.renderDecision, this.renderBlocked]) render.call(this);
+  }
+
+  renderDocs() {
+    const box = this.docsBox;
+    if (!box) return;
+    box.replaceChildren();
+    const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
+    chipList(box, { items: this.links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text",
+      onOpen: () => { void this.attempt("Open linked note", () => openNoteTab(this.plugin, path)); } })), disabled: this.locked,
+    onRemove: path => { this.links = this.links.filter(link => link !== path); this.touch("note"); this.renderDocs(); } });
+    if (this.locked || this.links.length >= max) return;
+    kitButton(box, "Link document", () => {
+      const source = this.record?.source?.path || this.candidate?.source?.path;
+      pickNotes(this.app, { exclude: [...this.links, source].filter(Boolean), max: max - this.links.length,
+        note: single ? t("This task links one document; tasks in member task notes link several.") : "",
+        onApply: paths => { this.links = [...this.links, ...paths].slice(0, max); this.touch("note"); this.renderDocs(); } });
+    }, { icon: "plus", mods: ["quiet", "small"] });
+  }
+
+  renderParent() {
+    const box = this.parentBox;
+    if (!box) return;
+    for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
+    const snapshot = this.plugin.snapshot(), value = this.parentValue;
+    if (value) {
+      const parent = snapshot.tasks.find(task => task.id === value), row = taskRow(parent, value);
+      chipList(box, { items: [{ id: value, label: row.title, title: row.meta, icon: "list-tree" }], disabled: this.locked,
+        onRemove: () => { this.parentValue = ""; this.touch("parentId"); this.renderParent(); this.updateDestination(); } });
+    }
+    if (this.locked) { if (!value) element(box, "span", "orbit-board-prop-empty", "None"); return; }
+    kitButton(box, value ? "Change" : "Choose parent task", () => {
+      const tasks = realTasks(this.plugin.snapshot()), below = descendants(this.id, tasks);
+      pickTasks(this.app, { tasks: tasks.filter(task => !below.has(task.id)), exclude: [this.id], selected: value ? [value] : [], title: t("Choose parent task"),
+        onApply: id => { this.parentValue = id; this.touch("parentId"); this.renderParent(); this.updateDestination(); } });
+    }, { icon: value ? "" : "list-tree", mods: ["quiet", "small"] });
+  }
+
+  renderDecision() {
+    const box = this.decisionBox;
+    if (!box) return;
+    for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
+    const snapshot = this.plugin.snapshot(), value = this.decisionValue;
+    if (value) {
+      const decision = snapshot.decisions.find(item => item.id === value), cold = decision ? null : coldRecord(this.plugin, "decision", value);
+      const label = decision ? plainTitle(decision) : t(cold?.loading ? "Loading decision" : "Unavailable decision");
+      chipList(box, { items: [{ id: value, label, icon: "vote" }], disabled: this.locked, onRemove: () => { this.decisionValue = ""; this.touch("decisionId"); this.renderDecision(); } });
+    }
+    if (this.locked) { if (!value) element(box, "span", "orbit-board-prop-empty", "None"); return; }
+    kitButton(box, value ? "Change" : "Link decision", () => pickDecision(this.app, { decisions: this.plugin.snapshot().decisions, selected: value,
+      onApply: id => { this.decisionValue = id; this.touch("decisionId"); this.renderDecision(); } }), { icon: value ? "" : "vote", mods: ["quiet", "small"] });
+  }
+
+  // Prerequisites work like subtasks: one row each (status, title, ×) and one button that adds several at once.
+  renderBlocked() {
+    const box = this.blockedBox;
+    if (!box) return;
+    for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
+    const snapshot = this.plugin.snapshot(), find = id => snapshot.tasks.find(task => task.id === id);
+    relationList(box, { rows: this.blockedBy.map(id => ({ ...taskRow(find(id), id) })), disabled: this.locked, empty: this.locked ? t("None") : "", focusKey: "editor-blocked",
+      onRemove: id => { this.blockedBy = this.blockedBy.filter(item => item !== id); this.touch("blockedBy"); this.renderBlocked(); },
+      addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites() });
+  }
+
+  addPrerequisites() {
+    const tasks = realTasks(this.plugin.snapshot()), waiting = dependents(this.id, tasks);
+    pickTasks(this.app, { tasks, exclude: [this.id], multiple: true, selected: this.blockedBy, title: t("Blocked by"), applyLabel: t("Apply"),
+      describe: task => waiting.has(task.id) ? { ...taskRow(task), disabled: true, hint: t("Task dependencies would form a cycle.") } : taskRow(task),
+      onApply: ids => { this.blockedBy = [...this.blockedBy.filter(id => ids.includes(id)), ...ids.filter(id => !this.blockedBy.includes(id))]; this.touch("blockedBy"); this.renderBlocked(); } });
+  }
+
+  // The default due date counts as confirmed once the person opens the picker or picks a date.
+  confirmDue() {
+    if (!this.dueSuggested) return;
+    this.dueSuggested = false;
+    this.dueHint?.remove(); this.dueHint = null;
+    if (this.dueField) delete this.dueField.dataset.suggested;
+  }
+
+  // Convert mode: the source link (file › heading) opens the mention in its note and leaves this dialog.
+  renderSourceLink() {
+    const record = this.candidate, path = record.source?.path || record.values.note || "";
+    const from = element(this.hero, "p", "orbit-ui-meta orbit-board-convert-from");
+    element(from, "span", "", "Source:");
+    const link = button(from, "", () => { void this.attempt("Open source", async () => {
+      const api = this.plugin.provider();
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      await api.workspace.openSource(record.id);
+      this.close();
+    }); }, "orbit-board-path-link orbit-ui-meta-plain");
+    link.textContent = [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › ");
+    link.title = t("Open source");
+  }
+
+  // The source block, read-only and rendered, as a quote above the form; long blocks clamp. It follows source edits.
+  renderQuote() {
+    if (!this.quote) return;
+    if (this.quoteOwner) this.renderOwner.removeChild(this.quoteOwner);
+    this.quoteOwner = new Component(); this.renderOwner.addChild(this.quoteOwner);
+    this.quoteState ||= { expanded: false };
+    this.quote.replaceChildren();
+    this.quote.setAttribute("aria-label", t("Source text"));
+    clampMarkdown(this.app, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
+  }
+
+  // The values a conversion may set; the workspace validates them again.
+  conversion() {
+    const values = { title: String(this.rawField("title")).trim(), description: this.rawField("description"), status: this.statusValue, assignees: [...this.selectedAssignees],
+      priority: this.rawField("priority"), due: this.rawField("due"), project: String(this.rawField("project")).trim(), cycle: String(this.rawField("cycle")).trim(),
+      labels: [...new Set(this.rawField("labels"))] };
+    if (!values.title) throw new Error("Enter a title.");
+    if (!values.description.trim()) delete values.description;
+    return values;
+  }
+
+  async convert() {
+    this.saving = true;
+    try {
+      const values = this.conversion(), notes = [];
+      const api = await this.plugin.readyProvider(true), live = api.get("task", this.candidate.id);
+      if (!live || conflicted(live)) throw new Error("Source is unavailable.");
+      if (typeof api.workspace?.promote !== "function") throw new Error("Update and enable Orbit Identity first.");
+      this.created = await api.workspace.promote(this.candidate.id, values, { notes });
+      this.plugin.notify();
+      // A source that could not be pinned still converts; the dialog says so quietly before it closes.
+      if (notes.length && !this.disposed) this.showCreated(notes[0]); else this.close();
+    } finally {
+      this.saving = false;
+      if (!this.disposed) this.updateLive();
+    }
+  }
+
+  showCreated(reason) {
+    for (const node of [...this.contentEl.children]) if (node !== this.hero) node.remove();
+    const done = element(this.contentEl, "div", "orbit-ui-banner orbit-board-dialog-status");
+    done.dataset.tone = "success"; done.setAttribute("role", "status");
+    done.textContent = t("Created task “{title}”", { title: plainTitle(this.created) });
+    // The reason is a sentence of its own; inside the parentheses it drops its final stop.
+    element(this.contentEl, "p", "orbit-board-convert-note").textContent =
+      t("The source was not pinned ({reason}). If its text changes, the task may lose its link to it.", { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") });
+    const { end } = this.footer(), id = this.created.id;
+    kitButton(end, "Open details", () => { this.close(); void this.plugin.run("Open details", () => this.plugin.openTask(id)); }, { mods: ["quiet"] });
+    this.primary = kitButton(end, "Close", () => this.close(), { mods: ["primary"] });
+    this.primary.focus();
+  }
+
+  onClose() {
+    super.onClose();
+    const done = this.done;
+    this.done = null;
+    done?.(this.created || null);
+  }
+
+  // Explicit actions report errors in this dialog's status line, never as a toast.
+  attempt(label, action, control) {
+    return this.plugin.run(label, async () => {
+      this.error = "";
+      try { await action(); }
+      catch (error) { this.error = t("{field}: {value}", { field: t(label), value: errorText(error) }); }
+      if (!this.disposed) this.updateLive();
+    }, control);
+  }
+
+  // New tasks go to the first assignee's member task document, under the heading of the chosen status.
+  updateDestination() {
+    if (!this.destination) return;
+    let text = "";
+    // Earlier per-task notes have generated file names, so only readable source paths are shown.
+    if (this.record) text = this.record.source?.path && !(this.record.source.managed && !this.record.source.personal) ? t("Saved in {path}", { path: friendly(this.record.source.path) }) : "";
+    else {
+      // A conversion files the task with the converting member when they are an assignee, else with the first assignee.
+      const snapshot = this.plugin.snapshot(), actor = snapshot.actor || "";
+      const login = this.candidate && this.selectedAssignees.includes(actor) ? actor : this.selectedAssignees[0] || actor;
+      const label = snapshot.members.find(member => member.id === login)?.values.label || login, status = t(titleCase(this.statusValue || "todo"));
+      // Identity keeps an unassigned subtask in its parent's member document.
+      const parentId = this.parentValue, parent = !this.selectedAssignees.length && parentId ? snapshot.tasks.find(task => task.id === parentId) : null;
+      if (parent?.source?.personal && parent.source.path) text = t("Saved to {path} under “{status}”.", { path: friendly(parent.source.path), status });
+      else if (login) text = t("Saved to {path} under “{status}”.", { path: `${MEMBER_ROOT}/${label} (@${login})/任务与待办.md`, status });
+    }
+    this.destination.textContent = text;
+    this.destination.hidden = !text;
+  }
+
+  draft() {
+    const values = {};
+    for (const field of TASK_FIELDS) {
+      const resolution = this.resolutions[field]?.value;
+      if (resolution && resolution !== "edited") {
+        values[field] = copy(this.conflictBase[field][Number(resolution)].value);
+        continue;
+      }
+      const raw = this.rawField(field);
+      // Do not normalize or reorder stored fields that the user did not edit.
+      if (this.record && Object.prototype.hasOwnProperty.call(this.base, field) && same(raw, this.initialControls[field])) {
+        values[field] = copy(this.base[field]);
+        continue;
+      }
+      if (field === "archived") values[field] = Boolean(raw);
+      else if (field === "rank") values[field] = Number(raw);
+      else if (field === "labels" || field === "blockedBy") values[field] = [...new Set(raw || [])];
+      else values[field] = field === "description" ? String(raw ?? "") : String(raw ?? "").trim();
+    }
+    if ((!this.record || this.record.source) && !same(this.selectedAssignees, this.record?.assignees || [])) values.assignees = [...this.selectedAssignees];
+    // Member task notes and new tasks keep their related documents as a list.
+    if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
+    if (!values.title) throw new Error("Enter a title.");
+    if (!Number.isFinite(values.rank)) values.rank = this.record ? this.base.rank : nextRank(this.plugin.snapshot().tasks);
+    if (values.note && !safeNotePath(values.note)) throw new Error("Use a safe vault-relative Markdown path.");
+    return values;
+  }
+
+  updateLive() {
+    const snapshot = this.plugin.snapshot();
+    const current = snapshot.tasks.find(task => task.id === this.id);
+    const changed = this.record && (!current || !same(this.record.heads, current.heads) || !same(this.base, current.values) || !same(this.conflictBase, current.conflicts || {}));
+    // A conversion follows its source: an edited mention re-renders the quote (inputs stay); a vanished one blocks saving.
+    const live = this.candidate && snapshot.tasks.find(task => task.id === this.candidate.id);
+    if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
+    const missing = Boolean(this.candidate) && snapshot.available && !live;
+    // The status line appears only when it has something to say.
+    const message = this.error || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
+      : !snapshot.canWrite ? snapshot.reason : missing ? "Source is unavailable." : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
+        : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
+    this.setStatus(this.live, message, this.error ? "error" : "warning");
+    // A packed linked decision gets its title once loaded.
+    const missingDecision = Boolean(this.decisionValue) && !snapshot.decisions.some(item => item.id === this.decisionValue);
+    if (missingDecision !== Boolean(this.decisionMissing)) { this.decisionMissing = missingDecision; this.renderDecision(); }
+    this.latest.hidden = !changed;
+    this.latestBody.replaceChildren();
+    if (current) for (const field of TASK_FIELDS) {
+      element(this.latestBody, "dt", "", fieldLabel(field));
+      element(this.latestBody, "dd", "").textContent = fieldValue(field, current.values[field], snapshot);
+    }
+    else element(this.latestBody, "dd", "", "Task unavailable");
+    this.reload.hidden = !changed;
+    this.reload.disabled = !snapshot.available || this.saving;
+    this.save.disabled = !snapshot.canWrite || (current && !canWriteTask(current, snapshot.actor, true)) || this.unsupported.length > 0 || this.saving || missing;
+  }
+
+  async submit() {
+    this.saving = true;
+    try {
+      const draft = this.draft();
+      const api = await this.plugin.readyProvider(true);
+      let patch = draft;
+      let resolve = false;
+      if (this.record) {
+        const current = api.get("task", this.id);
+        if (!current) throw new Error("Task unavailable. Your inputs are kept.");
+        if (!canWriteTask(current, api.getActor(), true)) throw new Error("You do not have permission to edit this item.");
+        if (!same(this.conflictBase, current.conflicts || {})) throw new Error("The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.");
+        const conflictKeys = Object.keys(this.conflictBase);
+        if (this.unsupported.length) throw new Error("This version cannot resolve all conflicting fields.");
+        for (const key of conflictKeys) if (!this.resolutions[key]?.value) throw new Error(t("Choose a resolution for {field}.", { field: fieldLabel(key) }));
+        patch = changedFields(this.base, draft);
+        for (const key of conflictKeys) patch[key] = draft[key];
+        assertUnchanged(this.base, current.values, Object.keys(patch).filter(key => !conflictKeys.includes(key) && key !== "links" && key !== "assignees"));
+        resolve = conflictKeys.length > 0;
+        // Only the fields this task's storage holds are written; an inline todo line takes title, status and people.
+        if (this.inline) for (const key of Object.keys(patch)) if (!INLINE_FIELDS.has(key) && key !== "assignees") delete patch[key];
+      }
+      // Optional fields must not be added by simply opening an older record.
+      if (this.record) for (const field of ["parentId", "permission", "archived"]) {
+        if (!Object.hasOwn(this.base, field) && same(this.rawField(field), this.initialControls[field])) delete patch[field];
+      }
+      if (Object.keys(patch).length) await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) });
+      this.plugin.notify();
+      this.close();
+    } finally {
+      this.saving = false;
+      if (!this.disposed) this.updateLive();
+    }
+  }
+}
+// Details: the hero (title, chips, document and people), a main column (description, subtasks, discussion, history)
+// and a properties panel with inline pickers. One column on narrow dialogs.
+// options.commentId: the discussion opens on that comment, scrolled into view and flashed (navigation from Notify).
+class TaskDetailModal extends BoardModal {
+  constructor(plugin, id, options = {}) {
+    super(plugin);
+    this.id = id;
+    this.error = "";
+    this.expanded = false;
+    this.focusCommentId = typeof options.commentId === "string" ? options.commentId : "";
+  }
+
+  onOpen() {
+    this.mount("Task details", "wide");
+    this.contentEl.classList.add("orbit-board-task-detail");
+    this.chips = element(this.hero, "div", "orbit-board-dialog-chips");
+    this.meta = element(this.hero, "div", "orbit-ui-meta orbit-board-dialog-meta");
+    this.banner = this.statusLine();
+    const layout = element(this.contentEl, "div", "orbit-board-detail-layout");
+    this.main = element(layout, "div", "orbit-board-detail-main");
+    this.side = element(layout, "aside", "orbit-board-detail-side");
+    // Named by a hidden heading: Obsidian shows aria-label as a hover tooltip, which the whole panel must not have.
+    const sideTitle = element(layout, "h3", "orbit-board-sr-only", "Properties");
+    sideTitle.id = `orbit-board-properties-${++panelSerial}`;
+    this.side.setAttribute("aria-labelledby", sideTitle.id);
+    this.summary = element(this.main, "section", "orbit-board-detail-body");
+    this.documents = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-documents");
+    this.subtasks = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-subtasks");
+    this.prerequisites = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-prerequisites");
+    // The discussion stays inline in this dialog, open by default, never routed to another panel.
+    const discussion = this.discussionSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-thread");
+    const header = element(discussion, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Discussion");
+    this.threadActions = element(header, "div", "orbit-board-section-actions");
+    this.thread = element(discussion, "div", "orbit-board-task-thread");
+    this.history = element(this.main, "details", "orbit-ui-section orbit-board-detail-history");
+    const summary = element(this.history, "summary", "orbit-ui-section-header");
+    element(summary, "span", "orbit-ui-section-title", "History");
+    this.historyBadge = element(summary, "span", "orbit-board-history-badge");
+    this.conflictsEl = element(this.history, "div", "orbit-board-detail-conflicts");
+    this.activityEl = element(this.history, "div", "orbit-board-activity");
+    this.history.addEventListener("toggle", () => { if (this.history.open) void this.loadActivity(); });
+    const { start, end } = this.footer();
+    this.footerStart = start; this.footerEnd = end;
+    this.discussion = null; this.threadApi = undefined;
+    this.mountDiscussion();
+    this.watch(() => this.update());
+    this.update();
+    if (this.focusCommentId) this.focusComment(this.focusCommentId);
+  }
+
+  // Scrolls the discussion to one comment and flashes it. Discussion modules before 2026-10-22 have no comment focus
+  // (their focus() takes no ID); the whole section flashes instead.
+  focusComment(commentId) {
+    const handle = this.discussion;
+    if (typeof handle?.focus === "function" && handle.focus.length >= 1) { handle.focus(commentId); return; }
+    handle?.open?.({ focus: false, scroll: true });
+    setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
+  }
+
+  // Orbit Comments renders the thread; without it the dialog shows one muted line. Another instance remounts it.
+  mountDiscussion() {
+    const api = commentsApi(this.app);
+    if (api === this.threadApi) return;
+    this.discussion?.(); this.discussion = null; this.threadApi = api;
+    this.thread.replaceChildren(); this.threadActions.replaceChildren();
+    if (!api) { commentsPlaceholder(this.thread); return; }
+    const record = this.plugin.snapshot().tasks.find(task => task.id === this.id);
+    // Open, but folded to the latest comment behind a one-line summary.
+    this.discussion = api.renderDiscussion(this.thread, { app: this.app, owner: this.renderOwner, topicKind: "task", topicId: this.id, sourcePath: record?.source?.path || record?.values.note || "", drafts: this.plugin.drafts, notify: () => this.plugin.notify(), initiallyOpen: true,
+      collapsed: true, peek: 1, foldStyle: "summary" });
+    // The count toggle sits in the section header; the component keeps its handler and body.
+    if (this.discussion?.toggle) this.threadActions.appendChild(this.discussion.toggle);
+  }
+
+  update() {
+    const snapshot = this.plugin.snapshot();
+    const record = snapshot.tasks.find((task) => task.id === this.id);
+    this.mountDiscussion(); this.discussion?.refresh?.();
+    const message = this.error || (!snapshot.available ? snapshot.reason : !record ? "Task unavailable. Your unsent comment is kept."
+      : conflicted(record) ? "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally." : !snapshot.canWrite ? snapshot.reason : "");
+    this.setStatus(this.banner, message, this.error ? "error" : "warning");
+    // The linked decision, or the state of loading it when it is packed (settled): loading, failed, or here.
+    const decisionId = record?.values.decisionId, linked = decisionId ? snapshot.decisions.find(item => item.id === decisionId) : null;
+    const cold = decisionId && !linked ? coldRecord(this.plugin, "decision", decisionId) : null;
+    // Rebuild only when the task changed, so a refresh never closes an open select or replaces focus.
+    const signature = JSON.stringify([record?.heads, record?.values, record?.assignees, record?.conflicts, record?.progress, record?.source?.path, snapshot.canWrite, snapshot.actor,
+      snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id))
+        .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
+      snapshot.tasks.find(task => task.values?.sourceId === this.id)?.id, linked?.heads, cold && [cold.loading, cold.error],
+      // Decisions that link this task themselves (decision format 2) appear and leave without a change of the task.
+      record ? linkedDecisions(snapshot, record).map(entry => [entry.id, entry.record?.heads, entry.record?.values.status]) : null]);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
+    const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
+    this.pendingFocus = null;
+    for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
+    if (this.summaryOwner) this.renderOwner.removeChild(this.summaryOwner);
+    this.summaryOwner = new Component(); this.renderOwner.addChild(this.summaryOwner);
+    this.activityLoaded = false;
+    if (this.history.open) void this.loadActivity();
+    if (!record) { this.documents.hidden = this.subtasks.hidden = this.prerequisites.hidden = this.history.hidden = true; return; }
+    const value = record.values, native = ["mention", "request"].includes(record.nativeKind);
+    const writable = snapshot.canWrite && !conflicted(record) && canWriteTask(record, snapshot.actor);
+    this.heading.replaceChildren();
+    renderMarkdown(this.app, this.heading, richText(record), record.source?.path || value.note, this.summaryOwner);
+    this.renderHero(record, snapshot);
+    this.renderBody(record, snapshot, writable, native);
+    this.renderDocuments(record, snapshot, writable, native);
+    this.renderSubtasks(record, snapshot, writable, native);
+    this.renderPrerequisites(record, snapshot, writable, native);
+    this.renderProperties(record, snapshot, writable, native);
+    this.renderFooter(record, snapshot, writable, native);
+    // History and conflicts share one collapsed section; conflicts open it.
+    this.history.hidden = false;
+    const conflictCount = Object.keys(record.conflicts || {}).length;
+    this.historyBadge.replaceChildren();
+    if (conflictCount) { chip(this.historyBadge, t("{count} conflicts", { count: conflictCount }), "red", true); this.history.open = true; }
+    renderConflicts(this.conflictsEl, record, snapshot);
+    if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(node => node.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
+  }
+
+  // Chips repeat the key properties for narrow dialogs, where the properties panel moves below the content.
+  renderHero(record, snapshot) {
+    const value = record.values;
+    const status = statusChip(record);
+    chip(this.chips, status.text, status.tone, true);
+    if (PRIORITY_TONES[value.priority]) chip(this.chips, titleCase(value.priority), PRIORITY_TONES[value.priority]);
+    if (value.due) chip(this.chips, t("Due {date}", { date: dueLabel(value.due) }), isOverdue(value) ? "red" : "gray", true);
+    const progress = subtaskProgress(record, snapshot.tasks);
+    if (progress.total) chip(this.chips, t("{done} of {total} subtasks done", progress), "gray", true);
+    const path = record.source?.path || value.note;
+    if (path) {
+      const link = button(this.meta, "", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, "orbit-board-path-link");
+      link.textContent = friendly(path.replace(/\.md$/i, ""));
+      link.title = t("Open source");
+    }
+    const people = assigneesOf(record);
+    if (people.length) {
+      const span = element(this.meta, "span", "orbit-board-people orbit-ui-meta-plain");
+      for (const id of people) this.plugin.provider()?.renderPerson?.(span, id);
+    }
+  }
+
+  // Description (clamped with Show more when long) and document notices.
+  renderBody(record, snapshot, writable, native) {
+    const value = record.values;
+    if (value.documentReview) element(this.summary, "div", "orbit-ui-banner", "Document review is pending; task completion does not clear it.").dataset.tone = "info";
+    const body = record.conflicts?.description ? t("Description has conflicting versions.") : record.source && !record.source.managed ? sourceMarkdown(record) : value.description;
+    if (String(body || "").trim()) this.clamped(this.summary, body, record.source?.path || value.note);
+    else if (writable && !native && !(record.source && !record.source.managed)) {
+      kitButton(this.summary, "Add a description", () => new TaskEditorModal(this.plugin, record).open(), { icon: "pencil", mods: ["quiet", "small", "flush"] });
+    }
+    if (record.source && !record.source.managed) this.plugin.documentControls(this.summary, record);
+    this.summary.hidden = !this.summary.children.length;
+  }
+
+  // The description clamps like any long Markdown; this.expanded keeps the reader's choice across refreshes.
+  clamped(parent, text, sourcePath) {
+    return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
+  }
+
+  // Related documents as chips: the name opens the note, × unlinks it, "Link document" picks several notes at once.
+  // Member task notes keep a list; journal tasks and older task notes link one document; document tasks and inline todo
+  // lines link none (their document is the source).
+  renderDocuments(record, snapshot, writable, native) {
+    const section = this.documents, links = documentLinks(record), personal = Boolean(record.source?.personal);
+    const linkable = !native && (!record.source || (record.source.managed && !record.source.documentTask)), max = personal ? MAX_LINKS : 1;
+    section.hidden = native || (!links.length && !(writable && linkable));
+    if (section.hidden) return;
+    const header = element(section, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Related documents");
+    if (links.length) element(header, "span", "orbit-ui-count", links.length);
+    element(header, "span", "orbit-ui-spacer");
+    const editable = writable && linkable;
+    if (editable && links.length < max) {
+      const add = kitButton(header, "Link document", () => this.linkDocument(record, add), { icon: "plus", mods: ["quiet", "small"] });
+      add.dataset.focusKey = "documents-add";
+    }
+    chipList(section, { className: "orbit-board-doc-list", disabled: !editable, empty: t("No related documents yet."),
+      items: links.map(path => ({ id: path, label: noteName(path), title: path.replace(/\.md$/i, ""), icon: "file-text", focusKey: `doc-${path}`,
+        onOpen: () => { void this.attempt("Open linked note", async () => { await this.plugin.openNote(path); this.close(); }); } })),
+      onRemove: path => { this.pendingFocus = "documents-add"; this.saveField(personal ? "links" : "note", personal ? links.filter(link => link !== path) : "", null, record); } });
+  }
+
+  linkDocument(record, control) {
+    const links = documentLinks(record), personal = Boolean(record.source?.personal), max = personal ? MAX_LINKS : 1;
+    pickNotes(this.app, { exclude: [...links, record.source?.path, record.values.note].filter(Boolean), max: max - links.length,
+      note: personal ? "" : t("This task links one document; tasks in member task notes link several."),
+      onApply: paths => {
+        this.pendingFocus = "documents-add";
+        this.saveField(personal ? "links" : "note", personal ? [...links, ...paths].slice(0, MAX_LINKS) : paths[0] || "", control, record);
+      } });
+  }
+
+  renderSubtasks(record, snapshot, writable, native) {
+    const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id);
+    this.subtasks.hidden = native || (!children.length && !writable);
+    if (this.subtasks.hidden) return;
+    const header = element(this.subtasks, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Subtasks");
+    const progress = subtaskProgress(record, snapshot.tasks);
+    if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
+    element(header, "span", "orbit-ui-spacer");
+    if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
+    const list = element(this.subtasks, "div", "orbit-board-subtask-list");
+    if (!children.length) element(list, "p", "orbit-board-dialog-empty", "No subtasks yet.");
+    for (const task of children) {
+      const row = element(list, "div", "orbit-board-subtask");
+      row.dataset.status = task.values.status;
+      const check = input(row, "checkbox", task.values.status === "done");
+      check.setAttribute("aria-label", t("Toggle {title}", { title: taskTitle(task) }));
+      check.disabled = !snapshot.canWrite || conflicted(task) || !canWriteTask(task, snapshot.actor);
+      check.dataset.focusKey = `${task.id}-toggle`;
+      check.addEventListener("change", () => { void this.attempt("Toggle task", async () => {
+        const api = await this.plugin.readyProvider(true);
+        if (!canEdit(api.get("task", task.id), api.getActor())) throw new Error("You do not have permission to edit this item.");
+        if (task.source) await api.workspace.toggleTask(task.id, task.heads);
+        else await api.mutate("task", task.id, { status: check.checked ? "done" : "todo" }, { expectedHeads: task.heads });
+      }, check); });
+      const open = button(row, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(task.id); this.close(); }); }, "orbit-board-subtask-title");
+      open.title = t("Open details");
+      // The row button owns interaction; rendered links inside it must not nest active controls.
+      renderMarkdown(this.app, open, richText(task), task.source?.path || task.values.note, this.summaryOwner).setAttribute("inert", "");
+      chip(row, conflicted(task) ? "Conflict" : titleCase(task.values.status), conflicted(task) ? "red" : STATUS_TONES[task.values.status] || "gray");
+      const people = element(row, "span", "orbit-board-people");
+      for (const id of assigneesOf(task)) this.plugin.provider()?.renderPerson?.(people, id);
+    }
+  }
+
+  // Prerequisites (Blocked by) work like subtasks: one row per task with its status, open and × remove; one add
+  // button picks several at once. A second list names the tasks that wait for this one (Blocking).
+  renderPrerequisites(record, snapshot, writable, native) {
+    const section = this.prerequisites, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
+    const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
+    const editable = writable && !native && !inline && !record.conflicts?.blockedBy;
+    section.hidden = native || (!blockedBy.length && !blocking.length && !editable);
+    if (section.hidden) return;
+    const header = element(section, "div", "orbit-board-section-header");
+    element(header, "h3", "orbit-ui-modal-section-title", "Blocked by");
+    if (blockedBy.length) element(header, "span", "orbit-ui-count", blockedBy.length);
+    const find = id => snapshot.tasks.find(task => task.id === id);
+    const open = id => { void this.attempt("Task details", async () => { await this.plugin.openTask(id); this.close(); }); };
+    relationList(section, { rows: blockedBy.map(id => ({ ...taskRow(find(id), id), onOpen: find(id) ? open : null })), disabled: !editable, focusKey: "blocked",
+      empty: editable ? "" : t("None"), addLabel: t("Add prerequisites"), onAdd: () => this.addPrerequisites(record, snapshot),
+      onRemove: id => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", blockedBy.filter(item => item !== id), null, record); } });
+    if (!blocking.length) return;
+    element(section, "h4", "orbit-board-subheading", "Blocking");
+    relationList(section, { rows: blocking.map(task => ({ ...taskRow(task), onOpen: open })), disabled: true, focusKey: "blocking" });
+  }
+
+  addPrerequisites(record, snapshot) {
+    const tasks = realTasks(snapshot), waiting = dependents(record.id, tasks), current = record.values.blockedBy || [];
+    pickTasks(this.app, { tasks, exclude: [record.id], multiple: true, selected: current, title: t("Blocked by"), applyLabel: t("Apply"),
+      describe: task => waiting.has(task.id) ? { ...taskRow(task), disabled: true, hint: t("Task dependencies would form a cycle.") } : taskRow(task),
+      onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", [...current.filter(id => ids.includes(id)), ...ids.filter(id => !current.includes(id))], null, record); } });
+  }
+
+  // Properties panel: every value is its own control where the task's storage and the member's permission allow a
+  // change (status with Archived, people, priority, due date, label chips, project, cycle, parent, decision, permission);
+  // plain values otherwise. Each change saves at once against the displayed revision.
+  renderProperties(record, snapshot, writable, native) {
+    const value = record.values, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
+    const editable = writable && !native && !inline;
+    const list = element(this.side, "dl", "orbit-ui-props orbit-board-props");
+    const row = (field, label, fill) => {
+      element(list, "dt", "", label);
+      const cell = element(list, "dd");
+      if (record.conflicts?.[field]) chip(cell, "Unresolved", "red"); else fill(cell);
+      return cell;
+    };
+    const picker = (field, entries, current, disabled, patch = next => ({ [field]: next })) => cell => {
+      const control = select(cell, entries, current);
+      control.className = "dropdown orbit-board-prop-select";
+      control.dataset.focusKey = `prop-${field}`;
+      control.dataset.value = current;
+      control.setAttribute("aria-label", fieldLabel(field));
+      control.disabled = disabled;
+      control.addEventListener("change", () => this.saveField(patch(control.value), null, control, record, { status: "Change status", priority: "Change priority", permission: "Change permissions" }[field]));
+    };
+    // Plain values sit in a text span sized like one control line, so labels align with their first line.
+    const text = (cell, content, empty = false) => { element(cell, "span", `orbit-board-prop-text${empty ? " orbit-board-prop-empty" : ""}`).textContent = content; };
+    const focusInner = (control, key) => { const target = control.querySelector?.("input, select"); if (target) target.dataset.focusKey = key; };
+    const statusNow = value.archived && !inline ? "archived" : value.status;
+    row("status", "Status", writable && !native && !record.conflicts?.archived
+      ? picker("status", statusChoices({ inline, archivable: !inline, current: statusNow }), statusNow, false,
+        next => next === "archived" ? { archived: true } : { status: next, ...(value.archived ? { archived: false } : {}) })
+      : cell => { const status = statusChip(record); chip(cell, status.text, status.tone, true); });
+    row("assignee", "Assigned to", cell => {
+      const choose = writable && !native ? () => pickAssignees(this.plugin, record, action => this.attempt("Assign members", action)) : null;
+      const people = assigneesOf(record);
+      for (const id of people.length ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
+    });
+    // Inline todo lines keep their original Markdown: their priority belongs to the document and they have no due field.
+    row("priority", "Priority", editable ? picker("priority", PRIORITY_ORDER.map(id => [id, titleCase(id)]), value.priority || "none", false)
+      : cell => text(cell, t(titleCase(value.priority || "none")), !PRIORITY_TONES[value.priority]));
+    // The date saves once per explicit choice in the picker, never per keystroke.
+    row("due", "Due date", cell => {
+      const field = dateField(cell, { value: value.due || "", label: t("Due date"), placeholder: t(editable ? "Set due date" : "None"), disabled: !editable,
+        className: "mod-quiet orbit-board-prop-date", overdue: date => isOverdue({ ...value, due: date }),
+        onChange: next => { this.pendingFocus = "prop-due"; this.saveField("due", next, field, record); } });
+      field.dataset.focusKey = "prop-due";
+    });
+    if (editable || (value.labels || []).length) row("labels", "Labels", cell => {
+      if (!editable) { for (const label of value.labels) chip(cell, friendly(label), "gray", true).title = friendly(label); return; }
+      const labels = tokenField(cell, { value: value.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
+        onChange: next => this.saveField("labels", next, null, record) });
+      labels.classList.add("orbit-board-prop-tokens"); focusInner(labels, "prop-labels");
+    });
+    if (editable || value.project) row("project", "Project", cell => {
+      if (!editable) { text(cell, friendly(value.project)); return; }
+      const project = comboField(cell, { value: value.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
+        createLabel: "New project “{name}”", onChange: next => this.saveField("project", next, null, record) });
+      project.classList.add("orbit-board-prop-combo"); focusInner(project, "prop-project");
+    });
+    if (editable || value.cycle) row("cycle", "Cycle", cell => {
+      if (!editable) { text(cell, formatFrequency(value.cycle)); return; }
+      const cycle = frequencyField(cell, { value: value.cycle || "", label: t("Cycle"), onChange: next => this.saveField("cycle", next, null, record) });
+      cycle.classList.add("orbit-board-prop-frequency"); focusInner(cycle, "prop-cycle");
+    });
+    const find = id => snapshot.tasks.find(task => task.id === id) || { id };
+    const links = (cell, records) => {
+      for (const item of records) {
+        const link = button(cell, "", () => { void this.attempt("Task details", async () => { await this.plugin.openTask(item.id); this.close(); }); }, "orbit-board-relation");
+        link.textContent = item.values ? taskTitle(item) : t("Unavailable task");
+        if (item.values) { const status = statusChip(item); chip(link, status.text, status.tone, true); }
+        link.disabled = !item.values;
+      }
+    };
+    // Removing a single relation and choosing one: a quiet × and a quiet button after the value.
+    const removeButton = (cell, label, action, key) => {
+      const remove = button(cell, "", action, "orbit-ui-icon-btn mod-small orbit-board-prop-remove");
+      setIcon(remove, "x"); remove.setAttribute("aria-label", t("Remove {name}", { name: label })); remove.dataset.focusKey = key;
+    };
+    if (value.parentId || editable) row("parentId", "Parent task", cell => {
+      if (value.parentId) {
+        links(cell, [find(value.parentId)]);
+        if (editable) removeButton(cell, t("Parent task"), () => { this.pendingFocus = "prop-parent"; this.saveField("parentId", "", null, record); }, "prop-parent-remove");
+      }
+      if (!editable) return;
+      const choose = kitButton(cell, value.parentId ? "Change" : "Choose parent task", () => {
+        const tasks = realTasks(this.plugin.snapshot()), below = descendants(record.id, tasks);
+        pickTasks(this.app, { tasks: tasks.filter(task => !below.has(task.id)), exclude: [record.id], selected: value.parentId ? [value.parentId] : [], title: t("Choose parent task"),
+          onApply: id => { this.pendingFocus = "prop-parent"; this.saveField("parentId", id, null, record); } });
+      }, { icon: value.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(value.parentId ? [] : ["flush"])] });
+      choose.dataset.focusKey = "prop-parent";
+    });
+    // Every decision linked to the task: its own linked decision (decisionId, linked and unlinked here) first, then the
+    // decisions that link the task themselves (their taskId or, with decision format 2, their links; changed there).
+    const linked = linkedDecisions(snapshot, record);
+    row("decisionId", linked.length > 1 ? "Linked decisions" : "Linked decision", cell => {
+      const box = linked.length > 1 ? element(cell, "div", "orbit-board-prop-stack") : cell;
+      // Each decision's state as every device computes it (a vote past its effective deadline reads Closed).
+      let api = null, ballots = [];
+      try { api = this.plugin.provider?.() || null; ballots = api?.list?.("ballot") || []; } catch { ballots = []; }
+      let team = null;
+      try { team = api?.team?.() || null; } catch { team = null; }
+      const open = (parent, id, decision) => {
+        const link = button(parent, "", () => { void this.attempt("Open decision", () => this.plugin.openDecision(id)); }, "orbit-board-relation");
+        link.textContent = fieldValue("decisionId", id, snapshot);
+        link.dataset.focusKey = `prop-decision-${id}`;
+        if (decision) { const state = decisionState(decision, ballots, { team }); chip(link, state.label, state.tone); }
+        return link;
+      };
+      for (const entry of linked) {
+        const line = linked.length > 1 ? element(box, "div", "orbit-board-prop-line") : box;
+        if (!entry.own) { open(line, entry.id, entry.record); continue; }
+        // A packed (settled) decision loads in the background: the row says so, then shows the decision. If its pack
+        // cannot be read yet (Git sync unfinished), the reason is the tooltip and Retry loads it again.
+        const cold = entry.record ? null : coldRecord(this.plugin, "decision", entry.id);
+        if (cold?.loading || cold?.error) {
+          const note = element(line, "span", "orbit-board-prop-text orbit-board-prop-empty", cold.error ? "Could not load this decision" : "Loading decision");
+          note.setAttribute("role", "status");
+          if (cold.error) {
+            note.title = cold.error;
+            kitButton(line, "Retry", () => retryCold(this.plugin, "decision", entry.id), { mods: ["quiet", "small"] }).dataset.focusKey = "decision-retry";
+          }
+        } else open(line, entry.id, entry.record);
+        if (editable) removeButton(line, t("Linked decision"), () => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", "", null, record); }, "prop-decision-remove");
+      }
+      if (value.decisionId) return;
+      if (!editable) { if (!linked.length) element(cell, "span", "orbit-board-prop-empty", "None"); return; }
+      kitButton(cell, "Link decision", () => pickDecision(this.app, { decisions: this.plugin.snapshot().decisions,
+        onApply: id => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", id, null, record); } }), { icon: "vote", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "prop-decision";
+      kitButton(cell, "Propose decision", () => { void this.attempt("Propose decision", () => this.plugin.propose(record.id)); }, { icon: "plus", mods: ["quiet", "small"] });
+    });
+    // Permissions are the owner's choice: the owner gets the control, others see a value other than the default.
+    const ownerEdits = editable && value.owner === snapshot.actor;
+    if (ownerEdits) row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", false));
+    else if (value.permission && value.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", value.permission)));
+    if (value.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, value.owner, null); });
+  }
+
+  // Inline property edits save at once against the displayed revision; errors land in the dialog's status line.
+  // `field` is a field name (with `next`) or a whole patch object.
+  saveField(field, next, control, record, label = "") {
+    const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
+    label ||= { status: "Change status", priority: "Change priority", due: "Change due date", links: "Link document", note: "Link document", labels: "Change labels",
+      project: "Change project", cycle: "Change cycle", parentId: "Change parent task", decisionId: "Change linked decision", blockedBy: "Change prerequisites",
+      permission: "Change permissions", archived: "Change status" }[name] || "Save task";
+    void this.attempt(label, async () => {
+      const api = await this.plugin.readyProvider(true), current = api.get("task", this.id);
+      if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("The task changed since it was displayed. Review it and try again.");
+      if (!canEdit(current, api.getActor())) throw new Error("You do not have permission to edit this item.");
+      await api.mutate("task", this.id, patch, { expectedHeads: record.heads });
+    }, control);
+  }
+
+  renderFooter(record, snapshot, writable, native) {
+    if (taskLocation(record)) kitButton(this.footerStart, "Open source", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, { icon: "file-text" });
+    if (record.source?.path || record.values.note) {
+      const link = kitButton(this.footerStart, "Copy link", () => { void this.attempt("Copy link", () => this.copyLink(record, link), link); }, { icon: "link", mods: ["quiet"] });
+    }
+    if (native) {
+      // Once converted, the mention's next step is its task.
+      const created = snapshot.tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
+      if (created) {
+        this.primary = kitButton(this.footerEnd, "Open the created task", () => { void this.attempt("Open task", async () => { await this.plugin.openTask(created.id); this.close(); }); }, { icon: "circle-check", mods: ["primary"] });
+        return;
+      }
+      const promote = this.primary = kitButton(this.footerEnd, "Create personal task", () => { void this.attempt("Create personal task", () => this.plugin.promote(record), promote); }, { icon: "list-plus", mods: ["primary"] });
+      promote.disabled = !snapshot.canWrite;
+      return;
+    }
+    const edit = this.primary = kitButton(this.footerEnd, conflicted(record) ? "Resolve conflicts" : "Edit", () => new TaskEditorModal(this.plugin, record).open(), { icon: "pencil", mods: ["primary"] });
+    edit.disabled = !snapshot.canWrite || !canWriteTask(record, snapshot.actor, true);
+  }
+
+  // A Markdown link to the task's block (or its note), in the user's own link format.
+  async copyLink(record, control) {
+    const path = record.source?.path || record.values.note;
+    const file = this.app.vault?.getAbstractFileByPath?.(path), subpath = record.source?.blockId ? `#^${record.source.blockId}` : "";
+    const alias = taskTitle(record).replace(/[[\]|#^]/g, " ").replace(/\s+/g, " ").trim();
+    const link = file && typeof this.app.fileManager?.generateMarkdownLink === "function" ? this.app.fileManager.generateMarkdownLink(file, "", subpath, alias)
+      : `[[${path.replace(/\.md$/i, "")}${subpath}|${alias}]]`;
+    if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+    await globalThis.navigator.clipboard.writeText(link);
+    const label = control.querySelector?.(".orbit-board-button-label");
+    if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
+  }
+
+  // Read lazily when History opens: Board audit entries for document tasks, journal events otherwise.
+  async loadActivity() {
+    if (this.activityLoaded) return;
+    this.activityLoaded = true;
+    const list = this.activityEl, api = this.plugin.provider(), record = api?.get?.("task", this.id);
+    list.replaceChildren();
+    let entries = [];
+    try {
+      // Old observations carry whole documents and mostly drop out, so read further back than the 40 rows shown.
+      const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(this.id, 200) : [];
+      const intents = new Map(audit.map(entry => [entry.id, entry]));
+      entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
+        fields: Object.keys(intents.get(entry.intent)?.patch || {}) })), ...observedRows(audit, this.id)].sort((a, b) => b.at.localeCompare(a.at));
+      if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.actor, text: index ? "Updated the task" : "Created the task",
+        fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
+    } catch (error) {
+      element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
+      return;
+    }
+    if (this.disposed || list !== this.activityEl) return;
+    if (!entries.length) { element(list, "p", "orbit-board-dialog-empty", "No recorded activity yet."); return; }
+    for (const entry of entries.slice(0, 40)) {
+      const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
+      if (entry.observed) observerMark(row, entry.actor, api);
+      else if (entry.actor) api?.renderPerson?.(row, entry.actor);
+      const text = element(row, "span", "orbit-board-activity-text");
+      const known = [...new Set((entry.fields || []).filter(field => TASK_FIELDS.includes(field) || field === "assignees").map(field => field === "assignees" ? "assignee" : field))];
+      text.textContent = known.length ? t(entry.observed ? "{fields} changed" : "Changed {fields}", { fields: known.map(fieldLabel).join(t(", ")) }) : t(entry.text, { name: entry.name });
+      const time = element(row, "time", "orbit-board-activity-time");
+      time.textContent = relativeTime(entry.at); time.title = dateTime(entry.at);
+    }
+  }
+}
+
+// After a conversion: a short success line with an "Open details" action on the visible Board; a notice otherwise.
+function announceCreated(plugin, task) {
+  const title = plainTitle(task), text = t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title });
+  const shown = view => { const root = view?.contentEl; return Boolean(root?.isConnected && (typeof root.isShown === "function" ? root.isShown() : root.offsetParent !== null)); };
+  const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(leaf => leaf.view).find(item => typeof item?.showStatus === "function" && shown(item));
+  if (!view) { new Notice(text); return; }
+  view.showStatus(text, "success", { label: t("Open details"), run: () => plugin.openTask(task.id) });
+}
+
+// Converting a mention or decision request: the task editor in "Convert to task" mode, prefilled from the record (title,
+// assignees, priority; due one week out). Contract: resolves with the created task, or null when the person cancels.
+// A record converted elsewhere in the meantime resolves with its existing task.
+function openConvertTask(plugin, record) {
+  const tracked = plugin.snapshot().tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
+  if (tracked) return Promise.resolve(tracked);
+  return new Promise(resolve => {
+    const defaults = { title: record.values.title || "", assignees: [...(record.assignees || [])], assignee: record.assignees?.[0] || "", priority: record.values.priority || "none", status: "todo" };
+    new TaskEditorModal(plugin, null, defaults, { convert: record, done: task => { if (task) announceCreated(plugin, task); resolve(task); } }).open();
+  });
+}
+module.exports = { TaskEditorModal, TaskDetailModal, openConvertTask, documentLinks, noteName };

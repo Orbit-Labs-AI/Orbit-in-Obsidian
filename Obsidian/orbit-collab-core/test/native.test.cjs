@@ -1,0 +1,303 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { loadLocal } = require("./load.cjs");
+const core = require("../core");
+const md = require("../markdown");
+const parseYaml = text => JSON.parse(text); // JSON is a YAML subset; host YAML parsing is not asserted here.
+class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
+const host = { TFile, parseYaml, stringifyYaml: object => JSON.stringify(object, null, 2), FuzzySuggestModal: class {}, Modal: class {}, EditorSuggest: class {}, MarkdownView: class {}, Notice: class {} };
+const { WorkspaceService } = loadLocal(path.join(__dirname, "../workspace.js"), host);
+function fixture(entries = {}, actor = "alice") {
+  const files = new Map(), objects = new Map(), folders = new Set(), reads = [], writes = [];
+  function put(file, body) { files.set(file, body); if (!objects.has(file)) objects.set(file, new TFile(file, body)); objects.get(file).stat.size = Buffer.byteLength(body); }
+  for (const [p, body] of Object.entries(entries)) put(p, body);
+  const adapter = { exists: async p => files.has(p) || folders.has(p), mkdir: async p => folders.add(p),
+    read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing file"); return files.get(p); },
+    write: async (p, value) => { writes.push(p); put(p, value); },
+    list: async p => ({ files: [...files.keys()].filter(f => f.startsWith(`${p}/`) && !f.slice(p.length + 1).includes("/")), folders: [] }) };
+  const vault = { adapter, configDir: ".obsidian", getMarkdownFiles: () => [...objects.values()].filter(f => f.extension === "md"),
+    getAbstractFileByPath: p => objects.get(p) || null, read: f => adapter.read(f.path),
+    createFolder: async p => folders.add(p),
+    create: async (p, body) => { if (files.has(p)) throw new Error("Exists"); put(p, body); writes.push(p); return objects.get(p); },
+    process: async (f, transform) => { const updated = transform(files.get(f.path)); put(f.path, updated); writes.push(f.path); },
+    on: () => ({}),
+  };
+  const app = { vault, plugins: { plugins: {} }, workspace: { trigger() {} }, fileManager: {
+    processFrontMatter: async (f, edit) => { const parsed = md.splitFrontmatter(files.get(f.path), parseYaml); edit(parsed.properties); put(f.path, `---\n${JSON.stringify(parsed.properties)}\n---\n${parsed.body}`); writes.push(f.path); }
+  } };
+  const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true },
+    validateNotePath: p => { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); return p; } };
+  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
+  const service = new WorkspaceService(plugin); plugin.workspaceService = service;
+  service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
+  return { service, plugin, app, files, reads, writes, put, objects, as: value => { actor = value; } };
+}
+async function legacyTask(f, title) {
+  const id = core.newId(), p = `Agent/collaboration/tasks/${id}.md`;
+  f.put(p, `---\n${JSON.stringify({ orbit_kind: "task", orbit_id: id, orbit_author: "alice", orbit_title: title, orbit_status: "todo", orbit_assignees: [] }, null, 2)}\n---\n\n- [ ] ${title} ^orbit-${id}\n`);
+  await f.service.scan(); return f.service.get(id);
+}
+test("scan native todos, nested todos, mentions and requests, not code/YAML/email", () => {
+  const raw = `---\n{"orbit_author":"alice"}\n---\n# Heading @ignored\n- [ ] Deliver @Bob 📅 2027-01-02\n    - [x] Nested @alice\nPlease review @alice and @bob.\n\n#decision Choose a route @bob\n\n\`\`\`md\n- [ ] Example @ignored\n\`\`\`\nEmail a@b.example and \`@ignored\`\n`;
+  const result = md.scanMarkdown("Notes/work.md", raw, parseYaml);
+  // The paragraph inside the listed section is not listed again; its people join the section.
+  assert.deepEqual(result.map(r => r.nativeKind), ["mention", "todo", "todo", "request"]);
+  assert.equal(result[0].source.structure, "heading"); assert.deepEqual(result[0].assignees, ["ignored", "alice", "bob"]);
+  assert.deepEqual(result[1].assignees, ["ignored", "bob"]); assert.equal(result[1].values.due, "2027-01-02");
+  assert.equal(result[1].values.title, "Deliver 📅 2027-01-02"); assert.equal(result[2].values.status, "done");
+  assert.ok(!result.some(record => record.values.title.startsWith("Email"))); // Heading ownership, not email/inline-code detection.
+  assert.ok(result.every(record => !record.values.title.startsWith("Example")));
+});
+test("scope rejects protected and hidden descendants before source reads", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Visible @alice", "Notes/Restricted/a.md": "- [ ] Secret @alice", "Notes/Archive/a.md": "- [ ] Historical", "私有/a.md": "- [ ] Secret", "Elsewhere/a.md": "- [ ] Outside" });
+  await f.service.scan();
+  assert.equal(f.service.list().length, 1);
+  assert.equal(f.reads.some(p => /Restricted|Archive|私有|Elsewhere/.test(p)), false);
+  assert.equal([...f.files.values()].some(body => body.includes('"text": "- [ ] Secret')), false);
+});
+test("candidate scanning does not rewrite source Markdown", async () => {
+  const raw = "Discuss @bob.\n\n#decision Choose @alice"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan();
+  assert.equal(f.files.get("Notes/a.md"), raw); assert.equal(f.writes.includes("Notes/a.md"), false);
+  assert.equal(f.service.query({ member: "bob", kind: "mention" }).length, 1);
+  assert.ok(f.files.has("Agent/collaboration/index/alice.json"));
+});
+test("title edits preserve inline status, assignees and an existing block reference", () => {
+  const raw = "- [ ] Review @bob <!-- orbit-status:in-review --> ^existing";
+  const before = md.scanMarkdown("Notes/a.md", raw, parseYaml)[0];
+  const next = md.patchBlock(raw, before, { title: "Review revised draft" });
+  const record = md.scanMarkdown("Notes/a.md", next, parseYaml)[0];
+  assert.equal(record.values.status, "in-review"); assert.deepEqual(record.assignees, ["bob"]);
+  assert.match(next, /\^existing$/); assert.match(next, /orbit-id:/); assert.equal(record.id, before.id);
+  assert.equal(md.scanMarkdown("Notes/renamed.md", next, parseYaml)[0].id, before.id);
+});
+test("an identical paragraph at a stale line never authorizes the wrong edit", () => {
+  const raw = "- [ ] Same\n- [ ] Same\n"; const record = md.scanMarkdown("Notes/a.md", raw, parseYaml)[0];
+  assert.throws(() => md.patchBlock("- [ ] Same\n", record, { status: "done" }), /document changed/);
+});
+test("promotion creates a separate task and preserves the original request", async () => {
+  const raw = "#decision Pick an approach @bob", f = fixture({ "Notes/a.md": raw }); await f.service.scan();
+  const record = f.service.list()[0]; const next = await f.service.promote(record.id);
+  assert.equal(next.nativeKind, "task"); assert.equal(next.values.status, "todo"); assert.notEqual(next.id, record.id);
+  // Converting pins the source block (its text stays; only the candidate's anchor is added) so the link survives edits.
+  assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
+  assert.equal((await f.service.promote(record.id)).id, next.id);
+});
+test("pinning stabilizes durable references before a note rename or title edit", async () => {
+  const f = fixture({ "Notes/a.md": "Please review @bob ^existing" }); await f.service.scan();
+  const record = f.service.list()[0]; await f.service.pinTask(record.id);
+  const raw = f.files.get("Notes/a.md").replace("Please review", "Please review the draft");
+  assert.equal(md.scanMarkdown("Notes/other.md", raw, parseYaml)[0].id, record.id);
+  assert.match(raw, /\^existing$/);
+});
+test("managed task note targets its own anchor, never an earlier checklist", async () => {
+  const f = fixture(); const record = await f.service.createTask({ title: "Managed", assignees: ["alice", "bob"] });
+  const raw = f.files.get(record.source.path).replace("- [ ] Managed", "- [ ] A separate checklist\n\n- [ ] Managed"); f.put(record.source.path, raw); await f.service.scan();
+  await f.service.updateTask(record.id, { status: "done" }, { expectedHeads: f.service.get(record.id).heads });
+  assert.match(f.files.get(record.source.path), /- \[ \] A separate checklist/);
+  assert.match(f.files.get(record.source.path), /- \[x\] Managed/);
+  assert.deepEqual(f.service.get(record.id).assignees, ["alice", "bob"]);
+});
+test("missing or duplicated primary task anchors fail closed", async () => {
+  const f = fixture(); const record = await f.service.createTask({ title: "Managed" });
+  const raw = f.files.get(record.source.path); const missing = raw.replace(`^orbit-${record.id}`, "");
+  assert.throws(() => md.scanMarkdown(record.source.path, missing, parseYaml), /missing.*anchor/);
+  assert.throws(() => md.scanMarkdown(record.source.path, `${raw}\n- [ ] Another ^orbit-${record.id}`, parseYaml), /multiple primary anchors/);
+});
+test("legacy Bases property and native checkbox changes reconcile with unknown external authorship", async () => {
+  const f = fixture(); const record = await legacyTask(f, "Managed"); const p = record.source.path;
+  f.put(p, f.files.get(p).replace('"orbit_status": "todo"', '"orbit_status": "done"')); await f.service.scan();
+  assert.match(f.files.get(p), /- \[x\]/);
+  f.put(p, f.files.get(p).replace("- [x]", "- [ ]")); await f.service.scan();
+  assert.equal(f.service.get(record.id).values.status, "todo");
+  const history = await f.service.history(record.id);
+  assert.ok(history.some(event => event.action === "native-bases-reconcile-completed" && event.actor === null));
+});
+test("incompatible concurrent legacy checkbox and status edits preserve the source", async () => {
+  const f = fixture(); const record = await legacyTask(f, "Managed"); const p = record.source.path;
+  const changed = f.files.get(p).replace('"orbit_status": "todo"', '"orbit_status": "in-review"').replace("- [ ]", "- [x]");
+  f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.diagnostics[0], /incompatibly/);
+});
+test("native source writes reject stale heads and stale raw file content", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Before @alice" }); await f.service.scan(); const old = f.service.list()[0];
+  f.put("Notes/a.md", "- [ ] Different @alice");
+  await assert.rejects(f.service.updateTask(old.id, { status: "done" }, { expectedHeads: old.heads }), /document changed/);
+  assert.equal(f.files.get("Notes/a.md"), "- [ ] Different @alice");
+});
+test("Tasks recurrence keeps the completed identity in either order and preserves existing block links", async () => {
+  for (const doneFirst of [false, true]) for (const suffix of ["", " <!-- orbit-status:in-review --> ^existing"]) {
+    const f = fixture({ "Notes/a.md": `- [ ] Repeat @alice 🔁 every day${suffix}` }); await f.service.scan(); const old = f.service.list()[0];
+    f.app.plugins.plugins["obsidian-tasks-plugin"] = { apiV1: { executeToggleTaskDoneCommand(line, p) {
+      assert.equal(p, "Notes/a.md"); const lines = [line, line.replace("[ ]", "[x]")]; return (doneFirst ? lines.reverse() : lines).join("\n");
+    } } };
+    await f.service.toggleTask(old.id, old.heads);
+    const items = f.service.list(); assert.equal(items.length, 2); assert.equal(new Set(items.map(item => item.id)).size, 2);
+    assert.equal(f.service.get(old.id).values.status, "done");
+    assert.equal(items.find(item => item.id !== old.id).values.status, "todo");
+    if (suffix) { assert.equal(f.service.get(old.id).source.blockId, "existing"); assert.equal(f.files.get("Notes/a.md").match(/\^existing/g).length, 1); }
+  }
+});
+test("without a Tasks recurrence API, a recurring task is not approximated", async () => {
+  const raw = "- [ ] Repeat 🔁 every day"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan(); const item = f.service.list()[0];
+  await assert.rejects(f.service.toggleTask(item.id, item.heads), /Tasks 7.2/); assert.equal(f.files.get("Notes/a.md"), raw);
+});
+test("roster copies only GitHub identifiers, not roles, and does not impersonate joins", async () => {
+  const raw = "| Account | Role |\n| `Alice` | Confidential role text |\n| `bob` | Another role |";
+  const f = fixture({ "Roster.md": raw }); f.service.scope.rosterSource = "Roster.md"; await f.service.scan();
+  assert.deepEqual(f.service.roster.map(m => m.id), ["alice", "bob"]); assert.equal(f.plugin.journal.list("member").length, 0);
+  assert.equal(f.files.get("Agent/collaboration/members.json").includes("Confidential"), false); assert.equal(f.files.get("Roster.md"), raw);
+});
+test("legacy journal mirroring is lossless and de-duplicates identical events", async () => {
+  const f = fixture(); await f.plugin.journal.mutate("member", "alice", { label: "Alice" });
+  const p = [...f.files.keys()].find(p => p.startsWith(`${core.ROOT}/`) && p.endsWith(".json"));
+  const legacy = p.replace(core.ROOT, core.LEGACY_ROOT); f.put(legacy, f.files.get(p)); await f.app.vault.adapter.mkdir(core.LEGACY_ROOT);
+  await f.service.mirrorLegacy(); assert.equal(f.files.get(legacy), f.files.get(p)); assert.equal(f.plugin.journal.get("member", "alice").history.length, 1);
+  f.put(legacy, f.files.get(p).replace('"Alice"', '"Different"'));
+  await assert.rejects(f.plugin.journal.refresh(), /copies disagree/);
+});
+test("automatic attribution requires captured local creation intent, not an untracked file alone", async () => {
+  let gitReads = 0;
+  const { IdentityExtension } = loadLocal(path.join(__dirname, "../identity-extension.js"), host, { overrides: {
+    "node:child_process": { execFile(_exe, args, _options, done) { gitReads++; assert.ok(args.includes("ls-files")); done({ code: 1 }); } }
+  } });
+  const f = fixture({ "Notes/imported.md": "Imported prose", "Notes/new.md": "New prose" }); f.app.vault.adapter.getBasePath = () => "/synthetic/vault";
+  const extension = new IdentityExtension(f.plugin); extension.ready = true;
+  await extension.attribute(f.objects.get("Notes/imported.md")); assert.equal(gitReads, 0); assert.equal(f.files.get("Notes/imported.md"), "Imported prose");
+  extension.localCreates.set("Notes/new.md", { actor: "alice", file: f.objects.get("Notes/new.md") }); await extension.attribute(f.objects.get("Notes/new.md"));
+  const properties = md.splitFrontmatter(f.files.get("Notes/new.md"), parseYaml).properties;
+  assert.deepEqual(properties.Author, ["alice"]); assert.equal(properties.orbit_owner, "alice");
+  assert.equal(properties.orbit_author, undefined); assert.equal(properties.tags, undefined); assert.equal(gitReads, 1);
+});
+test("draft decisions cannot accept ballots and only the owner opens voting", async () => {
+  const f = fixture(); const id = core.newId();
+  await f.plugin.journal.mutate("decision", id, { title: "Proposal", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: true, eligible: ["bob"], quorum: 1, closesAt: "", status: "draft", outcome: "", rationale: "", taskId: "" });
+  f.as("bob"); await assert.rejects(f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false }), /missing or closed/);
+  await assert.rejects(f.plugin.journal.mutate("decision", id, { status: "open" }), /own record/);
+  f.as("alice"); await f.plugin.journal.mutate("decision", id, { status: "open" });
+  f.as("bob"); await f.plugin.journal.mutate("ballot", `${id}--bob`, { decisionId: id, choices: ["a"], otherText: "", withdrawn: false });
+  assert.equal(core.tallyDecision(f.plugin.journal.get("decision", id), f.plugin.journal.list("ballot")).voters, 1);
+});
+
+test("unsaved editor contents block source writes even when disk is unchanged", async () => {
+  const raw = "- [ ] Original"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan();
+  const record = f.service.list()[0];
+  f.app.workspace.getLeavesOfType = () => [{ view: { file: f.objects.get("Notes/a.md"), editor: { getValue: () => "- [ ] Unsaved user text" } } }];
+  await assert.rejects(f.service.updateTask(record.id, { title: "Replacement" }, { expectedHeads: record.heads }), /unsaved or newer/);
+  assert.equal(f.files.get("Notes/a.md"), raw);
+});
+
+test("standalone indented code and HTML comments do not create assignments", () => {
+  const raw = "    - [ ] Example @alice\n\nText <!-- @alice -->\n\n- Parent\n    - [ ] Real @bob";
+  const items = md.scanMarkdown("Notes/a.md", raw, parseYaml);
+  assert.equal(items.length, 1); assert.deepEqual(items[0].assignees, ["bob"]);
+});
+
+test("API status completion also honors Tasks instead of bypassing recurrence", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Repeat 🔁 every day" }); await f.service.scan(); const task = f.service.list()[0];
+  await assert.rejects(f.service.updateTask(task.id, { status: "done" }, { expectedHeads: task.heads }), /Tasks 7.2/);
+  assert.match(f.files.get("Notes/a.md"), /^- \[ \]/);
+});
+
+test("native task relations reject self-cycles and unknown targets", async () => {
+  const f = fixture(); const task = await f.service.createTask({ title: "Task" });
+  await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /cycle/);
+  await assert.rejects(f.service.createTask({ title: "Task", decisionId: core.newId() }), /decision is missing/);
+});
+
+test("invalid managed task identity or status is diagnosed, not silently reinterpreted", async () => {
+  const f = fixture(); const task = await legacyTask(f, "Task"); const raw = f.files.get(task.source.path);
+  assert.throws(() => md.scanMarkdown(task.source.path, raw.replace(task.id, "bad-id"), parseYaml), /invalid orbit_id/);
+  assert.throws(() => md.scanMarkdown(task.source.path, raw.replace('"orbit_status": "todo"', '"orbit_status": "unsupported"'), parseYaml), /unsupported orbit_status/);
+});
+
+test("physical aliases cannot escape the vault or bypass protected path segments", t => {
+  const fs = require("node:fs"), os = require("node:os");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-path-fixture-")); t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const root = path.join(temp, "vault"); fs.mkdirSync(root); fs.mkdirSync(path.join(root, "Notes")); fs.mkdirSync(path.join(root, "Archive"));
+  fs.writeFileSync(path.join(temp, "outside.md"), "Synthetic outside fixture");
+  fs.symlinkSync(path.join(temp, "outside.md"), path.join(root, "Notes", "alias.md"));
+  fs.symlinkSync(path.join(root, "Archive"), path.join(root, "Notes", "hidden-target"));
+  assert.throws(() => md.assertPhysicalPath(root, "Notes/alias.md"), /outside.*protected/);
+  assert.throws(() => md.assertPhysicalPath(root, "Notes/hidden-target/new.md"), /outside.*protected/);
+  assert.doesNotThrow(() => md.assertPhysicalPath(root, "Notes/new.md"));
+});
+
+test("pinning or renaming one identical task never steals its transient sibling's ID", () => {
+  const raw = "- [ ] Same\n- [ ] Same"; const [first, second] = md.scanMarkdown("Notes/a.md", raw, parseYaml);
+  const renamed = md.patchBlock(raw, first, { title: "Renamed" });
+  assert.deepEqual(md.scanMarkdown("Notes/a.md", renamed, parseYaml).map(r => r.id), [first.id, second.id]);
+  const reordered = `- [ ] Same\n- [ ] Renamed ^orbit-${first.id}`;
+  assert.deepEqual(md.scanMarkdown("Notes/a.md", reordered, parseYaml).map(r => r.id), [second.id, first.id]);
+});
+
+test("a file moved during intent logging is never edited through its old reference", async () => {
+  const raw = "- [ ] Preserve"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan(); const record = f.service.list()[0];
+  const audit = f.service.audit.bind(f.service);
+  f.service.audit = async data => {
+    const result = await audit(data);
+    if (data.action === "source-edit-intent") {
+      const file = f.objects.get("Notes/a.md"); f.files.delete(file.path); f.objects.delete(file.path);
+      file.path = "Notes/Restricted/moved.md"; f.files.set(file.path, raw); f.objects.set(file.path, file);
+    }
+    return result;
+  };
+  await assert.rejects(f.service.updateTask(record.id, { title: "Overwrite" }, { expectedHeads: record.heads }), /Source moved/);
+  assert.equal(f.files.get("Notes/Restricted/moved.md"), raw);
+});
+
+test("shared scope failure persists across scans and writes until the file is repaired", async () => {
+  const f = fixture({ "Notes/a.md": "- [ ] Work" }); await f.service.scan(); const record = f.service.list()[0];
+  const scope = JSON.stringify(f.service.scope); f.put("Agent/collaboration/settings.json", "<<<<<<< conflict");
+  await assert.rejects(f.service.loadScope(), /scope is invalid/); const reads = f.reads.length;
+  await assert.rejects(f.service.scan(), /scope is invalid/);
+  await assert.rejects(f.service.updateTask(record.id, { title: "No" }, { expectedHeads: record.heads }), /scope is invalid/);
+  assert.equal(f.reads.length, reads);
+  f.put("Agent/collaboration/settings.json", scope); await f.service.loadScope(); await f.service.scan();
+  assert.deepEqual(f.service.diagnostics, []);
+});
+
+test("creation intent belongs to a file object and creator, not a reusable path", async () => {
+  const { IdentityExtension } = loadLocal(path.join(__dirname, "../identity-extension.js"), host, { overrides: {
+    "node:child_process": { execFile() { throw new Error("No Git lookup is allowed for another file lifetime"); } }
+  } });
+  const f = fixture({ "Notes/new.md": "Local draft" }); const extension = new IdentityExtension(f.plugin); extension.ready = true;
+  const original = f.objects.get("Notes/new.md"); extension.localCreates.set(original.path, { file: original, actor: "alice" });
+  const imported = new TFile(original.path, "Imported"); f.objects.set(imported.path, imported); f.files.set(imported.path, "Imported");
+  await extension.attribute(imported); assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
+  extension.localCreates.set(imported.path, { file: imported, actor: "bob" }); await extension.attribute(imported);
+  assert.equal(f.files.get(imported.path), "Imported"); assert.equal(extension.localCreates.size, 0);
+});
+
+test("native mutation preconditions are rechecked after asynchronous intent logging", async () => {
+  const f = fixture(); const record = await f.service.createTask({ title: "Preserve" }); let valid = true;
+  const audit = f.service.audit.bind(f.service); f.service.audit = async data => { const result = await audit(data); valid = false; return result; };
+  await assert.rejects(f.service.updateTask(record.id, { status: "done" }, { expectedHeads: record.heads, beforeWrite() { if (!valid) throw new Error("Superseded decision"); } }), /Superseded/);
+  assert.equal(f.service.get(record.id).values.status, "todo"); assert.match(f.files.get(record.source.path), /- \[ \]/);
+});
+
+test("managed note completion does not bypass recurrence or clone its task identity", async () => {
+  const f = fixture(); const record = await f.service.createTask({ title: "Repeat 🔁 every day" });
+  await assert.rejects(f.service.toggleTask(record.id, record.heads), /Recurring task notes/);
+  assert.equal(f.service.get(record.id).values.status, "todo"); assert.match(f.files.get(record.source.path), /- \[ \]/);
+});
+
+test("document and blockquote topics can be pinned without becoming todos", async () => {
+  for (const raw of ['---\n{"orbit_assignees":["alice"]}\n---\n# Topic\nBody', '> Review @alice\n> More $x$']) {
+    const f = fixture({ "Notes/topic.md": raw }); await f.service.scan();
+    const item = f.service.list()[0], pinned = await f.service.pinTask(item.id);
+    assert.equal(pinned.id, item.id); assert.equal(pinned.nativeKind, "mention"); assert.equal(pinned.source.stable, true);
+    assert.ok(!f.files.get("Notes/topic.md").includes("- [ ]"));
+    const once = f.files.get("Notes/topic.md"); await f.service.pinTask(item.id); assert.equal(f.files.get("Notes/topic.md"), once);
+  }
+});
+
+test("Canvas exports are new files, never task rewrites or replacements of edited layouts", async () => {
+  const source = "- [ ] Native work @alice"; const f = fixture({ "Notes/a.md": source }); await f.service.scan();
+  const id = f.service.list()[0].id; const first = await f.service.exportCanvas([id]);
+  assert.equal(first.snapshot, true); assert.equal(first.count, 1);
+  assert.equal(JSON.parse(f.files.get(first.path)).nodes.find(node => node.type === "file").file, "Notes/a.md");
+  f.put(first.path, "Manual Canvas layout"); const second = await f.service.exportCanvas([id]);
+  assert.notEqual(second.path, first.path); assert.equal(f.files.get(first.path), "Manual Canvas layout");
+  assert.equal(f.files.get("Notes/a.md"), source); assert.equal(f.writes.includes("Notes/a.md"), false);
+});

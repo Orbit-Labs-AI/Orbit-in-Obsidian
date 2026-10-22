@@ -19,6 +19,12 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [Split Explorer](Obsidian/split-explorer/) | Show the file explorer as a Human section above an Agent section, with the same folders and no new ones; notes are sorted by a property, other files and folders by rules, items are dragged between the sections, hidden items such as `.claude` are shown in the Agent section by default, and Git-syncable history supports undo and saved restore points | Obsidian (desktop) | [English](Obsidian/split-explorer/README.md) · [简体中文](Obsidian/split-explorer/README.zh-CN.md) |
+| [Orbit Identity](Obsidian/orbit-identity/) | Git identity, aliases and colored mentions, managed member folders, guarded attribution and structural Markdown indexes | Obsidian (desktop) | [English](Obsidian/orbit-identity/README.md) · [简体中文](Obsidian/orbit-identity/README.zh-CN.md) |
+| [Orbit Board](Obsidian/orbit-board/) | Status-based personal tasks and subtasks, rich mention rows, grouped decisions and inline threaded discussions | Obsidian + Orbit Identity | [English](Obsidian/orbit-board/README.md) · [简体中文](Obsidian/orbit-board/README.zh-CN.md) |
+| [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown/slash decisions, member proposals, attributed ballots/Other and explicitly applied outcomes | Obsidian + Orbit Identity | [English](Obsidian/orbit-decisions/README.md) · [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) |
+| [Orbit Comments](Obsidian/orbit-comments/) | Sticky-note comments in a margin beside the text with live Markdown/LaTeX, selection comments, member-colored stacked underlines, like/dislike, and the comment service behind Board and Decisions threads | Obsidian + Orbit Identity | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
+| [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
+| [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations and separate usage-only subagent reports | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
@@ -86,6 +92,23 @@ cd Orbit-Tools/Obsidian/split-explorer
 
 Then turn on **Split Explorer** in **Settings → Community plugins**. The [Split Explorer guide](Obsidian/split-explorer/README.md) covers rules, settings and limitations, and the [changelog](Obsidian/split-explorer/CHANGELOG.md) lists what changed in each version.
 
+### Orbit collaboration plugins
+
+Six separate plugins share one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, and Sync commits, merges and pushes the vault through Git. Git distributes immutable event files and the three built files per plugin; activation, identity and notification receipts remain local.
+
+Comments shows threads as sticky notes in a margin beside the text, with selection actions without right-click, live Markdown/LaTeX, identity-colored underlines that stack for overlapping authors, and shared like/dislike, replies and resolution across document/task/decision threads. Suggested shortcut: **Mod+Shift+M**. Uncertain source mappings are refused, not guessed. Notify reads Git history without writing it and raises one grouped native banner when other members mention you (including `@all`), comment on or edit your text or pages, reply to you or record a decision result; it also delivers reminders and agent review requests, folds bursts, supports snooze and never falls back to a centered dialog. Permission and Focus settings still govern visibility. **Acceptance is incomplete:** an isolated Obsidian check passed on 2026-10-20, but visible OS banners, Windows and real two-device sync remain unverified; see the [verification record](docs/orbit-upgrade-verification.md).
+
+All six plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
+
+The plugins are released together as the [**Orbit collaboration suite 0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.2): Identity, Board and Decisions 0.0.2; Comments, Notify and Sync 0.0.1. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+
+```sh
+pnpm --dir Obsidian/orbit-collab-core run build
+pnpm --dir Obsidian/orbit-collab-core test
+```
+
+Use each plugin's installer only for an authorized vault. The GitHub Release carries each plugin's `main.js`, `manifest.json` and `styles.css`; there is no Community Plugins listing.
+
 ### WeChat Gateway
 
 An independent local Tencent iLink gateway using Pi's complete configured tools, persistent parallel tasks, image/video/audio/file input and replies, quoted conversation continuation, controlled cross-task memory and natural-language recurring/one-time reminders. Quoted follow-ups and typed attachment captions can contribute lasting preferences and explicit goals. Bounded internal task summaries and daily rollups provide fresh reminder context without importing old chats or a separate summary-model job. Memory pause/off is respected; hourly feedback still requires separate opt-in and scoped review authorization. Accepted tasks stay quiet until a result or failure; results retain a lightweight task number without divider lines. Same-task follow-ups use bounded recent replies to avoid repetitive answers; narrowly recognized redundant courtesies need no extra model call. An optional Gateway-only Astra Light preset keeps desktop reasoning unchanged. Paragraph-separated lists, vertical table records and protected code blocks improve reply readability across desktop and mobile views; actual client rendering still needs owner acceptance. Requires Node.js 24+, configured Pi 1.1.0+ and FFmpeg/FFprobe for audio/video; no public port or tunnel is needed. See its [setup, security and deployment guide](Gateways/wechat-gateway/README.md) before pairing. Keep credentials and sessions outside this repository.
@@ -132,6 +155,13 @@ Orbit-Tools/
 ├── Hooks/
 │   └── translator/              # Translator: source, installer, documentation and tests
 ├── Obsidian/
+│   ├── orbit-identity/          # Identity, member cards and new-note attribution
+│   ├── orbit-board/             # Shared task board and discussion
+│   ├── orbit-decisions/         # Markdown voting and decision controls
+│   ├── orbit-comments/          # Margin notes, discussion threads, reactions and source underlines
+│   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
+│   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
+│   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests
 ├── Gateways/
@@ -204,7 +234,7 @@ Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, and `rich-markdown`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `tweet-card`, `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and `orbit-collab` (the six Orbit collaboration plugins with their core). Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

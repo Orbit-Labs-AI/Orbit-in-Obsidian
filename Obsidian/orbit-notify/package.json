@@ -1,0 +1,18 @@
+{
+  "name": "@orbit-labs-ai/orbit-notify",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Native desktop notifications for Orbit collaboration, using pi-notify's shared adapter.",
+  "main": "main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "Orbit Labs contributors",
+  "repository": { "type": "git", "url": "https://github.com/Orbit-Labs-AI/Orbit-Tools.git", "directory": "Obsidian/orbit-notify" },
+  "keywords": ["obsidian", "notifications", "reminders", "collaboration"],
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "build": "node ../orbit-collab-core/build.mjs",
+    "check": "node --check src/plugin.js && node --check src/feed.js && node --check ../orbit-collab-core/notifications.js && node --check ../orbit-collab-core/reminders.js && node --check ../orbit-collab-core/locales/notify.js && bash -n install.sh",
+    "test": "node ../orbit-collab-core/build.mjs --check && node --test test/*.test.cjs"
+  }
+}

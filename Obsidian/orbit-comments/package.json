@@ -1,0 +1,18 @@
+{
+  "name": "@orbit-labs-ai/orbit-comments",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Safe Markdown document and range comments with margin notes; provides the comment service that Orbit Identity hosts, sharing its journal and Board Posts.",
+  "main": "main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "Orbit Labs contributors",
+  "repository": { "type": "git", "url": "https://github.com/Orbit-Labs-AI/Orbit-Tools.git", "directory": "Obsidian/orbit-comments" },
+  "keywords": ["obsidian", "markdown", "comments", "collaboration"],
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "build": "node ../orbit-collab-core/build.mjs",
+    "test": "node ../orbit-collab-core/build.mjs --check && node --test ../orbit-collab-core/test/*.test.cjs ../orbit-identity/test/*.test.cjs",
+    "check": "node --check src/plugin.js && node --check src/editor-extension.js && node --check src/reading-selection.js && node --check src/margin.js && node --check src/settings.js && bash -n install.sh"
+  }
+}
