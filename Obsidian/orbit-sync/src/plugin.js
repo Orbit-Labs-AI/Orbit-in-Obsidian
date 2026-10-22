@@ -389,7 +389,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
     let config = null;
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
-    return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "" };
+    return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
+      // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam) };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;

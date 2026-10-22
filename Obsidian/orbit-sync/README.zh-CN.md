@@ -38,7 +38,7 @@
 
 ## API 与 Agent 请求
 
-`app.plugins.plugins["orbit-sync"].api`，版本 1：`status()`、`syncNow()`、`pause(ms)`（0 表示直到恢复）、`resume()`、`conflicts()` → `[{ id, path, line, from, to, quote, logins, at, kind, copyPath }]`、`openConflict(id)`、`resolveConflict(id, "keep" | "theirs" | "both")`、`request(input)`、`presence(path)` → `[{ login, section, at }]`、`renderConflict(container, id, { compact })`（冲突卡片；记录不存在时返回 null）、`teamSettings(pluginId)` → `{ managed, editable, maintainers, local, policy }`。状态或冲突变化时，在 `app.workspace` 上触发 `orbit-sync:changed`；`sync.json` 或这台设备的角色变化时触发 `orbit-sync:team-settings`。Orbit 同步写入某插件的共享设置后，会直接调用该插件的 `onExternalSettingsChange()`。
+`app.plugins.plugins["orbit-sync"].api`，版本 1：`status()`、`syncNow()`、`pause(ms)`（0 表示直到恢复）、`resume()`、`conflicts()` → `[{ id, path, line, from, to, quote, logins, at, kind, copyPath }]`、`openConflict(id)`、`resolveConflict(id, "keep" | "theirs" | "both")`、`request(input)`、`status()` 还包含 `teamLayoutPending`（拉取到的团队布局等待下次启动或 **立即应用** 时为 true；`sync.status` 也包含它）。`presence(path)` → `[{ login, section, at }]`、`renderConflict(container, id, { compact })`（冲突卡片；记录不存在时返回 null）、`teamSettings(pluginId)` → `{ managed, editable, maintainers, local, policy }`。状态或冲突变化时，在 `app.workspace` 上触发 `orbit-sync:changed`；`sync.json` 或这台设备的角色变化时触发 `orbit-sync:team-settings`。Orbit 同步写入某插件的共享设置后，会直接调用该插件的 `onExternalSettingsChange()`。
 
 通过 `node orbit-collab-core/agent.mjs` 发送的 Agent 请求（`sync.*` 交给 Orbit 同步）：`sync.status`、`sync.pause` `{ "minutes": 60 }`（0 表示直到恢复）、`sync.resume`、`sync.now`。
 
