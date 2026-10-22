@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Verify the existing adapter on Pi 1.4.0 with a separate `npm run test:host`
+  suite using the real loader, event runner and stale-context guards. Supply
+  `PI_SDK_PATH`; a missing or wrong-version SDK fails, not skips. CLI execution
+  is stubbed, so no desktop notification or model call occurs.
+- Document the compatibility checks and limits in both READMEs. Default offline
+  tests remain SDK-independent; no runtime behavior or installation is changed.
+
 ## 0.0.4 — 2026-10-22
 
 pi-notify now requests native macOS Notification Center banners by default
