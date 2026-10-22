@@ -72,10 +72,11 @@ try {
       if (!checks.length) status = 'FAIL', error = 'no checks recorded';
       else if (checks.some(c => !c.ok)) status = 'FAIL';
     } catch (caught) {
-      if (caught instanceof Blocked) { status = 'BLOCKED'; error = caught.message; }
+      if (caught instanceof Blocked) { status = checks.some(c => !c.ok) ? 'FAIL' : 'BLOCKED'; error = `blocked: ${caught.message}`; }
       else { status = 'FAIL'; error = caught?.stack || String(caught); }
       for (const host of Object.values(hosts)) if (scenario.devices.includes(host.name)) await ctx.shot(host, 'end').catch(() => {});
     }
+    if (status === 'FAIL' && !error) for (const host of Object.values(hosts)) if (scenario.devices.includes(host.name)) await ctx.shot(host, 'end').catch(() => {});
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     say(`${status} ${scenario.name} (${seconds}s)${error ? ` — ${error.split('\n')[0]}` : ''}`);
     report.scenarios.push({ name: scenario.name, title: scenario.title, status, seconds: Number(seconds), error, checks, notes, shots });

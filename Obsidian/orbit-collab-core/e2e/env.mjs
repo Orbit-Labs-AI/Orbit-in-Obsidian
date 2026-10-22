@@ -69,7 +69,7 @@ function fixtureFiles(syncJson) {
     'AGENTS.md': '# Agent entry (synthetic)\n\nStart here.\n',
     '项目/示例项目/项目说明.md': fm(['Author: [maint]', 'orbit_owner: maint'], '# 示例项目\n\n## 背景\n\n这是一个用于端到端测试的示例项目。\n\n## 目标\n\n- 验证同步\n- 验证通知\n'),
     '项目/协作测试/并发编辑.md': fm(['Author: [maint, bob]'], '# 并发编辑\n\n## 第一段\n\n春天的早晨，团队在讨论第一段的内容。\n\n## 第二段\n\n第二段描述了项目的进度和下一步计划。\n\n## 第三段\n\nThe third paragraph says the release is planned for Friday.\n'),
-    '项目/协作测试/编辑保持.md': fm(['Author: [maint]'], '# 编辑保持\n\n## 草稿\n\n这里是草稿区。\n\n## 结论\n\n暂无结论。\n'),
+    '项目/协作测试/编辑保持.md': fm(['Author: [bob, maint]'], '# 编辑保持\n\n## 草稿\n\n这里是草稿区。\n\n## 结论\n\n暂无结论。\n'),
     '项目/拖拽测试/资料A.md': '# 资料 A\n\n人工区的一份资料。\n',
     '项目/拖拽测试/资料B.md': '# 资料 B\n\n另一份资料，将被归档。\n',
     '项目/拖拽测试/子目录/说明.md': '# 说明\n\n子目录里的说明。\n',
@@ -186,7 +186,7 @@ export async function destroyEnv(root) {
 
 // Lists leftover environments (for cleanup after an interrupted run).
 export async function listEnvs(tmp = process.env.ORBIT_E2E_TMP || os.tmpdir()) {
-  return (await readdir(tmp)).filter(name => name.startsWith(PREFIX)).map(name => path.join(tmp, name));
+  return (await readdir(tmp)).filter(name => name.startsWith(PREFIX) && name !== 'orbit-e2e-results').map(name => path.join(tmp, name));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

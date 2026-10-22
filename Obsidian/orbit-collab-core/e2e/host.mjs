@@ -22,6 +22,12 @@ const STUB = `(() => {
     close() {} addEventListener(type, fn) { if (type === 'show') setTimeout(fn, 0); } removeEventListener() {} }
   E2ENotification.permission = 'granted'; E2ENotification.requestPermission = async () => 'granted';
   Object.defineProperty(window, 'Notification', { value: E2ENotification, configurable: true, writable: true });
+  // The system clipboard is the user's: copies land in window.__e2eClipboard instead.
+  window.__e2eClipboard = [];
+  const keep = text => { window.__e2eClipboard.push(String(text)); };
+  try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => keep(text), readText: async () => window.__e2eClipboard.at(-1) || '',
+    write: async items => keep('[ClipboardItem]'), read: async () => [] } }); } catch {}
+  try { const clip = require('electron').clipboard; clip.writeText = text => keep(text); clip.readText = () => window.__e2eClipboard.at(-1) || ''; clip.write = data => keep(data?.text || ''); } catch {}
 })();`;
 
 // Minimal CDP client over Node's global WebSocket.
