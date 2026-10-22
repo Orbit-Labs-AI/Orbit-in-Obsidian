@@ -20,6 +20,7 @@ Split Explorer joins the Orbit collaboration suite: dragging works like normal d
 - **Native drag feedback.** Obsidian's own highlight on the folder under the pointer and its opening of a folder after a short hover now work in both lists; the highlight of the whole list is gone.
 - **No duplicate folders.** A dropped folder whose name is taken in the target folder stays where it is, with a notice.
 - **Drops keep the list's section, within a list too.** An item dropped into a folder of the other section stays in the list it was dropped in (a property or rule line is written only when needed). A folder dropped on its own row in the other list changes only its section.
+- **Archive paths reuse the spelling of existing folders.** When an archived folder exists with different letter case (`Archive/projects` for `Projects/…`), archived items go into it under its own spelling, so no second folder that differs only in case appears; new folders keep the item's spelling.
 - **Rule lines follow moves.** Literal lines in this vault's and this device's rules that name a moved item, or a folder merged into the archive, move with it, and are removed when the new folder already gives the same section (for example inside `/Archive`), so no line names a path that is gone. Undo restores them exactly.
 
 ## 0.0.4 — 2026-10-22

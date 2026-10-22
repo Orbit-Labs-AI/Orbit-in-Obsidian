@@ -967,9 +967,21 @@ function outermost(items) {
 // (`Note 1.md`), while a folder whose name is taken stays where it is, so no second folder of that name
 // appears. Returns the steps, the items that stay where they are and why, and where each moved or kept item
 // ends up (`placed`), including the contents of merged folders.
-function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived' } = {}) {
+function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
   const ops = [], skipped = [], placed = [];
   const at = (path) => kindAfter(ops, path, kind);
+  // A path spelled as the folders on its way already are, since the vault's index is case-sensitive while
+  // macOS and Windows are not: folders the steps create keep their planned spelling, missing ones the item's.
+  const spell = (path) => {
+    let out = '';
+    for (const name of path.split('/')) {
+      const candidate = joinPath(out, name), lower = candidate.toLowerCase();
+      const made = ops.find((op) => op.kind === 'mkdir' && op.path.toLowerCase() === lower)?.path;
+      const real = at(candidate) ? realPath(candidate) : null;
+      out = made ?? (real && real.toLowerCase() === lower ? joinPath(out, real.slice(real.length - name.length)) : candidate);
+    }
+    return out;
+  };
   const push = (op) => {
     const reason = checkOp(ops, op, kind);
     if (!reason) ops.push(op);
@@ -998,7 +1010,7 @@ function planDrop(items, target, { archive = null, kind, children = () => [], da
   };
   const toArchive = (item) => {
     if (inside(archive, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
-    const to = `${archive}/${item.path}`;
+    const to = spell(`${archive}/${item.path}`);
     const there = at(to);
     if (item.folder && there === 'folder') {
       for (const child of children(item.path)) toArchive(child);
@@ -3146,6 +3158,7 @@ class SplitExplorerPlugin extends Plugin {
     const plan = planDrop(files.map(describe), target, {
       archive: archive ? this.archivePath() : null,
       kind: (path) => this.kindAt(path),
+      realPath: (path) => this.app.vault.getAbstractFileByPathInsensitive?.(path)?.path ?? null,
       children: (path) => {
         const folder = this.vaultItem(path);
         return folder instanceof TFolder ? folder.children.filter((child) => child instanceof TFile || child instanceof TFolder).map(describe) : [];
