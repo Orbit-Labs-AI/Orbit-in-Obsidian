@@ -10,6 +10,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - **Suite updates.** A maintainer's release record gives every member one row and banner and an **Update** to-do (**Copy update prompt**, **View release notes**, **Restart Obsidian**) that completes by itself once this device runs the release.
 - **Calmer inbox.** Activity rows read "who did what · when" with the item (《note》 › heading) below and a two-line excerpt; to-do cards show a kind chip and title, one meta line, one primary action and an overflow menu. Sync conflicts show Orbit Sync's conflict card. The status line appears only when something needs a look.
 - **Team settings.** Preferences are shared by Orbit Sync from the maintainers' devices and apply live; locked controls say who manages them.
+- **API.** `markRead(ids, read)`, `archive(ids)`, `restore(ids)`, `actions(id)` and `runAction(id, action)` on `api` (version 1), and the agent requests `notify.read`, `notify.archive` and `notify.restore`.
 - `data.json` moves to schema 3 (adds a per-identity feed version); builds before this one refuse it, so do not downgrade without reviewing the file.
 
 ## 0.0.1 — 2026-10-22

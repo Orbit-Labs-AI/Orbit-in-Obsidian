@@ -101,7 +101,12 @@ const rows = await api.query(); // 当前提醒条目，包括已确认的
 await api.snooze(rows[0].id, 3600000); // 当前 ID；1 分钟至 30 天
 await api.refresh();
 const inbox = await api.request({ operation: "notify.list" });
+await api.markRead([inbox.activity[0].id]);      // { updated: 1 }; markRead(ids, false) marks unread
+await api.archive([inbox.todo[0].id]);           // to-dos only; api.restore(ids) brings them back
+api.actions(inbox.todo[0].id);                   // the overflow menu of a shown to-do: [{ action, label }]
 ```
+
+`markRead(ids, read = true)`（动态条目和待办）、`archive(ids)` 和 `restore(ids)`（待办）作用于当前身份（自行获取），修改跟随账号的标记并返回 `{ updated }`；Identity 未就绪时给出同样的简短错误。Agent 可使用对应的请求 `notify.read`（`{ ids, read? }`）、`notify.archive` 和 `notify.restore`（`{ ids }`）。`actions(id)` 列出收件箱中某条待办的更多菜单，`runAction(id, action)` 执行其中一项（`read`、`unread`、`remind-hour`、`remind-tomorrow`、`archive`、`due`、`open`、`guide`、`restart`、`history`、`board`）；每个菜单项也带有 `data-orbit-action`。
 
 Identity 的 request API 提供 `reminders.list`、`reminders.ack` 和 `reminders.open`。启用 Notify 后，Identity 的**查看我的提醒**（Show my reminders）和状态计数都会打开本收件箱。评论通过 Orbit Comments 的评论服务打开。确认记录仍位于 Identity 原有的 `<config>/plugins/orbit-identity/reminders.json`，本适配器不重复存储。收件箱本身不再确认提醒（改为在本机把待办标为已读），旧版本中已确认的提醒仍保持隐藏。
 

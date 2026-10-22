@@ -101,7 +101,12 @@ const rows = await api.query(); // current reminder rows, acknowledged ones incl
 await api.snooze(rows[0].id, 3600000); // current ID; 1 minute–30 days
 await api.refresh();
 const inbox = await api.request({ operation: "notify.list" });
+await api.markRead([inbox.activity[0].id]);      // { updated: 1 }; markRead(ids, false) marks unread
+await api.archive([inbox.todo[0].id]);           // to-dos only; api.restore(ids) brings them back
+api.actions(inbox.todo[0].id);                   // the overflow menu of a shown to-do: [{ action, label }]
 ```
+
+`markRead(ids, read = true)` (activity rows and to-dos), `archive(ids)` and `restore(ids)` (to-dos) act for the current identity, which they look up themselves, change the account-wide marks and return `{ updated }`; they fail with the usual short error while Identity is not ready. The same requests exist for agents as `notify.read` (`{ ids, read? }`), `notify.archive` and `notify.restore` (`{ ids }`). `actions(id)` lists the overflow menu of a to-do shown in the inbox and `runAction(id, action)` runs one entry (`read`, `unread`, `remind-hour`, `remind-tomorrow`, `archive`, `due`, `open`, `guide`, `restart`, `history`, `board`); each menu item also carries `data-orbit-action`.
 
 Identity provides `reminders.list`, `reminders.ack` and `reminders.open` through its request API. With Notify enabled, Identity's **Show my reminders** and its status count open this inbox. Comments open through the comment service of Orbit Comments. Acknowledgements remain in Identity's existing `<config>/plugins/orbit-identity/reminders.json`; this adapter does not duplicate them. The inbox itself no longer acknowledges reminders (it marks to-dos read on this device instead), and reminders acknowledged with an earlier build stay hidden.
 

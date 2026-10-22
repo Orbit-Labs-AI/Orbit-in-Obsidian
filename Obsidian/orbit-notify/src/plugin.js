@@ -404,6 +404,7 @@ class ReminderView extends ItemView {
     return map;
   }
   renderList(shell, data) {
+    this.menus = new Map();
     const list = shell.list, doc = list.ownerDocument, active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const fragment = doc.createDocumentFragment(), fills = [];
     if (data.error) node(fragment, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
@@ -600,10 +601,10 @@ class ReminderView extends ItemView {
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
     const menu = [];
     // Read, remind later and archive live in the overflow menu with the to-do's secondary steps.
-    if (!archived) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => plugin.markTodos([row.id], !read)]);
+    if (!archived) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => plugin.markTodos([row.id], !read), read ? "unread" : "read"]);
     if (!archived && !ended && row.kind !== "release") {
-      menu.push(["Remind in 1 hour", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, HOUR, actor))({})]);
-      menu.push(["Remind tomorrow", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, DAY, actor))({})]);
+      menu.push(["Remind in 1 hour", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, HOUR, actor))({}), "remind-hour"]);
+      menu.push(["Remind tomorrow", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, DAY, actor))({}), "remind-tomorrow"]);
     }
     const conflict = row.kind === "sync" && !ended && !archived ? plugin.syncApi() : null;
     if (typeof conflict?.renderConflict === "function") {
@@ -612,7 +613,7 @@ class ReminderView extends ItemView {
       try { conflict.renderConflict(box, row.targetId, { compact: true }); }
       catch { box.remove(); }
       if (box.isConnected && box.childElementCount) {
-        menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({})]);
+        menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
         this.overflow(main, menu, error);
         item.classList.add("is-conflict"); item.tabIndex = -1;
         return;
@@ -645,7 +646,7 @@ class ReminderView extends ItemView {
       if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
     } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo)), "mod-primary").dataset.action = "archive";
     else this.todoActions(bar, row, data, facts, error, menu);
-    if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({})]);
+    if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
     if (!bar.childElementCount) bar.remove();
     // The overflow button sits at the card's top end, outside the title line.
     this.overflow(main, menu, error);
@@ -655,11 +656,16 @@ class ReminderView extends ItemView {
     if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
   // The overflow button: a menu of [label, icon, run] entries.
+  // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
+  // the entries of every shown to-do are kept for api.actions(id) / api.runAction(id, action) (menus need a visible window).
   overflow(parent, entries, error) {
     if (!entries.length) return;
+    const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
+    const safe = run => () => { try { run(); } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); } };
+    if (id) (this.menus ||= new Map()).set(id, entries.map(([label, , run, action]) => ({ action: action || "", label: t(label), run: safe(run) })));
     const button = iconButton(parent, "more-horizontal", "More actions", event => {
       const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-      for (const [label, icon, run] of entries) menu.addItem(entry => entry.setTitle(t(label)).setIcon(icon).onClick(() => { try { run(); } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); } }));
+      for (const [label, icon, run, action] of entries) menu.addItem(entry => { entry.setTitle(t(label)).setIcon(icon).onClick(safe(run)); try { if (action) entry.dom?.setAttribute("data-orbit-action", action); } catch { /* Decoration. */ } });
       menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 });
     }, "mod-small orbit-notify-overflow");
     button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
@@ -677,7 +683,7 @@ class ReminderView extends ItemView {
         plugin.markTodos([row.id], true, { quiet: true });
         if (archive) plugin.archiveTodos([row.id], data.todo);
       });
-      if (!primary) { menu.push([label, icon || "arrow-right", () => run({})]); return null; }
+      if (!primary) { menu.push([label, icon || "arrow-right", () => run({}), id]); return null; }
       const button = textButton(bar, label, run, "mod-primary"); button.dataset.action = id; return button;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
@@ -698,7 +704,7 @@ class ReminderView extends ItemView {
             await plugin.setDue(actor, api, row.targetId, due); plugin.markTodos([row.id], true, { quiet: true });
           })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
-      }]);
+      }, "due"]);
     } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
     else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
@@ -896,7 +902,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerInterval(setInterval(() => this.schedule(), 60000));
     this.registerDomEvent(window, "focus", () => this.schedule());
     this.api = Object.freeze({ version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
-      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input) });
+      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input),
+      // Account-wide marks for the current identity (reacquired on every call): activity rows and to-dos, to-do archive.
+      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      // The overflow menu of a shown to-do: [{ action, label }], and running one of its entries by action.
+      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action) });
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
       this.stopWatch = this.feed?.watch(() => this.schedule());
@@ -1798,7 +1808,49 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
     if (input.operation === "notify.list") return this.listRequest();
+    if (["notify.read", "notify.archive", "notify.restore"].includes(input.operation)) {
+      const allowed = input.operation === "notify.read" ? ["operation", "ids", "read"] : ["operation", "ids"];
+      const unknown = Object.keys(input).filter(key => !allowed.includes(key));
+      if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+      if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
+      if (input.operation === "notify.read") return this.markReadIds(input.ids, input.read !== false);
+      return input.operation === "notify.archive" ? this.archiveIds(input.ids) : this.restoreIds(input.ids);
+    }
     throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
+  }
+  // Public marks (api.markRead / archive / restore and notify.read / archive / restore): IDs of activity rows or to-dos
+  // of the current identity. Each returns { updated } (how many marks changed).
+  checkIds(ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) throw new Error("Invalid notification IDs.");
+    return [...new Set(ids)];
+  }
+  async markReadIds(ids, read = true) {
+    const list = this.checkIds(ids);
+    if (typeof read !== "boolean") throw new Error("read must be true or false.");
+    const { actor } = await this.snapshot(), activity = new Map(this.activity(actor).map(row => [row.id, row]));
+    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
+    if (rows.length) this.markActivity(rows, read);
+    if (todos.length) this.markTodos(todos, read);
+    return { updated: rows.length + todos.length };
+  }
+  async archiveIds(ids) {
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
+    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id));
+    if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
+    return { updated: wanted.length };
+  }
+  async restoreIds(ids) {
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
+    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id));
+    for (const id of wanted) this.restoreTodo(id);
+    return { updated: wanted.length };
+  }
+  menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
+  menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
+  runMenuAction(id, action) {
+    const entry = this.menuView()?.menus?.get(id)?.find(item => item.action === action);
+    if (!entry) throw new Error("This action is not available for that to-do.");
+    entry.run(); return { ran: action };
   }
   async reviewRequest(input) {
     if (!this.delivery) throw new Error("Notification state is unavailable. Review Orbit Notify before requesting a review.");
