@@ -19,6 +19,11 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
 | [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动；还能显示 `.claude` 等隐藏文件夹，并通过可由 Git 同步的历史撤销更改、恢复已保存的分区 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
+| [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
+| [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
+| [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown／斜杠决策、成员提案、具名选票／Other 及明确确认后应用的结论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) · [English](Obsidian/orbit-decisions/README.md) |
+| [Orbit Comments](Obsidian/orbit-comments/) | 正文旁页边的便签式评论（实时 Markdown／LaTeX）、选区评论、成员色叠层下划线、赞同／不赞同，并为 Board 与 Decisions 的讨论提供评论服务 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-comments/README.zh-CN.md) · [English](Obsidian/orbit-comments/README.md) |
+| [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、排除 TTFT 的解码速度估计、实时已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 从命令行可靠地发出 macOS 通知——始终可见、自动关闭的提醒窗口，另有通知中心横幅、提示音与终端铃声，让已完成的智能体运行或脚本不再被忽略 | macOS 12+、Python 3.10+；附带 Pi 扩展 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
@@ -86,6 +91,23 @@ cd Orbit-Tools/Obsidian/split-explorer
 
 然后在 **设置 → 第三方插件** 中打开 **Split Explorer**。[Split Explorer 使用指南](Obsidian/split-explorer/README.zh-CN.md)介绍规则、设置和限制，[更新日志](Obsidian/split-explorer/CHANGELOG.zh-CN.md)列出了各版本的变化。
 
+### Orbit 协作插件
+
+五个独立插件共用版本化的身份／日志协议。Identity 提供署名及提醒，Board 提供协作，Decisions 提供投票，Comments 提供评论服务及全部讨论线程，Notify 将 Git 动态和现有收件箱接入系统横幅。Git 分发不可变事件文件及每个插件的三个构建文件；启用状态、身份和通知回执留在本机。
+
+Comments 以正文旁页边的便签显示讨论，无需右键即可显示选区操作，实时渲染 Markdown／LaTeX，重叠作者的身份色下划线分层显示，并在文档、任务、决策线程间共享赞同／不赞同、回复和解决状态。建议快捷键：**Mod+Shift+M**。不确定的来源映射会被拒绝，而不是猜测。Notify 只读不写地读取 Git 历史：其他成员提到你（包括 `@all`）、评论或编辑你写的内容或你的页面、回复你或记录决策结果时，合并弹出一个原生横幅；它还投递提醒和 Agent 审阅请求，合并连续更新，支持延后，且不回退到居中弹窗。可见性仍由权限和专注模式控制。**验收尚未完成：**2026-10-20 的隔离 Obsidian 检查已通过，但系统横幅的实际显示、Windows 及真实双设备同步仍未验证；详见[验收记录（英文）](docs/orbit-upgrade-verification.md)。
+
+五个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
+
+Identity／Board／Decisions 保持**未发布的 0.0.2**；新增 Comments 和 Notify 从**未发布的 0.0.1** 开始。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+
+```sh
+pnpm --dir Obsidian/orbit-collab-core run build
+pnpm --dir Obsidian/orbit-collab-core test
+```
+
+只对已授权的笔记库运行各插件安装器。新工具须先登记到现有发布策略，才能分别发起版本发布 PR；本地安装不等于发布。
+
 ### WeChat Gateway
 
 独立的本机腾讯 iLink 网关：使用 Pi 当前完整工具配置，支持持久并行任务、图片／视频／音频／文件收发、引用续聊、可控跨任务记忆，以及自然语言重复／单次提醒。引用续聊和附件旁新输入的文字可贡献长期偏好及明确目标；有界内部任务摘要和每日汇总为提醒提供最新上下文，不导入旧聊天、不另建总结模型任务。保留记忆暂停／关闭，小时反馈仍需单独开启及指定复盘读取范围。成功接收的任务安静等待结果或失败，结果保留轻量编号，不加分割线。同任务续聊通过有界近期回复减少重复回答，保守识别的重复礼貌用语不再额外调用模型；可选网关专用 Astra Light 预设不改变桌面推理档位。列表明确分段、表格纵向展示，并保护代码块，改善电脑和手机界面的可读性；实际客户端渲染仍需绑定者验收。需要 Node.js 24+、已配置的 Pi 1.1.0+，音视频处理还需 FFmpeg/FFprobe；无需公网端口或内网穿透。绑定前请阅读[安装、安全与部署指南](Gateways/wechat-gateway/README.zh-CN.md)，凭据与会话必须留在仓库外。
@@ -132,6 +154,12 @@ Orbit-Tools/
 ├── Hooks/
 │   └── translator/              # Translator：源码、安装器、文档与测试
 ├── Obsidian/
+│   ├── orbit-identity/          # 身份、成员卡片和新笔记署名
+│   ├── orbit-board/             # 共享任务看板与讨论
+│   ├── orbit-decisions/         # Markdown 投票和决策管理
+│   ├── orbit-comments/          # 页边便签、讨论线程、回应及来源下划线
+│   ├── orbit-notify/            # Git 动态、原生桌面横幅与通知收件箱
+│   ├── orbit-collab-core/       # 共享协议、构建及离线检查（不是插件）
 │   ├── split-explorer/          # Split Explorer：Obsidian 插件、安装器、文档与测试
 │   └── tweet-card/              # Tweet Card：Obsidian 插件、安装器、文档与测试
 ├── Gateways/

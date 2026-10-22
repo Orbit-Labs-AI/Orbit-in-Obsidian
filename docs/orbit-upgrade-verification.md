@@ -13,7 +13,12 @@ by the votes instead of a manual "Record outcome" step. Their choices are in
 TeamHub's decision records D-20261021-2 to D-20261021-4. The behavior is
 described in [CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) ("Team
 settings and decision format 2", "Computed vote state", the Decisions sections)
-and in the Decisions, Board and Identity READMEs. Not installed anywhere yet.
+and in the Decisions, Board and Identity READMEs. Installed in TeamHub on
+2026-10-22 from `orbit-collab` `73e3c11` (TeamHub `700055e`, followed by
+the Orbit Sync rollout `f57cae8`). Readback on the maintainer's device after
+an in-place reload: six plugin APIs at version 1, 0 journal errors, team
+settings with tie-breaker `yhyfhgs` and decision format 1, Orbit Sync
+synced on `collab`; only this device reported readiness for format 2.
 
 ### Design changes during the round
 
