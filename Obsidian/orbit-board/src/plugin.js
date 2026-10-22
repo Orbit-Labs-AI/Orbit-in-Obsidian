@@ -38,7 +38,10 @@ const SECONDARY_STATUSES = ["backlog", "canceled"];
 const FILTER_LABELS = { assignee: "Member", status: "Status", priority: "Priority", label: "Label", project: "Project", cycle: "Cycle" };
 let viewSerial = 0;
 
-// Per-device view options (plugin data, never the shared journal). An empty layout lets the leaf width choose.
+// View options in plugin data, never the shared journal. Orbit Sync can share them as team settings, so none of them may
+// name a member: the member filter is not stored (Mentions and Posts start on the symbolic @me, resolved per reader), and
+// every value is a layout, sort, group or display choice that means the same for everyone. An empty layout lets the
+// leaf width choose.
 function prefsFrom(data) {
   const value = data && typeof data === "object" ? data : {};
   const sorts = Object.fromEntries(Object.entries(SORTS).map(([tab, entries]) => [tab, entries.some(([id]) => id === value.sorts?.[tab]) ? value.sorts[tab] : entries[0][0]]));
@@ -270,6 +273,20 @@ class OrbitBoardView extends ItemView {
     this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
     if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
     this.savePrefs();
+  }
+
+  // New view options from outside (team settings that Orbit Sync wrote): applied in place, without saving them back.
+  applyPrefs(prefs) {
+    this.state.groupBy = prefs.groupBy; this.state.sortBy = prefs.sorts.tasks; this.sorts = { ...prefs.sorts };
+    this.showSecondary = prefs.showSecondary; this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.archivedOpen = prefs.archivedOpen;
+    if (prefs.layout) { this.layout = prefs.layout; this.taskLayout = { auto: false, applied: prefs.layout, wide: prefs.layout === "board" }; }
+    else if (this.taskLayout && !this.taskLayout.auto) this.taskLayout = { auto: true, applied: this.layout, wide: this.layout === "board" };
+    this.compactMentions = prefs.compactMentions;
+    this.contentEl?.classList?.toggle("is-compact-mentions", this.compactMentions);
+    this.circlesButton?.setAttribute("aria-pressed", String(this.compactMentions));
+    if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
+    if (this.secondaryInput) this.secondaryInput.checked = this.showSecondary;
+    this.renderData?.();
   }
 
   savePrefs() {
@@ -754,6 +771,19 @@ class OrbitBoardPlugin extends Plugin {
       history: (id, limit) => this.provider().workspace.history(id, limit),
       exportCanvas: async (ids, options) => (await this.readyProvider(true)).workspace.exportCanvas(ids, options),
     };
+  }
+
+  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards follow at
+  // once. Each member still sees their own panels, since no stored option names a member. Unreadable data is ignored.
+  async onExternalSettingsChange() {
+    if (!this.active || typeof this.loadData !== "function") return;
+    let prefs;
+    try { prefs = prefsFrom(await this.loadData()); } catch { return; }
+    if (!this.active || JSON.stringify(prefs) === JSON.stringify(this.prefs)) return;
+    this.prefs = prefs;
+    for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) {
+      try { leaf.view?.applyPrefs?.(prefs); } catch (error) { console.error("orbit-board: could not apply view options", error); }
+    }
   }
 
   // Saves are serialized so a quick series of toggles lands in order.
