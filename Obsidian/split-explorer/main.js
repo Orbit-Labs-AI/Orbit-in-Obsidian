@@ -3177,21 +3177,22 @@ class SplitExplorerPlugin extends Plugin {
 
   // A notice with an Undo button for the change just recorded.
   noticeUndo(message, entry) {
-    if (!entry || typeof createFragment !== 'function') {
+    if (!entry || typeof document === 'undefined') {
       new Notice(message, 5e3);
       return;
     }
-    let notice;
-    const content = createFragment((fragment) => {
-      fragment.createSpan({ text: message });
-      const button = fragment.createEl('button', { cls: 'split-explorer-notice-undo', text: T.undo });
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        notice?.hide();
-        this.undo(entry);
-      });
+    const content = document.createDocumentFragment();
+    content.append(document.createTextNode(message));
+    const button = document.createElement('button');
+    button.className = 'split-explorer-notice-undo';
+    button.textContent = T.undo;
+    content.append(button);
+    const notice = new Notice(content, 8e3);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      notice.hide?.();
+      this.undo(entry);
     });
-    notice = new Notice(content, 8e3);
   }
 
   // Runs the steps of a plan in order and adds each one that happened to `change`. A step that fails stops
