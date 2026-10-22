@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.1，未发布。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.1，随 Orbit 协作套件 0.0.2 发布。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
 
 ## 行为与要求
 

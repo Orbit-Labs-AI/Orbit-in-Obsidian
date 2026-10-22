@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**Identity、Board、Decisions 0.0.2 及初始 Comments／Notify／Sync 0.0.1 均尚未发布；请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.2 一起发布（Identity、Board、Decisions 0.0.2；Comments、Notify、Sync 0.0.1）；请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
@@ -255,13 +255,13 @@ node --test scripts/release-policy.test.mjs
 
 2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、按宽度切换的看板布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 
-发布策略登记仍是阻碍：现行策略没有登记这个协作插件组合，通常只允许每次发布一个已登记工具。同步开发 0.0.2 不代表可绕过此限制。发布前维护者须按已批准的[发布流程（英文）](../../docs/releases.md)解决登记／分组，再相对 `origin/main` 验证候选版本。获批发布分支登记后，验证器调用形式为：
+六个插件和本核心作为同一个工具 `orbit-collab`（分支 `orbit-collab`，标签 `orbit-collab-v<版本>`）按[发布流程（英文）](../../docs/releases.md)一起发布。套件版本即本包的版本；每个插件保留自己的版本，每次套件发布最多只升一个补丁号。用以下命令验证候选版本：
 
 ```sh
-node scripts/release-policy.mjs --base origin/main --head HEAD --branch "$APPROVED_RELEASE_BRANCH"
+node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab
 ```
 
-变量应设为获批且已登记的分支；这不是当前可通过的发布步骤。记录实际检查结果、跳过项和剩余宿主工作。本指南或本地安装不意味着发布到 npm、Community Plugins 或 GitHub Release。
+在发布 PR 中记录实际检查结果、跳过项和剩余宿主工作。GitHub Release 附带每个插件的构建文件；不发布到 npm 或 Community Plugins。
 
 ## 卸载与许可证
 

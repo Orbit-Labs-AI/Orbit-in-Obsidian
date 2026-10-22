@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Identity, Board and Decisions 0.0.2 and initial Comments/Notify/Sync 0.0.1 are unreleased; update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
+Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.2 (Identity, Board and Decisions 0.0.2; Comments, Notify and Sync 0.0.1); update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
 
 | Plugin | Responsibility |
 | --- | --- |
@@ -255,13 +255,13 @@ node --test scripts/release-policy.test.mjs
 
 An isolated Obsidian 1.14.4 check on 2026-10-20 covered the comment provider handover, margin notes, broadcast mentions, the Git activity feed against a synthetic repository and the Notify inbox; isolated checks on 2026-10-21 covered the redesign, and then the Reviews tab, review trajectories, deletion with undo, archiving, the date picker, the conversion dialog and Notify's to-dos. See the [verification record](../../docs/orbit-upgrade-verification.md); deletion receipts, archive flags and review states across devices remain unverified. **Other host UI interaction, native rendering in other themes, Canvas/Tasks/Bases interaction, Identity's reminder inbox/status-count/hint behavior, visible OS banners and cross-device synchronization/delivery remain unverified.** Real Properties/mention/slash UI, the embedded Live Preview composer and Chinese IME input, the width-based Board layout, drag/drop, keyboard/themes, Canvas source-card/anchor rendering and editing, Tasks recurrence, Bases property reconciliation, Live Preview lifecycle, CLI execution, crashes and multi-device conflicts need isolated host acceptance. Do not use private/shared vaults or paid model calls merely for verification. Installed files, a local build or a manual sync are not acceptance evidence.
 
-Release-policy registration is still a blocker: the existing policy does not register this collaboration-plugin group and normally permits one registered tool per release. Lockstep 0.0.2 development is not permission to bypass that gate. Maintainers must resolve registration/grouping under the approved [release workflow](../../docs/releases.md) before publication, then validate the candidate against `origin/main`. After an approved release branch is registered, the validator form is:
+The six plugins and this core are released together as one tool, `orbit-collab` (branch `orbit-collab`, tag `orbit-collab-v<version>`), under the [release workflow](../../docs/releases.md). The suite version is this package's version; each plugin keeps its own version, raised by at most one patch per suite release. Validate a candidate with:
 
 ```sh
-node scripts/release-policy.mjs --base origin/main --head HEAD --branch "$APPROVED_RELEASE_BRANCH"
+node scripts/release-policy.mjs --base origin/main --head HEAD --branch orbit-collab
 ```
 
-Set that variable to the approved registered branch; this is not a currently passing release recipe. Record actual check results, skips and remaining host work. No npm, Community Plugins or GitHub Release publication is implied by these guides or local installation.
+Record actual check results, skips and remaining host work in the release PR. The GitHub Release carries each plugin's built files; there is no npm or Community Plugins publication.
 
 ## Uninstall and license
 

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-在 Markdown 中进行透明、具名的决策：就地发起投票（`/投票`、选中的列表或一个简短对话框），点击选项即投票（每次点击都会保存本人选票），查看每个人的选择，再由所有者结束投票：结果由票数决定。所有者还可以把结果应用到任务、归档决策或删除决策（可**撤销**），每个人都能查看 Git 式的变更历史。Agent 通过 JSON 请求创建、读取、结束和删除投票。Agent 页面的审阅决策会推动该页面的审阅。**0.0.2 尚未发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions 和 Orbit Comments。**
+在 Markdown 中进行透明、具名的决策：就地发起投票（`/投票`、选中的列表或一个简短对话框），点击选项即投票（每次点击都会保存本人选票），查看每个人的选择，再由所有者结束投票：结果由票数决定。所有者还可以把结果应用到任务、归档决策或删除决策（可**撤销**），每个人都能查看 Git 式的变更历史。Agent 通过 JSON 请求创建、读取、结束和删除投票。Agent 页面的审阅决策会推动该页面的审阅。**0.0.2，随 Orbit 协作套件 0.0.2 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions 和 Orbit Comments。**
 
 这是本地优先的协作工具，不是不记名投票服务、身份认证系统或完整的 Linear／Notion 替代品。参见[更新日志](CHANGELOG.zh-CN.md)。
 
@@ -22,7 +22,7 @@ cd Obsidian/orbit-decisions
 bash install.sh /absolute/path/to/test-vault
 ```
 
-未发布构建请使用获得授权的可丢弃仓库。替换文件前禁用 Decisions 或关闭 Obsidian。安装器要求现有 `.obsidian` 目录，只把构建后的 `main.js`、`manifest.json`、`styles.css` 复制到 `.obsidian/plugins/orbit-decisions/`。它保留其他文件，拒绝符号链接形式的构建文件／配置目录／插件目录／目标；不构建、不安装其他插件、不启用功能，也不触碰设置、笔记或历史。不能单独安装源码适配器；三个文件的复制不是原子升级。
+新构建请先在获得授权的可丢弃仓库中试用。替换文件前禁用 Decisions 或关闭 Obsidian。安装器要求现有 `.obsidian` 目录，只把构建后的 `main.js`、`manifest.json`、`styles.css` 复制到 `.obsidian/plugins/orbit-decisions/`。它保留其他文件，拒绝符号链接形式的构建文件／配置目录／插件目录／目标；不构建、不安装其他插件、不启用功能，也不触碰设置、笔记或历史。不能单独安装源码适配器；三个文件的复制不是原子升级。
 
 手动安装或使用自定义配置目录时，将相同三个文件复制到 `<config>/plugins/orbit-decisions/`，保留本地文件及安装链接。使用稳定副本，不依赖会切换分支的工作区。在 **Settings → Community plugins（设置 → 第三方插件）** 中先启用 Identity、刷新身份，再启用 Decisions。已安装的 Orbit 插件应一起升级并重新加载。不要仅为验证源码而安装到个人配置。
 
@@ -71,7 +71,7 @@ bash install.sh /absolute/path/to/test-vault
 
 卡片中的评论按钮在**卡片正下方行内展开**共用讨论，在决策对话框中也一样。没有弹窗或浮动面板；再次点击按钮会折叠讨论并保留未发送的草稿。回复以缩进的讨论串显示，每条评论显示头像、别名、相对时间和“已编辑”标记，悬停时提供回复、编辑、删除、解决和回应操作。输入框是 Obsidian 自带的实时预览 Markdown 编辑器，公式、列表、代码和链接在输入时即渲染：点击**发送**或按 **Mod+Enter** 发布，点击**取消**或按 **Escape** 关闭输入框并保留草稿。宿主不提供该编辑器时，回退为带实时预览的文本框。已保存评论使用 Obsidian 的 Markdown **及 LaTeX** 渲染器；只发布最新异步结果，过期／关闭渲染卸载 Component 资源。`api.openDiscussion(id,{anchor?})` 依次尝试在指定卡片下、可见的决策块下打开讨论，否则打开已展开讨论的决策对话框。讨论由 Orbit Comments 提供，使用现有评论协作日志，不另建协议或存储；Orbit Comments 加载、重载或卸载时，Decisions 会重新渲染讨论并保留未发送的草稿。决策评论使用 `taskId: ""` 及可选 `decisionId`、`parentId`；只有作者可通过评论的**更多操作**（⋯）编辑或删除。**删除**是可**撤销**的软删除：仍有回复的评论保留为“此评论已删除”占位。**永久删除**会先确认，再把评论连同其回复及这些评论的回应一起隐藏，同样可以**撤销**；文字仍保留在仓库和 Git 中。已归档决策的讨论只读（“决策已归档，讨论只读”）。草稿存在视图持有的 Map 中，在刷新／折叠时保留，关闭渲染器／弹窗、禁用插件或重载后丢失。讨论不会投票、改变优先级、重定义问题或应用结果。看板的**讨论**页（Posts）及任务讨论读取同一批讨论串。每条可用评论同时提供 **Like 和 Dislike**（赞同／不赞同），再次点击当前项撤回为 `neutral`。独立且归操作者所有的因果回应记录检查本人版本、去重计数，冲突在本人明确解决／撤回前不计数。回应绝不编辑他人评论、提交选票或改变结果。[Comments 指南](../orbit-comments/README.zh-CN.md#位置下划线与回应)还提供即时选区操作、建议快捷键 `Mod+Shift+M` 及 Identity 色叠层范围下划线，只接受精确映射，否则安全拒绝。
 
-共用讨论渲染器还支持仅根作者可用的**标记为已解决**／**重新打开**（Mark as resolved／Reopen），并明确检查版本；它解决的是讨论，不是投票或结果。[Orbit Comments](../orbit-comments/README.zh-CN.md) 初始 **0.0.1 Unreleased** 渲染这些决策讨论，并以正文旁的页边便签（放不下页边时用浮层）提供 Markdown 文档／范围讨论串。看板的讨论页从同一协作日志将它们与任务、提及／请求及决策回复汇集，支持原文链接和成员／文字筛选。请将已安装使用方与当前 Identity 构建同时更新；新增评论字段不改写旧事件。文档评论不修改任意 Markdown，也不猜测脱离／有歧义的范围。原文引用／上下文保留在共享历史，草稿只存在视图内存。完整 API 及身份／重命名限制见[评论协议（英文）](../orbit-collab-core/CONTRACT.md#document-comments-and-consumer-api)。这不是 Word／`.docx` 实现。2026-10-20 的隔离宿主检查覆盖了实时预览和阅读视图中的页边便签（见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)）；输入法输入、其他主题及多设备同步仍未经验证。
+共用讨论渲染器还支持仅根作者可用的**标记为已解决**／**重新打开**（Mark as resolved／Reopen），并明确检查版本；它解决的是讨论，不是投票或结果。[Orbit Comments](../orbit-comments/README.zh-CN.md) **0.0.1** 渲染这些决策讨论，并以正文旁的页边便签（放不下页边时用浮层）提供 Markdown 文档／范围讨论串。看板的讨论页从同一协作日志将它们与任务、提及／请求及决策回复汇集，支持原文链接和成员／文字筛选。请将已安装使用方与当前 Identity 构建同时更新；新增评论字段不改写旧事件。文档评论不修改任意 Markdown，也不猜测脱离／有歧义的范围。原文引用／上下文保留在共享历史，草稿只存在视图内存。完整 API 及身份／重命名限制见[评论协议（英文）](../orbit-collab-core/CONTRACT.md#document-comments-and-consumer-api)。这不是 Word／`.docx` 实现。2026-10-20 的隔离宿主检查覆盖了实时预览和阅读视图中的页边便签（见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)）；输入法输入、其他主题及多设备同步仍未经验证。
 
 ### 安全插入与持久链接
 
@@ -235,4 +235,4 @@ node --test scripts/release-policy.test.mjs
 
 ## 许可证
 
-[MIT](../../LICENSE) © Orbit Labs contributors。变更见[未发布更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © Orbit Labs contributors。变更见[更新日志](CHANGELOG.zh-CN.md)。

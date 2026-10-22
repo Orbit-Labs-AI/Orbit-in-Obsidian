@@ -24,6 +24,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown/slash decisions, member proposals, attributed ballots/Other and explicitly applied outcomes | Obsidian + Orbit Identity | [English](Obsidian/orbit-decisions/README.md) · [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) |
 | [Orbit Comments](Obsidian/orbit-comments/) | Sticky-note comments in a margin beside the text with live Markdown/LaTeX, selection comments, member-colored stacked underlines, like/dislike, and the comment service behind Board and Decisions threads | Obsidian + Orbit Identity | [English](Obsidian/orbit-comments/README.md) · [简体中文](Obsidian/orbit-comments/README.zh-CN.md) |
 | [Orbit Notify](Obsidian/orbit-notify/) | Native macOS/Windows banners from read-only Git activity (mentions including `@all`, comments, edits, decision results), Orbit reminders and agent review requests; a two-section inbox, folding, snooze and local deduplication | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-notify/README.md) · [简体中文](Obsidian/orbit-notify/README.zh-CN.md) |
+| [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Fixed activity TTFT, TTFT-excluded decode-speed estimates, live observed-stream speed and session usage/cost; full numerical measurements stay in Pi sessions | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Reliable macOS notifications from the command line — an always-visible auto-dismissing dialog, Notification Center banner, sound and terminal bell, so a finished agent run or script cannot go unnoticed | macOS 12+, Python 3.10+; Pi extension included | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
@@ -93,20 +94,20 @@ Then turn on **Split Explorer** in **Settings → Community plugins**. The [Spli
 
 ### Orbit collaboration plugins
 
-Five separate plugins share one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, and Notify turns Git activity and the existing inbox into native system banners. Git distributes immutable event files and the three built files per plugin; activation, identity and notification receipts remain local.
+Six separate plugins share one versioned identity/journal protocol. Identity supplies attribution and reminders, Board supplies coordination, Decisions supplies voting, Comments supplies the comment service and every discussion thread, Notify turns Git activity and the existing inbox into native system banners, and Sync commits, merges and pushes the vault through Git. Git distributes immutable event files and the three built files per plugin; activation, identity and notification receipts remain local.
 
 Comments shows threads as sticky notes in a margin beside the text, with selection actions without right-click, live Markdown/LaTeX, identity-colored underlines that stack for overlapping authors, and shared like/dislike, replies and resolution across document/task/decision threads. Suggested shortcut: **Mod+Shift+M**. Uncertain source mappings are refused, not guessed. Notify reads Git history without writing it and raises one grouped native banner when other members mention you (including `@all`), comment on or edit your text or pages, reply to you or record a decision result; it also delivers reminders and agent review requests, folds bursts, supports snooze and never falls back to a centered dialog. Permission and Focus settings still govern visibility. **Acceptance is incomplete:** an isolated Obsidian check passed on 2026-10-20, but visible OS banners, Windows and real two-device sync remain unverified; see the [verification record](docs/orbit-upgrade-verification.md).
 
-All five plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
+All six plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-Identity/Board/Decisions remain **unreleased 0.0.2**; the new Comments and Notify plugins start at **unreleased 0.0.1**. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+The plugins are released together as the [**Orbit collaboration suite 0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.2): Identity, Board and Decisions 0.0.2; Comments, Notify and Sync 0.0.1. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
 pnpm --dir Obsidian/orbit-collab-core test
 ```
 
-Use each plugin's installer only for an authorized vault. The new tools still need registration in the existing release policy before independent version-release PRs; local installation is not publication.
+Use each plugin's installer only for an authorized vault. The GitHub Release carries each plugin's `main.js`, `manifest.json` and `styles.css`; there is no Community Plugins listing.
 
 ### WeChat Gateway
 
@@ -159,6 +160,7 @@ Orbit-Tools/
 │   ├── orbit-decisions/         # Markdown voting and decision controls
 │   ├── orbit-comments/          # Margin notes, discussion threads, reactions and source underlines
 │   ├── orbit-notify/            # Git activity, native desktop banners and a notification inbox
+│   ├── orbit-sync/              # Desktop Git sync, merging and shared plugin settings
 │   ├── orbit-collab-core/       # Shared protocol, builder and offline checks (not a plugin)
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card: Obsidian plugin, installer, documentation and tests

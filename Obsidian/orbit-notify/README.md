@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Native macOS/Windows notification banners and a right-sidebar notification inbox for the Orbit collaboration suite. Orbit Notify reads the vault's Git history to tell you what other members did that concerns you, and it delivers Identity's reminders and agent review requests in the same inbox. **0.0.1, Unreleased.** This is the Obsidian adapter for [pi-notify](../../Pi/pi-notify/README.md), using its shared native notification implementation, not a second Python installation or shell bridge. The [notifications design](../../docs/orbit-notifications-design.md) explains the rules, and [CONTRACT.md](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity) specifies them.
+Native macOS/Windows notification banners and a right-sidebar notification inbox for the Orbit collaboration suite. Orbit Notify reads the vault's Git history to tell you what other members did that concerns you, and it delivers Identity's reminders and agent review requests in the same inbox. **0.0.1, released with the Orbit collaboration suite 0.0.2.** This is the Obsidian adapter for [pi-notify](../../Pi/pi-notify/README.md), using its shared native notification implementation, not a second Python installation or shell bridge. The [notifications design](../../docs/orbit-notifications-design.md) explains the rules, and [CONTRACT.md](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity) specifies them.
 
 ## Behavior and requirements
 
@@ -123,7 +123,7 @@ Offline checks cover recipient isolation, quiet baseline, restart/offline-arriva
 
 Known limits: changes made only in merge commits, such as conflict resolutions, produce no activity. Blame cannot name who deleted a line, so a deletion of your text is attributed to the member who deleted the file, or else to the other member who last changed that page in the batch. A task that you assign to yourself still raises an assignment banner on your own device.
 
-This unreleased plugin still needs independent release-policy registration/grouping before publication; local tests and copied files are not release approval. No registry/GitHub/npm publication or TeamHub deployment is implied by these instructions.
+Orbit Notify 0.0.1 is released with the Orbit collaboration suite 0.0.2 ([release workflow](../../docs/releases.md)); local tests and copied files are not release approval. No registry or npm publication and no TeamHub deployment is implied by these instructions.
 
 ## Uninstall
 

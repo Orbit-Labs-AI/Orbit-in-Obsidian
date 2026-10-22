@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.1 — 2026-10-22
+
+First release of Orbit Notify: native banners and an inbox for what teammates did that concerns you, read from Git without writing to it.
 
 ### Round 4 (2026-10-22)
 
@@ -34,7 +36,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - The text buttons on each row (**Open item**, **Mark read**, **Acknowledge**) and the identity line in the inbox header.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Notifications now also come from Git history: when other members mention you (including `@all`), comment on text you wrote or on your pages, tasks or decisions, reply to you, edit your text or pages, assign a page to you, or close a decision with an outcome, you get a banner that names the sender. Git is only read (`rev-parse`, `cat-file`, `merge-base`, `log`, `diff`, `blame`), never written; when Git is unavailable, reminders raise banners as before.
 - Bursts fold into one inbox row and one banner: 30 minutes for page updates by one person (adjustable from 5 to 240), 5 minutes for comment threads. When one person changes more than 20 pages in one batch, their edits fold into one row; mentions and assignments stay separate.

@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.1 — 2026-10-22
+
+First release of Orbit Sync: desktop Git sync that commits, merges simultaneous edits and pushes in one cycle, and shares the team's plugin settings.
 
 ### Round 4 (2026-10-22)
 

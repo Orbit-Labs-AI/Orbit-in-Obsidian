@@ -2,7 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+Orbit 协作套件共享核心的首个发布：为六个 Obsidian 插件提供同一套协作日志协议、Markdown 工作区服务、构建器与离线检查。
 
 ### 第 4 轮（2026-10-22）
 
@@ -70,7 +72,7 @@
 - 协作日志不再在 10,000 个事件（包括已隐藏的事件）时停止接受写入；单条记录的上限改为在写入时检查：此前让记录超过 1,000 个事件的那次写入会成功，随后所有人的下一次加载都会失败。
 - 历史记录读取器不再在 10,001 个文件处停止（“History exceeds the bounded reader capacity”），也不再每次调用都读取全部文件。
 
-### 此前未发布的变更
+### 此前的变更
 
 - 协议新增全员提及：`markdown.js` 导出 `BROADCAST_TOKENS` 和 `isBroadcastToken`；`mentionSpans` 为 `@all`、`@所有人` 和 `@everyone` 返回 `{login: "", all: true}` 形式的全员提及片段，`mentions` 和 `resolveAssignments` 将其展开为名册中的全部成员。
 - `CommentsService` 只打包进 Orbit Comments，由它注册到 Identity 新增的服务槽位（`api.registerCommentsProvider`）；未启用时 `api.comments` 为 `null`。新增工作区事件 `orbit-identity:loaded`、`orbit-comments:ready` 和 `orbit-comments:unload`。Comments API 新增 `renderDiscussion`、`openDiscussion` 和 `topics`，Board 和 Decisions 的所有讨论都通过它们显示；`renderDiscussion` 接受 `onToggle(open)`，`openDiscussion` 的返回函数带有 `root`。讨论和输入框样式从 Identity 的样式表移到 Orbit Comments。
@@ -117,7 +119,7 @@
 
 - 阻止通过 Board／Bases 完成重复任务笔记；行内 Tasks 重复规则仍交给其 API。不论输出顺序如何，已完成原条目保留 ID；新条目清除复制的身份／状态标记，并阻止含糊的多行重复任务操作。
 
-### 0.0.2 迭代（尚未发布）
+### 0.0.2 迭代
 
 - 三个插件协同进入 0.0.2 开发迭代，保持 API v1 及 Identity 管理的单一日志／工作区服务。发布和发布策略登记仍是独立门槛。
 - 新增 Git noreply 自行加入、可选的表格第一列反引号登录名解析、本地首字母／选择器及 `@` 补全；不读取角色或冒充加入。原生新笔记署名要求捕获 `Vault.create` 意图、未跟踪路径及没有作者字段，不依据外部创建／启动补填或猜测历史作者。Agent `document.create` 是显式入口。
@@ -136,7 +138,7 @@
 - 决策应用在最终任务写入时重新检查提供者／所有者／决策头事件，不保证分布式事务。公开的 `refresh({ identity: true })` 向 Identity 刷新实现转发选项。
 - 要求对当前集成源码重新检查，不在 README 中固定数量，也不暗示本次升级已通过。要求保持 Obsidian 桌面版 1.5.0、可选 Tasks 和功能检测式原生 Bases。宿主 UI／Canvas／Tasks／Bases 交互及跨设备同步仍未经验证。仍是 0.0.2 Unreleased，不表示发布或发布策略批准。
 
-### 初始实现（0.0.1，尚未发布）
+### 初始实现（0.0.1，本地）
 
 - 新增供独立 Identity、Board、Decisions 插件使用的协议 v1，以及无依赖的可重复构建。
 - 新增具名不可变事件、因果字段合并、显式冲突和本人选票／评论编辑保护。

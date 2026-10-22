@@ -560,6 +560,7 @@ SHA-256 prefixes for the tested `main.js` files:
    acknowledgements, notification receipts and existing scope exclusions. The
    notification adapter is not a background push service: Obsidian must be open
    and synchronized changes must reach Identity's index.
-6. Follow independent tool release policy. New collaboration tools still need
-   an agreed release grouping/registration; passing policy unit tests grants no
-   commit, PR, merge, publication or deployment authorization.
+6. Follow the tool release policy. The collaboration plugins are released
+   together as the registered tool `orbit-collab` (first release 0.0.2 on
+   2026-10-22); passing policy unit tests grants no commit, PR, merge,
+   publication or deployment authorization.

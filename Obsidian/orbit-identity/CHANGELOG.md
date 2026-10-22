@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+First release of Orbit Identity: Git attribution, the member roster, mentions, reminders and the journal service that the other Orbit plugins use.
 
 ### Added
 
@@ -39,7 +41,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - `renderPerson` sets `data-initials` on every avatar and mention pill.
 - Journal storage tiers: `api.isCold(kind, id)`, `api.coldTopics(spec)`, `api.thaw(spec)`, `api.capacity()` and `api.packedEvent(id, key, batch)` (for the Git activity feed); JSON requests `journal.capacity`, `journal.cold`, `journal.thaw` and `journal.compact`, and `journal.receipts` now thaws packed deletions first so their labels show. Identity moves settled history into packs once per session, about two minutes after the first refresh without diagnostics, and again at most hourly while the active set is at 80 % of the limit or after a failed pass.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Mention everyone with `@all`, `@所有人` or `@everyone` (any case, also `@{all}`): it mentions and assigns every member, like mentioning each of them.
 - The `@` picker has an **@All** row (`@所有人` in Chinese) with a people icon and the hint "Notify every member"; choosing it inserts `@all`. It comes first for `@` alone or a complete word such as `@all`; for a partial word such as `@al`, members whose names start with it come first, so Enter never broadcasts by accident.
@@ -85,7 +87,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - Resolve only unambiguous aliases in structural heading/list mentions. New scopes cover all safe vault Markdown; retain explicit configured scopes and every protected-path/physical-path exclusion. Mention promotion creates a separate task without converting or moving the source.
 - Clarify local permission/editor guards versus ACLs, legacy task/history compatibility, unknown authorship and externally configured Obsidian Git. No new test pass, host acceptance or release is claimed.
 
-### 0.0.2 iteration (unreleased)
+### 0.0.2 iteration
 
 - Update Identity, Board and Decisions together. Identity now automatically self-joins with the Git noreply actor; enabling it can write shared records. Own-label editing remains explicit, without roles or authentication claims.
 - Add optional shared `rosterSource`: only backtick-quoted valid logins in a table's first column become suggestions. No roles are read and no other member's self-join is impersonated.

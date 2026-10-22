@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+First release of Orbit Decisions: attributed votes started in place, with results computed from the ballots and a Git-style history.
 
 ### Changed: nothing is written when a deadline passes
 
@@ -67,7 +69,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - The owner's outcome form (**Record the outcome**, "Counts never choose the outcome", **Edit outcome**, **Save outcome**) and the dialog's **More → Activity** list, replaced by **Change history**.
 - **Save ballot**, **Save owner changes**, **Create & insert**, the Custom option preset and the voting controls on note blocks.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Decision threads come from Orbit Comments. Without it, decision blocks in notes have no comment button and the decision dialog shows "Enable Orbit Comments to read and write comments." Threads refresh when Orbit Comments is enabled, reloaded or disabled; unsent drafts are kept.
 
@@ -99,7 +101,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - Remove visible raw IDs, empty-voter/outcome placeholders and repeated guidance. Keep unsaved-draft and read-only/conflict warnings, explicit ballot saves and outcome confirmation intact; toggling Advanced preserves drafts.
 - Disambiguate duplicate task titles with source/project context or stable numbered labels instead of UUIDs. Outcome confirmation shows the chosen option label, not its internal ID.
 
-### 0.0.2 iteration (unreleased)
+### 0.0.2 iteration
 
 - Update Identity, Board and Decisions together. Add `/decision` and `/vote` editor suggestions with `/决策` and `/投票` aliases; Obsidian's core Slash commands can invoke the registered insertion command.
 - Add task/candidate-context draft proposals from Board and Agent `decision.propose`, with reference notes under `Agent/collaboration/decisions/`. Saved definitions remain immutable even in drafts: revised questions require new proposals, not edits to the old definition.

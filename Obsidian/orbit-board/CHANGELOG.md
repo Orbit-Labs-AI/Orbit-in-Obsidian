@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+First release of Orbit Board: personal tasks, mentions, reviews, decisions and discussions in one theme-native workspace.
 
 ### Changed
 
@@ -51,7 +53,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - The **Filters** panel and button, the large workspace heading, the standalone header icons, the move and rank buttons on cards, **Open in document** (now **Open source**), and the priority-colored card edges and flags.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Comments come from Orbit Comments. Without it, cards and rows have no comment button, and task details and Posts show "Enable Orbit Comments to read and write comments." Threads refresh when Orbit Comments is enabled, reloaded or disabled; unsent drafts are kept.
 - A block that mentions `@all`, `@所有人` or `@everyone` appears in Mentions & requests for every member.
@@ -96,7 +98,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - Refuse recurring task-note completion rather than bypassing Tasks or cloning the note identity; use inline Tasks todos for recurrence. Preserve completed IDs and existing block links in either API output order; multi-line recurrence requires source review.
 
-### 0.0.2 iteration (unreleased)
+### 0.0.2 iteration
 
 - Update all three Orbit plugins together. Add compact collapsible lists and draggable status/assignee columns, member-filtered progress and Tasks / Mentions & requests / Decisions tabs; advanced fields and filters are collapsed.
 - Keep existing todos in their original Markdown. New Board/Agent tasks use per-member managed blocks; earlier `Agent/collaboration/tasks/<uuid>.md` notes retain frontmatter/Bases fields and the matching `^orbit-<uuid>` primary checkbox. Do not substitute another checkbox when the anchor is missing.

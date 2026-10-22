@@ -2,7 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+Orbit Identity 首个发布：Git 署名、成员名册、提及、提醒，以及其他 Orbit 插件所用的协作日志服务。
 
 ### 新增
 
@@ -39,7 +41,7 @@
 - `renderPerson` 为每个头像和提及标签设置 `data-initials`。
 - 协作日志分层存储：`api.isCold(kind, id)`、`api.coldTopics(spec)`、`api.thaw(spec)`、`api.capacity()` 和 `api.packedEvent(id, key, batch)`（供 Git 动态使用）；JSON 请求 `journal.capacity`、`journal.cold`、`journal.thaw` 和 `journal.compact`，`journal.receipts` 现在会先载入已打包的删除记录，以便显示其标签。Identity 每次启动后执行一次打包，约在第一次没有诊断问题的刷新两分钟后；活跃条目达到上限的 80% 或上次打包失败时，最多每小时再执行一次。
 
-### 此前未发布的变更
+### 此前的变更
 
 - 新增 `@all`、`@所有人`、`@everyone`（不区分大小写，也支持 `@{all}`）：提及并指派所有成员，效果等同于逐一提及每位成员。
 - `@` 选择列表新增 **@所有人** 行（英文界面为 @All），带成员图标和“通知所有成员”提示；选择后插入 `@all`。只输入 `@` 或输入完整的词（如 `@all`）时，该行排在首位；输入不完整的词（如 `@al`）时，名字以此开头的成员排在前面，因此按 Enter 不会误发全员提及。
@@ -85,7 +87,7 @@
 - 结构化标题／列表提及只解析无歧义别名。新范围覆盖整个安全 Markdown 笔记库；保留已有显式范围及所有受保护路径／物理路径排除。提及提升创建独立任务，不转换或移动原文。
 - 明确本地权限／编辑者保护与 ACL 的区别、旧任务／历史兼容、未知作者，以及外部配置的 Obsidian Git。不声称新测试通过、宿主验收或已经发布。
 
-### 0.0.2 迭代（尚未发布）
+### 0.0.2 迭代
 
 - Identity、Board、Decisions 应同时更新。Identity 现在自动用 Git noreply 操作者登记本人，启用时可能写入共享记录；本人标签编辑仍须明确操作，不声明角色或身份认证。
 - 新增可选共享 `rosterSource`：仅表格第一列中用反引号括起的有效登录名成为建议，不读取角色，也不冒充其他成员自行加入。

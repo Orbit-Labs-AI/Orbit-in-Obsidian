@@ -30,7 +30,8 @@ working-tree changes.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`, `tweet-card`,
-  `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, and `rich-markdown`. Commit focused improvements frequently; never mix unpublished
+  `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
+  `orbit-collab` (the Orbit collaboration suite: six plugins and their core). Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
   Keep merge commits and the long-lived branches; merge released main back after
   publication. Read [the release workflow](docs/releases.md).
@@ -62,6 +63,8 @@ working-tree changes.
   `cd Pi/pi-metrics && npm test && npm run typecheck` (requires the Pi SDK and
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
+- For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
+  (includes `build.mjs --check`) and `node --test Obsidian/orbit-notify/test/*.test.cjs`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
   Full tests require macOS/Linux and Pi SDK/TUI exactly 1.3.0; missing hosts are
   failures, not skips. See its README for `PI_SDK_PATH` and standalone Translator

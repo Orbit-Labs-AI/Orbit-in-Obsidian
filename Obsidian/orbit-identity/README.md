@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.2 is unreleased. Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** This is attribution, not authenticated identity or a role system.
+Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.2, released with the Orbit collaboration suite 0.0.2. Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** This is attribution, not authenticated identity or a role system.
 
 ## What it does
 
@@ -201,7 +201,7 @@ Editing a decision in place, linking it to tasks, pages and other decisions, and
 
 ## Document comments service
 
-Identity no longer contains the comment service or any comment UI. [Orbit Comments](../orbit-comments/README.md) owns them and registers its service in Identity's provider slot (`api.registerCommentsProvider`); Identity hands it the shared journal and workspace and serves it to every plugin as **`api.comments` v1**. Install Orbit Comments to read and write comments anywhere in the suite. Without it, `api.comments` is `null`, the `comment.*` requests answer "Enable Orbit Comments to use comments.", comment reminders on tasks and decisions open their task or decision, and document comment reminders are not produced. Install the current matching builds; Comments starts at unreleased **0.0.1**, while Identity remains unreleased **0.0.2**. Document, task, mention/request and decision replies share the existing `comment` journal, with additive `documentId`, root `anchor` and root-only `resolved`. Existing event bytes remain unchanged; old installed consumers must be updated before reading new fields.
+Identity no longer contains the comment service or any comment UI. [Orbit Comments](../orbit-comments/README.md) owns them and registers its service in Identity's provider slot (`api.registerCommentsProvider`); Identity hands it the shared journal and workspace and serves it to every plugin as **`api.comments` v1**. Install Orbit Comments to read and write comments anywhere in the suite. Without it, `api.comments` is `null`, the `comment.*` requests answer "Enable Orbit Comments to use comments.", comment reminders on tasks and decisions open their task or decision, and document comment reminders are not produced. Install the current matching builds; Comments is at **0.0.1** and Identity at **0.0.2**. Document, task, mention/request and decision replies share the existing `comment` journal, with additive `documentId`, root `anchor` and root-only `resolved`. Existing event bytes remain unchanged; old installed consumers must be updated before reading new fields.
 
 Automatic metadata indexing includes ordinary Markdown with no task syntax, using the **same configured scope and protections**. New scopes cover the safe vault; existing explicit scopes are never widened. Document commenting does not add frontmatter/block anchors or project comments into arbitrary notes; only comments on a task are projected, into its member task document (see [Managed member folders](#managed-member-folders)). Capture validates saved source/editor hashes; append rechecks actor/provider, file identity, scope and explicit comment/topic/parent revisions. Only the author edits or deletes a comment, and only the root author resolves/reopens or explicitly reattaches it. A single **Delete** is a soft delete with **Undo**; a deleted comment with replies stays as a "This comment was deleted" placeholder. **Delete permanently** goes through Identity's `api.purge`: a content-free receipt hides the comment with its replies and their reactions (a document thread's root takes its whole thread), the events stay in the vault and in Git, and `api.restore` undoes it.
 
@@ -271,4 +271,4 @@ Identity shows no popups for routine or background events. Five-second refreshes
 
 ## License
 
-[MIT](../../LICENSE) © Orbit Labs contributors. See the [changelog](CHANGELOG.md) for unreleased changes.
+[MIT](../../LICENSE) © Orbit Labs contributors. See the [changelog](CHANGELOG.md).

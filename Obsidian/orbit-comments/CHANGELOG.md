@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.1 — 2026-10-22
+
+First release of Orbit Comments: margin comments that follow their text, and the comment service behind every Orbit discussion.
 
 ### Round 4 (2026-10-22)
 
@@ -40,7 +42,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - The sidebar's **All threads** list and kind filter, **Open in Board** / **Open decision** links (use **Open details**), the **Show resolved** checkbox (use **Unresolved / All**), **Post comment** and **Cancel capture (keep text)**.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Comments show as Word/PDF-style sticky notes in a margin beside the text in Live Preview, Source mode and Reading view, colored by author and linked to the stacked underlines. Hovering a note highlights its underline and the reverse; clicking either expands the full thread in place.
 - New comments open as a draft note in the margin: **Post comment** or Mod+Enter posts, and **Cancel** or Escape keeps your text for the next draft. Without a visible margin, the sidebar composer is used as before.

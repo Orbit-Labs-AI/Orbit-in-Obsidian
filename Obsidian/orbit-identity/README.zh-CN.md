@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.2 尚未发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.2，随 Orbit 协作套件 0.0.2 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 
@@ -201,7 +201,7 @@ Agent 撰写、等待审阅的页面在 front matter 中带有 `origin: agent` �
 
 ## 文档评论服务
 
-Identity 不再包含评论服务或任何评论界面。[Orbit Comments](../orbit-comments/README.zh-CN.md) 负责这两部分，并把其服务注册到 Identity 的服务槽位（`api.registerCommentsProvider`）；Identity 向它提供共享协作日志和工作区，并以 **`api.comments` v1** 供所有插件使用。要在套件中读写评论，请安装 Orbit Comments。未安装时，`api.comments` 为 `null`，`comment.*` 请求返回“请启用 Orbit Comments 以使用评论。”，任务和决策上的评论提醒改为打开对应的任务或决策，也不生成文档评论提醒。请安装当前匹配构建；Comments 从未发布 **0.0.1** 开始，Identity 保持未发布 **0.0.2**。文档、任务、提及／请求及决策回复共用协作日志中现有的 `comment` 记录，增加 `documentId`、根 `anchor` 和仅根可用的 `resolved`。既有事件字节不变；旧使用方须更新后才能读取新字段。
+Identity 不再包含评论服务或任何评论界面。[Orbit Comments](../orbit-comments/README.zh-CN.md) 负责这两部分，并把其服务注册到 Identity 的服务槽位（`api.registerCommentsProvider`）；Identity 向它提供共享协作日志和工作区，并以 **`api.comments` v1** 供所有插件使用。要在套件中读写评论，请安装 Orbit Comments。未安装时，`api.comments` 为 `null`，`comment.*` 请求返回“请启用 Orbit Comments 以使用评论。”，任务和决策上的评论提醒改为打开对应的任务或决策，也不生成文档评论提醒。请安装当前匹配构建；Comments 为 **0.0.1**，Identity 为 **0.0.2**。文档、任务、提及／请求及决策回复共用协作日志中现有的 `comment` 记录，增加 `documentId`、根 `anchor` 和仅根可用的 `resolved`。既有事件字节不变；旧使用方须更新后才能读取新字段。
 
 自动元数据索引纳入不含任务语法的普通 Markdown，使用**相同的已配置扫描范围及保护**。新范围覆盖安全仓库，绝不扩大既有明确范围。文档评论不添加 frontmatter／块锚点，也不向任意笔记投影评论；只有任务的评论会投影到该任务的成员任务文档中（见[受管理成员文件夹](#受管理成员文件夹)）。捕获检查已保存原文／编辑器哈希；追加前重查操作者／提供者、文件身份、扫描范围及明确的评论／主题／父评论版本。只有作者能编辑或删除评论，只有根作者能解决／重开或明确重新关联。单次**删除**是可**撤销**的软删除；仍有回复的已删除评论保留为“此评论已删除”占位。**永久删除**通过 Identity 的 `api.purge` 进行：不含内容的回执把评论连同其回复及这些评论的回应一起隐藏（删除文档讨论串的根评论会隐藏整个讨论串），事件仍留在仓库和 Git 中，`api.restore` 可以撤销。
 
@@ -271,4 +271,4 @@ Identity 不为例行或后台事件弹出通知。五秒刷新、文件夹重�
 
 ## 许可证
 
-[MIT](../../LICENSE) © Orbit Labs contributors。未发布的变化见[更新日志](CHANGELOG.zh-CN.md)。
+[MIT](../../LICENSE) © Orbit Labs contributors。变更见[更新日志](CHANGELOG.zh-CN.md)。

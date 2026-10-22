@@ -2,7 +2,9 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.0.2 — 2026-10-22
+
+First release of the shared core behind the Orbit collaboration suite: one journal protocol, Markdown workspace service, builder and offline checks for six Obsidian plugins.
 
 ### Round 4 (2026-10-22)
 
@@ -70,7 +72,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - The journal no longer stops accepting writes at 10,000 events, hidden ones included, and the per-record limit is checked when writing: before, the write that took a record past 1,000 events succeeded and the next load failed for everyone.
 - The history reader no longer stops at 10,001 files ("History exceeds the bounded reader capacity") and no longer reads every file on each call.
 
-### Earlier unreleased changes
+### Earlier changes
 
 - Add broadcast mentions to the protocol: `markdown.js` exports `BROADCAST_TOKENS` and `isBroadcastToken`; `mentionSpans` returns `{login: "", all: true}` broadcast spans for `@all`, `@所有人` and `@everyone`, and `mentions` and `resolveAssignments` expand them to the roster.
 - `CommentsService` is bundled only into Orbit Comments, which registers it in Identity's new provider slot (`api.registerCommentsProvider`); `api.comments` is `null` without it. New workspace events `orbit-identity:loaded`, `orbit-comments:ready` and `orbit-comments:unload`. The Comments API adds `renderDiscussion`, `openDiscussion` and `topics`, which Board and Decisions use for every thread; `renderDiscussion` accepts `onToggle(open)`, and `openDiscussion` results carry `root`. The discussion and composer styles moved from Identity's stylesheet to Orbit Comments'.
@@ -117,7 +119,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 - Block recurring task-note completion through Board/Bases; inline Tasks recurrence remains delegated to its API. Keep the completed original's ID in either output order, clear copied identity/status markers on new occurrences, and refuse ambiguous multi-line recurrence.
 
-### 0.0.2 iteration (unreleased)
+### 0.0.2 iteration
 
 - Keep the three plugins on a coordinated 0.0.2 development iteration, with API v1 and one Identity-owned journal/workspace service. Publication and release-policy registration remain separate gates.
 - Add Git noreply self-join, optional first-column backtick-login roster parsing without roles or impersonated joins, local initials/pickers and `@` completion. Gate native new-note attribution on captured `Vault.create` intent, an untracked path and absent author fields; no external-create/startup backfill or guessed historical authors. Agent `document.create` is the explicit route.
@@ -136,7 +138,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - Recheck provider/owner/decision heads at the final task write for decision application, without a distributed transaction guarantee. Forward public `refresh({ identity: true })` options to the Identity refresh implementation.
 - Require checks against integrated current sources, without fixed README counts or an implied pass for this upgrade. Requirements stay Obsidian desktop 1.5.0, optional Tasks and feature-detected native Bases. Host UI/Canvas/Tasks/Bases interaction and cross-device sync remain unverified. This is still 0.0.2 Unreleased, not publication or release-policy approval.
 
-### Initial implementation (0.0.1, unreleased)
+### Initial implementation (0.0.1, local)
 
 - Add protocol v1 for separate Identity, Board and Decisions plugins with reproducible dependency-free bundles.
 - Add attributed immutable events, causal field merging, explicit conflicts and protected own-ballot/comment updates.
