@@ -6,7 +6,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Changed
 
-- **View options** can be team settings: where Orbit Sync shares them, a change applies to open boards at once, without a reload. No stored option names a member, so one shared setting still shows every member their own panels.
+- **View options** can be team settings: where Orbit Sync shares them, a change applies to open boards at once, without a reload. No stored option names a member, so one shared setting still shows every member their own panels. On a member's device, **View options** says "Team view · changes this session are not saved" and adjustments last for the session only.
 
 ## 0.0.2 — 2026-10-22
 

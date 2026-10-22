@@ -40,6 +40,11 @@ function topicSpec(args) {
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
   return spec;
 }
+// Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
+function teamSettings(app, id) {
+  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
+  catch { return null; }
+}
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -317,6 +322,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
+      // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
+      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingTab?.settingsChanged?.()));
       this.startDocumentUi();
       this.watchTeamFiles();
       void this.bootstrapSync();
@@ -1958,6 +1965,14 @@ class IdentitySettingsTab extends PluginSettingTab {
     // Edits stay a draft until saved; say so next to the save button.
     const edited = () => { this.dirty = true; if (statusEl) { statusEl.setText(t("Unsaved changes.")); statusEl.dataset.state = "pending"; } };
     const heading = (name) => new Setting(container).setName(name).setHeading();
+    // A member under team settings: the shared preferences are read-only here (their local keys stay editable).
+    const team = teamSettings(this.app, "orbit-identity"), locked = Boolean(team?.managed && !team.editable);
+    const localKeys = new Set(Array.isArray(team?.local) ? team.local : []), lockedKey = key => locked && !localKeys.has(key);
+    const lock = (key, control) => { if (lockedKey(key)) control.setDisabled?.(true); return control; };
+    if (locked) {
+      const maintainers = (Array.isArray(team.maintainers) ? team.maintainers : []).map(login => `@${login}`).join(", ");
+      banner(container, "info", t("Team settings · managed by {maintainers}", { maintainers: maintainers || "—" }));
+    }
 
     heading(t("Identity"));
     new Setting(container).setName(t("GitHub identity")).setDesc(t("Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token."))
@@ -1966,23 +1981,23 @@ class IdentitySettingsTab extends PluginSettingTab {
     new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."))
       .addButton(control => control.setButtonText(t("Edit my alias")).onClick(() => this.plugin.openMemberCard()));
     new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated."))
-      .addDropdown(control => control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); }));
+      .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
     new Setting(container).setName(t("Automatically attribute locally created notes"))
       .setDesc(t("Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled."))
-      .addToggle(toggle => toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); }));
+      .addToggle(toggle => lock("autoAttributeNewNotes", toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); })));
     new Setting(container).setName(t("Attribute new notes from the folder menu"))
       .setDesc(t("Adds “New attributed Markdown note” to the folder context menu."))
-      .addToggle(toggle => toggle.setValue(draft.enableFolderAttribution).onChange(value => { draft.enableFolderAttribution = value; edited(); }));
+      .addToggle(toggle => lock("enableFolderAttribution", toggle.setValue(draft.enableFolderAttribution).onChange(value => { draft.enableFolderAttribution = value; edited(); })));
     new Setting(container).setName(t("Default new-note folder"))
       .setDesc(t("Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root."))
-      .addText(text => text.setValue(draft.defaultFolder).setPlaceholder(t("Notes")).onChange(value => { draft.defaultFolder = value; edited(); }));
+      .addText(text => lock("defaultFolder", text.setValue(draft.defaultFolder).setPlaceholder(t("Notes")).onChange(value => { draft.defaultFolder = value; edited(); })));
 
     heading(t("Reminders"));
     new Setting(container).setName(t("Enable local reminders"))
       .setDesc(t("Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one."))
-      .addToggle(toggle => toggle.setValue(draft.remindersEnabled).onChange(value => { draft.remindersEnabled = value; edited(); }));
+      .addToggle(toggle => lock("remindersEnabled", toggle.setValue(draft.remindersEnabled).onChange(value => { draft.remindersEnabled = value; edited(); })));
 
     heading(t("Privacy"));
     new Setting(container).setName(t("Additional excluded folders"))
@@ -1990,11 +2005,13 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addTextArea((text) => {
         text.setValue(exclusions).setPlaceholder(t("Personal\nResearch/Restricted")).onChange((value) => { exclusions = value; edited(); });
         text.inputEl.rows = 4;
+        lock("excludedFolders", text);
       });
 
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
-    save.addButton((control) => control.setButtonText(t("Save")).setCta().onClick(async () => {
+    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders"].every(lockedKey);
+    save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
       control.setDisabled(true);
       statusEl.setText(""); delete statusEl.dataset.state;
       try {

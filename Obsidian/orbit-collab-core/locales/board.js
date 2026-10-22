@@ -254,5 +254,6 @@ module.exports = {
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
+  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
 };

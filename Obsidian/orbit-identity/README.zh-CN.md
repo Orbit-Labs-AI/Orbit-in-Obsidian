@@ -120,7 +120,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 **Settings → Orbit Identity** 顶部的横幅显示当前身份或问题，下面的设置分为**身份**、**新笔记**、**提醒**和**隐私**几组。**刷新身份**、**身份与成员**和**编辑我的别名**按钮立即生效。下表中保存的偏好只有在设置页末尾的**保存设置**（Save settings）一行点击**保存**后才生效；保存前该行显示“有未保存的更改。”，保存后显示“设置已保存。”，出错时也在该行显示。
 
-当 [Orbit Sync](../orbit-sync/README.zh-CN.md) 共享 Obsidian 配置（`tools/obsidian/sync.json`）时，这些偏好是**团队设置**：维护者的设置写入每位成员的 `data.json`，Identity 通过 `onExternalSettingsChange` 立即应用，无需重新加载（语言变化时重新注册命令，并触发 `orbit-language:changed` 和 `orbit-identity:preferences`；排除文件夹变化时重新扫描）。已打开且没有改动的设置页会显示新值；有未保存改动时保留草稿，并提示团队设置已变化。共享的值无效时继续使用当前设置，并显示为状态问题。没有 Orbit Sync 时，这些设置只保存在本机：
+当 [Orbit Sync](../orbit-sync/README.zh-CN.md) 共享 Obsidian 配置（`tools/obsidian/sync.json`）时，这些偏好是**团队设置**：维护者的设置写入每位成员的 `data.json`，Identity 通过 `onExternalSettingsChange` 立即应用，无需重新加载（语言变化时重新注册命令，并触发 `orbit-language:changed` 和 `orbit-identity:preferences`；排除文件夹变化时重新扫描）。已打开且没有改动的设置页会显示新值；有未保存改动时保留草稿，并提示团队设置已变化。共享的值无效时继续使用当前设置，并显示为状态问题。在成员设备上，若 Orbit Sync 管理这些设置且只有维护者可以修改（Orbit Sync 的 `api.teamSettings("orbit-identity")`），设置页显示“团队设置 · 由 @… 统一管理”，并禁用共享的控件；策略保留在本机的键仍可修改。没有 Orbit Sync 时，这些设置只保存在本机：
 
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |

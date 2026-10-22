@@ -7,7 +7,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 ### Changed
 
 - Reminder receipts belong to your account: acknowledging a reminder on one device archives it on every device of your login (account state `Agent/collaboration/accounts/<login>/identity--<device>.json`). Each device copies its earlier `reminders.json` receipts once and keeps the old file; receipts of reminders that still apply no longer expire. The inbox button now reads **Acknowledge**.
-- Identity's settings are team settings where Orbit Sync shares them, and a change it brings applies at once, without reloading the plugin; an open settings tab shows it.
+- Identity's settings are team settings where Orbit Sync shares them, and a change it brings applies at once, without reloading the plugin; an open settings tab shows it. On a member's device the tab says "Team settings · managed by @…" and the shared controls are read-only.
 - An unreadable `reminders.json` no longer stops reminders from starting; it is reported and kept as it is.
 
 ### Added

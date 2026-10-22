@@ -52,6 +52,10 @@ class OrbitCommentsPlugin extends Plugin {
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
     this.settingsTab = addSettingsTab(this);
+    // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
+    if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function") this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
+      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    }));
     this.addCommand({ id: "comment-document", name: t("Comment on active document"), callback: () => { void this.run(() => this.captureActive(false)); } });
     this.addCommand({ id: "comment-selection", name: t("Comment on selected source text"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "m" }], callback: () => {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);

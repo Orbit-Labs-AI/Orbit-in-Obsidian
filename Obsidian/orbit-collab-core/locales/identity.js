@@ -348,4 +348,5 @@ module.exports = {
   "Settings saved.": "设置已保存。",
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
   "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
 };

@@ -37,6 +37,11 @@ const SHARED_SORTS = ["rank", "priority", "due"];
 const SECONDARY_STATUSES = ["backlog", "canceled"];
 const FILTER_LABELS = { assignee: "Member", status: "Status", priority: "Priority", label: "Label", project: "Project", cycle: "Cycle" };
 let viewSerial = 0;
+// Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
+function teamSettings(app, id) {
+  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
+  catch { return null; }
+}
 
 // View options in plugin data, never the shared journal. Orbit Sync can share them as team settings, so none of them may
 // name a member: the member filter is not stored (Mentions and Posts start on the symbolic @me, resolved per reader), and
@@ -204,6 +209,9 @@ class OrbitBoardView extends ItemView {
     this.secondaryInput = toggle(display, "Show backlog and canceled", value => { this.showSecondary = value; this.savePrefs(); this.renderData(); });
     this.secondaryRow = this.secondaryInput.parentNode;
     this.circlesInput = toggle(display, "Mentions as circles", value => this.setCompactMentions(value));
+    // On a member device under a team view: adjustments last for this session only (Board does not save them).
+    this.teamHint = element(display, "p", "orbit-board-help orbit-board-team-hint", "Team view · changes this session are not saved");
+    this.renderTeamHint();
     const filterSection = section("Filter");
     const filterGrid = element(filterSection, "div", "orbit-board-filters");
     this.filters = {};
@@ -274,6 +282,8 @@ class OrbitBoardView extends ItemView {
     if (this.circlesInput) this.circlesInput.checked = this.compactMentions;
     this.savePrefs();
   }
+
+  renderTeamHint() { if (this.teamHint) this.teamHint.hidden = !this.plugin.teamLocked?.(); }
 
   // New view options from outside (team settings that Orbit Sync wrote): applied in place, without saving them back.
   applyPrefs(prefs) {
@@ -538,6 +548,7 @@ class OrbitBoardView extends ItemView {
   }
 
   renderData() {
+    this.renderTeamHint();
     const snapshot = this.plugin.snapshot(), mode = this.mode, tasksMode = mode === "tasks";
     const tasks = this.visibleTasks(snapshot);
     this.search.placeholder = t(mode === "decisions" ? "Search decisions…" : mode === "mentions" ? "Search mentions…" : mode === "posts" ? "Search discussions…"
@@ -711,6 +722,11 @@ class OrbitBoardPlugin extends Plugin {
     // View options are per device; read them before any Board view is created.
     this.prefs = prefsFrom(null);
     try { if (typeof this.loadData === "function") this.prefs = prefsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
+    this.teamPrefs = this.prefs;
+    // The role or the policy changed: the View options hint follows.
+    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.renderTeamHint?.();
+    }));
     this.registerView(VIEW_TYPE, (leaf) => new OrbitBoardView(leaf, this));
     this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.notify()));
@@ -779,8 +795,9 @@ class OrbitBoardPlugin extends Plugin {
     if (!this.active || typeof this.loadData !== "function") return;
     let prefs;
     try { prefs = prefsFrom(await this.loadData()); } catch { return; }
-    if (!this.active || JSON.stringify(prefs) === JSON.stringify(this.prefs)) return;
-    this.prefs = prefs;
+    // Compared with the last team values read, so session-only adjustments are reset when the team view changes.
+    if (!this.active || (JSON.stringify(prefs) === JSON.stringify(this.prefs) && JSON.stringify(prefs) === JSON.stringify(this.teamPrefs))) return;
+    this.prefs = prefs; this.teamPrefs = prefs;
     for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) {
       try { leaf.view?.applyPrefs?.(prefs); } catch (error) { console.error("orbit-board: could not apply view options", error); }
     }
@@ -789,10 +806,15 @@ class OrbitBoardPlugin extends Plugin {
   // Saves are serialized so a quick series of toggles lands in order.
   savePrefs(prefs) {
     this.prefs = prefsFrom(prefs);
-    if (typeof this.saveData !== "function") return;
+    // A member under a team view (Orbit Sync manages Board's settings and this device may not change them): the change
+    // lasts for this session only. No data.json write, so Orbit Sync has nothing to undo and shows no notice.
+    if (typeof this.saveData !== "function" || this.teamLocked()) return;
     this.saving = (this.saving || Promise.resolve()).then(() => this.active ? this.saveData(this.prefs) : undefined)
       .catch(error => console.error("orbit-board: could not save view options", error));
   }
+
+  // True when Orbit Sync manages Board's settings as team settings and this device (a member's) may not change them.
+  teamLocked() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && !team.editable); }
 
   provider() {
     const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
