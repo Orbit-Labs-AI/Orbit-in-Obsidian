@@ -1,6 +1,6 @@
 {
   "name": "pi-notify",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "macOS Notification Center banners by default, a Pi adapter, and a host-neutral Web Notification adapter for desktop apps.",
   "license": "MIT",
   "repository": {

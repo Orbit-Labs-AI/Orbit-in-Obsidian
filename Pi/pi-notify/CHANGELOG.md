@@ -1,29 +1,44 @@
 # Changelog
 
-## Unreleased
+## 0.0.4 — 2026-10-22
 
-- Integrate the canonical native notification module with the new Orbit Notify Obsidian plugin through a generated, parity-checked bundle. Orbit Notify consumes Identity reminders for synced mentions/tasks/decisions; its installation and OS permission remain separate.
+pi-notify now requests native macOS Notification Center banners by default
+instead of centered dialogs, reports failures instead of hiding them, and ships
+the shared desktop notification module that Orbit Notify reuses.
+
+### Changed
 
 - Default to macOS Notification Center banners instead of centered dialogs.
   `dialog` and `both` remain explicit opt-ins; failures never trigger a dialog
   fallback. macOS normally places banners at the upper right, but permission,
   Focus, style, placement and visibility remain OS-controlled, not guaranteed.
 - The Pi example explicitly requests `--mode banner`, retains aborted/headless/
-  marked-child suppression, and reports bounded in-Pi failure warnings. Replace
-  installed CLI and extension copies to upgrade; the new extension also requests
-  banners from older CLI copies. RPC requests target the Pi host's desktop.
+  marked-child suppression, and reports bounded in-Pi failure warnings. RPC
+  requests target the Pi host's desktop.
 - Report CLI launch errors, missing sounds, nonzero exits and timeouts with exit
   code 1 rather than silently ignoring them. Commands now wait with deadlines;
   explicit dialog timeouts are clamped to 1–300 seconds. Keep text in separate
   AppleScript arguments, reject sound paths, and play sound once via `afplay`.
+
+### Added
+
 - Add `shared/notification.js`, a dependency-injected CommonJS Web Notification
   adapter for desktop hosts such as Obsidian on macOS/Windows. It provides
   explicit permission requests, bounded text, click/error callbacks and disposal,
   with no Electron private APIs, shell fallback or dialogs. Host integration and
   actual OS delivery still need separate validation.
+- Integrate this canonical native notification module with the new Orbit Notify
+  Obsidian plugin through a generated, parity-checked bundle. Orbit Notify
+  consumes Identity reminders for synced mentions/tasks/decisions; its
+  installation and OS permission remain separate.
 - Expand offline CLI/extension tests and add `npm run test:notification` to
   `npm test`. Update both guides with the API contract, privacy, failure handling,
   upgrade instructions and protocol-versus-live-host verification limits.
+
+### Upgrading from 0.0.3
+
+- Replace installed CLI and extension copies to upgrade; the new extension also
+  requests banners from older CLI copies.
 
 ## 0.0.3 — 2026-10-18
 
