@@ -2,8 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## 未发布
-
+## 0.0.3 — 2026-10-23
 第 5 轮（“Bug Fix 2”）：同一 GitHub 账号在每台设备上看到相同的 Orbit 状态，团队共用一套配置，编辑完成后才通知，Split Explorer 加入套件。
 
 - **账号状态（新增 `account-state.js`）。** 同一 GitHub 账号的所有设备必须一致的内容保存在 `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`：每个账号、插件和设备各一个文件，因此 Git 不会在其上产生冲突，读取时按“最新写入优先”合并。Identity 把提醒回执存在这里，在一台设备上标为已读，所有设备上都标为已读；Notify 存放已读、已归档的待办、稍后提醒和已送达的横幅；Orbit Sync 存放你打开的标签页。每台设备会把它早先保存在本机的回执和标记迁移过来一次，旧文件保持不变。这些文件不含笔记或评论文字，但每位成员都能读到。

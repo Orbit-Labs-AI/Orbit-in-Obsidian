@@ -2,8 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-
+## 0.0.2 — 2026-10-23
 - **Editing sessions and presence:** commits name the live editing session per note and heading (`Orbit-Editing` trailers); other members see "@x 正在编辑「heading」" in the status bar and a pill on the open note. `api.presence(path)`.
 - **Fewer conflicts without more latency:** notes in front that others are changing fetch every 3 s; `Agent/collaboration/index/**` and `members.json` merge silently (newer side); a conflict between two devices of one account says so.
 - **New conflict card** (resolver, status panel and Notify through `api.renderConflict`): concise, from your side, differing words highlighted, **保留我的 · 用 @x 的 · 两者都保留**. Redesigned status panel.

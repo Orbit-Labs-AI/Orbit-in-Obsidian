@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.2，随 Orbit 协作套件 0.0.2 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.3，随 Orbit 协作套件 0.0.3 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions、Orbit Comments 和 Orbit Notify。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 

@@ -84,8 +84,32 @@ run so far ended that way without a SIGTERM.
 
 ### Integrated end-to-end run
 
-_Placeholder: the planner adds the integrated build's e2e results here
-(commit, scenarios, pass/fail/blocked, results folder)._
+Four integrated runs of `node e2e/run.mjs --sync-json <planned TeamHub
+sync.json>` on macOS 27.2 with Obsidian 1.14.4 (three isolated instances:
+`maint`, and `bob1` and `bob2`, two devices of one member; a temporary bare
+remote), each opened once and each verified closed afterwards:
+
+| Run | Build | concurrent-edit | same-account | editing-hold | split-drag | team-config | release |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `9b62793` | PASS | FAIL | FAIL | PASS | FAIL | FAIL |
+| 2 | `f1a3836` | PASS | FAIL | PASS | PASS | FAIL | FAIL |
+| 3 | `45fe5c7` (three scenarios) | — | FAIL | — | — | FAIL | PASS |
+| 4 | `47825ea` | PASS | PASS | PASS | PASS | PASS | PASS |
+
+Run 1 found real defects: a release record committed by a member produced an
+update to-do on the maintainer's device, and Identity's mention reminders
+bannered twice while another member was still typing (the feed's grace period
+after a backfill). Both were fixed, together with the findings of three
+independent agent reviews, before run 4. The other failures of runs 1–3 were
+scenario expectations that no longer matched the integrated design (the hold
+of trailer-less commits, startup-only team layout, menus and modals that
+background hosts do not render), fixed in the scenarios. Run 4: 76 checks
+passed, among them identical activity row IDs on both of bob's devices, a read
+mark and a to-do archive reaching the other device, exactly one notification
+and one banner about 4 minutes after an editing session, a drop into Archive
+rebuilding `Archive/项目/…` with an exact undo, the maintainer's
+`showHidden: false` and sidebar layout reaching the member, and a forged
+release record producing nothing.
 
 ### Not verified
 

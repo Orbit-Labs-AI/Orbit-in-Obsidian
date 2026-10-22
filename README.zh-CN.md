@@ -102,7 +102,7 @@ Comments 以正文旁页边的便签显示讨论，无需右键即可显示选�
 
 七个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
 
-这些插件作为 [**Orbit 协作套件 0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.2) 一起发布：Identity、Board、Decisions 为 0.0.2；Comments、Notify、Sync 为 0.0.1。Split Explorer 从下一次发布起加入套件。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为 [**Orbit 协作套件 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3) 一起发布：Identity、Board、Decisions 为 0.0.3；Comments、Notify、Sync 为 0.0.2；Split Explorer 为 0.0.5，是套件的第七个插件。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build

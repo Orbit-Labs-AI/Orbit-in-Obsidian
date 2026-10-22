@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A compact, theme-native workspace for Markdown tasks, member progress, mentions/requests and decisions in desktop Obsidian. **0.0.2, released with the Orbit collaboration suite 0.0.2. Update Orbit Identity, Orbit Board, Orbit Decisions and Orbit Comments together.** Linear/Notion interaction patterns are references, not a claim of full feature parity or a published Community Plugins listing. See the [changelog](CHANGELOG.md) and [collaboration protocol](../orbit-collab-core/CONTRACT.md).
+A compact, theme-native workspace for Markdown tasks, member progress, mentions/requests and decisions in desktop Obsidian. **0.0.3, released with the Orbit collaboration suite 0.0.3. Update Orbit Identity, Orbit Board, Orbit Decisions and Orbit Comments together.** Linear/Notion interaction patterns are references, not a claim of full feature parity or a published Community Plugins listing. See the [changelog](CHANGELOG.md) and [collaboration protocol](../orbit-collab-core/CONTRACT.md).
 
 ## What it does
 

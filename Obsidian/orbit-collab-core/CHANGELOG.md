@@ -2,8 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-
+## 0.0.3 — 2026-10-23
 Round 5 ("Bug Fix 2"): one GitHub account sees the same Orbit state on every device, the team shares one configuration, edits are announced once they are finished, and Split Explorer joins the suite.
 
 - **Account state (new `account-state.js`).** What every device of one GitHub account must agree on is stored in `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`: one file per account, plugin and device, so Git never conflicts on it, folded newest-wins on read. Identity keeps its reminder receipts there, so acknowledging a reminder on one device acknowledges it on all; Notify keeps read marks, archived to-dos, snoozes and delivered banners there; Orbit Sync keeps your open tabs there. Each device moves its earlier local receipts and marks there once and leaves the old files as they are. The files hold no note or comment text, but every member can read them.

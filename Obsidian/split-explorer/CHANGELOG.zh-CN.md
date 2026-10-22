@@ -4,8 +4,7 @@
 
 Split Explorer 的所有重要变化，最新的在前。常规发布只递增最后一位版本号，详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
-## 未发布
-
+## 0.0.5 — 2026-10-23
 Split Explorer 加入 Orbit 协作套件：拖放与普通拖放一致，归档保留目录结构，每次拖放都能撤销。
 
 ### 新增

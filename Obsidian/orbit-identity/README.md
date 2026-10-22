@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.2, released with the Orbit collaboration suite 0.0.2. Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** This is attribution, not authenticated identity or a role system.
+Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.3, released with the Orbit collaboration suite 0.0.3. Update Orbit Identity, Orbit Board, Orbit Decisions, Orbit Comments and Orbit Notify together.** This is attribution, not authenticated identity or a role system.
 
 ## What it does
 

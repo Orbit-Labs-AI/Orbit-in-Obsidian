@@ -102,7 +102,7 @@ Comments shows threads as sticky notes in a margin beside the text, with selecti
 
 All seven plugins default to Simplified Chinese, with English selectable in Identity. New formal tasks preserve their source content and live in personal Markdown documents; permissions are local collaboration guards, not repository ACLs.
 
-The plugins are released together as the [**Orbit collaboration suite 0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.2): Identity, Board and Decisions 0.0.2; Comments, Notify and Sync 0.0.1. Split Explorer joins the suite from its next release. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
+The plugins are released together as the [**Orbit collaboration suite 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3): Identity, Board and Decisions 0.0.3; Comments, Notify and Sync 0.0.2; Split Explorer 0.0.5, its seventh plugin. This implementation adapts Linear/Notion patterns, not their complete feature sets. Git identity is not authentication, sync is not real-time, and outcomes are explicit owner decisions. See the [shared design, references, build, checks and trust limits](Obsidian/orbit-collab-core/README.md). Build and check without dependency downloads:
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build

@@ -2,8 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-
+## 0.0.3 — 2026-10-23
 ### Changed
 
 - Reminder receipts belong to your account: acknowledging a reminder on one device archives it on every device of your login (account state `Agent/collaboration/accounts/<login>/identity--<device>.json`). Each device copies its earlier `reminders.json` receipts once and keeps the old file; receipts of reminders that still apply no longer expire. The inbox button now reads **Acknowledge**.

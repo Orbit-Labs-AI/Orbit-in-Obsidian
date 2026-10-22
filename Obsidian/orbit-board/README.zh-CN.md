@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为桌面版 Obsidian 提供紧凑、适配主题的工作区，汇集 Markdown 任务、成员进度、提及／请求和决策。**0.0.2，随 Orbit 协作套件 0.0.2 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions 和 Orbit Comments。** Linear／Notion 的交互模式只是参考，不表示完整功能对等，也不表示已上架 Community Plugins。参阅[更新日志](CHANGELOG.zh-CN.md)和[协作协议（英文）](../orbit-collab-core/CONTRACT.md)。
+为桌面版 Obsidian 提供紧凑、适配主题的工作区，汇集 Markdown 任务、成员进度、提及／请求和决策。**0.0.3，随 Orbit 协作套件 0.0.3 发布。请同时更新 Orbit Identity、Orbit Board、Orbit Decisions 和 Orbit Comments。** Linear／Notion 的交互模式只是参考，不表示完整功能对等，也不表示已上架 Community Plugins。参阅[更新日志](CHANGELOG.zh-CN.md)和[协作协议（英文）](../orbit-collab-core/CONTRACT.md)。
 
 ## 功能
 

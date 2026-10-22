@@ -2,8 +2,7 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-## Unreleased
-
+## 0.0.3 — 2026-10-23
 ### 变更
 
 - 提醒回执属于你的账号：在一台设备上标为已读后，同一登录名的每台设备都会归档这条提醒（账号状态 `Agent/collaboration/accounts/<login>/identity--<device>.json`）。每台设备会把旧的 `reminders.json` 回执复制一次并保留旧文件；仍然有效的提醒，其回执不再过期。收件箱按钮改为**标为已读**。

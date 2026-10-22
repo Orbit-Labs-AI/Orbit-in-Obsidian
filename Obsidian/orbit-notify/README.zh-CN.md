@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为 Orbit 协作套件提供 macOS/Windows 原生系统通知横幅和右侧栏通知收件箱。Orbit Notify 读取仓库的 Git 历史，告诉你其他成员做了哪些与你有关的事，并在同一收件箱中投递 Identity 的提醒和 Agent 审阅请求。**0.0.1，随 Orbit 协作套件 0.0.2 发布。** 这是 [pi-notify](../../Pi/pi-notify/README.zh-CN.md) 的 Obsidian 适配器，复用其原生通知实现，不是额外的 Python 安装或 Shell 桥接。规则的设计说明见[通知设计（英文）](../../docs/orbit-notifications-design.md)，规范见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity)。
+为 Orbit 协作套件提供 macOS/Windows 原生系统通知横幅和右侧栏通知收件箱。Orbit Notify 读取仓库的 Git 历史，告诉你其他成员做了哪些与你有关的事，并在同一收件箱中投递 Identity 的提醒和 Agent 审阅请求。**0.0.2，随 Orbit 协作套件 0.0.3 发布。** 这是 [pi-notify](../../Pi/pi-notify/README.zh-CN.md) 的 Obsidian 适配器，复用其原生通知实现，不是额外的 Python 安装或 Shell 桥接。规则的设计说明见[通知设计（英文）](../../docs/orbit-notifications-design.md)，规范见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity)。
 
 ## 行为与要求
 
@@ -132,7 +132,7 @@ node --test Obsidian/orbit-collab-core/test/*.test.cjs Obsidian/orbit-identity/t
 
 已知限制：只在合并提交中发生的变化（例如解决冲突）不会产生动态。blame 无法指出是谁删除了某一行，因此删除你所写内容的操作会归给删除该文件的成员，否则归给本批次中最后修改该页面的其他成员。你分配给自己的任务，仍会在你自己的设备上弹出分配横幅。
 
-Orbit Notify 0.0.1 随 Orbit 协作套件 0.0.2 发布（[发布流程（英文）](../../docs/releases.md)）；本地测试和文件复制不是发布批准。本指南不代表已发布到注册表或 npm，也不代表已部署到 TeamHub。
+Orbit Notify 0.0.2 随 Orbit 协作套件 0.0.3 发布（[发布流程（英文）](../../docs/releases.md)）；本地测试和文件复制不是发布批准。本指南不代表已发布到注册表或 npm，也不代表已部署到 TeamHub。
 
 ## 卸载
 

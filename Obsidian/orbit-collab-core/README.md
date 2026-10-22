@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.2 (Identity, Board and Decisions 0.0.2; Comments, Notify and Sync 0.0.1); from 0.0.3 on, Split Explorer (0.0.4) is the suite's seventh plugin. Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
+Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**. This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.3 (Identity, Board and Decisions 0.0.3; Comments, Notify and Sync 0.0.2; Split Explorer 0.0.5, the suite's seventh plugin). Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
 
 | Plugin | Responsibility |
 | --- | --- |

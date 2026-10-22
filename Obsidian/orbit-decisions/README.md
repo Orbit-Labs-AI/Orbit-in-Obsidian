@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Transparent, attributed decisions inside Markdown: start a vote in place (`/投票`, a selected list, or one short dialog), vote by clicking an option (each click saves your own ballot), see who chose what, and let the owner end the vote: the votes set the result. The owner can apply an outcome to a task, archive the decision or delete it (with **Undo**), and everyone can follow its Git-style change history. Agents create, read, end and delete votes through JSON requests. Review decisions of agent pages move the page's review. **0.0.2, released with the Orbit collaboration suite 0.0.2. Update Orbit Identity, Orbit Board, Orbit Decisions and Orbit Comments together.**
+Transparent, attributed decisions inside Markdown: start a vote in place (`/投票`, a selected list, or one short dialog), vote by clicking an option (each click saves your own ballot), see who chose what, and let the owner end the vote: the votes set the result. The owner can apply an outcome to a task, archive the decision or delete it (with **Undo**), and everyone can follow its Git-style change history. Agents create, read, end and delete votes through JSON requests. Review decisions of agent pages move the page's review. **0.0.3, released with the Orbit collaboration suite 0.0.3. Update Orbit Identity, Orbit Board, Orbit Decisions and Orbit Comments together.**
 
 This is a local-first collaboration tool, not a secret-ballot service, authenticated identity system or full Linear/Notion replacement. See the [changelog](CHANGELOG.md).
 

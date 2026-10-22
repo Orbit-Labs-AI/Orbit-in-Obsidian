@@ -2,8 +2,7 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
-
+## 0.0.2 — 2026-10-23
 - **The same Notify on every device of your account.** Read marks, archived to-dos, snoozes, delivered banners and the inbox's tab and groups follow your GitHub account through account state (`Agent/collaboration/accounts/<login>/notify--<device>.json`); this device's earlier marks move there once. Archived to-dos no longer come back: archive marks never expire while the to-do is listed, and task and decision to-dos stay archived when their reminder renews (a deadline turning overdue).
 - **Identical activity history.** Rows are derived from the commits (one row per finished editing change, IDs and times from the commits), so every device shows the same history. A new device loads the last 30 days quietly; the first run of this version rebuilds the history once and counts everything before the upgrade as read.
 - **Edits are announced when they are finished.** While a member is still editing a section (Orbit Sync's editing sessions, or 5 minutes without a commit for older clients), nothing is shown or announced; then one row and at most one banner describe the net change.

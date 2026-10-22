@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Git sync for a shared Orbit vault. Orbit Sync commits your changes, pulls and pushes in one safe cycle, merges edits that members make at the same time, and keeps the team's Obsidian settings the same on every device. On desktop it takes over automatic sync from Obsidian Git. **0.0.1, released with the Orbit collaboration suite 0.0.2.** The rules are in [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
+Git sync for a shared Orbit vault. Orbit Sync commits your changes, pulls and pushes in one safe cycle, merges edits that members make at the same time, and keeps the team's Obsidian settings the same on every device. On desktop it takes over automatic sync from Obsidian Git. **0.0.2, released with the Orbit collaboration suite 0.0.3.** The rules are in [CONTRACT.md](../orbit-collab-core/CONTRACT.md).
 
 ## Behavior and requirements
 
