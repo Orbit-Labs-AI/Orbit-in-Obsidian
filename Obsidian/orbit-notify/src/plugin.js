@@ -1,16 +1,18 @@
 "use strict";
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
-const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId } = require("../../orbit-collab-core/notifications");
+const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../orbit-collab-core/markdown");
 const { ROOT, validLogin } = require("../../orbit-collab-core/core");
+const { digest, STORE } = require("../../orbit-collab-core/markdown");
+const { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
 const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { ActivityFeed } = require("./feed");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
-const LEAVE_MS = 200, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+const LEAVE_MS = 200;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
@@ -41,13 +43,26 @@ const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity
 const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "page-revise": ["Changes requested", "orange", 2], "page-review": ["Pending review", "accent", 2],
   "page-rereview": ["Revised", "blue", 2], "document-review": ["Page review", "green", 2], vote: ["Vote", "purple", 3], "decision-request-candidate": ["Mention", "cyan", 4],
   "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7],
-  "sync-conflict": ["Sync conflict", "red", 0] };
+  "sync-conflict": ["Sync conflict", "red", 0], "release-update": ["Update", "accent", 0] };
 // A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
 const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
-const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge" };
+const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge", release: "package" };
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
+// Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
+const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
+const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version";
+const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+function validRelease(value, name) {
+  const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
+  if (!match || !value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== RELEASE_KEYS || value.schema !== 1) return null;
+  if (value.tool !== match[1] || value.version !== match[2] || !text(value.build, 64) || !validLogin(value.by) || !text(value.title, 120) || !value.title.trim() || !text(value.summary, 200)) return null;
+  if (!text(value.at, 40) || !Number.isFinite(Date.parse(value.at)) || !["notes", "guide"].every(key => text(value[key], 1024) && (!value[key] || (safePath(value[key]) && /\.md$/i.test(value[key]))))) return null;
+  const plugins = value.plugins;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
+  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide };
+}
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
@@ -78,16 +93,33 @@ const reviewUi = () => require("../../orbit-collab-core/trajectory");
 // The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
 const navigation = () => require("../../orbit-collab-core/reminders");
 const excerpts = () => require("./excerpts");
-// A shown to-do as this device remembers it: what its row needs to render and open once its reminder is gone. Titles
-// are the member's own view of shared records and never leave this device.
-const SNAPSHOT_FIELDS = ["kind", "category", "title", "targetId", "sourcePath", "due", "commentId", "sender", "reason"];
+// A shown to-do as the account remembers it: what its row needs to render and open once its reminder is gone. The
+// account copy (shareable) is content-free: IDs, paths, a category and Identity's reason code. Titles are the member's
+// own view of shared records and stay in this device's title cache.
 function snapshotOf(id, item) {
   if (!HASH.test(id) || !item || typeof item !== "object" || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
   const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
   const result = { id, kind: item.kind, category: text(item.category, 64), title: text(item.title, 300), targetId: text(item.targetId, 1024), sourcePath: text(item.sourcePath, 1024),
     due: text(item.due, 40), commentId: text(item.commentId, 256), sender: validLogin(item.sender) ? item.sender : "", reason: text(item.reason, 200), at: item.at };
   if (Number.isSafeInteger(item.archivedAt)) result.archivedAt = item.archivedAt;
+  if (item.acknowledged === true) result.acknowledged = true;
   return result;
+}
+const shareable = ({ id, title, at, archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
+// Task and decision reminders renew under new IDs (a deadline turning overdue, the next step of an unanswered vote): their
+// archive also holds for the subject, a digest of kind, record and category.
+function subjectKey(row) {
+  if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
+  return digest(JSON.stringify([row.kind, row.targetId, row.category || ""]));
+}
+// The account state's interface over memory, for a session without a device ID (Identity not ready yet).
+function memoryStore() {
+  const values = new Map(), stamps = new Map();
+  const put = (key, value, at = Date.now()) => { if (value === null) { values.delete(key); stamps.set(key, at); } else { values.set(key, value); stamps.set(key, at); } };
+  return { memory: true, load: async () => {}, get: key => values.get(key), has: key => values.has(key), stamp: key => stamps.get(key) || 0,
+    entries: (prefix = "") => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: stamps.get(key), device: "" }])),
+    set: (key, value, at) => { put(key, value, at); return true; }, setMany: (object, at) => { for (const [key, value] of Object.entries(object)) put(key, value, at); return true; },
+    delete: key => { put(key, null); return true; }, touch: () => false, flush: async () => {}, dispose: async () => {} };
 }
 function relativeTime(at, now = Date.now()) {
   const seconds = Math.round((at - now) / 1000), size = Math.abs(seconds);
@@ -179,12 +211,14 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    const activity = error ? [] : (plugin.delivery?.inbox(actor) || []).sort((a, b) => b.at - a.at);
+    // Activity folds a group's rows that came close together into one entry (the same on every device); an entry is
+    // read when all its rows are.
+    const state = plugin.delivery?.state || {}, rowsNow = error ? [] : plugin.activity(actor);
+    const activity = cluster(rowsNow, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
     // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
-    if (!error) plugin.pruneReadMarks([...lists.open, ...lists.archived]);
     const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
-    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length,
+    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     await this.depart(shell.list, data);
@@ -198,7 +232,7 @@ class ReminderView extends ItemView {
     const count = node(title, "span", "", "orbit-ui-count mod-accent");
     node(bar, "span", undefined, "orbit-ui-spacer");
     // Marks the open tab's items read: activity rows, or to-dos on this device.
-    const readAll = iconButton(bar, "check-check", "Mark all as read", event => this.act(event.currentTarget, () => (this.plugin.device.tab === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead())));
+    const readAll = iconButton(bar, "check-check", "Mark all as read", event => this.act(event.currentTarget, () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead())));
     const refresh = iconButton(bar, "refresh-cw", "Refresh", event => this.act(event.currentTarget, () => this.plugin.refresh({ force: true })), "orbit-notify-refresh");
     iconButton(bar, "settings", "Notification settings", event => this.act(event.currentTarget, () => this.plugin.openSettings()));
     const strip = node(header, "div", undefined, "orbit-ui-segmented orbit-notify-tabs"); strip.setAttribute("role", "tablist");
@@ -211,7 +245,7 @@ class ReminderView extends ItemView {
     const tabs = { activity: tab("activity", "Activity"), todo: tab("todo", "To-do") };
     strip.addEventListener("keydown", event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault(); const next = this.plugin.device.tab === "todo" ? "activity" : "todo";
+      event.preventDefault(); const next = this.plugin.tab() === "todo" ? "activity" : "todo";
       this.select(next); tabs[next].element.focus();
     });
     const status = node(header, "div", undefined, "orbit-notify-status"), attention = node(header, "div", undefined, "orbit-notify-attention");
@@ -241,8 +275,8 @@ class ReminderView extends ItemView {
     });
   }
   select(id) {
-    if (this.plugin.device.tab === id) return;
-    this.plugin.saveDevice({ tab: id }); void this.render();
+    if (this.plugin.tab() === id) return;
+    this.plugin.setTab(id); void this.render();
   }
   // The title counts everything unread; each tab counts its own unread items.
   renderHeader(shell, data) {
@@ -257,7 +291,8 @@ class ReminderView extends ItemView {
     }
     shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
   }
-  // One muted line for the banner and Git states; a kit banner only when something needs attention.
+  // A calm header: the status line appears only when a state needs a look (banners not confirmed, Git activity not up
+  // to date, history still loading); a kit banner only when something needs action.
   renderStatus(shell, data) {
     const { status, attention } = shell, plugin = this.plugin; status.replaceChildren(); attention.replaceChildren();
     const item = (icon, text, tone, title = "") => {
@@ -265,9 +300,11 @@ class ReminderView extends ItemView {
       node(element, "span", t(text)); if (title) element.title = title;
     };
     const state = plugin.bannerState(), [icon, text, tone] = BANNER_STATUS[state] || BANNER_STATUS.unavailable;
-    item(icon, text, tone);
+    if (tone === "warning") item(icon, text, tone);
     const feed = FEED_STATUS[plugin.feed?.status?.state] || FEED_STATUS.idle;
-    item("git-branch", feed[0], feed[1], plugin.feedDetails());
+    if (plugin.feed?.status?.catchingUp) item("history", "Loading the last 30 days of activity…", "", plugin.feedDetails());
+    else if (feed[1] !== "ok") item("git-branch", feed[0], feed[1], plugin.feedDetails());
+    status.hidden = !status.childElementCount;
     for (const notice of this.notices(data, state)) banner(attention, notice.tone, notice.lines, notice.actions || [], notice.dismiss || null);
   }
   notices(data, state) {
@@ -430,11 +467,11 @@ class ReminderView extends ItemView {
       // Rows drawn on opening join the sections of this render, so the next render does not fade them in again.
       if (lazy) for (const item of list.querySelectorAll(".orbit-notify-row[data-section]")) this.shown?.sections.set(item.dataset.id, item.dataset.section);
     };
-    group.open = plugin.device.readOpen[tab] === true;
+    group.open = plugin.groupOpen(tab);
     if (group.open) fill(false);
     group.addEventListener("toggle", () => {
       if (group.open) fill(true);
-      if (plugin.device.readOpen[tab] !== group.open) plugin.saveDevice({ readOpen: { ...plugin.device.readOpen, [tab]: group.open } }, { quiet: true });
+      plugin.setGroupOpen(tab, group.open);
     });
   }
   row(parent, id, className, section) {
@@ -467,31 +504,45 @@ class ReminderView extends ItemView {
       if (part.tone) element.dataset.tone = part.tone;
     }
   }
+  // An activity row: line 1 says who did what and when; line 2 names the item (《note》 › heading, a task or a decision)
+  // with its context; an optional rendered excerpt (two lines, changed words highlighted) follows. Quiet actions appear
+  // on hover. A folded entry stands for its rows: opening or marking it covers them all.
   activityRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target;
+    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target, ids = (row.rows || [row]).map(item => item.id);
     const { item, lead, main } = this.row(parent, row.id, `${row.read ? "is-read" : "is-unread"}${target.gone ? " is-gone" : ""}`, row.read ? "read" : "unread");
     if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     if (row.kind === "notice") glyph(lead, KIND_ICONS.notice); else this.avatar(lead, row.sender, api, KIND_ICONS[target.kind]);
-    // Actions float at the end of the headline's first line, so only that line makes room for them.
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
-    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
+    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span", undefined, "orbit-notify-phrase");
+    const time = node(head, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    // The row and its headline item go to the same place (the navigation matrix); a notice has nothing to open.
-    const openTopic = this.rowAction(actor, api, error, () => plugin.openActivity(actor, row.id, api));
+    // The row and its item go to the same place (the navigation matrix); a notice has nothing to open.
+    const openTopic = this.rowAction(actor, api, error, async () => { const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result; });
     const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
-    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, facts.item ? ITEM : "", facts), name, facts.item, target.unavailable || target.gone ? null : openTopic);
+    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, "", facts), name, "");
     this.label(item, line);
-    this.context(meta, facts.context);
-    // The headline names (and opens) the page, task or decision; the meta line says only when it is gone.
-    if (target.unavailable) this.topic(meta, target, openTopic);
-    const time = node(meta, "span", relativeTime(row.at)); time.title = new Date(row.at).toLocaleString(language());
-    if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }));
-    if (target.gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
-    if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
-    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => (row.read ? plugin.delivery.markUnread(actor, [row.id], api) : plugin.delivery.markRead(actor, [row.id], api))), "mod-small");
+    const where = node(main, "div", undefined, "orbit-ui-meta orbit-notify-where"); main.insertBefore(where, error);
+    if (facts.note && !target.unavailable && !target.gone) this.itemButton(where, facts, target, openTopic);
+    else if (target.unavailable) this.topic(where, target, openTopic);
+    this.context(where, facts.context);
+    if (row.count > 1 && row.kind !== "summary") node(where, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
+    if (target.gone) node(where, "span", t("Content deleted"), "orbit-notify-gone");
+    if (row.delivery === "failed") node(where, "span", t("Banner not delivered"), "orbit-notify-warning");
+    if (!where.childElementCount) where.remove();
+    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
+    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => plugin.markActivity(ids, !row.read)), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
     this.clickable(item, openTopic);
     if (!target.gone) fills.push(this.fill(slot, row, data));
+  }
+  // The item of a row as one quiet link: 《note》 › heading for a page, 「title」 for a task or decision.
+  itemButton(parent, facts, target, open) {
+    const link = node(parent, "button", undefined, "orbit-notify-item"); link.type = "button";
+    glyph(link, KIND_ICONS[target.kind] || "file-text", "orbit-notify-item-icon");
+    node(link, "span", target.kind === "page" ? t("“{note}”", { note: plainTitle(facts.note, 60) }) : quote(facts.note), "orbit-notify-item-name");
+    if (facts.section) { node(link, "span", "›", "orbit-notify-crumb-sep"); node(link, "span", facts.section, "orbit-notify-item-section"); }
+    if (target.path) link.title = target.path;
+    link.addEventListener("click", event => { event.stopPropagation(); open(event); });
+    return link;
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
   topic(meta, target, open) {
@@ -521,95 +572,134 @@ class ReminderView extends ItemView {
     }
     if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
   }
+  // A to-do card: a kind chip (one tone per kind) and the item as its title, one meta line (who asked, due date, state),
+  // one primary action, and an overflow menu for everything else. A sync conflict shows Orbit Sync's own conflict card.
   todoRow(parent, row, data, fills) {
     const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
     const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
     const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
     const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
-    if (person) this.avatar(lead, person, api, KIND_ICONS[row.kind]); else glyph(lead, KIND_ICONS[row.kind] || "list-todo");
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
-    headline(line, reminderText(row, NAME, facts.item ? ITEM : "", facts), displayName(person, data.roster), facts.item);
-    this.label(item, line);
-    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
-    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"), error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    // The kind chip; a deadline shows its date there, red once it has passed. Review pages show the review state and round
-    // with the chips Board and Decisions use. A finished to-do adds its state.
+    lead.classList.add("is-slim");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const menu = [];
+    // Read, remind later and archive live in the overflow menu with the to-do's secondary steps.
+    if (!archived) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => plugin.markTodos([row.id], !read)]);
+    if (!archived && !ended && row.kind !== "release") {
+      menu.push(["Remind in 1 hour", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, HOUR, actor))({})]);
+      menu.push(["Remind tomorrow", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, DAY, actor))({})]);
+    }
+    const conflict = row.kind === "sync" && !ended && !archived ? plugin.syncApi() : null;
+    if (typeof conflict?.renderConflict === "function") {
+      // Orbit Sync's conflict card (title, both versions, the resolve actions); Notify adds only the dot and the menu.
+      const box = node(main, "div", undefined, "orbit-notify-conflict"); main.insertBefore(box, error);
+      try { conflict.renderConflict(box, row.targetId, { compact: true }); }
+      catch { box.remove(); }
+      if (box.isConnected && box.childElementCount) {
+        menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({})]);
+        this.overflow(main, menu, error);
+        item.classList.add("is-conflict"); item.tabIndex = -1;
+        return;
+      }
+    }
+    // Line 1: the kind chip and the item; the overflow button at the end.
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
     const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
-    if (state) { reviewUi().stateChip(meta, state); reviewUi().roundChip(meta, facts.review?.round || row.round || 1); }
-    else { const pill = node(meta, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    if (state) reviewUi().stateChip(top, state);
+    else { const pill = node(top, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = late ? "red" : tone; }
+    const title = node(top, "span", plainTitle(facts.item || row.title || t(chip), 120), "orbit-notify-card-title");
+    this.label(item, title);
+    // Line 2: who and why, then context (due date, priority, round, state).
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+    headline(phrase, reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
     if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
+    if (state) reviewUi().roundChip(meta, facts.review?.round || row.round || 1);
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
-    // A task written in a note shows that note as a folder breadcrumb on its own line; other items already name their page.
+    // A task written in a note shows that note; other items already name their page.
     const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
-    if (path) this.topic(main.insertBefore(node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"), bar), { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
+    if (path) this.topic(meta, { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
+    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (archived) {
       // An acknowledged reminder (an earlier build's "Remove from To-do") is archived by Identity and has no Restore.
       if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
-    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-primary").dataset.action = "archive";
-    else this.todoActions(bar, row, data, facts, error);
+    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo)), "mod-primary").dataset.action = "archive";
+    else this.todoActions(bar, row, data, facts, error, menu);
+    if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({})]);
     if (!bar.childElementCount) bar.remove();
-    const toggle = iconButton(actions, "check", read ? "Mark as unread" : "Mark as read", () => plugin.markTodos([row.id], !read), "mod-small");
-    toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(read));
-    if (archived) toggle.remove();
-    if (!archived && !ended) {
-      const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
-        const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-        for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
-        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
-      }, "mod-small");
-      later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
-      iconButton(actions, "archive", "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-small").dataset.action = "archive";
-    }
+    this.overflow(top, menu, error);
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
     if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
+  // The overflow button: a menu of [label, icon, run] entries.
+  overflow(parent, entries, error) {
+    if (!entries.length) return;
+    const button = iconButton(parent, "more-horizontal", "More actions", event => {
+      const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
+      for (const [label, icon, run] of entries) menu.addItem(entry => entry.setTitle(t(label)).setIcon(icon).onClick(() => { try { run(); } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); } }));
+      menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 });
+    }, "mod-small orbit-notify-overflow");
+    button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
+  }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
   // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply, a sync conflict resolved. Progress shows on the button and errors on the row;
-  // an action that finishes the work archives the to-do in the same click.
-  todoActions(bar, row, data, facts, error) {
+  // converted into a task, a vote, a reply, a sync conflict resolved, an update installed. The completing action is the
+  // card's one button; secondary steps go to the overflow menu. Progress shows on the button and errors on the row; an
+  // action that finishes the work archives the to-do in the same click.
+  todoActions(bar, row, data, facts, error, menu) {
     const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
     const add = (id, label, task, { primary = false, icon = "", archive = false } = {}) => {
       const run = this.rowAction(actor, api, error, async control => {
         if ((await task(control)) === false) return;
         plugin.markTodos([row.id], true, { quiet: true });
-        if (archive) plugin.archiveTodos([row.id]);
+        if (archive) plugin.archiveTodos([row.id], data.todo);
       });
-      const button = icon ? iconButton(bar, icon, label, run, "mod-small") : textButton(bar, label, run, primary ? "mod-primary" : "mod-quiet");
-      button.dataset.action = id; return button;
+      if (!primary) { menu.push([label, icon || "arrow-right", () => run({})]); return null; }
+      const button = textButton(bar, label, run, "mod-primary"); button.dataset.action = id; return button;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
       // The steps the reader may take now (Identity's next), through the shared review buttons: the first is primary; each
       // updates the review decision, the page's status and its banner, guarded by the state shown here. A verdict archives.
       if (facts.review) reviewUi().reviewSteps(bar, facts.review, { app: this.app, report: (text, tone) => { this.live(error, ".orbit-notify-row-error").textContent = tone === "error" ? text : ""; },
-        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id]); } });
+        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id], data.todo); } });
       else error.textContent = t("Update and enable Orbit Identity first.");
-      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row));
+      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { icon: "file-text" });
     } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
       add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
       // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
-      if (!row.due) textButton(bar, "Set due date", event => {
-        const anchor = event.currentTarget;
+      if (!row.due) menu.push(["Set due date", "calendar", () => {
+        const anchor = bar.querySelector('[data-action="complete"]') || bar;
         try {
           plugin.pickDue(anchor, row, due => this.rowAction(actor, api, error, async () => {
             await plugin.setDue(actor, api, row.targetId, due); plugin.markTodos([row.id], true, { quiet: true });
-          })({ currentTarget: this.live(anchor, '[data-action="due"]') }));
+          })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
-      }, "mod-quiet").dataset.action = "due";
+      }]);
     } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
     else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
     else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "release-update") {
+      // Copying the prompt is the step that leads to the update; the button confirms in place.
+      const copy = add("copy", "Copy update prompt", async control => {
+        await plugin.copyReleasePrompt(row.targetId);
+        if (control) { control.textContent = t("Copied"); setTimeout(() => { if (control.isConnected) control.textContent = t("Copy update prompt"); }, 2000); }
+        return false;
+      }, { primary: true });
+      if (copy) copy.dataset.action = "copy";
+      textButton(bar, "View release notes", this.rowAction(actor, api, error, () => plugin.openRelease(row.targetId, "notes")), "mod-quiet").dataset.action = "notes";
+      add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
+      add("restart", "Restart Obsidian", async () => { await plugin.restartObsidian(); return false; }, { icon: "rotate-ccw" });
+    }
     else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     if (row.kind === "page") {
-      node(bar, "span", undefined, "orbit-ui-spacer");
       add("history", "Review trajectory", () => plugin.openHistory(path), { icon: "git-graph" });
       if (typeof plugin.boardApi()?.openReviews === "function") add("board", "View on the board", () => plugin.boardApi().openReviews(path), { icon: "kanban-square" });
     }
@@ -702,7 +792,15 @@ class NotifySettings extends PluginSettingTab {
     this.errorEl = node(container, "p", "", "orbit-notify-settings-error"); this.errorEl.setAttribute("role", "alert");
     if (!plugin.delivery) { this.errorEl.textContent = t(plugin.lastError || "Notification state is unavailable. Preserve local data and review it before restarting."); return; }
     const state = plugin.delivery.state, save = patch => this.run(async () => { await plugin.delivery.settings(patch); await plugin.refresh(); });
-    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).onChange(onChange));
+    // Preferences are team settings (Orbit Sync shares them from the maintainers' devices). When Orbit Sync says this
+    // member cannot edit them, they show locked with who manages them; the banner test and permission stay per device.
+    const team = plugin.teamSettings(), locked = Boolean(team?.managed && team.editable === false);
+    if (team?.managed) {
+      const names = (Array.isArray(team.maintainers) ? team.maintainers : []).filter(validLogin).map(login => `@${login}`).join("、");
+      const note = node(container, "div", undefined, "orbit-notify-team"); glyph(note, locked ? "lock" : "users", "");
+      node(note, "span", locked ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") }) : t("Team settings: your changes here apply to every member."));
+    }
+    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked).onChange(onChange));
     new Setting(container).setName(t("System banners")).setHeading();
     toggle("Show system banners", "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.", state.enabled, value => save({ enabled: value }));
     this.check = new Setting(container).setName(t("Banner test")); this.renderCheck();
@@ -713,12 +811,14 @@ class NotifySettings extends PluginSettingTab {
     for (const [kind, name, description] of KIND_SETTINGS) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
     new Setting(container).setName(t("Grouping")).setHeading();
     new Setting(container).setName(t("Fold window (minutes)")).setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
-      .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
+      .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
     new Setting(container).setName(t("Git activity")).setHeading();
     new Setting(container).setName(t((FEED_STATUS[plugin.feed?.status?.state] || FEED_STATUS.idle)[0])).setDesc(plugin.feedDetails())
       .addExtraButton(control => control.setIcon("refresh-cw").setTooltip(t("Refresh")).onClick(() => this.run(async () => { await plugin.refresh({ force: true }); this.display(); })));
-    node(container, "p", t("The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device."), "setting-item-description orbit-notify-settings-note");
+    node(container, "p", t("Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written."), "setting-item-description orbit-notify-settings-note");
   }
+  // Re-renders when the team settings or their management changed, if the tab is open.
+  refreshTeam() { if (this.containerEl?.isConnected && this.containerEl.childElementCount) this.display(); }
   // The banner test: only a person can tell whether macOS or Windows showed the banner, so the answer is remembered per device.
   renderCheck() {
     const setting = this.check, plugin = this.plugin, os = platform(), check = plugin.device.check;
@@ -741,12 +841,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.delivery = new NotificationDelivery({ state: saved ?? initialState(), save: state => this.saveData(state),
         notify: input => this.notifier.notify(input), current: (actor, api) => this.current(actor, api), facts: (row, activity, api) => this.bannerFacts(row, activity, api),
         preview: (row, activity, api) => this.previewText(row, activity, api),
-        open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); } });
-      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml });
+        open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); },
+        // The account decides what another device already told the member (banners skip it) and shares snoozes.
+        shared: {
+          seen: (id, activity) => { const store = this.store(); return store.get(`b:${id}`) === 1 || (activity ? store.get(`r:${id}`) === 1 : store.get(`t:${id}`) === 1); },
+          snooze: id => { const store = this.store(), until = store.get(`z:${id}`); return Number.isSafeInteger(until) ? { until, at: store.stamp(`z:${id}`) } : null; },
+          deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
+          delivered: ids => { const values = {}; for (const id of ids) values[`b:${id}`] = 1; try { this.store().setMany(values); } catch { /* Banners still went out. */ } },
+        } });
+      // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
+      // start counts as read, so the rebuilt history arrives without a flood of unread rows.
+      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml,
+        onStart: actor => { const store = this.store(actor); if (!Number.isSafeInteger(store.get("feed:readBefore"))) store.set("feed:readBefore", Date.now()); } });
     } catch { this.lastError = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent."; }
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
-    this.addSettingTab(new NotifySettings(this.app, this));
+    this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
     this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
     this.addCommand({ id: "open-inbox", name: t("Open notification inbox"), callback: () => { void this.run(() => this.openInbox()); } });
     this.addCommand({ id: "request-permission", name: t("Enable system notifications"), callback: () => { void this.run(() => this.permission()); } });
@@ -754,6 +864,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
+    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     // Review requests live in front matter, which can change before Identity rescans the page.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule();
@@ -768,16 +880,33 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.schedule();
     });
   }
+  // Orbit Sync rewrote data.json with the team's preferences (enabled, previews, fold windows, kinds). They apply at once;
+  // this device's delivery state (`schema`, `actors`) stays as it is in memory. Calling it again changes nothing.
+  async onExternalSettingsChange() {
+    if (!this.active || !this.delivery) return;
+    let saved = null;
+    try { saved = await this.loadData(); } catch { return; }
+    if (!saved || typeof saved !== "object") return;
+    const state = this.delivery.state, patch = {};
+    for (const key of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (Object.hasOwn(saved, key) && saved[key] !== state[key]) patch[key] = saved[key];
+    if (saved.kinds && typeof saved.kinds === "object" && JSON.stringify({ ...state.kinds, ...saved.kinds }) !== JSON.stringify(state.kinds)) patch.kinds = saved.kinds;
+    if (!Object.keys(patch).length) return;
+    try { await this.delivery.settings(patch); } catch (error) { this.lastError = error?.message || "Invalid notification preferences."; }
+    this.settingsTab?.refreshTeam?.(); this.changed();
+  }
+  // Orbit Sync's view of Notify's team settings: { managed, editable, maintainers, local }, or null without Orbit Sync.
+  teamSettings() { try { const value = this.syncApi()?.teamSettings?.(this.manifest?.id || "orbit-notify"); return value && typeof value === "object" ? value : null; } catch { return null; } }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 ? api : null; }
   boardApi() { const api = this.app.plugins?.plugins?.["orbit-board"]?.api; return api?.version === 1 ? api : null; }
   current(actor, api) { return this.active && this.provider() === api && api?.getActor() === actor && !api.errors().length && !api.workspace?.scopeError && !(api.workspace?.diagnostics || []).length; }
   async snapshot() {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor);
+    await this.ensureAccount(actor, api);
+    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts] };
+    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts, ...releases] };
   }
   syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
   // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
@@ -807,95 +936,303 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
     return result;
   }
+  // Release records (`Agent/collaboration/releases/<tool>-v<version>.json`), written by a maintainer when a suite release is
+  // installed. A record counts only when its `by` is a maintainer in tools/obsidian/sync.json and the Git author of the
+  // commit that added the file is that maintainer. Parsed records are cached by file stamp; Git is only read.
+  async releases() {
+    const adapter = this.app?.vault?.adapter, folder = `${STORE}/releases`, cache = (this.releaseCache ||= new Map());
+    try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
+    let maintainers = [];
+    try { const config = JSON.parse(await adapter.read("tools/obsidian/sync.json")); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
+    if (!maintainers.length) return [];
+    let files = [];
+    try { files = ((await adapter.list(folder)).files || []).filter(path => RELEASE_FILE.test(path.slice(folder.length + 1))).sort().slice(-50); } catch { files = []; }
+    const found = [];
+    for (const path of files) {
+      try {
+        const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
+        let entry = cache.get(path);
+        if (entry?.stamp !== stamp) {
+          if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
+          const record = validRelease(JSON.parse(await adapter.read(path)), path.slice(folder.length + 1));
+          entry = { stamp, record, author: record ? await this.releaseAuthor(path) : "" };
+          cache.set(path, entry);
+        }
+        if (entry.record && maintainers.includes(entry.record.by) && entry.author === entry.record.by) found.push({ ...entry.record, path });
+      } catch { cache.set(path, { stamp: "", record: null, author: "" }); }
+    }
+    return found;
+  }
+  // The author login of the commit that added a vault file (the oldest entry of its history), or "".
+  async releaseAuthor(path) {
+    const root = this.app.vault.adapter?.getBasePath?.();
+    if (!root) return "";
+    const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
+    const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+    try { return (await git.fileLog(path, 200)).at(-1)?.login || ""; } catch { return ""; } finally { try { git.dispose(); } catch { /* Closed. */ } }
+  }
+  // Whether this device runs every plugin of a release at its version or later. A plugin that is not installed here has
+  // nothing to update; an updated plugin that is still running its old build waits for the restart.
+  upToDate(record) {
+    const plugins = this.app.plugins || {};
+    return Object.entries(record.plugins).every(([id, version]) => {
+      const installed = plugins.manifests?.[id];
+      if (!installed) return true;
+      const running = plugins.plugins?.[id]?.manifest?.version;
+      return compareVersions(installed.version, version) >= 0 && (running === undefined || compareVersions(running, version) >= 0);
+    });
+  }
+  // The update to-dos: the newest release of each tool that this device does not run yet. They complete by themselves.
+  async releaseRows(actor) {
+    const newest = new Map();
+    for (const record of await this.releases()) { const top = newest.get(record.tool); if (!top || compareVersions(record.version, top.version) > 0) newest.set(record.tool, record); }
+    return [...newest.values()].filter(record => !this.upToDate(record)).map(record => ({ id: rowId(actor, "release-update", record.tool, record.version), kind: "release", targetId: record.path,
+      category: "release-update", reason: "Update available", title: record.title, sourcePath: record.notes || "", due: "", sender: record.by }));
+  }
+  // One activity row per member and release; the maintainer who published it gets none. Releases older than a week (a new
+  // device's first look) arrive quietly.
+  async ingestReleases(actor, api) {
+    if (!this.delivery) return;
+    const rows = (await this.releases()).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
+      kind: "release", reason: "release-published", sender: record.by, senders: [record.by], path: record.path, line: 0, at: Date.parse(record.at), count: 1 }));
+    if (!rows.length) return;
+    const fresh = rows.filter(row => Date.now() - row.at < 7 * DAY), old = rows.filter(row => Date.now() - row.at >= 7 * DAY);
+    if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);
+    if (old.length) await this.delivery.ingest(actor, { rows: old, quiet: true }, api);
+  }
+  releaseOf(path) { const entry = this.releaseCache?.get(path); return entry?.record ? { ...entry.record, path } : null; }
+  // Opens a release's fix record (which = "notes") or its update guide ("guide").
+  async openRelease(path, which = "notes") {
+    const record = this.releaseOf(path), target = record?.[which];
+    if (!target) throw new Error("This release record is no longer available.");
+    if (!this.allowed(target)) throw new Error("This page is no longer available.");
+    return revealInNote(this.app, { path: target });
+  }
+  // The agent prompt of a release: the one ```text block of its update guide.
+  async releasePrompt(path) {
+    const record = this.releaseOf(path), file = record?.guide ? this.app.vault.getAbstractFileByPath(record.guide) : null;
+    if (!file || file.extension !== "md" || !this.allowed(record.guide)) throw new Error("The update guide is not available yet.");
+    const blocks = [...(await this.app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").matchAll(/^```text[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm)];
+    if (blocks.length !== 1) throw new Error("The update guide must hold exactly one text block with the prompt.");
+    return blocks[0][1];
+  }
+  async copyReleasePrompt(path) {
+    const text = await this.releasePrompt(path);
+    const clipboard = globalThis.navigator?.clipboard;
+    if (typeof clipboard?.writeText !== "function") throw new Error("The clipboard is unavailable.");
+    await clipboard.writeText(text);
+  }
+  // Restarting reloads every plugin with its new build; it asks first.
+  restartObsidian() {
+    return new Promise(resolve => {
+      const modal = new Modal(this.app);
+      modal.titleEl.setText(t("Restart Obsidian?"));
+      modal.contentEl.createEl("p", { text: t("Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.") });
+      const bar = modal.contentEl.createDiv({ cls: "modal-button-container" });
+      const go = bar.createEl("button", { text: t("Restart"), cls: "mod-cta" }), cancel = bar.createEl("button", { text: t("Cancel") });
+      go.addEventListener("click", () => { modal.close(); resolve(true); this.app.commands?.executeCommandById?.("app:reload"); });
+      cancel.addEventListener("click", () => { modal.close(); resolve(false); });
+      modal.onClose = () => resolve(false);
+      modal.open();
+    });
+  }
   changed() { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
   async run(action, showError = true) {
     try { return await action(); }
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
-  // Device preferences (the banner test answer, the open tab, the folded groups' open state, the read marks and archive
-  // marks of to-dos, and snapshots of shown to-dos) live in this vault's local storage on this device: data.json keeps its
-  // strict delivery schema, and nothing here is shared. Values from earlier builds load; unknown or invalid entries drop.
+  // Device-local storage (`orbit-notify-device`) keeps only what belongs to this device: the banner test answer, which
+  // accounts it migrated, and the titles of shown to-dos (titles are the member's view of shared records and never enter
+  // account state). Values from earlier builds load; their marks move to account state once (migrate).
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
     const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
-    const open = value?.readOpen, stamps = field => Object.entries(map(field)).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at >= 0);
-    const snapshots = Object.entries(map("snapshots")).map(([id, item]) => snapshotOf(id, item)).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, SNAPSHOT_MAX);
-    return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0, tab: value?.tab === "todo" ? "todo" : "activity",
-      readOpen: { activity: open?.activity === true, archived: open?.archived === true },
-      todoRead: Object.fromEntries(stamps("todoRead").slice(-READ_MAX)), archived: Object.fromEntries(stamps("archived").slice(-SNAPSHOT_MAX)),
-      snapshots: Object.fromEntries(snapshots.map(item => [item.id, item])) };
+    const titles = Object.entries(map("titles")).filter(([id, title]) => HASH.test(id) && typeof title === "string").slice(-SNAPSHOT_MAX).map(([id, title]) => [id, title.slice(0, 300)]);
+    return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
+      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles),
+      // What earlier builds kept here, read once by migrate().
+      legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
+    const { legacy, ...kept } = this.device;
     try {
-      if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, this.device);
-      else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(this.device));
+      if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
+      else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(kept));
     } catch { /* The choice holds for this session. */ }
     if (!quiet) this.changed();
   }
-  // A to-do's read mark is device-local: reading never completes it, so it stays listed until its work is done.
-  todoRead(id) { return Object.hasOwn(this.device.todoRead, id); }
-  markTodos(ids, read, options = {}) {
-    const marks = { ...this.device.todoRead }, now = Date.now(); let changed = false;
-    for (const id of ids) {
-      if (read && !Object.hasOwn(marks, id)) { marks[id] = now; changed = true; }
-      else if (!read && Object.hasOwn(marks, id)) { delete marks[id]; changed = true; }
+  // The member's account state (namespace `notify`): what every device of one GitHub account must agree on. Keys:
+  // `r:<row>` activity read (1) or unread (0) · `feed:readBefore` rows up to this time count as read · `t:<id>` to-do read ·
+  // `a:<id>` and `as:<subject>` to-do archived at (ms) · `s:<id>` content-free snapshot of a shown to-do · `z:<id>` snoozed
+  // until (ms) · `b:<id>` banner delivered · `ui:tab`, `ui:open:<group>` the inbox's tab and folded groups.
+  // The loaded account (ensureAccount follows the current actor on every snapshot and refresh), else memory.
+  store(actor = this.account?.login) {
+    if (this.account?.login === actor && this.account.store) return this.account.store;
+    return this.memoryStore || (this.memoryStore = memoryStore());
+  }
+  async ensureAccount(actor, api) {
+    if (!validLogin(actor || "")) return null;
+    if (this.account?.login === actor) { await this.account.ready; return this.account.store; }
+    const previous = this.account; this.account = null;
+    if (previous?.store?.dispose) void previous.store.dispose();
+    let device = null;
+    try { device = api?.deviceId?.() || null; } catch { device = null; }
+    device ||= deviceIdOf(this.app);
+    let store = null;
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, onChange: () => { this.changed(); this.schedule(); } }); }
+    catch (error) { console.error("Orbit Notify account state", error); store = null; }
+    // Without a device ID (Identity not ready), marks live in memory for this session.
+    const entry = { login: actor, store: store || memoryStore(), ready: null };
+    entry.ready = (async () => { try { await entry.store.load(); } catch { /* An unreadable store counts as empty. */ } this.migrate(actor, entry.store); })();
+    this.account = entry; await entry.ready;
+    return entry.store;
+  }
+  // Moves this device's marks of earlier builds into account state once per account: read marks of activity rows whose
+  // IDs did not change, to-do read marks, archive marks, snapshots (titles stay local), snoozes, the open tab and groups.
+  // Older values never override newer ones from other devices (each keeps its own time).
+  migrate(actor, store) {
+    this.device ||= this.loadDevice();
+    if (this.device.migrated[actor] || !store?.setMany) return;
+    const legacy = this.device.legacy || {}, now = Date.now(), at = value => (Number.isSafeInteger(value) && value > 0 && value <= now ? value : now), stable = new Set(["mention", "comment", "decision"]);
+    const writes = [];
+    const put = (key, value, time = now) => { if (store.stamp(key) < time) writes.push([key, value, time]); };
+    for (const [id, time] of Object.entries(legacy.todoRead || {})) if (HASH.test(id)) put(`t:${id}`, 1, at(time));
+    for (const [id, time] of Object.entries(legacy.archived || {})) if (HASH.test(id)) put(`a:${id}`, at(time), at(time));
+    for (const [id, item] of Object.entries(legacy.snapshots || {})) {
+      const snap = snapshotOf(id, item);
+      if (!snap) continue;
+      put(`s:${id}`, shareable(snap), at(snap.at));
+      if (snap.title && !this.device.titles[id]) this.device.titles[id] = snap.title;
+      if (Number.isSafeInteger(snap.archivedAt)) put(`a:${id}`, snap.archivedAt, at(snap.archivedAt));
     }
-    if (changed) this.saveDevice({ todoRead: marks }, options);
+    if (legacy.tab === "todo") put("ui:tab", "todo", 1);
+    for (const group of ["activity", "archived"]) if (legacy.readOpen?.[group] === true) put(`ui:open:${group}`, true, 1);
+    const bucket = this.delivery?.state.actors[actor];
+    for (const row of bucket?.inbox || []) if (row.read && (stable.has(row.kind) || row.reason === "assigned-task")) put(`r:${row.id}`, 1, at(row.at));
+    for (const [id, entry] of Object.entries(bucket?.receipts || {})) if (entry.status === "snoozed" && entry.until > now) put(`z:${id}`, entry.until, at(entry.at));
+    for (const [key, value, time] of writes) { try { store.set(key, value, time); } catch { /* A malformed legacy value is skipped. */ } }
+    this.saveDevice({ migrated: { ...this.device.migrated, [actor]: true } }, { quiet: true });
+  }
+  // The inbox's tab and folded groups follow the account.
+  tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
+  setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
+  groupOpen(group) { return this.store().get(`ui:open:${group}`) === true; }
+  setGroupOpen(group, open) { if (this.groupOpen(group) !== open) this.store().set(`ui:open:${group}`, open); }
+  // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
+  activityRead(row, store = this.store()) {
+    const mark = store.get(`r:${row.id}`);
+    if (mark === 1 || mark === 0) return mark === 1;
+    const before = store.get("feed:readBefore");
+    return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+  }
+  activity(actor) { const store = this.store(actor); return (this.delivery?.inbox(actor) || []).map(row => ({ ...row, read: this.activityRead(row, store) })); }
+  markActivity(ids, read) {
+    const store = this.store(), values = {};
+    for (const id of ids) if (HASH.test(id)) values[`r:${id}`] = read ? 1 : 0;
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
+  }
+  // A to-do's read mark follows the account: reading never completes it, so it stays listed until its work is done.
+  todoRead(id) { return this.store().get(`t:${id}`) === 1; }
+  markTodos(ids, read, options = {}) {
+    const store = this.store(), values = {};
+    for (const id of ids) if (HASH.test(id) && this.todoRead(id) !== read) values[`t:${id}`] = read ? 1 : null;
+    if (Object.keys(values).length) store.setMany(values);
+    if (!options.quiet) this.changed();
   }
   // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
   async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor).open.map(row => row.id), true); }
-  // Archiving is a device-local mark, like reading: the work itself is untouched. It also clears the dot.
-  archiveTodos(ids) {
-    const archived = { ...this.device.archived }, now = Date.now();
-    for (const id of ids) if (HASH.test(id) && !Object.hasOwn(archived, id)) archived[id] = now;
+  // Archiving is an account mark, like reading: the work itself is untouched. It also clears the dot. Task and decision
+  // to-dos are archived by subject too (kind, record and category), so a reminder that renews with a new ID (a deadline
+  // that turns overdue, the next step of an unanswered vote) stays archived on every device.
+  archiveTodos(ids, rows = []) {
+    const store = this.store(), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
+    for (const id of ids) {
+      if (!HASH.test(id)) continue;
+      if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
+      const row = byId.get(id) || this.snapshotRow(id);
+      const subject = row && subjectKey(row);
+      if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
+    }
     this.markTodos(ids, true, { quiet: true });
-    this.saveDevice({ archived });
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
   }
   restoreTodo(id) {
-    if (!Object.hasOwn(this.device.archived, id)) return;
-    const archived = { ...this.device.archived }; delete archived[id];
-    this.saveDevice({ archived });
+    const store = this.store(), row = this.snapshotRow(id), subject = row && subjectKey(row), values = {};
+    if (store.get(`a:${id}`) !== undefined) values[`a:${id}`] = null;
+    if (subject && store.get(`as:${subject}`) !== undefined) values[`as:${subject}`] = null;
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
+  }
+  archivedAt(row, store = this.store()) {
+    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined;
+    return Number.isSafeInteger(own) ? own : Number.isSafeInteger(shared) ? shared : undefined;
+  }
+  // A shown to-do as the account remembers it (content-free) with this device's title for it, or null.
+  snapshotRow(id, store = this.store()) {
+    const value = store.get(`s:${id}`);
+    if (!value || typeof value !== "object") return null;
+    return snapshotOf(id, { ...value, title: this.device.titles[id] || value.title || "", at: store.stamp(`s:${id}`) || Date.now() });
   }
   // The To-do tab's rows. Listed reminders are open unless archived. A row shown before and no longer listed (its task
   // done or reassigned, its vote cast or closed, its review approved, its thread resolved, its record deleted) stays open
-  // with its state until it is archived, unless a new reminder about the same subject replaced it (a deadline renews
-  // daily). Acknowledged reminders read as archived. Archive marks and snapshots last 30 days; snapshots are capped.
+  // with its state until it is archived, unless a new reminder about the same subject replaced it. Acknowledged reminders
+  // read as archived. Archive marks of listed to-dos never expire (they are refreshed while listed); snapshots and the
+  // archive marks of to-dos that are no longer listed last 30 days. Release to-dos complete by themselves and leave.
   todoList(rows, api, actor, now = Date.now()) {
-    const listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged), snapshots = { ...this.device.snapshots }, archived = { ...this.device.archived };
-    let dirty = false;
+    const store = this.store(actor), listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged);
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
-    const remember = (row, extra = {}) => {
-      const previous = snapshots[row.id], next = snapshotOf(row.id, { ...previous, ...row, ...extra, at: now });
-      if (!next) return previous;
-      if (!previous || now - previous.at > SNAPSHOT_TOUCH || SNAPSHOT_FIELDS.some(field => previous[field] !== next[field])) { snapshots[row.id] = next; dirty = true; return next; }
-      return previous;
+    const titles = { ...this.device.titles }, writes = {};
+    let titlesDirty = false;
+    const remember = row => {
+      if (row.kind === "release") return;
+      const next = snapshotOf(row.id, { ...row, at: now });
+      if (!next) return;
+      const shared = shareable(next), previous = store.get(`s:${row.id}`);
+      if (JSON.stringify(previous) !== JSON.stringify(shared)) writes[`s:${row.id}`] = shared; else store.touch(`s:${row.id}`);
+      if (next.title && titles[row.id] !== next.title) { titles[row.id] = next.title; titlesDirty = true; }
     };
     const open = [], done = [];
     for (const row of listed) {
       remember(row);
-      if (Object.hasOwn(archived, row.id)) done.push({ ...row, archivedAt: archived[row.id] }); else open.push(row);
+      const archivedAt = this.archivedAt(row, store);
+      if (archivedAt !== undefined) {
+        // Still listed: the archive mark stays (touch refreshes it at most daily, so retention never drops it).
+        store.touch(`a:${row.id}`); const key = subjectKey(row); if (key) store.touch(`as:${key}`);
+        done.push({ ...row, archivedAt });
+      } else open.push(row);
     }
     for (const row of acknowledged) {
-      const kept = remember(row, { archivedAt: snapshots[row.id]?.archivedAt || now });
-      if (kept && now - kept.archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt: kept.archivedAt });
+      remember({ ...row, acknowledged: true });
+      const archivedAt = this.archivedAt(row, store) ?? store.stamp(`s:${row.id}`);
+      if (archivedAt && now - archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt });
     }
-    for (const [id, item] of Object.entries(snapshots)) {
-      if (ids.has(id)) continue;
-      // A reminder acknowledged on this device (Identity's receipt) keeps its archive time in its snapshot.
-      const archivedAt = archived[id] ?? item.archivedAt, stale = now - (archivedAt ?? item.at) >= ARCHIVE_KEEP;
-      if (stale || subjects.has(subject(item))) { delete snapshots[id]; delete archived[id]; dirty = true; continue; }
-      if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor), ...(Object.hasOwn(archived, id) ? {} : { acknowledged: true }) });
+    const kept = [];
+    for (const [key] of store.entries("s:")) {
+      const id = key.slice(2);
+      if (ids.has(id) || !HASH.test(id)) continue;
+      const item = this.snapshotRow(id, store);
+      if (!item) continue;
+      const archivedAt = this.archivedAt(item, store), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
+      if (stale || subjects.has(subject(item)) || item.kind === "release") {
+        writes[key] = null; if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null;
+        if (titles[id]) { delete titles[id]; titlesDirty = true; }
+        continue;
+      }
+      kept.push(item);
+      // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
+      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended: this.endState(item, api, actor) });
+      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor) });
       else open.push({ ...item, ended: this.endState(item, api, actor) });
     }
-    // An archive mark without a listed row or a snapshot has nothing left to show.
-    for (const id of Object.keys(archived)) if (!ids.has(id) && !snapshots[id]) { delete archived[id]; dirty = true; }
-    const kept = Object.values(snapshots).sort((a, b) => b.at - a.at);
-    if (kept.length > SNAPSHOT_MAX) { for (const item of kept.slice(SNAPSHOT_MAX)) delete snapshots[item.id]; dirty = true; }
-    if (dirty) this.saveDevice({ snapshots, archived }, { quiet: true });
+    if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
+    if (Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
+    if (titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
     return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
   }
   // Why a to-do that is no longer listed went away, from the live records.
@@ -928,12 +1265,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return "ended";
   }
-  // Marks of to-dos that are no longer listed fade after two weeks; at most READ_MAX stay, newest first.
-  pruneReadMarks(rows) {
-    const listed = new Set(rows.map(row => row.id)), now = Date.now(), entries = Object.entries(this.device.todoRead);
-    const kept = entries.filter(([id, at]) => listed.has(id) || now - at < READ_KEEP).sort((a, b) => b[1] - a[1]).slice(0, READ_MAX);
-    if (kept.length !== entries.length) this.saveDevice({ todoRead: Object.fromEntries(kept) }, { quiet: true });
-  }
   // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and a mention converted into a
   // task gives way to that task's own to-do.
   todos(rows, api) {
@@ -956,7 +1287,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         const api = this.provider(), actor = api?.getActor();
         if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
         const forced = this.forceFeed; this.forceFeed = false;
-        await this.feed.run(actor, api, { force: forced });
+        await this.ensureAccount(actor, api);
+        const ran = await this.feed.run(actor, api, { force: forced });
+        // A backfill or long catch-up continues in a moment, after this cycle's reminders.
+        if (ran?.more) { clearTimeout(this.moreTimer); this.moreTimer = setTimeout(() => this.schedule(), 1500); }
+        await this.ingestReleases(actor, api);
         // Banners name their items from the journal; the feed reads new events from Git and can run ahead of it.
         if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch { /* The banner then names less. */ } }
         const snapshot = await this.snapshot();
@@ -1021,13 +1356,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
-    const { actor, api } = await this.snapshot(); await this.delivery.markAllRead(actor, api); this.changed();
+    const { actor } = await this.snapshot(); this.markActivity(this.activity(actor).filter(row => !row.read).map(row => row.id), true);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
     const { actor, api, rows } = await this.snapshot();
     if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
-    await this.delivery.snooze(actor, id, milliseconds, rows, api); this.changed();
+    await this.delivery.snooze(actor, id, milliseconds, rows, api);
+    // Every device of the account holds the reminder until then.
+    this.store(actor).set(`z:${id}`, Date.now() + milliseconds); this.changed();
   }
   // Details under a label that already says "Git activity": the last run, the reason of a failure and the cursor.
   feedDetails() {
@@ -1064,6 +1401,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const task = id => { const found = record(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found }; };
     const decision = id => { const found = record(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found }; };
     if (row.kind === "notice") return { kind: "none" };
+    if (row.kind === "release") { const record = this.releaseOf(row.path); return { kind: "release", path: row.path, title: record?.title || "", unavailable: !record }; }
     if (row.kind === "agent") return row.paths?.length ? page(row.paths[0]) : row.decisions?.length ? decision(row.decisions[0]) : row.tasks?.length ? task(row.tasks[0]) : { kind: "none" };
     if (row.kind === "assignment" && row.topicKind === "task") return task(row.topicId);
     if (row.kind === "decision") { const found = decision(row.decisionId || row.topicId); return { ...found, gone: this.gone(api, "decision", found.id, found.unavailable, row.eventId) }; }
@@ -1109,12 +1447,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // target, the item its sentence names (a title, with the section of a page line), the person behind a reminder, a
   // decision's outcome, and context parts ({text, tone} or {size}) such as due date, priority, round, section and size.
   facts(row, activity, api) {
-    const facts = { target: null, item: "", sender: "", outcome: "", archived: false, review: null, context: [] }, add = part => facts.context.push(part);
+    const facts = { target: null, item: "", note: "", section: "", title: "", sender: "", outcome: "", archived: false, review: null, context: [] }, add = part => facts.context.push(part);
     if (activity) {
       const target = facts.target = this.target(row, api);
       if (target.kind === "none") return facts;
+      if (target.kind === "release") {
+        const record = this.releaseOf(row.path);
+        facts.item = facts.title = record?.title || "";
+        if (record?.summary) add({ text: plainTitle(record.summary, 80), fluid: true });
+        return facts;
+      }
       facts.item = target.kind === "page" && !target.unavailable && ["mention", "comment"].includes(row.kind) ? this.located(target.path, row.line) : target.title;
-      if (row.kind === "edit" && !target.unavailable) { const section = this.section(target.path, row.line); if (section) add({ text: t("Section {title}", { title: quote(section) }), fluid: true }); }
+      // The item line: the note and the heading of the row's line (pages), or the task's or decision's title.
+      facts.note = target.title;
+      if (target.kind === "page" && !target.unavailable && ["mention", "comment", "edit"].includes(row.kind) && row.line > 0) facts.section = this.section(target.path, row.line);
       if (row.added || row.removed) add({ size: [row.added || 0, row.removed || 0] });
       if (row.reason === "assigned-task") this.taskContext(record(api, "task", row.topicId)?.values, add);
       if (target.kind === "decision" && !target.gone) {
@@ -1146,7 +1492,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const data = await this.fileTask(row, api);
       if (data) { facts.item = data.title; this.taskContext(data, part => facts.context.push(part)); }
     }
-    return { item: facts.item, sender: facts.sender, outcome: facts.outcome, context: facts.context };
+    // An edit's banner names the section it changed, as the inbox's item line does.
+    const context = row.kind === "edit" && facts.section ? [{ text: t("Section {title}", { title: quote(facts.section) }) }, ...facts.context] : facts.context;
+    return { item: facts.item, title: facts.title, sender: facts.sender, outcome: facts.outcome, context };
   }
   // A task block read from its member file: the Git feed can run ahead of Identity's scan of that file.
   async fileTask(row, api) {
@@ -1284,9 +1632,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const row = this.delivery?.inbox(actor).find(item => item.id === id);
     if (!row) throw new Error("This notification is no longer in the inbox.");
+    if (row.kind === "release") { const result = await this.openRelease(row.path, "notes"); this.markActivity([id], true); return result; }
     const result = row.kind === "notice" ? null : await this.goActivity(row, api);
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    await this.delivery.markRead(actor, [id], api);
+    this.markActivity(row.rows?.map(item => item.id) || [id], true);
     return result;
   }
   async goActivity(row, api) {
@@ -1337,7 +1686,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (target.kind === "task") await this.openTask(target.id);
     else if (target.kind === "decision") await this.openDecision(target.id);
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api);
-    if (id && this.delivery?.inbox(actor).some(row => row.id === id && !row.read)) await this.delivery.markRead(actor, [id], api);
+    if (id && this.activity(actor).some(row => row.id === id && !row.read)) this.markActivity([id], true);
   }
   // A page at a 1-based line, or at its top (no line).
   async openPath(path, line, api) {
@@ -1382,9 +1731,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!id) return this.openInbox();
     const current = await this.snapshot();
     if (current.api !== api || current.actor !== actor) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
-    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.device.snapshots[id];
+    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.snapshotRow(id);
     if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
     if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true });
+    if (row.kind === "release") return this.openRelease(row.targetId, "notes");
     const path = row.kind === "page" ? row.targetId : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
     if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
     if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
@@ -1446,10 +1796,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const strip = ({ title, summary, ...row }) => row;
     const status = this.feed?.status || {};
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: Object.hasOwn(this.device.archived, row.id) })) };
+      activity: this.activity(actor).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
-    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
+    // Pending account marks are written before the plugin goes.
+    void this.account?.store?.dispose?.(); this.account = null;
     this.app.workspace.detachLeavesOfType(VIEW);
   }
 };
