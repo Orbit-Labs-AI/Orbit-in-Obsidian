@@ -12,9 +12,31 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
+| 0.0.4 | 2026-10-22 | [#63](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/63) | `split-explorer-v0.0.4` | Hidden items shown in Agent by default, a clearer settings page, Simplified Chinese by default |
 | 0.0.3 | 2026-10-19 | [#59](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/59) | `split-explorer-v0.0.3` | Opt-in hidden folders, Git-syncable history and guarded undo/restore, explicit settings drafts |
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
+
+## 0.0.4 — 2026-10-22: hidden items by default and a shorter settings page
+
+### Request
+
+On 2026-10-20 `yhyfhgs` asked for every hidden item, a name starting with a dot, to be visible and managed by the Agent section by default, with no per-device setup, and for the settings page to be easier to read: a status card, the main switches set apart, and defaults and examples for the complex settings. Saved device data had to keep its meaning.
+
+### Decisions
+
+- **Shown by default, with a longer protected list.** The device setting `showHidden` (on by default, also when saved settings lack it) shows every hidden file and folder. This reverses 0.0.3's "an allow list, never everything" at the maintainer's request; the protection grows instead. `protectedPath` refuses `.git`, `.DS_Store` and `Thumbs.db` at any depth, the configured settings folder, and `.split-explorer-history` and Obsidian's `.trash` at the vault root, case-insensitively, before the show list is consulted. Turning the setting off restores 0.0.3's opt-in visibility.
+- **`!` lines reach inside hidden folders.** Obsidian 1.14.4's adapter treats every path below a dot folder as hidden (its check walks all parents), so the wrapped `reconcileDeletion` also sees `.pi/node_modules/...`. A `!` line therefore hides any name it matches from the first dot name on, such as `!node_modules`: the way to keep large dependency or cache folders out. A positive line still has to match each dot name when the switch is off, as in 0.0.3.
+- **A default section after the rules.** `hiddenSection` (Agent by default) places the outermost hidden item, the first name with a dot on its path, when no property or rule does; what is inside follows it like any folder's contents. The order is property, rules, hidden default, folder, Human. The default applies only to items shown by default: an item a show line names keeps that line's 0.0.3 meaning and is placed by rules and folder. That keeps saved "Show in Human" choices, which relied on the root being Human and wrote no rule, where they were. **Check an item** explains both cases.
+- **Exceptions are explicit both ways.** Root folders offer Default, Show in Agent, Show in Human and Hidden. Hidden always writes a `!/path` line and a section a `/path` line, so a choice holds whichever way the switch is set; a section also moves the folder with a rule line when needed, as any move does. Default drops the folder's literal show lines and, through an ordinary recorded move, the literal rule lines naming it. A 0.0.3 Hidden choice that only removed a line cannot be told apart from no choice, so such a folder is shown after the update.
+- **Unloading removes outermost items only.** Obsidian's folder deletion removes every descendant, so turning the plugin off queues one deletion per outermost hidden item rather than one per indexed file.
+- **A settings page in groups of different weight.** A status card and a "Core features" group with an accent border, larger bold titles and one normal-size sentence come first; classification, hidden items, history, Git and the language follow. Complex settings show their default and two to four examples in a native `<details>` element, reusing the pattern examples. Drafts keep their explicit Save and Discard.
+
+### Open
+
+- Hidden trees are indexed whole, with no size limit or warning: a `node_modules` below a dot folder enters the vault until a `!` line or Hidden excludes it, and finding hidden items lists every folder on disk at startup and after each hidden-item settings change.
+- Shown hidden files are visible to other plugins on the device, including files with secrets such as `.env`, unless excluded.
+- These changes have not been checked inside Obsidian; see the [test record](testing.md).
 
 ## 0.0.3 — 2026-10-19
 

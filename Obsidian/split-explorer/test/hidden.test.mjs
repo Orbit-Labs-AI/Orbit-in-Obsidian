@@ -29,8 +29,8 @@ test("a name shows hidden items with that name at any depth, a path only that on
 test("each hidden name on the way needs a line, and ! hides a match again", () => {
   assert.equal(shown([".claude"], ".claude/.cache/state.json"), false);
   assert.equal(shown([".claude", ".cache"], ".claude/.cache/state.json"), true);
-  assert.equal(shown([".claude", ".DS_Store"], ".claude/.DS_Store"), true);
-  assert.equal(shown([".claude"], ".claude/.DS_Store"), false);
+  assert.equal(shown([".claude", ".env"], ".claude/.env"), true);
+  assert.equal(shown([".claude"], ".claude/.env"), false);
   assert.equal(shown([".github", "!/Archive/.github"], "Archive/.github"), false);
   assert.equal(shown([".github", "!/Archive/.github"], ".github"), true);
 });
@@ -77,12 +77,12 @@ test("a trailing slash makes no difference to the show list", () => {
 
 test("showing or hiding adds a line only when the others would not already do it", () => {
   assert.deepEqual(linesForShow([], ".claude", true), ["/.claude"]);
-  assert.deepEqual(linesForShow(["/.claude"], ".claude", false), []);
+  assert.deepEqual(linesForShow(["/.claude"], ".claude", false), ["!/.claude"], "hiding is explicit, since hidden items can be shown by default");
   assert.deepEqual(linesForShow([".claude"], ".claude", true), [".claude"], "a name already shows it");
   assert.deepEqual(linesForShow([".claude"], ".claude", false), [".claude", "!/.claude"], "other folders named .claude stay");
   assert.deepEqual(linesForShow(["!/.claude", ".github"], ".claude", true), [".github", "/.claude"]);
   assert.deepEqual(linesForShow([".claude", "!/.claude"], ".claude", true), [".claude"], "the name shows it once the ! line goes");
-  assert.deepEqual(linesForShow(["/.CLAUDE/"], ".claude", false), [], "an earlier spelling goes");
+  assert.deepEqual(linesForShow(["/.CLAUDE/"], ".claude", false), ["!/.claude"], "an earlier spelling goes");
 });
 
 // A stand-in for Obsidian's file system adapter: reconcileFileInternal indexes a path, or

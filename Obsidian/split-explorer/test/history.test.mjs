@@ -370,7 +370,7 @@ test("entries are described in the reader's language", () => {
   assert.equal(describeEntry(future, byId), "A change from a newer version of Split Explorer");
 
   const chinese = loadPlugin(["describeEntry"], { locale: "zh" });
-  assert.equal(chinese.describeEntry(move, byId), "移到 Agent 区：A、B、C 等 4 项");
+  assert.equal(chinese.describeEntry(move, byId), "移到 智能体 区：A、B、C 等 4 项");
   assert.equal(chinese.describeEntry(device, byId, "bbbbbb"), "编辑了本设备的规则（+1 −0）");
 });
 
