@@ -31,7 +31,7 @@
 - 设备就绪：布局就绪后，每台设备在记录缺失或版本变化时，把自己的版本写入 `Agent/collaboration/devices/<login>--<device>.json`（随机设备 ID 保存在 Obsidian 本地存储 `orbit-identity-device` 中）。`api.readiness()` 返回 `{ready, waiting, devices, members}`，列出每位成员的设备及其使用该版本首次记录的时间（`recordedAt`）；无效记录和路径指向仓库之外的记录会被忽略并显示状态问题。旧版本的设备从不写入就绪记录。
 - `api.tiebreak(id, choice)`：单选投票截止时平票，拍板成员所作的选择（决策格式 2），此后每台设备都把它显示为该投票的结果。
 
-- 开启 Orbit Sync：存在 `<config>/plugins/orbit-sync/manifest.json` 而 Orbit Sync 未开启时，Identity 在界面加载完成后为每次会话开启一次；失败时作为状态问题显示。
+- 开启 Orbit Sync：存在 `<config>/plugins/orbit-sync/manifest.json` 而 Orbit Sync 未开启时，Identity 在界面加载完成后为每次会话开启一次；失败时作为状态问题显示。Orbit Sync 已开启却未能加载时，Identity 会提示并提供**改由 Obsidian Git 同步**，恢复 Obsidian Git 的自动同步。
 - `api.purge(kind, id, {expectedHeads})` 用 `Agent/collaboration/purged/` 中不含内容的回执，让你自己的评论（连同其回复及这些评论的回应）或决策（连同其选票和讨论）从所有视图中隐藏，并返回被隐藏的 `kind/id` 键；事件仍留在仓库和 Git 中。`api.hidden`、`api.receipts` 和 `api.restore` 用于查看和撤销删除，`api.archive`／`api.unarchive` 归档你自己的决策（只读，单独列出）。删除或恢复任务评论时，会立即重写该任务在成员任务文档中的评论列表；恢复决策时会重新创建其引用笔记。JSON 请求 `journal.receipts` 和 `journal.restore` 列出删除记录并撤销操作者本人的删除。
 - Agent 页面审阅：`api.reviews`（`list`、`get`、`transition`、`timeline`、`ensureDecision`）把每个页面的审阅状态保存在其 front matter 和红色的“Agent 撰写”横幅中，把每次审阅意见记录在审阅决策上，并把页面的 Git 提交、审阅意见和评论汇集为时间线。新增事件 `orbit-reviews:changed`，以及 JSON 请求 `review.list`、`review.timeline`、`review.request` 和 `review.revised`。
 - `task.accept` 接受可选的 `values`（标题、说明、负责人、优先级、截止日期、标签、项目、周期、状态），并先固定提及的原文。

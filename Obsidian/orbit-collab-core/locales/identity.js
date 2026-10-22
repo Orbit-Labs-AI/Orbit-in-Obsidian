@@ -341,4 +341,8 @@ module.exports = {
   // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
   "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
   "Obsidian did not load it.": "Obsidian 未能加载它。",
+  "Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.": "Orbit Sync 已开启但未能加载，本设备目前不会同步。在 Orbit Sync 修复前，可改由 Obsidian Git 同步。",
+  "Let Obsidian Git sync": "改由 Obsidian Git 同步",
+  "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
+  "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
 };

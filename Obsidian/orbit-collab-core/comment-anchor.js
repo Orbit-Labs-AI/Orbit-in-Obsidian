@@ -27,18 +27,28 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 
 // Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
 // note costs a few linear scans per thread, never a quadratic one.
-const MAX_HITS = 1000, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, NEAR_SCORE = 4, SIMILAR = 0.5;
+//
+// Each basis (the record anchor or a position hint) proposes candidate spans: exact occurrences of its quote, the text
+// between its surviving prefix and suffix context, or (when no pair meets) an approximate match beside one context.
+// A candidate scores the context it kept plus how much its text resembles the quote. Position never decides between
+// candidates: equal scores are ambiguous, so identical template blocks or copied paragraphs are never guessed.
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-// Words, and single CJK characters (CJK text has no spaces between words).
-const TOKEN = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+// Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
+const RANK = { mapped: 2, confirmed: 1 };
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
   if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
   return cache;
 }
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+// Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
+const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
 function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
@@ -59,68 +69,76 @@ function lastHeadingEnd(region) {
   for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
   return end;
 }
-const nearness = (at, expected, length) => NEAR_SCORE * Math.max(0, 1 - Math.abs(at - expected) / Math.max(2000, length * 0.1));
-function attached(text, from, to, exact) {
-  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to) };
+// Tokens with their offsets: words, and adjacent pairs of CJK characters (a lone CJK character is its own token).
+function tokenList(text, base = 0) {
+  const tokens = [];
+  for (const match of text.matchAll(TOKEN)) {
+    const value = match[0], at = base + match.index;
+    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    const chars = Array.from(value);
+    let offset = at;
+    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
+  }
+  return tokens;
+}
+function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
+function likeness(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
+  return 2 * shared / (a.size + b.size);
+}
+function attached(text, from, to, exact, strong = exact) {
+  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong };
   if (to === from) result.deleted = true;
   return result;
 }
-function validBasis(basis) {
+function validBasis(basis, hash) {
   return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length;
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
+    && (basis.anchorHash === undefined || basis.anchorHash === hash);
 }
-
-// 1. Exact quote occurrences: a unique one attaches; several are scored by context and closeness.
-function byQuote(text, basis) {
-  const quote = basis.quote, hits = [];
-  for (let at = text.indexOf(quote); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(quote, at + 1)) hits.push(at);
-  if (!hits.length) return null;
-  const scored = hits.map(at => {
-    const before = text.slice(Math.max(0, at - basis.prefix.length), at), after = text.slice(at + quote.length, at + quote.length + basis.suffix.length);
-    const context = commonSuffix(basis.prefix, before) + commonPrefix(basis.suffix, after);
-    return { at, context, score: context + nearness(at, basis.from, text.length) };
-  }).sort((a, b) => b.score - a.score || a.at - b.at);
-  const [best, second] = scored, short = quote.trim().length < SHORT_QUOTE;
-  // A short quote occurs by chance: it needs some of its context, even when it is unique.
-  if (hits.length === 1) return !short || best.context >= MIN_CONTEXT ? attached(text, best.at, best.at + quote.length, false) : null;
-  if (best.context >= MIN_CONTEXT && best.score - second.score >= CLEAR_LEAD) return attached(text, best.at, best.at + quote.length, false);
-  return { status: "ambiguous" };
+// Hits of `needle` (up to MAX_HITS; `overflow` past it). In repetitive text only one edge of a run of hits counts.
+function hitsOf(text, needle, keepLast) {
+  const hits = [];
+  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
+  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
 }
-// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), nearest to `expected`
-// first. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits there are
-// tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
-function contextEnds(text, prefix, expected) {
-  if (!prefix) return [0];
+// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), each with the context
+// length that matched. A quote found past the hit cap is ambiguous; a context piece found that often says nothing. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits
+// there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
+function contextEnds(text, prefix) {
+  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
   for (const skip of SKIPS) for (const size of TAILS) {
     if (size + skip > prefix.length) continue;
-    const tail = prefix.slice(prefix.length - size - skip, prefix.length - skip), hits = [];
-    for (let at = text.indexOf(tail); at !== -1 && hits.length < 200; at = text.indexOf(tail, at + 1)) hits.push(at);
-    // In repetitive text (a run of one character) only the last hit of a run touches the passage.
-    const found = hits.filter((at, i) => hits[i + 1] !== at + 1).map(at => at + size + skip);
-    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
+    // A context piece found everywhere (past the hit cap) locates nothing.
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
   }
-  return prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [prefix.length] : [];
+  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
 }
-function contextStarts(text, suffix, expected) {
-  if (!suffix) return [text.length];
+function contextStarts(text, suffix) {
+  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
   for (const skip of SKIPS) for (const size of TAILS) {
     if (size + skip > suffix.length) continue;
-    const head = suffix.slice(skip, skip + size), hits = [];
-    for (let at = text.indexOf(head); at !== -1 && hits.length < 200; at = text.indexOf(head, at + 1)) hits.push(at);
-    const found = hits.filter((at, i) => hits[i - 1] !== at - 1).map(at => Math.max(0, at - skip));
-    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
   }
-  return suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [text.length - suffix.length] : [];
+  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
 }
-function tokensOf(text) {
-  const counts = new Map(); let size = 0;
-  for (const match of text.matchAll(TOKEN)) { counts.set(match[0], (counts.get(match[0]) || 0) + 1); size++; }
-  return { counts, size };
+// A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
+// next item's indentation).
+function trimmed(text, from, to, quote) {
+  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
+  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
+  return [from, to];
 }
-// The window beside one surviving context whose tokens best match the old quote (Dice coefficient, grown one token at
-// a time, so the cost stays linear in the bounded window).
-function approximate(text, basis, edge, forward) {
-  const quote = tokensOf(basis.quote);
+// The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
+// stays linear in the bounded window).
+function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
   const reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
@@ -129,7 +147,7 @@ function approximate(text, basis, edge, forward) {
     if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
     else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
   }
-  const tokens = [...region.matchAll(TOKEN)].map(match => ({ value: match[0], from: base + match.index, to: base + match.index + match[0].length }));
+  const tokens = tokenList(region, base);
   if (!forward) tokens.reverse();
   const seen = new Map(); let shared = 0, best = null;
   for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
@@ -140,56 +158,118 @@ function approximate(text, basis, edge, forward) {
     if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
   }
   if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at } : { from: best.at, to: edge };
+  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
-// 2. The quote changed: the text between the surviving prefix and suffix contexts, or an approximate match beside one.
-function byContext(text, basis) {
-  const matterEnd = frontMatterEnd(text), maxGap = 4 * basis.quote.length + 200;
-  const ends = contextEnds(text, basis.prefix, basis.from), starts = contextStarts(text, basis.suffix, basis.from + basis.quote.length);
-  let best = null;
-  for (const from of ends.slice(0, 20)) for (const to of starts.slice(0, 20)) {
-    // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
-    if (to < from ? from - to > 8 : to - from > maxGap || !plausibleGap(text, from, to, basis, matterEnd)) continue;
-    const cost = Math.abs((to - from) - basis.quote.length) + Math.abs(from - basis.from) / 64;
-    if (!best || cost < best.cost) best = to < from ? { from: to, to, cost } : { from, to, cost };
+// Every plausible place of one basis, scored. Returns { found } (the clear best), { ambiguous: true } or null.
+function locateBasis(text, basis, matterEnd, memo) {
+  // Hints of one thread mostly share their quote and context: each search runs once per resolve.
+  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
+  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
+  let overflow = false;
+  const offer = (from, to, score, strong, exact = false) => {
+    const key = `${from}:${to}`, old = candidates.get(key);
+    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    else if (exact) old.exact = true;
+  };
+  if (basis.quote) {
+    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    for (const at of found.hits) {
+      const end = at + basis.quote.length;
+      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      // A short quote occurs by chance: it needs some of its context, even when it is unique.
+      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
+    }
   }
-  // Both contexts meet: the passage between them (empty when it was deleted).
-  if (best) return attached(text, best.from, best.to, false);
-  if (!basis.quote) return null;
-  for (const edge of ends.slice(0, 5)) {
-    const found = approximate(text, basis, edge, true);
-    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
+  const maxGap = 4 * basis.quote.length + 200;
+  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  let pairs = 0;
+  for (const end of ends.list) {
+    // Starts from end.at - 8 to end.at + maxGap (binary search, then a bounded walk).
+    let low = 0, high = sorted.length;
+    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
+    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const start = sorted[i];
+      // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
+      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
+      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
+      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
+      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
+    }
   }
-  for (const edge of starts.slice(0, 5)) {
-    const found = approximate(text, basis, edge, false);
-    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  // Only one side survived: match the quote approximately next to it.
+  if (!candidates.size && basis.quote) {
+    for (const end of ends.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, end.at, true);
+      if (!found) continue;
+      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
+    }
+    for (const start of starts.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, start.at, false);
+      if (!found) continue;
+      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
+    }
   }
-  return null;
+  // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
+  // only additions around it is that occurrence (which then carries the span's context score).
+  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
+    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
+    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
+  }
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  if (!ranked.length) return overflow ? { ambiguous: true } : null;
+  const [best, second] = ranked;
+  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: best };
 }
-// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints, newest
-// first (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`); otherwise the
-// passage is found again by its quote, then by its surrounding context. Returns { status: "attached" | "ambiguous" |
-// "detached", from, to, line, exact, quote }, with `deleted` when only the place of a deleted passage is known.
-// Nothing plausible stays detached: a passage is never guessed far away. Pure and deterministic.
-function resolveAnchor(anchor, raw, hints = []) {
-  validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "" };
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(validBasis).sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))), anchor];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+// Old-build rule, for callers that write text at the result (conflict resolution): a basis recorded for exactly this
+// text, or a unique quote whose recorded context is unchanged. Nothing is ever found by similarity.
+function strictly(text, bases) {
   let ambiguous = false;
   for (const basis of bases) {
-    if (basis.quote) {
-      const found = byQuote(text, basis);
-      if (found?.status === "attached") return found;
-      if (found) { ambiguous = true; continue; }
-    }
-    const found = byContext(text, basis);
-    if (found) return found;
+    if (!basis.quote) continue;
+    const { hits, overflow } = hitsOf(text, basis.quote, false);
+    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
+    const at = hits[0];
+    if (at === undefined) continue;
+    const end = at + basis.quote.length;
+    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(text, at, end, false, true);
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
+}
+// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
+// anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
+// editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
+// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
+// place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
+// `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
+  validateAnchor(anchor);
+  const { text, hash } = textOf(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+  if (strict) return strictly(text, bases);
+  const matterEnd = frontMatterEnd(text), memo = new Map();
+  let ambiguous = false, best = null;
+  for (const basis of bases) {
+    const found = locateBasis(text, basis, matterEnd, memo);
+    if (found?.ambiguous) ambiguous = true;
+    // Bases are in tie order already, so only a strictly better score replaces the current best.
+    else if (found && (!best || found.found.score > best.score)) best = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
+    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+  }
+  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };

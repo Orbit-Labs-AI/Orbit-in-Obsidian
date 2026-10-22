@@ -575,7 +575,7 @@ class MarginRail {
     return true;
   }
   // The toggle command: open the rail and move focus into it; with focus already inside, fold it (with folding off,
-  // return to the text). Narrow panes open the comments sidebar instead.
+  // return to the text). Narrow panes open the thread at the cursor in a popover instead.
   toggle() {
     if (!this.alive) return;
     if (!this.shown) { if (this.cursorTopic) this.popover(this.cursorTopic); return; }
@@ -583,12 +583,12 @@ class MarginRail {
     this.unfold(); this.focusInside();
   }
   // Keyboard entry: the expanded note's collapse button, else the note at the cursor or the first one in view, else
-  // the header's new comment button (focus shows the header).
+  // the header's new comment button, or its Board button while commenting is unavailable (focus shows the header).
   focusInside() {
     const g = this.geometry, top = this.scrollTop || 0, bottom = top + (g ? g.bottom - g.top : Infinity);
     const visible = card => Boolean(card) && !card.el.hidden && card.el.isConnected, active = this.cards.get(this.activeId), cursor = this.cards.get(this.cursorTopic);
     const inView = [...this.cards.values()].filter(visible).map(card => [card, parseFloat(card.el.style.top) || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
-    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.sidebar : this.add);
+    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.board : this.add);
     target.focus?.({ preventScroll: true });
   }
   noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }

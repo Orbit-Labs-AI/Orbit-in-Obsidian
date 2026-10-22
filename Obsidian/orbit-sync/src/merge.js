@@ -8,6 +8,7 @@ const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "le
   "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
   "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env"]);
 const JSON_EXT = new Set(["json", "canvas"]);
+const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
 const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", "orbit_reviewers", "orbit_assignees"]);
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 // Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
@@ -280,7 +281,13 @@ function formatJson(value, like) {
   const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
   return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
 }
+// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
+function unsafeNumbers(text) {
+  const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
+}
 function mergeJson(base, ours, theirs) {
+  if ([base, ours, theirs].some(unsafeNumbers)) return null;
   let b, o, th;
   try { b = base === null ? MISSING : JSON.parse(base); o = JSON.parse(ours); th = JSON.parse(theirs); } catch { return null; }
   const conflicts = [], value = mergeValue(b, o, th, [], conflicts), text = formatJson(value, ours);
@@ -291,7 +298,7 @@ function mergeJson(base, ours, theirs) {
 function decode(buffer) {
   if (buffer === null) return null;
   if (buffer.subarray(0, 8000).includes(0)) return undefined;
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(buffer); } catch { return undefined; }
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
 }
 const pad = value => String(value).padStart(2, "0");
 // `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
@@ -304,6 +311,7 @@ function copyPath(path, login, now = new Date()) {
 }
 // Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
 function locate(text, from, to) {
+  from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
   return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
     prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
 }
@@ -324,18 +332,29 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     return { content: ours, copies: [{ path: copy, content: theirs }],
       conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
   };
-  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined) return binary();
+  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
+  if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
   // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
   const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
   const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
-  const cb = clean(b), co = clean(o), ct = clean(th);
+  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
+  // side and take it away again when ours had none.
+  const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
+  const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
+  const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
   const finish = (text, conflicts) => {
     const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
     return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
   };
   if (JSON_EXT.has(ext)) {
     const merged = mergeJson(cb, co, ct);
-    if (merged) return finish(merged.text, merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
+    if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
+    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
+    const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
+    let valid = true;
+    try { JSON.parse(text); } catch { valid = false; }
+    if (valid) return finish(text, lined.conflicts.map(item => ({ kind: "json", pointer: null, ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+    return finish(trim(co), [{ kind: "json", pointer: null, line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: cb ?? "", ours: trim(co), theirs: trim(ct) }]);
   }
   const words = !CODE.has(ext) && !JSON_EXT.has(ext);
   const baseText = cb ?? syntheticBase(co, ct);
@@ -343,15 +362,15 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   if (fo && ft) {
     const fb = splitFrontMatter(baseText) ?? { yaml: "", body: baseText };
     const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
-    const prefix = `---\n${head.yaml}---\n`, text = prefix + body.text;
+    const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);
     const conflicts = [
       ...head.conflicts.map(item => ({ kind: "frontmatter", ...locate(text, 4 + item.from, 4 + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
       ...body.conflicts.map(item => ({ kind: "text", ...locate(text, prefix.length + item.from, prefix.length + item.to), base: item.base, ours: item.ours, theirs: item.theirs })),
     ];
     return finish(text, conflicts);
   }
-  const merged = mergeText(baseText, co, ct, { words });
-  return finish(merged.text, merged.conflicts.map(item => ({ kind: "text", ...locate(merged.text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
+  const merged = mergeText(baseText, co, ct, { words }), text = trim(merged.text);
+  return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
 }
 
 module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };

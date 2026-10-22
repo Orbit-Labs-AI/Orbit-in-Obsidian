@@ -19,7 +19,15 @@ module.exports = {
   "Writes the shared part of each plugin's settings to {path}.": "把各插件设置中的共享部分写入 {path}。",
   "Share": "共享",
   // Notices, problems and pending work
-  "Team settings are managed by {maintainers}; your change was undone.": "团队设置由 {maintainers} 维护；你的更改已撤销。",
+  "Team settings are managed by {maintainers}; your change to {file} was undone.": "团队设置由 {maintainers} 维护；你对 {file} 的更改已撤销。",
+  "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
+  "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
+  "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
+  "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
+  "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
+  "{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.": "{path} 在本设备上反复被修改；Orbit Sync 已停止撤销。请重启 Obsidian。",
+  "{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.": "{plugin} 反复改回其共享设置；在共享设置再次变化前，Orbit Sync 不再应用它们。",
+  "Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.": "Orbit Sync 更新后未能重新启动；本设备已改由 Obsidian Git 同步。请重启 Obsidian。",
   "Could not read {path}: {error}": "无法读取 {path}：{error}",
   "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
   "Update Obsidian to {version} to use {plugin}.": "请将 Obsidian 更新到 {version} 以使用 {plugin}。",
@@ -31,5 +39,5 @@ module.exports = {
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
-  // Orbit Identity: turning on Orbit Sync
+  // Orbit Identity: Orbit Sync turned on but not loaded
 };

@@ -4,20 +4,20 @@ const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { createGit } = require("./git");
 const { SyncEngine } = require("./engine");
 const { ConflictStore, ConflictModal } = require("./conflicts");
+const { takeOver, restoreObsidianGit, restoreValues, fileStore } = require("./takeover");
 const configSyncModule = require("./config-sync");
 const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
 
 const CONFLICTS = "Agent/collaboration/conflicts", HOUR = 3600000;
-// Obsidian Git's own timers; Orbit Sync sets them to 0 on this device while it syncs, and restores them on request.
-const TAKEOVER = { autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false };
-const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null };
+const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "" };
 const STATE = {
   idle: ["refresh-cw", "Sync starting"], syncing: ["refresh-cw", "Syncing…"], synced: ["check", "Synced {time}"], offline: ["wifi-off", "Offline"],
   paused: ["pause", "Sync paused"], auth: ["key-round", "Sign in to GitHub again"], unavailable: ["circle-slash", "Git unavailable"],
   blocked: ["octagon-alert", "Sync stopped"], error: ["triangle-alert", "Sync failed"], waiting: ["hourglass", "Waiting for Git"], off: ["circle-off", "Sync off"],
+  busy: ["hourglass", "Pausing…"], unsupported: ["circle-slash", "Update Git"],
 };
-// The previous plugin instance keeps running its cycle after a reload; the next one waits for it (one window, one Git).
-const RUNNING = Symbol.for("orbit-sync.running");
+// Set by the settings sync around a planned reload of Orbit Sync: the unload is not the user turning Orbit Sync off.
+const RELOADING = Symbol.for("orbit-sync.reloading");
 const clock = at => { try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); } catch { return new Date(at).toTimeString().slice(0, 5); } };
 
 function node(parent, tag, text, className = "") {
@@ -61,6 +61,12 @@ class SyncPanel extends Modal {
       const list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of info.skipped) node(list, "li", `${item.path}: ${t(item.reason)}`);
     }
+    if (info.setAside?.length) {
+      const box = node(root, "section", undefined, "orbit-ui-modal-section");
+      node(box, "h3", t("Set aside as copies"), "orbit-ui-section-title");
+      const list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const item of info.setAside) node(list, "li", `${item.path} → ${item.copy}`);
+    }
     const config = info.config;
     if (config && (config.message || config.problems?.length || config.pending?.length)) {
       const box = node(root, "section", undefined, "orbit-ui-modal-section");
@@ -84,28 +90,32 @@ class SyncPanel extends Modal {
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     node(footer, "span", undefined, "orbit-ui-spacer");
     const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
+    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
     if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
     else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)));
     const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
-    now.disabled = info.state === "syncing" || info.state === "off";
+    now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
 }
 
 class SyncSettings extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+  hide() { clearTimeout(this.fetchTimer); clearTimeout(this.gitTimer); clearTimeout(this.branchTimer); this.fetchTimer = this.gitTimer = this.branchTimer = null; }
   display() {
     const container = this.containerEl, plugin = this.plugin, local = plugin.local;
     container.replaceChildren(); container.classList.add("orbit-sync-settings");
-    const save = patch => void plugin.run(async () => { await plugin.updateLocal(patch); this.display(); });
+    const save = patch => void plugin.run(async () => { if (!plugin.active) return; await plugin.updateLocal(patch); this.display(); });
     new Setting(container).setName(t("Git sync")).setHeading();
     new Setting(container).setName(t("Sync this vault with Git")).setDesc(t("Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device."))
       .addToggle(control => control.setValue(local.enabled).onChange(value => save({ enabled: value })));
     new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()))
       .addButton(control => control.setButtonText(t("Details")).onClick(() => plugin.openPanel()));
     new Setting(container).setName(t("Check for changes every (seconds)")).setDesc(t("Your own edits sync three seconds after you stop typing, whatever this says."))
-      .addSlider(slider => slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.timer); this.timer = setTimeout(() => save({ fetchSeconds: value }), 400); }));
+      .addSlider(slider => slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }));
     new Setting(container).setName(t("Git program")).setDesc(t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."))
-      .addText(control => control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.timer); this.timer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }));
+      .addText(control => control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }));
+    new Setting(container).setName(t("Synced branch")).setDesc(t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."))
+      .addText(control => control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim() }), 800); }));
     new Setting(container).setName(t("Let Obsidian Git sync this device")).setDesc(t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."))
       .addToggle(control => control.setValue(local.letObsidianGit).onChange(value => save({ letObsidianGit: value })));
     try { plugin.configSync?.renderSettings?.(container); } catch (error) { node(container, "p", t(error?.message || "Team settings are unavailable."), "orbit-sync-error"); }
@@ -143,9 +153,22 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   onunload() {
     this.active = false; clearTimeout(this.conflictTimer);
-    if (this.engine) { this.engine.stop(); if (this.engine.running) globalThis[RUNNING] = this.engine.running; }
+    // A running cycle finishes under the vault lock; the next instance's cycles wait for it there.
+    this.engine?.stop();
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
     this.api = undefined;
+    // Turned off or uninstalled (not a planned reload, not Obsidian quitting): Obsidian Git gets its timers back, so the
+    // device never silently stops syncing. The saved values are copied now: uninstalling deletes device.json right after
+    // this unload. The check runs from a timer that holds only `app` and this copy.
+    const app = this.app, id = this.manifest.id, dir = this.manifest.dir, plugin = this, saved = this.local?.obsidianGit ? { ...this.local.obsidianGit } : null;
+    if (saved && !globalThis[RELOADING]) window.setTimeout(() => {
+      if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
+      void (async () => {
+        await restoreValues(app, saved);
+        // Disabled, not uninstalled: device.json is still there and must not claim a takeover any more.
+        if (await app.vault.adapter.exists(`${dir}/manifest.json`)) { const store = fileStore(app), local = await store.read(); local.obsidianGit = null; await store.write(local); }
+      })().catch(error => console.error("Orbit Sync: restoring Obsidian Git", error));
+    }, 1000);
   }
 
   // Device-local settings live next to the plugin, outside data.json (which belongs to the settings sync) and outside Git.
@@ -155,8 +178,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async updateLocal(patch) {
     const before = { ...this.local };
     Object.assign(this.local, patch); await this.writeLocal();
-    if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) { this.stopEngine(); await this.releaseObsidianGit(); }
-    else if ("gitBinary" in patch || "fetchSeconds" in patch || patch.enabled === true || patch.letObsidianGit === false) { this.stopEngine(); await this.boot(); }
+    if ((patch.letObsidianGit === true && !before.letObsidianGit) || (patch.enabled === false && before.enabled)) { await this.stopEngine(); await this.releaseObsidianGit(); }
+    else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) { await this.stopEngine(); await this.boot(); }
     this.render();
   }
   conflictFolder() { return CONFLICTS; }
@@ -166,18 +189,28 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     catch (error) { this.lastError = error?.message || String(error); this.render(); return undefined; }
   }
 
+  // Every await is followed by an `active` check: an unload during boot must not leave an engine that nobody stops.
   async boot() {
     if (!this.active) return;
     await this.store.load();
-    const previous = globalThis[RUNNING];
-    if (previous) { try { await previous; } catch { /* The old cycle reported its own error. */ } if (globalThis[RUNNING] === previous) delete globalThis[RUNNING]; }
     const root = this.app.vault.adapter?.getBasePath?.();
+    if (!this.active) return;
     if (!Platform.isDesktopApp || !root) { this.engine = null; this.render(); await this.startConfig(); return; }
-    this.engine = this.createEngine(root, await this.findGit(root));
+    const binary = await this.findGit(root);
+    if (!this.active) return;
+    const engine = this.engine = this.createEngine(root, binary);
     if (!this.local.enabled || this.local.letObsidianGit) { this.render(); await this.startConfig(); return; }
-    const first = await this.engine.start();
-    // Obsidian Git stops its own timers only once this engine has proven that it can reach the repository.
-    if (["synced", "offline", "paused"].includes(first?.state)) await this.takeOverObsidianGit();
+    let git = null;
+    try { git = await engine.checkGit(); } catch { /* Git missing: the first cycle reports it. */ }
+    if (!this.active) return;
+    if (git && !git.supported) {
+      // Too old for merges outside the working tree: Obsidian Git keeps (or gets back) this device.
+      engine.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` });
+      await this.releaseObsidianGit();
+      await this.startConfig(); return;
+    }
+    await engine.start();
+    if (!this.active || this.engine !== engine) { engine.stop(); return; }
     await this.startConfig();
   }
   async startConfig() {
@@ -185,7 +218,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.configStarted = true;
     try { await this.configSync.start(); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
-  stopEngine() { this.engine?.stop(); }
+  // Stops the timers and waits for a cycle in progress, so a new engine never starts beside a running one.
+  async stopEngine() {
+    const engine = this.engine;
+    if (!engine) return;
+    engine.stop();
+    try { await engine.running; } catch { /* The cycle reported its own error. */ }
+  }
   // Git from the setting, then the system path, then the usual install places (Obsidian started from the Dock or the Start
   // menu gets a short PATH).
   async findGit(root) {
@@ -200,9 +239,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   createEngine(root, binary) {
     const { execFile } = require("node:child_process"), fs = require("node:fs").promises;
     const git = createGit({ execFile, cwd: root, binary, env: process.env });
-    return new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: CONFLICTS },
+    return new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: CONFLICTS, branch: this.local.branch || "" },
       hooks: {
-        onStatus: () => this.render(),
+        onStatus: status => { this.render(); this.claim(status); },
         saveEditors: () => this.saveEditors(),
         afterIntegrate: input => this.afterIntegrate(input),
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
@@ -221,47 +260,31 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     try { await this.configSync?.afterIntegrate?.(changed); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
 
-  // Obsidian Git takeover: device-local data.json values; the previous ones are kept in device.json for the way back.
-  obsidianGitPath() { return `${this.app.vault.configDir}/plugins/obsidian-git/data.json`; }
-  async applyObsidianGit(values) {
-    const plugin = this.app.plugins?.plugins?.["obsidian-git"];
-    if (plugin?.settings && typeof plugin.saveSettings === "function") {
-      Object.assign(plugin.settings, values); await plugin.saveSettings();
-      if (typeof plugin.automaticsManager?.reload === "function") plugin.automaticsManager.reload("commit", "push", "pull");
-      else if (this.app.plugins.enabledPlugins?.has("obsidian-git")) { await this.app.plugins.disablePlugin("obsidian-git"); await this.app.plugins.enablePlugin("obsidian-git"); }
-      return;
-    }
-    const adapter = this.app.vault.adapter, path = this.obsidianGitPath();
-    if (!(await adapter.exists(path))) return;
-    let data = {};
-    try { data = JSON.parse(await adapter.read(path)); } catch { return; }
-    await adapter.write(path, JSON.stringify({ ...data, ...values }, null, 2));
+  // Obsidian Git takeover (takeover.js), with device.json as loaded by this instance.
+  localStore() { return { read: async () => this.local, write: async local => { this.local = local; await this.writeLocal(); } }; }
+  async takeOverObsidianGit() { await takeOver(this.app, this.localStore()); }
+  // Obsidian Git stops its own timers once this engine has proven that it can reach the repository: on the first cycle
+  // that ends synced (or offline: the repository and upstream are fine), at boot or any time later in the session. The
+  // branch synced then becomes this device's branch.
+  claim(status) {
+    if (this.claimed || this.claiming || !this.active || !["synced", "offline"].includes(status?.state)) return;
+    if (!this.local.enabled || this.local.letObsidianGit) return;
+    this.claiming = true;
+    void (async () => {
+      try {
+        if (!this.local.branch && status.branch) { this.local.branch = status.branch; await this.writeLocal(); if (this.engine) this.engine.settings.branch = status.branch; }
+        await this.takeOverObsidianGit();
+        this.claimed = true;
+      } catch (error) { this.lastError = error?.message || String(error); }
+      finally { this.claiming = false; }
+    })();
   }
-  async currentObsidianGit() {
-    const plugin = this.app.plugins?.plugins?.["obsidian-git"];
-    if (plugin?.settings) return plugin.settings;
-    try { return JSON.parse(await this.app.vault.adapter.read(this.obsidianGitPath())); } catch { return null; }
-  }
-  async takeOverObsidianGit() {
-    if (this.local.letObsidianGit) return;
-    const current = await this.currentObsidianGit();
-    if (!current || Object.entries(TAKEOVER).every(([key, value]) => current[key] === undefined || current[key] === value)) return;
-    if (!this.local.obsidianGit) {
-      this.local.obsidianGit = Object.fromEntries(Object.keys(TAKEOVER).filter(key => current[key] !== undefined).map(key => [key, current[key]]));
-      await this.writeLocal();
-    }
-    await this.applyObsidianGit(TAKEOVER);
-  }
-  async releaseObsidianGit() {
-    if (!this.local.obsidianGit) return;
-    await this.applyObsidianGit(this.local.obsidianGit);
-    this.local.obsidianGit = null; await this.writeLocal();
-  }
+  async releaseObsidianGit() { this.claimed = false; await restoreObsidianGit(this.app, this.localStore()); }
 
   // Status for the bar, the panel, Notify and agents.
   statusInfo() {
     const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], paused: null, branch: "", upstream: "" };
-    const state = !this.local.enabled || this.local.letObsidianGit ? (engine.paused ? "paused" : "off") : engine.state;
+    const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
     let config = null;
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "" };
@@ -270,7 +293,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const [, label] = STATE[info.state] || STATE.idle;
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
-    if (info.state === "blocked" && info.message) text = t(info.message);
+    if (["blocked", "unsupported", "error"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
     return text;
@@ -281,7 +304,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.statusIcon.replaceChildren();
     try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
-    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error"].includes(info.state) || Boolean(info.conflicts));
+    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts));
     const full = this.statusText(info);
     this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length ? clock(info.at) : full;
     this.statusEl.setAttribute("aria-label", full);
@@ -296,21 +319,31 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async syncNow() {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     if (!this.local.enabled || this.local.letObsidianGit) throw new Error(t("Git sync is off on this device. Turn it on in Orbit Sync's settings."));
+    if (this.engine.state.state === "unsupported") throw new Error(t("Update Git to 2.38 or newer to use Orbit Sync"));
     this.engine.stopped = false;
     return this.engine.sync("manual");
   }
   async pause(ms = 0) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    // A pause file means nothing to Obsidian Git: while it syncs this device, saying "paused" would be wrong.
+    if (!this.local.enabled || this.local.letObsidianGit || this.engine.state.state === "unsupported") throw new Error(t("Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead."));
     await this.engine.pause(Math.max(0, Number(ms) || 0), this.identity()?.getActor?.() || "");
     return this.statusInfo();
   }
+  // Removes the pause; a cycle runs only while Orbit Sync syncs this device (never beside Obsidian Git).
   async resume() {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
-    await this.engine.resume();
+    const on = this.local.enabled && !this.local.letObsidianGit && this.engine.state.state !== "unsupported";
+    if (on) this.engine.stopped = false;
+    await this.engine.resume({ sync: on });
     return this.statusInfo();
   }
   async revealConflict(record) {
-    if (record.kind === "binary" || record.kind === "json") { await this.app.workspace.openLinkText(record.path, "", false); return { ok: true }; }
+    if (record.kind !== "text" && record.kind !== "frontmatter") {
+      const path = record.kind === "moved" ? record.copyPath : record.path;
+      if (this.app.vault.getAbstractFileByPath(path)) await this.app.workspace.openLinkText(path, "", false);
+      return { ok: true };
+    }
     const { revealInNote } = require("../../orbit-collab-core/reveal");
     return revealInNote(this.app, { path: record.path, line: record.line, from: record.from, to: record.to, quote: record.quote });
   }

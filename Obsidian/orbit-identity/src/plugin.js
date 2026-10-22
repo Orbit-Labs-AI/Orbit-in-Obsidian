@@ -812,6 +812,12 @@ class OrbitIdentityPlugin extends Plugin {
     this.syncBootstrapped = true;
     try {
       const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
+      // Turned on but not loaded (a broken build): sync has stopped; say so and offer Obsidian Git's timers back.
+      if (plugins.enabledPlugins?.has?.("orbit-sync") && !plugins.plugins?.["orbit-sync"]) {
+        await new Promise(resolve => window.setTimeout(resolve, 5000));
+        if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
+        return;
+      }
       if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists("tools/obsidian/sync.json"))) return;
       await plugins.loadManifests();
       if (this.disposed || !plugins.manifests?.["orbit-sync"]) return;
@@ -820,6 +826,25 @@ class OrbitIdentityPlugin extends Plugin {
     } catch (error) {
       this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Orbit Sync: {error}", { error: messageOf(error) })));
     }
+  }
+  reportSyncNotLoaded() {
+    const text = t("Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.");
+    this.setIssue("sync-bootstrap", new Error(text));
+    const fragment = document.createDocumentFragment();
+    fragment.createSpan({ text });
+    const action = fragment.createEl("button", { text: t("Let Obsidian Git sync"), cls: "orbit-ui-btn mod-primary" });
+    const notice = new Notice(fragment, 0);
+    action.addEventListener("click", async () => {
+      action.disabled = true;
+      try {
+        await require("../../orbit-sync/src/takeover").restoreObsidianGit(this.app);
+        this.setIssue("sync-bootstrap", new Error(t("Orbit Sync did not load; Obsidian Git syncs this device.")));
+        notice.hide();
+      } catch (error) {
+        action.disabled = false;
+        this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
+      }
+    });
   }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.

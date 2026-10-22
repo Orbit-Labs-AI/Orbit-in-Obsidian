@@ -11,11 +11,13 @@ class GitError extends Error {
   }
 }
 
-// Failure classes the engine reacts to; matched against Git's English messages (LC_ALL=C).
+// Failure classes the engine reacts to; matched against Git's English messages (LC_ALL=C), and only against Git's own
+// message lines (`fatal:`, `error:`, `!`, also as `remote:` lines and push --porcelain's `!` lines): file names that Git lists below a message never decide the class.
 function classify(text) {
-  const value = String(text || "");
-  if (/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|Repository not found|access denied/i.test(value)) return "auth";
-  if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|failed to push some refs|Updates were rejected/i.test(value)) return "rejected";
+  const value = String(text || "").split(/\r?\n/).filter(line => /^ ?(?:remote: )?(fatal:|error:|!|ssh:|Permission denied|Git is not installed|Git timed out)/.test(line)).join("\n");
+  if (/hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(value)) return "";
+  if (/Authentication failed|could not read (Username|Password)|terminal prompts disabled|Permission denied \(publickey|invalid credentials|HTTP Basic: Access denied|returned error: 40[13]|Repository not found/i.test(value)) return "auth";
+  if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i.test(value)) return "rejected";
   if (/Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up/i.test(value)) return "offline";
   if (/index\.lock|Unable to create .*\.lock|another git process/i.test(value)) return "locked";
   if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(value)) return "dirty";

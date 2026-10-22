@@ -9,8 +9,7 @@ const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-c
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { ActivityFeed } = require("./feed");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
-// Rows fold away in LEAVE_MS when they change section; a completed to-do stays hidden while its reminder catches up (at
-// most SETTLE_MS); read marks of to-dos that are no longer listed fade after two weeks.
+// Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
 const LEAVE_MS = 200, READ_KEEP = 14 * DAY, READ_MAX = 1000;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;

@@ -6,21 +6,45 @@
 // tools/obsidian/plugins/<id>.json holds the shared values, merged into each device's data.json. Only the maintainers
 // named in sync.json change the team configuration; on other devices a local change to a tracked file is undone and
 // the shared state applied again. Everything applies live; a plugin whose build changed reloads when the user is idle.
+//
+// Author guard: a change to team configuration counts only when the last commit that touched the file was written by a
+// maintainer (login from the GitHub noreply address; Identity's members map other addresses). Other devices read the
+// last maintainer-written version of the shared files and do not apply other changes live; a maintainer's device puts
+// the last maintainer-written version back, as an ordinary synced change, and says so once.
 
 const { Notice, Setting } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const policy = require("./config-policy");
-const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, runStartup } = require("./config-apply");
+const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
 
 const STATE_FILE = "config-state.json";
 const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000;
-// A revert within this window after this device applied shared state was caused by Obsidian rewriting a file it had
-// just been told to change, not by the user: no notice.
-const SELF_WRITE_MS = 15000;
+// Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
+// undo, is left alone after this many attempts until the shared state changes.
+const MAX_ATTEMPTS = 3;
+// Whole files that hold personal-looking choices (dark mode, fonts, hotkeys): undoing a member's change is always said.
+const ALWAYS_TOLD = new Set(["app.json", "appearance.json", "hotkeys.json"]);
 // Orbit Identity first: the other Orbit plugins reacquire its API when it reloads.
 const RELOAD_FIRST = ["orbit-identity"];
+// Survives Orbit Sync's own reload in this window, so startup views open once per Obsidian session.
+const STARTUP_DONE = Symbol.for("orbit-sync.startup-done");
+const RELOADING = Symbol.for("orbit-sync.reloading");
+// Pulls that reach an instance already stopped (a cycle overlapping Orbit Sync's own reload) wait here for the next one.
+const HANDOFF = Symbol.for("orbit-sync.config-handoff");
+// When this window loaded each plugin that Orbit Sync reloaded; plugins loaded at startup count from the window's start.
+const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
+const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 
 const messageOf = error => String(error?.message || error || "");
+const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
+// GitHub noreply addresses carry the login; other addresses are mapped through Identity's members.
+function loginOf(email, name, members = []) {
+  const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(String(email || "").trim());
+  if (match) return match[1].toLowerCase();
+  const lower = String(name || "").trim().toLowerCase(), local = String(email || "").split("@")[0].toLowerCase();
+  const member = members.find(item => [String(item.id || "").toLowerCase(), String(item.label || "").toLowerCase()].some(value => value && (value === lower || value === local)));
+  return member ? String(member.id).toLowerCase() : "";
+}
 
 class ConfigSync {
   constructor(plugin) {
@@ -30,19 +54,23 @@ class ConfigSync {
     this.syncError = null;      // { error: "missing" | "invalid" | "newer", … }
     this.role = "unknown";      // "maintainer" | "member" | "unknown" (Orbit Identity has no actor yet).
     this.login = null;
-    this.sharedList = null;     // community-plugins.json as last applied.
+    this.sharedList = null;     // community-plugins.json as last read.
     this.failedPlugins = new Map();
-    this.state = { schema: 1, base: {}, reported: {} };
+    this.state = { schema: 1, base: {}, reported: {}, maintainers: null };
     this.problems = new Map();  // key → translated message
     this.pending = new Map();
     this.reloads = new Map();   // plugin ID → { settings: boolean }
     this.captureTimers = new Map();
     this.timers = new Set();
     this.reloadTimer = null;
-    this.lastKey = 0;
-    this.lastApply = 0;
-    this.noticeShown = false;
-    this.startupDone = false;
+    this.buffered = [];         // [{ paths, reverted }] that arrived before start or while the role was unknown
+    this.attempts = new Map();  // plugin ID → settings applies without a shared change
+    this.reverts = new Map();   // path → undo count this session
+    this.holdRevert = new Set();
+    this.told = new Set();      // what was announced this session
+    this.trustCache = new Map();
+    this.beforeRevert = null;
+    this.lastInput = 0;
     this.running = false;
     this.queue = Promise.resolve();
   }
@@ -51,6 +79,9 @@ class ConfigSync {
   get adapter() { return this.app.vault.adapter; }
   get selfId() { return this.plugin.manifest?.id || "orbit-sync"; }
   get stateFile() { return `${this.plugin.manifest?.dir || `${this.configDir}/plugins/${this.selfId}`}/${STATE_FILE}`; }
+  // The engine's Git (run/text through execFile); null while the engine is off, and then the author guard is off too.
+  get git() { const git = this.plugin.engine?.git; return git && typeof git.text === "function" && typeof git.run === "function" ? git : null; }
+  get ready() { return this.running && this.role !== "unknown"; }
 
   // Serializes every apply, capture and reload so two never touch the same files at once.
   serial(task) {
@@ -67,27 +98,113 @@ class ConfigSync {
   async start() {
     if (this.running) return;
     this.running = true;
-    this.onKey = () => { this.lastKey = Date.now(); };
-    window.addEventListener("keydown", this.onKey, true);
+    this.onInput = () => { this.lastInput = Date.now(); };
+    for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
     this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
     this.state = await this.loadState();
     await this.serial(async () => {
+      // The login first: a maintainer's device reads its own working copy of the description.
+      this.resolveRole();
       await this.readSync();
       this.resolveRole();
-      if (this.sync && this.role !== "unknown") await this.applyAll({ startup: true });
+      if (this.ready) await this.begin();
     });
     if (this.role === "unknown") this.waitForRole(Date.now());
-    else void this.serial(() => this.startup());
+  }
+
+  // Everything that needs the role: the full apply, what arrived meanwhile, builds that changed under running plugins,
+  // and the startup views.
+  async begin() {
+    if (this.sync) await this.applyAll({ startup: true });
+    await this.flushBuffered();
+    await this.checkBuilds();
+    this.scheduleReloads();
+    await this.saveState();
+    this.startup();
   }
 
   stop() {
     this.running = false;
-    if (this.onKey) window.removeEventListener("keydown", this.onKey, true);
+    this.stopped = true;
+    // What this instance buffered goes to the next one (Orbit Sync's own reload).
+    if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
+    if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
     if (this.rawRef) this.app.vault.offref(this.rawRef);
     for (const id of this.timers) window.clearTimeout(id);
     for (const id of this.captureTimers.values()) window.clearTimeout(id);
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
     this.reloadTimer = null;
+  }
+
+  // ---- Trust: who may change team configuration ----
+
+  trustedMaintainers() {
+    return (this.state.maintainers?.length ? this.state.maintainers : policy.DEFAULT_MAINTAINERS).map(login => String(login).toLowerCase());
+  }
+  members() {
+    const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
+    return Array.isArray(members) ? members : [];
+  }
+  deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
+
+  // History of a path, newest first: [{ sha, login }]. Cached until the next pull or undo. A Git failure throws and is
+  // never cached: "no history" (untracked) and "could not tell" must not look alike.
+  async history(path) {
+    if (this.trustCache.has(path)) return this.trustCache.get(path);
+    const text = await this.git.text(["log", "--format=%H%x00%ae%x00%an", "-n", "200", "--", path], { ok: [0] });
+    const members = this.members();
+    const list = text.split("\n").filter(Boolean).map(line => { const [sha, email, name] = line.split("\0"); return { sha, login: loginOf(email, name, members) }; });
+    this.trustCache.set(path, list);
+    return list;
+  }
+  // { trusted, login, sha, untracked }: whether the last commit of a path was a maintainer's, and the last maintainer
+  // commit of it.
+  async authorship(path) {
+    if (!this.git) return { trusted: true, login: "", sha: null };
+    const maintainers = this.trustedMaintainers(), list = await this.history(path);
+    if (!list.length) return { trusted: true, login: "", sha: null, untracked: true };
+    const last = list[0], good = list.find(item => maintainers.includes(item.login));
+    return { trusted: maintainers.includes(last.login), login: last.login, sha: good?.sha || null };
+  }
+  // The text of a shared file this device may use: the working copy on a maintainer's device or without Git, else the
+  // last version a maintainer committed (null when there is none).
+  async trustedText(path) {
+    const exists = await this.adapter.exists(path).catch(() => false);
+    if (!this.git || this.deviceTrusted()) return exists ? this.adapter.read(path) : null;
+    const who = await this.authorship(path);
+    if (who.untracked) return null;
+    if (!who.trusted) this.reportUntrusted(path, who.login, false);
+    if (!who.sha) return null;
+    try { return (await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] })).stdout.toString("utf8"); } catch { return null; }
+  }
+  async trustedJson(path) {
+    const text = await this.trustedText(path);
+    if (text == null) return null;
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  // A maintainer's device puts back the last maintainer-written version (or removes a file no maintainer wrote).
+  async restoreTrusted(path, login) {
+    const who = await this.authorship(path);
+    try {
+      if (who.sha) {
+        const { stdout } = await this.git.run(["show", `${who.sha}:${path}`], { ok: [0] });
+        const buffer = stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength);
+        if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, stdout.toString("utf8"));
+      } else if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      this.trustCache.delete(path);
+      this.reportUntrusted(path, login, true);
+      return true;
+    } catch (error) {
+      this.problems.set(`restore-${path}`, t("Could not put back {path}: {error}", { path, error: messageOf(error) }));
+      return false;
+    }
+  }
+  reportUntrusted(path, login, restored) {
+    const key = `untrusted:${path}:${login}`;
+    const text = restored ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path, login: login || "?" })
+      : t("A change to {path} by @{login} was not applied: only {maintainers} change the team settings.", { path, login: login || "?", maintainers: this.maintainersLabel() });
+    this.problems.set(`untrusted-${path}`, text);
+    if (!this.told.has(key)) { this.told.add(key); new Notice(text, 10000); }
   }
 
   // ---- Shared description and role ----
@@ -96,8 +213,13 @@ class ConfigSync {
     const path = policy.SYNC_FILE;
     this.problems.delete("sync");
     let text = null;
-    try { if (await this.adapter.exists(path)) text = await this.adapter.read(path); }
-    catch (error) { this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) })); }
+    try { text = await this.trustedText(path); }
+    catch (error) {
+      // Fail closed: keep the last description read this session, else treat it as unreadable (never as missing).
+      this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) }));
+      if (!this.sync) this.syncError = { error: "unreadable" };
+      return;
+    }
     if (text == null) { this.sync = null; this.syncError = { error: "missing" }; return; }
     const parsed = policy.parseSync(text);
     if (parsed.error) {
@@ -106,13 +228,17 @@ class ConfigSync {
       return;
     }
     this.sync = parsed; this.syncError = null;
+    // A maintainer-written description names the maintainers that later changes are checked against.
+    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
   }
 
   resolveRole() {
     const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
-    const login = typeof api?.getActor === "function" ? api.getActor() : null;
+    // While Orbit Identity reloads its API is gone for a moment: keep the login already known.
+    const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
     this.login = login || null;
-    if (login) this.role = this.sync?.maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
+    const maintainers = this.sync?.maintainers || this.trustedMaintainers();
+    if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
     else if (this.role !== "member") this.role = "unknown";
   }
 
@@ -123,42 +249,67 @@ class ConfigSync {
       if (!this.running) return;
       this.resolveRole();
       if (this.role === "unknown" && Date.now() - since < ROLE_WAIT_MS) { this.waitForRole(since); return; }
-      if (this.role === "unknown") this.role = "member";
-      void this.serial(async () => { if (this.sync) await this.applyAll({ startup: true }); await this.startup(); });
+      void this.serial(async () => {
+        if (this.role === "unknown") await this.loginFromGit();
+        if (this.role === "unknown") this.role = "member";
+        await this.begin();
+      });
     }, ROLE_POLL_MS);
   }
 
-  maintainersLabel() {
-    return (this.sync?.maintainers || policy.DEFAULT_MAINTAINERS).map(login => `@${login}`).join(", ");
+  // Without an Identity actor: the GitHub noreply address in this repository's Git configuration names the login.
+  async loginFromGit() {
+    if (!this.git) return;
+    try {
+      const email = (await this.git.text(["config", "user.email"], { ok: [0, 1] })).trim();
+      const match = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email);
+      if (!match) return;
+      this.login = match[1].toLowerCase();
+      this.resolveRole();
+    } catch { /* Stays unknown; the caller falls back to member. */ }
   }
 
-  undoNotice() {
-    if (this.noticeShown) return;
-    this.noticeShown = true;
-    new Notice(t("Team settings are managed by {maintainers}; your change was undone.", { maintainers: this.maintainersLabel() }), 8000);
+  maintainersLabel() {
+    return (this.sync?.maintainers || this.trustedMaintainers()).map(login => `@${login}`).join(", ");
   }
 
   // ---- Engine hooks ----
 
-  // paths: repository-relative strings, or { path, status } porcelain entries. Returns { stage, revert, held }: held
-  // paths stay as they are on this device (device files under the configuration folder, untracked files under shared
-  // patterns on a member's device, and all shared configuration while the role is unknown).
-  // The engine may call this before start(): the description is read on demand, and while the role is unknown shared
-  // configuration is held.
-  async filterCommit(paths) {
-    const entries = Array.isArray(paths) ? paths : [];
-    if (!this.sync && !this.syncError) await this.readSync();
-    if (!this.sync) return { stage: entries.map(entry => typeof entry === "string" ? entry : entry?.path).filter(Boolean), revert: [], held: [] };
+  // entries: plain paths or porcelain entries { path, x, y, untracked }; options.untracked: a Set for plain paths.
+  // Returns { stage, revert, held }. The engine may call this before start(): the description is read on demand. Fails
+  // closed: only a vault without sync.json stages shared configuration freely; with an unreadable or newer description
+  // the last known maintainers decide.
+  async filterCommit(entries, options = {}) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!this.sync) await this.readSync();
     this.resolveRole();
-    if (!this.sharedList) { const list = await readJson(this.adapter, `${this.configDir}/community-plugins.json`); if (Array.isArray(list)) this.sharedList = list; }
-    const options = { configDir: this.configDir, enabled: new Set(this.sharedList || []) };
+    if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list), revert: [], held: [] };
+    const read = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
+    if (Array.isArray(read)) this.sharedList = read;
+    const base = { configDir: this.configDir, enabled: new Set(this.sharedList || []), untracked: options?.untracked || null, self: this.selfId, holdRevert: this.holdRevert };
     if (this.role === "unknown") {
-      const result = policy.filterPaths(entries, { ...options, maintainer: true });
+      const result = policy.filterPaths(list, { ...base, maintainer: true });
       const shared = path => !!policy.classify(path, this.configDir);
       return { stage: result.stage.filter(path => !shared(path)), revert: [], held: [...result.held, ...result.stage.filter(shared)] };
     }
-    const result = policy.filterPaths(entries, { ...options, maintainer: this.role === "maintainer" });
-    // The text before the revert tells a real change from Obsidian rewriting a file it reads (format, new default keys).
+    const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
+    const result = policy.filterPaths(list, { ...base, maintainer });
+    if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
+    // A maintainer's own change to the description takes effect on this device too.
+    if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
+      void this.serial(async () => { await this.readSync(); this.resolveRole(); this.attempts.clear(); if (this.sync) await this.applyAll({ startup: false }); });
+    }
+    // A member's new shared settings file stays on the device; say so instead of holding it silently.
+    for (const path of result.held) {
+      if (policy.classify(path, this.configDir)?.kind === "managed") this.problems.set(`held-${path}`, t("{path} stays on this device: only {maintainers} change the team settings.", { path, maintainers: this.maintainersLabel() }));
+    }
+    // Convergence guard: a path undone again and again is held from now on, and reported.
+    for (const path of result.revert) {
+      const count = (this.reverts.get(path) || 0) + 1;
+      this.reverts.set(path, count);
+      if (count >= MAX_ATTEMPTS) { this.holdRevert.add(path); this.problems.set(`loop-${path}`, t("{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.", { path })); }
+    }
+    // The text before the undo tells a real change from Obsidian rewriting a file it reads.
     this.beforeRevert = new Map();
     for (const path of result.revert) {
       if (!path.endsWith(".json")) { this.beforeRevert.set(path, null); continue; }
@@ -168,75 +319,140 @@ class ConfigSync {
   }
 
   async afterRevert(paths) {
-    if (!this.running || !Array.isArray(paths) || !paths.length) return;
+    if (!Array.isArray(paths) || !paths.length) return;
     const before = this.beforeRevert || new Map();
     this.beforeRevert = null;
-    const meaningful = [];
-    for (const path of paths) if (await this.userChange(path, before.get(path))) meaningful.push(path);
-    const caused = Date.now() - this.lastApply < SELF_WRITE_MS;
-    await this.serial(() => this.applyPaths(paths, { reverted: true }));
-    if (meaningful.length && !caused) this.undoNotice();
+    for (const path of paths) {
+      if (this.told.has(path) || !(await this.userChange(path, before.get(path)))) continue;
+      this.told.add(path);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: path.split("/").pop() }), 8000);
+    }
+    this.trustCache.clear();
+    if (this.running && this.role === "unknown") this.resolveRole();
+    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: true }); return; }
+    if (!this.ready) { this.buffered.push({ paths, reverted: true }); return; }
+    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: true }); });
   }
 
-  // A reverted JSON file counts as the user's change when a value the shared file holds was changed or removed; added
-  // keys and formatting are Obsidian's own normalization (another version, first start).
+  // Whether undoing a file discarded something the user did. app.json, appearance.json and hotkeys.json: any difference
+  // in content. Other files: a value the shared file holds was changed or removed (added keys and formatting are
+  // Obsidian's own normalization).
   async userChange(path, text) {
-    if (!path.endsWith(".json") || text == null) return true;
+    if (text == null) return !path.endsWith(".json");
     let mine, shared;
     try { mine = JSON.parse(text); shared = JSON.parse(await this.adapter.read(path)); } catch { return true; }
-    if (Array.isArray(shared) || Array.isArray(mine)) return !policy.same(mine, shared);
-    if (!shared || typeof shared !== "object" || !mine || typeof mine !== "object") return !policy.same(mine, shared);
+    if (ALWAYS_TOLD.has(path.split("/").pop())) return !policy.same(mine, shared);
+    if (!shared || typeof shared !== "object" || Array.isArray(shared) || !mine || typeof mine !== "object" || Array.isArray(mine)) return !policy.same(mine, shared);
     return Object.keys(shared).some(key => !policy.same(mine[key], shared[key]));
   }
 
   // changed: an array of paths, or the engine's { changed, … } record.
   async afterIntegrate(changed) {
     const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
-    if (!this.running || !paths.length) return;
-    await this.serial(() => this.applyPaths(paths, { reverted: false }));
+    if (!paths.length) return;
+    this.trustCache.clear();
+    if (this.running && this.role === "unknown") this.resolveRole();
+    if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
+    if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
+    await this.serial(async () => { await this.flushBuffered(); await this.applyPaths(paths, { reverted: false }); });
+  }
+
+  async flushBuffered() {
+    const handed = globalThis[HANDOFF] || [];
+    delete globalThis[HANDOFF];
+    const items = [...handed, ...this.buffered.splice(0)];
+    if (!items.length) return;
+    const reverted = new Set(items.filter(item => item.reverted).flatMap(item => item.paths));
+    await this.applyPaths([...new Set(items.flatMap(item => item.paths))], { reverted: false, revertedPaths: reverted });
   }
 
   // ---- Applying ----
 
-  async applyPaths(paths, { reverted }) {
-    const kinds = paths.map(path => policy.classify(path, this.configDir)).filter(Boolean);
-    if (!kinds.length) return;
-    if (kinds.some(kind => kind.kind === "managed" && kind.file === "sync")) {
+  async applyPaths(paths, { reverted, revertedPaths = null }) {
+    let items = paths.map(path => ({ path, kind: policy.classify(path, this.configDir) })).filter(item => item.kind);
+    if (!items.length) return;
+    // Author guard on pulled changes (an undo restores the committed version, which was checked when it arrived).
+    // Property types are team content any member may change.
+    if (!reverted && this.git) {
+      const kept = [];
+      for (const item of items) {
+        if (revertedPaths?.has(item.path) || (item.kind.kind === "config" && item.kind.name === "types.json")) { kept.push(item); continue; }
+        let who;
+        try { who = await this.authorship(item.path); }
+        catch (error) {
+          // Could not tell who changed it: not applied now; the next pull or "Apply team settings now" retries.
+          this.problems.set(`author-${item.path}`, t("Could not check who changed {path}: {error}", { path: item.path, error: messageOf(error) }));
+          continue;
+        }
+        this.problems.delete(`author-${item.path}`);
+        if (who.trusted) { kept.push(item); continue; }
+        if (this.deviceTrusted()) { if (await this.restoreTrusted(item.path, who.login)) kept.push(item); }
+        else if (item.kind.kind === "managed") kept.push(item); // Read through trustedText: the maintainers' version.
+        else this.reportUntrusted(item.path, who.login, false);
+      }
+      items = kept;
+    }
+    const has = test => items.some(item => test(item.kind));
+    if (has(kind => kind.kind === "managed" && kind.file === "sync")) {
       await this.readSync();
       this.resolveRole();
-      if (this.sync && this.role !== "unknown") await this.applyAll({ startup: false });
-      return;
+      this.attempts.clear();
+      if (this.sync) await this.applyAll({ startup: false });
     }
-    if (!this.sync || this.role === "unknown") return;
-    const names = new Set(kinds.filter(kind => kind.kind === "config").map(kind => kind.name));
-    if (names.has("community-plugins.json")) await this.applyCommunity();
-    if (names.has("core-plugins.json")) await this.applyCore();
-    if (names.has("app.json") || names.has("appearance.json")) await this.applyApp();
-    // Themes, snippet CSS, hotkeys, property types and core plugin settings: Obsidian reloads them itself when the
-    // file changes on disk. The list of enabled snippets is in appearance.json, handled above.
-    for (const id of new Set(kinds.filter(kind => kind.kind === "managed" && kind.file === "plugin").map(kind => kind.id))) await this.applySettings(id, { reverted });
-    for (const id of new Set(kinds.filter(kind => kind.kind === "build").map(kind => kind.id))) await this.onBuildChanged(id);
+    if (this.sync) {
+      const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
+      if (names.has("community-plugins.json")) await this.applyCommunity();
+      if (names.has("core-plugins.json")) await this.applyCore();
+      if (names.has("app.json") || names.has("appearance.json")) await this.applyApp();
+      // Themes, snippet CSS, hotkeys, property types and core plugin settings: Obsidian reloads them itself when the
+      // file changes on disk. The list of enabled snippets is in appearance.json, handled above.
+      for (const id of new Set(items.filter(item => item.kind.kind === "managed" && item.kind.file === "plugin").map(item => item.kind.id))) {
+        this.attempts.delete(id);
+        await this.applySettings(id, { reverted });
+      }
+    }
+    // Builds reload even when the description cannot be read: a newer format usually ships with a newer Orbit Sync.
+    for (const id of new Set(items.filter(item => item.kind.kind === "build").map(item => item.kind.id))) await this.onBuildChanged(id);
     this.scheduleReloads();
     await this.saveState();
   }
 
   async applyAll({ startup }) {
-    this.lastApply = Date.now();
     await this.applyCommunity();
     await this.applyCore();
-    // At start Obsidian has just read app.json and appearance.json itself.
+    // At start Obsidian has just read app.json and appearance.json itself; pulls of the first cycle come through the
+    // buffer with their paths.
     if (!startup) await this.applyApp();
     for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id, { reverted: false });
     this.scheduleReloads();
     await this.saveState();
   }
 
+  // Plugins whose build on disk differs from the running one (pulled before this plugin started) reload.
+  async checkBuilds() {
+    const plugins = this.app.plugins;
+    if (typeof plugins?.loadManifests !== "function") return;
+    try { await plugins.loadManifests(); } catch { return; }
+    // Every Orbit build carries the same version, so the build's modification time decides: newer than when this window
+    // loaded the plugin (its start, or Orbit Sync's last reload of it) means it changed underneath.
+    const started = Math.floor(globalThis.performance?.timeOrigin || 0);
+    for (const [id, instance] of Object.entries(plugins.plugins || {})) {
+      const disk = plugins.manifests?.[id]?.version, running = instance?.manifest?.version;
+      let changed = !!(disk && running && disk !== running);
+      if (!changed && id !== this.selfId && started && typeof this.adapter.stat === "function") {
+        const since = loadedAt().get(id) || started;
+        try { const stat = await this.adapter.stat(`${this.pluginDir(id)}/main.js`); changed = !!stat && stat.mtime > since + 2000; } catch { /* Missing build: nothing to reload. */ }
+      }
+      if (changed) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
+    }
+  }
+
   async applyCommunity() {
     const list = await readJson(this.adapter, `${this.configDir}/community-plugins.json`);
     if (!Array.isArray(list)) return;
     this.sharedList = list;
-    this.lastApply = Date.now();
     const result = await applyCommunityPlugins(this.app, list, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins });
+    for (const id of result.enabled) loadedAt().set(id, Date.now());
     const old = result.skipped.filter(item => item.reason === "version");
     if (old.length) {
       const text = old.map(item => t("Update Obsidian to {version} to use {plugin}.", { version: item.version, plugin: item.name })).join(" ");
@@ -254,13 +470,10 @@ class ConfigSync {
 
   async applyCore() {
     const value = await readJson(this.adapter, `${this.configDir}/core-plugins.json`);
-    if (!value) return;
-    this.lastApply = Date.now();
-    await applyCorePlugins(this.app, value);
+    if (value) await applyCorePlugins(this.app, value);
   }
 
   async applyApp() {
-    this.lastApply = Date.now();
     const applied = await applyAppConfig(this.app);
     if (applied.includes("config")) this.pending.delete("app");
     else this.pending.set("app", t("Restart Obsidian to apply the shared app and appearance settings."));
@@ -275,11 +488,14 @@ class ConfigSync {
   }
 
   // The agreed shared values of a plugin and its merged data.json. On a maintainer's device this device's changes since
-  // the last agreed state win and are written to the shared file; elsewhere the shared file wins.
+  // the last agreed state win and are written to the shared file; elsewhere the maintainers' shared file wins.
   async settingsFor(id) {
     const entry = policy.policyOf(this.sync, id);
     const sharedPath = `${policy.SHARED_PLUGINS}/${id}.json`, localPath = `${this.pluginDir(id)}/data.json`;
-    const shared = await readJson(this.adapter, sharedPath), local = await readJson(this.adapter, localPath);
+    let shared;
+    try { shared = await this.trustedJson(sharedPath); }
+    catch (error) { return { error: t("Could not check who changed {path}: {error}", { path: sharedPath, error: messageOf(error) }) }; }
+    const local = await readJson(this.adapter, localPath);
     if (shared === undefined) return { error: t("{path} is not valid JSON; the shared settings of {plugin} are not applied.", { path: sharedPath, plugin: id }) };
     if (local === undefined) return { error: t("This device's settings file of {plugin} is not valid JSON; it was left as it is.", { plugin: id }) };
     const localView = policy.project(local, entry), remoteView = shared ? policy.project(shared, entry) : null;
@@ -310,25 +526,36 @@ class ConfigSync {
     if (result.sharedNext) await this.writeJson(result.sharedPath, result.sharedNext);
     const base = this.state.base[id];
     if (result.agreed) this.state.base[id] = result.agreed;
-    if (!result.merged || policy.same(result.merged, result.local || {})) return;
+    if (!result.merged || policy.same(result.merged, result.local || {})) { this.attempts.delete(id); this.problems.delete(`converge-${id}`); return; }
+    // Convergence guard: the plugin keeps writing other values back.
+    const tries = (this.attempts.get(id) || 0) + 1;
+    this.attempts.set(id, tries);
+    if (tries > MAX_ATTEMPTS) {
+      this.reloads.delete(id);
+      this.problems.set(`converge-${id}`, t("{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.", { plugin: id }));
+      return;
+    }
     const drifted = this.role === "member" && base && !policy.same(result.localView, base) && !policy.same(result.localView, result.agreed);
     const plugin = this.app.plugins?.plugins?.[id];
     if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
-    else { this.lastApply = Date.now(); await this.writeJson(result.localPath, result.merged); }
-    if (drifted && !reverted) this.undoNotice();
+    else await this.writeJson(result.localPath, result.merged);
+    if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
+      this.told.add(`settings:${id}`);
+      new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
+    }
   }
 
   async onBuildChanged(id) {
     const plugins = this.app.plugins;
     if (typeof plugins?.loadManifests === "function") await plugins.loadManifests();
     if (plugins?.plugins?.[id]) this.reloads.set(id, { settings: this.reloads.get(id)?.settings || false });
-    else if (Array.isArray(this.sharedList) && this.sharedList.includes(id)) await this.applyCommunity();
+    else if (this.sync && Array.isArray(this.sharedList) && this.sharedList.includes(id)) await this.applyCommunity();
   }
 
   // ---- Raw file events: maintainer capture and member drift of plugin settings ----
 
   onRaw(path) {
-    if (!this.running || !this.sync || this.role === "unknown" || typeof path !== "string") return;
+    if (!this.ready || !this.sync || typeof path !== "string") return;
     const prefix = `${this.configDir}/plugins/`;
     if (!path.startsWith(prefix) || !path.endsWith("/data.json")) return;
     const dir = path.slice(0, -"/data.json".length);
@@ -343,8 +570,19 @@ class ConfigSync {
 
   // ---- Reloads at idle moments ----
 
-  idle() {
-    if (Date.now() - this.lastKey < IDLE_MS) return false;
+  // Unsaved text outside a note's own editor: comment composers, task editors, form fields.
+  hasDrafts() {
+    for (const element of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
+      const text = element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element.value : element.textContent;
+      if (!text || !String(text).trim()) continue;
+      const editor = element.closest?.(".cm-editor");
+      if (!(editor && editor.parentElement?.classList?.contains("markdown-source-view"))) return true;
+    }
+    return false;
+  }
+
+  idle(id) {
+    if (Date.now() - this.lastInput < IDLE_MS) return false;
     if (document.querySelector(".modal-container, .menu, .suggestion-container")) return false;
     const active = document.activeElement;
     if (active && active !== document.body) {
@@ -353,9 +591,12 @@ class ConfigSync {
       // is not.
       if (active.isContentEditable && active.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown") return false;
     }
+    if (this.hasDrafts()) return false;
+    // A plugin whose view is in front or holds unsaved work (an Excalidraw drawing before its autosave) waits.
+    if (id && pluginBusy(this.app, id)) return false;
     // Never in the middle of a sync cycle.
     const engine = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
-    return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true));
+    return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true || engine.running === true));
   }
 
   scheduleReloads() {
@@ -365,19 +606,25 @@ class ConfigSync {
 
   async runReloads() {
     if (!this.running || !this.reloads.size) return;
-    if (!this.idle()) { this.scheduleReloads(); return; }
     const [id] = [...this.reloads.keys()].sort((a, b) => this.rank(a) - this.rank(b));
+    if (!this.idle(id === this.selfId ? null : id)) { this.scheduleReloads(); return; }
     if (id === this.selfId) { this.reloadSelf(); return; }
     const job = this.reloads.get(id);
     this.reloads.delete(id);
     await this.serial(async () => {
       try {
-        this.lastApply = Date.now();
         const result = await reloadPlugin(this.app, id, job.settings ? () => this.writeMergedSettings(id) : null);
-        if (result.error) throw new Error(result.error);
+        loadedAt().set(id, Date.now());
+        if (result.error) {
+          // One more plain attempt, so a reload never leaves a plugin off.
+          if (!this.app.plugins?.plugins?.[id]) await Promise.resolve(this.app.plugins.enablePlugin(id)).catch(() => false);
+          throw new Error(result.error);
+        }
         this.problems.delete(`reload-${id}`);
       } catch (error) {
-        this.problems.set(`reload-${id}`, t("Could not reload {plugin}: {error}", { plugin: id, error: messageOf(error) }));
+        const text = t("Could not reload {plugin}: {error}", { plugin: id, error: messageOf(error) });
+        this.problems.set(`reload-${id}`, text);
+        if (!this.told.has(`reload:${id}`)) { this.told.add(`reload:${id}`); new Notice(text, 10000); }
       }
     });
     this.scheduleReloads();
@@ -395,31 +642,40 @@ class ConfigSync {
     await this.writeJson(result.localPath, result.merged);
   }
 
-  // Orbit Sync reloads itself last, from a timer that holds only `app`: this instance is unloaded on the way.
+  // Orbit Sync reloads itself last, from a timer that holds only `app`: this instance is unloaded on the way. The marker
+  // tells onunload that this is a planned reload (Obsidian Git keeps its timers off). If the new build does not load,
+  // Obsidian Git syncs this device again and the user is told.
   reloadSelf() {
     const app = this.app, id = this.selfId;
     this.reloads.delete(id);
+    const failed = t("Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.");
     void this.saveState().finally(() => {
       window.setTimeout(async () => {
+        let ok = false;
         try {
+          globalThis[RELOADING] = Date.now();
           await app.plugins.disablePlugin(id);
           if (typeof app.plugins.loadManifests === "function") await app.plugins.loadManifests();
-          await app.plugins.enablePlugin(id);
-        } catch (error) { console.error("Orbit Sync: reload", error); }
+          ok = await app.plugins.enablePlugin(id);
+        } catch (error) { console.error("Orbit Sync: reload", error); ok = false; }
+        // The marker covers only this reload: a later "turn off" by the user must hand the device back to Obsidian Git.
+        finally { delete globalThis[RELOADING]; }
+        if (ok) return;
+        try { await require("./takeover").restoreObsidianGit(app); } catch (error) { console.error("Orbit Sync: restoring Obsidian Git", error); }
+        new Notice(failed, 0);
       }, 50);
     });
   }
 
   // ---- Identity-based startup ----
 
-  async startup() {
-    if (this.startupDone || !this.running || !this.sync?.startup?.length) return;
-    this.startupDone = true;
+  startup() {
+    if (globalThis[STARTUP_DONE] || !this.running || !this.sync?.startup?.length) return;
+    globalThis[STARTUP_DONE] = true;
     const values = {};
     if (this.login) {
       values.login = this.login;
-      const members = this.app.plugins?.plugins?.["orbit-identity"]?.api?.getMembers?.();
-      const label = Array.isArray(members) ? members.find(member => member.id === this.login)?.label : null;
+      const label = this.members().find(member => member.id === this.login)?.label;
       if (label) values.alias = label;
     }
     // Plugins that load after this one register their views a moment later.
@@ -430,7 +686,8 @@ class ConfigSync {
 
   async loadState() {
     const value = await readJson(this.adapter, this.stateFile);
-    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {} } : { schema: 1, base: {}, reported: {} };
+    return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null }
+      : { schema: 1, base: {}, reported: {}, maintainers: null };
   }
   async saveState() {
     try { await this.writeJson(this.stateFile, this.state); } catch (error) { console.error("Orbit Sync: state", error); }
@@ -471,6 +728,7 @@ class ConfigSync {
       new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
         .addButton(button => button.setButtonText(t("Apply")).onClick(async () => {
           button.setDisabled(true);
+          this.attempts.clear();
           try { await this.serial(() => this.applyAll({ startup: false })); } finally { render(); }
         }));
       if (this.role !== "maintainer") return;
@@ -484,4 +742,4 @@ class ConfigSync {
   }
 }
 
-module.exports = { ConfigSync };
+module.exports = { ConfigSync, loginOf };

@@ -8,7 +8,10 @@ const { t } = require("../../orbit-collab-core/i18n");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const { formatJson, matches, tokens } = require("./merge");
 
-const KINDS = new Set(["text", "frontmatter", "json", "binary"]);
+// text, frontmatter, json: a passage or value; binary: the other version is a copy file; deleted: one side deleted a file
+// the other changed or renamed (deletedBy names who deleted it); moved: a file was set aside as copyPath because the other
+// side made its name a folder; special: a symbolic link or submodule both changed, ours kept.
+const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const str = value => (typeof value === "string" ? value : "");
 function validRecord(value) {
@@ -16,16 +19,18 @@ function validRecord(value) {
   const number = key => (Number.isInteger(value[key]) && value[key] >= 0 ? value[key] : 0);
   return { schema: 1, id: value.id, path: value.path, kind: value.kind, at: Number(value.at) || 0, line: number("line"), from: number("from"), to: Math.max(number("from"), number("to")),
     quote: str(value.quote), prefix: str(value.prefix), suffix: str(value.suffix), base: str(value.base), ours: str(value.ours), theirs: str(value.theirs),
-    oursLogin: str(value.oursLogin), theirsLogin: str(value.theirsLogin), copyPath: str(value.copyPath), pointer: Array.isArray(value.pointer) ? value.pointer : null };
+    oursLogin: str(value.oursLogin), theirsLogin: str(value.theirsLogin), copyPath: str(value.copyPath), pointer: Array.isArray(value.pointer) ? value.pointer : null,
+    deletedBy: value.deletedBy === "ours" ? "ours" : "theirs" };
 }
-// The kept passage in the note's current text: the anchor rule Comments uses (exact context), then a unique quote, then
-// the unique place between prefix and suffix for a passage that is empty on this side.
+// The kept passage in the note's current text: Comments' strict anchor rule (exact context; text is written there, so
+// nothing is ever found by similarity), then a unique quote, then the unique place between prefix and suffix for a
+// passage that is empty on this side.
 function locatePassage(raw, record) {
   const text = normalized(raw);
   if (record.quote.trim() && record.quote.length <= 4000) {
     try {
       const found = resolveAnchor({ kind: "range", path: record.path, documentKey: "", documentHash: "0".repeat(64), textHash: "0".repeat(64),
-        from: record.from, to: record.to, quote: record.quote, prefix: record.prefix.slice(-64), suffix: record.suffix.slice(0, 64) }, raw);
+        from: record.from, to: record.to, quote: record.quote, prefix: record.prefix.slice(-64), suffix: record.suffix.slice(0, 64) }, raw, [], { strict: true });
       if (found.status === "attached") return { from: found.from, to: found.to };
     } catch { /* Fall through to the plain search. */ }
   }
@@ -85,6 +90,12 @@ class ConflictStore {
     if (!["keep", "theirs", "both"].includes(choice)) throw new Error(t("Choose keep, theirs or both."));
     if (choice !== "keep") {
       const file = this.app.vault.getAbstractFileByPath(record.path);
+      if (record.kind === "moved" || record.kind === "special") throw new Error(t("Only one version of this file can stay."));
+      if (record.kind === "deleted") {
+        if (choice !== "theirs") throw new Error(t("Only one version of this file can stay."));
+        if (file && file.extension !== undefined) await this.app.vault.delete(file);
+        await this.remove(record); return;
+      }
       if (record.kind === "binary") {
         const copy = record.copyPath && this.app.vault.getAbstractFileByPath(record.copyPath);
         if (!copy) throw new Error(t("The other version's copy is gone."));
@@ -172,10 +183,15 @@ class ConflictModal extends Modal {
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver", "mod-wide");
     const hero = el(this.contentEl, "header", "orbit-ui-modal-hero"), title = el(hero, "h2", "orbit-sync-resolver-title", t("Sync conflict"));
     title.id = `orbit-sync-resolver-${record.id}`; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    const theirs = this.name(record.theirsLogin);
-    el(hero, "p", "orbit-ui-meta", t("{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.", { name: theirs, path: record.path }));
+    const theirs = this.name(record.theirsLogin), whole = ["deleted", "moved", "special"].includes(record.kind);
+    const lead = record.kind === "deleted" ? (record.deletedBy === "theirs" ? "{name} deleted {path} while you changed or renamed it. Your file stays until you choose."
+      : "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.")
+      : record.kind === "moved" ? "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}."
+      : record.kind === "special" ? "{name} changed the link or submodule {path} at the same time. Yours stays."
+      : "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.";
+    el(hero, "p", "orbit-ui-meta", t(lead, { name: theirs, path: record.path, copy: record.copyPath }));
     this.errorEl = el(this.contentEl, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
-    const grid = el(this.contentEl, "div", "orbit-sync-compare");
+    const grid = el(whole ? doc.createElement("div") : this.contentEl, "div", "orbit-sync-compare");
     const column = (label, source) => {
       const box = el(grid, "section", "orbit-sync-side orbit-ui-surface orbit-ui-radius-m");
       el(box, "h3", "orbit-sync-side-title", label);
@@ -204,9 +220,11 @@ class ConflictModal extends Modal {
       const node = el(footer, "button", `orbit-ui-btn ${cls}`.trim(), label); node.type = "button";
       node.addEventListener("click", () => { void this.run(action); }); return node;
     };
-    button(t("Open the note"), "mod-quiet", async () => { this.close(); await this.plugin.revealConflict(record); });
+    if (record.kind !== "deleted" || this.app.vault.getAbstractFileByPath(record.path)) button(t("Open the note"), "mod-quiet", async () => { this.close(); await this.plugin.revealConflict(record); });
     el(footer, "span", "orbit-ui-spacer");
     button(t("Keep current"), "", () => this.choose("keep"));
+    if (record.kind === "deleted") { button(t("Delete the file"), "mod-primary mod-danger", () => this.choose("theirs")); return; }
+    if (whole) return;
     if (record.kind === "text" && (record.theirs || record.copyPath)) button(t("Keep both"), "", () => this.choose("both"));
     if (record.kind !== "json" || record.pointer) button(t("Use {name}'s version", { name: theirs }), "mod-primary", () => this.choose("theirs"));
   }

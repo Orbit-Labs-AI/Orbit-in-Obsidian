@@ -569,7 +569,15 @@ module.exports = {
   "Writes the shared part of each plugin's settings to {path}.": "把各插件设置中的共享部分写入 {path}。",
   "Share": "共享",
   // Notices, problems and pending work
-  "Team settings are managed by {maintainers}; your change was undone.": "团队设置由 {maintainers} 维护；你的更改已撤销。",
+  "Team settings are managed by {maintainers}; your change to {file} was undone.": "团队设置由 {maintainers} 维护；你对 {file} 的更改已撤销。",
+  "{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.": "{path} 被不负责团队设置的 @{login} 修改；已恢复维护者的版本。",
+  "A change to {path} by @{login} was not applied: only {maintainers} change the team settings.": "@{login} 对 {path} 的修改未应用：团队设置只由 {maintainers} 修改。",
+  "Could not put back {path}: {error}": "无法恢复 {path}：{error}",
+  "Could not check who changed {path}: {error}": "无法确认 {path} 由谁修改：{error}",
+  "{path} stays on this device: only {maintainers} change the team settings.": "{path} 只保留在本设备：团队设置只由 {maintainers} 修改。",
+  "{path} keeps changing on this device; Orbit Sync stopped undoing it. Restart Obsidian.": "{path} 在本设备上反复被修改；Orbit Sync 已停止撤销。请重启 Obsidian。",
+  "{plugin} keeps changing its shared settings back; Orbit Sync stopped applying them until the shared settings change.": "{plugin} 反复改回其共享设置；在共享设置再次变化前，Orbit Sync 不再应用它们。",
+  "Orbit Sync could not restart after an update; Obsidian Git syncs this device again. Restart Obsidian.": "Orbit Sync 更新后未能重新启动；本设备已改由 Obsidian Git 同步。请重启 Obsidian。",
   "Could not read {path}: {error}": "无法读取 {path}：{error}",
   "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
   "Update Obsidian to {version} to use {plugin}.": "请将 Obsidian 更新到 {version} 以使用 {plugin}。",
@@ -581,7 +589,7 @@ module.exports = {
   "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
   "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
   "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
-  // Orbit Identity: turning on Orbit Sync
+  // Orbit Identity: Orbit Sync turned on but not loaded
 };
 
 },
@@ -673,6 +681,30 @@ module.exports = {
   "The other version is empty.": "对方的版本是空的。",
   "The other version is too long to insert here. Compare it with the copy {path}.": "对方的版本太长，无法插入这里。请与副本 {path} 对照。",
   "The passage changed since the conflict. Open the note and edit it by hand.": "冲突之后这段内容又被修改了。请打开笔记手动编辑。",
+  // Round 4 review: pause between steps, old Git, branch changes, hooks, stale locks, whole-file conflicts.
+  "Pausing…": "正在暂停…",
+  "Finishing the current step before pausing": "完成当前步骤后暂停",
+  "Update Git": "请更新 Git",
+  "Update Git to 2.38 or newer to use Orbit Sync": "请把 Git 更新到 2.38 或更高版本，才能使用 Orbit 同步",
+  "The checked-out branch changed during sync": "同步过程中检出的分支变了",
+  "A Git hook stopped the commit": "Git 钩子阻止了提交",
+  "A stale Git lock (index.lock) stops sync": "残留的 Git 锁文件（index.lock）阻止了同步",
+  "Remove stale lock": "删除残留的锁文件",
+  "The Git lock is recent; another Git process may still be running.": "这个 Git 锁文件是新的，可能还有 Git 进程在运行。",
+  "Delete the file": "删除这个文件",
+  "Only one version of this file can stay.": "这个文件只能保留一个版本。",
+  "{name} deleted {path} while you changed or renamed it. Your file stays until you choose.": "你修改或重命名 {path} 时，{name} 删除了它。在你选择之前，你的文件保留。",
+  "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.": "{name} 修改或重命名 {path} 时，你删除了它。在你选择之前，对方的文件保留。",
+  "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}.": "{name} 把 {path} 变成了文件夹，而你这里有同名文件。你的文件已另存为 {copy}。",
+  "{name} changed the link or submodule {path} at the same time. Yours stays.": "{name} 同时修改了链接或子模块 {path}。保留你的版本。",
+  // Second review: one branch per device, outgoing names, set-aside copies, pausing while Obsidian Git syncs.
+  "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.": "当前检出的是另一个分支。Orbit 同步在这台设备上只同步自己的分支；切换回去后才会同步。",
+  "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.": "待推送的提交中有 Windows 无法使用的文件名。请重命名该文件后再同步。",
+  "renamed to a name that is not synced": "被重命名为不会同步的名称",
+  "Set aside as copies": "另存为副本的文件",
+  "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
+  "Synced branch": "同步的分支",
+  "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
 };
 
 },
@@ -2417,6 +2449,10 @@ module.exports = {
   // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
   "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
   "Obsidian did not load it.": "Obsidian 未能加载它。",
+  "Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.": "Orbit Sync 已开启但未能加载，本设备目前不会同步。在 Orbit Sync 修复前，可改由 Obsidian Git 同步。",
+  "Let Obsidian Git sync": "改由 Obsidian Git 同步",
+  "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
+  "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
 };
 
 },
@@ -4081,18 +4117,28 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
 
 // Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
 // note costs a few linear scans per thread, never a quadratic one.
-const MAX_HITS = 1000, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, NEAR_SCORE = 4, SIMILAR = 0.5;
+//
+// Each basis (the record anchor or a position hint) proposes candidate spans: exact occurrences of its quote, the text
+// between its surviving prefix and suffix context, or (when no pair meets) an approximate match beside one context.
+// A candidate scores the context it kept plus how much its text resembles the quote. Position never decides between
+// candidates: equal scores are ambiguous, so identical template blocks or copied paragraphs are never guessed.
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-// Words, and single CJK characters (CJK text has no spaces between words).
-const TOKEN = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+// Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u");
+// Hint sources: an editor that followed the text outranks a passage the owner's device confirmed; both outrank the anchor.
+const RANK = { mapped: 2, confirmed: 1 };
 // One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
 let cache = { raw: null, text: "", hash: "" };
 function textOf(raw) {
   if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
   return cache;
 }
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+// Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
+const anchorHash = anchor => digest(JSON.stringify(canonical(anchor)));
 function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
@@ -4113,68 +4159,76 @@ function lastHeadingEnd(region) {
   for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
   return end;
 }
-const nearness = (at, expected, length) => NEAR_SCORE * Math.max(0, 1 - Math.abs(at - expected) / Math.max(2000, length * 0.1));
-function attached(text, from, to, exact) {
-  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to) };
+// Tokens with their offsets: words, and adjacent pairs of CJK characters (a lone CJK character is its own token).
+function tokenList(text, base = 0) {
+  const tokens = [];
+  for (const match of text.matchAll(TOKEN)) {
+    const value = match[0], at = base + match.index;
+    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    const chars = Array.from(value);
+    let offset = at;
+    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
+  }
+  return tokens;
+}
+function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
+function likeness(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
+  return 2 * shared / (a.size + b.size);
+}
+function attached(text, from, to, exact, strong = exact) {
+  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong };
   if (to === from) result.deleted = true;
   return result;
 }
-function validBasis(basis) {
+function validBasis(basis, hash) {
   return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length;
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
+    && (basis.anchorHash === undefined || basis.anchorHash === hash);
 }
-
-// 1. Exact quote occurrences: a unique one attaches; several are scored by context and closeness.
-function byQuote(text, basis) {
-  const quote = basis.quote, hits = [];
-  for (let at = text.indexOf(quote); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(quote, at + 1)) hits.push(at);
-  if (!hits.length) return null;
-  const scored = hits.map(at => {
-    const before = text.slice(Math.max(0, at - basis.prefix.length), at), after = text.slice(at + quote.length, at + quote.length + basis.suffix.length);
-    const context = commonSuffix(basis.prefix, before) + commonPrefix(basis.suffix, after);
-    return { at, context, score: context + nearness(at, basis.from, text.length) };
-  }).sort((a, b) => b.score - a.score || a.at - b.at);
-  const [best, second] = scored, short = quote.trim().length < SHORT_QUOTE;
-  // A short quote occurs by chance: it needs some of its context, even when it is unique.
-  if (hits.length === 1) return !short || best.context >= MIN_CONTEXT ? attached(text, best.at, best.at + quote.length, false) : null;
-  if (best.context >= MIN_CONTEXT && best.score - second.score >= CLEAR_LEAD) return attached(text, best.at, best.at + quote.length, false);
-  return { status: "ambiguous" };
+// Hits of `needle` (up to MAX_HITS; `overflow` past it). In repetitive text only one edge of a run of hits counts.
+function hitsOf(text, needle, keepLast) {
+  const hits = [];
+  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
+  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
 }
-// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), nearest to `expected`
-// first. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits there are
-// tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
-function contextEnds(text, prefix, expected) {
-  if (!prefix) return [0];
+// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), each with the context
+// length that matched. A quote found past the hit cap is ambiguous; a context piece found that often says nothing. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits
+// there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
+function contextEnds(text, prefix) {
+  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
   for (const skip of SKIPS) for (const size of TAILS) {
     if (size + skip > prefix.length) continue;
-    const tail = prefix.slice(prefix.length - size - skip, prefix.length - skip), hits = [];
-    for (let at = text.indexOf(tail); at !== -1 && hits.length < 200; at = text.indexOf(tail, at + 1)) hits.push(at);
-    // In repetitive text (a run of one character) only the last hit of a run touches the passage.
-    const found = hits.filter((at, i) => hits[i + 1] !== at + 1).map(at => at + size + skip);
-    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+    const found = hitsOf(text, prefix.slice(prefix.length - size - skip, prefix.length - skip), true);
+    // A context piece found everywhere (past the hit cap) locates nothing.
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size })), overflow: false };
   }
-  return prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [prefix.length] : [];
+  return { list: prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: prefix.length }] : [], overflow: false };
 }
-function contextStarts(text, suffix, expected) {
-  if (!suffix) return [text.length];
+function contextStarts(text, suffix) {
+  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
   for (const skip of SKIPS) for (const size of TAILS) {
     if (size + skip > suffix.length) continue;
-    const head = suffix.slice(skip, skip + size), hits = [];
-    for (let at = text.indexOf(head); at !== -1 && hits.length < 200; at = text.indexOf(head, at + 1)) hits.push(at);
-    const found = hits.filter((at, i) => hits[i - 1] !== at - 1).map(at => Math.max(0, at - skip));
-    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+    const found = hitsOf(text, suffix.slice(skip, skip + size), false);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size })), overflow: false };
   }
-  return suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [text.length - suffix.length] : [];
+  return { list: suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: suffix.length }] : [], overflow: false };
 }
-function tokensOf(text) {
-  const counts = new Map(); let size = 0;
-  for (const match of text.matchAll(TOKEN)) { counts.set(match[0], (counts.get(match[0]) || 0) + 1); size++; }
-  return { counts, size };
+// A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
+// next item's indentation).
+function trimmed(text, from, to, quote) {
+  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
+  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
+  return [from, to];
 }
-// The window beside one surviving context whose tokens best match the old quote (Dice coefficient, grown one token at
-// a time, so the cost stays linear in the bounded window).
-function approximate(text, basis, edge, forward) {
-  const quote = tokensOf(basis.quote);
+// The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
+// stays linear in the bounded window).
+function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
   const reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
@@ -4183,7 +4237,7 @@ function approximate(text, basis, edge, forward) {
     if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
     else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
   }
-  const tokens = [...region.matchAll(TOKEN)].map(match => ({ value: match[0], from: base + match.index, to: base + match.index + match[0].length }));
+  const tokens = tokenList(region, base);
   if (!forward) tokens.reverse();
   const seen = new Map(); let shared = 0, best = null;
   for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
@@ -4194,59 +4248,121 @@ function approximate(text, basis, edge, forward) {
     if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
   }
   if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at } : { from: best.at, to: edge };
+  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
-// 2. The quote changed: the text between the surviving prefix and suffix contexts, or an approximate match beside one.
-function byContext(text, basis) {
-  const matterEnd = frontMatterEnd(text), maxGap = 4 * basis.quote.length + 200;
-  const ends = contextEnds(text, basis.prefix, basis.from), starts = contextStarts(text, basis.suffix, basis.from + basis.quote.length);
-  let best = null;
-  for (const from of ends.slice(0, 20)) for (const to of starts.slice(0, 20)) {
-    // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
-    if (to < from ? from - to > 8 : to - from > maxGap || !plausibleGap(text, from, to, basis, matterEnd)) continue;
-    const cost = Math.abs((to - from) - basis.quote.length) + Math.abs(from - basis.from) / 64;
-    if (!best || cost < best.cost) best = to < from ? { from: to, to, cost } : { from, to, cost };
+// Every plausible place of one basis, scored. Returns { found } (the clear best), { ambiguous: true } or null.
+function locateBasis(text, basis, matterEnd, memo) {
+  // Hints of one thread mostly share their quote and context: each search runs once per resolve.
+  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
+  const quote = bag(tokenList(basis.quote)), candidates = new Map(), short = basis.quote.trim().length < SHORT_QUOTE;
+  let overflow = false;
+  const offer = (from, to, score, strong, exact = false) => {
+    const key = `${from}:${to}`, old = candidates.get(key);
+    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    else if (exact) old.exact = true;
+  };
+  if (basis.quote) {
+    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    for (const at of found.hits) {
+      const end = at + basis.quote.length;
+      const context = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at)) + commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      // A short quote occurs by chance: it needs some of its context, even when it is unique.
+      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
+    }
   }
-  // Both contexts meet: the passage between them (empty when it was deleted).
-  if (best) return attached(text, best.from, best.to, false);
-  if (!basis.quote) return null;
-  for (const edge of ends.slice(0, 5)) {
-    const found = approximate(text, basis, edge, true);
-    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
+  const maxGap = 4 * basis.quote.length + 200;
+  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  let pairs = 0;
+  for (const end of ends.list) {
+    // Starts from end.at - 8 to end.at + maxGap (binary search, then a bounded walk).
+    let low = 0, high = sorted.length;
+    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
+    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const start = sorted[i];
+      // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
+      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
+      const before = Math.max(end.size, commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at)));
+      const after = Math.max(start.size, commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length)));
+      const gap = text.slice(from, to), like = basis.quote ? likeness(quote, bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
+    }
   }
-  for (const edge of starts.slice(0, 5)) {
-    const found = approximate(text, basis, edge, false);
-    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  // Only one side survived: match the quote approximately next to it.
+  if (!candidates.size && basis.quote) {
+    for (const end of ends.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, end.at, true);
+      if (!found) continue;
+      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
+    }
+    for (const start of starts.list.slice(0, 20)) {
+      const found = approximate(text, basis, quote, start.at, false);
+      if (!found) continue;
+      const [from, to] = trimmed(text, found.from, found.to, basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
+    }
   }
-  return null;
+  // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
+  // only additions around it is that occurrence (which then carries the span's context score).
+  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
+    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
+    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
+  }
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  if (!ranked.length) return overflow ? { ambiguous: true } : null;
+  const [best, second] = ranked;
+  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: best };
 }
-// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints, newest
-// first (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`); otherwise the
-// passage is found again by its quote, then by its surrounding context. Returns { status: "attached" | "ambiguous" |
-// "detached", from, to, line, exact, quote }, with `deleted` when only the place of a deleted passage is known.
-// Nothing plausible stays detached: a passage is never guessed far away. Pure and deterministic.
-function resolveAnchor(anchor, raw, hints = []) {
-  validateAnchor(anchor);
-  const { text, hash } = textOf(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "" };
-  const bases = [...(Array.isArray(hints) ? hints : []).filter(validBasis).sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))), anchor];
-  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+// Old-build rule, for callers that write text at the result (conflict resolution): a basis recorded for exactly this
+// text, or a unique quote whose recorded context is unchanged. Nothing is ever found by similarity.
+function strictly(text, bases) {
   let ambiguous = false;
   for (const basis of bases) {
-    if (basis.quote) {
-      const found = byQuote(text, basis);
-      if (found?.status === "attached") return found;
-      if (found) { ambiguous = true; continue; }
-    }
-    const found = byContext(text, basis);
-    if (found) return found;
+    if (!basis.quote) continue;
+    const { hits, overflow } = hitsOf(text, basis.quote, false);
+    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
+    const at = hits[0];
+    if (at === undefined) continue;
+    const end = at + basis.quote.length;
+    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(text, at, end, false, true);
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
+}
+// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
+// anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
+// editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
+// strongest wins (ties: editor hints, then confirmed ones, then the anchor; the clock decides last). Returns
+// { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
+// place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
+// `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
+function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
+  validateAnchor(anchor);
+  const { text, hash } = textOf(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+  const bases = [...(Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision)).sort(order), anchor];
+  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+  if (strict) return strictly(text, bases);
+  const matterEnd = frontMatterEnd(text), memo = new Map();
+  let ambiguous = false, best = null;
+  for (const basis of bases) {
+    const found = locateBasis(text, basis, matterEnd, memo);
+    if (found?.ambiguous) ambiguous = true;
+    // Bases are in tie order already, so only a strictly better score replaces the current best.
+    else if (found && (!best || found.found.score > best.score)) best = found.found;
+    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way.
+    if (best && found?.found === best && best.score >= basis.prefix.length + basis.suffix.length + LIKENESS) break;
+  }
+  return best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash };
 
 },
 "orbit-collab-core/markdown.js": (module, exports) => {
@@ -7076,7 +7192,7 @@ module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS,
 const { newId, validateFields, validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { canEdit, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { AnchorHints, HINTS_ROOT, makeHint } = __orbitUse("orbit-collab-core/anchor-hints.js");
 const { quoteMarkdown } = __orbitUse("orbit-collab-core/excerpt.js");
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -7087,11 +7203,10 @@ const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
 // How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
 const UNDO_MS = 8000;
-// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a fuzzy
-// result the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS.
-const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000;
-// When the thread's anchor was last set (capture or reattach): hints written before it describe an older passage.
-const anchorSetAt = root => [...(root?.history || [])].reverse().find(event => Object.hasOwn(event?.patch || {}, "anchor"))?.at || "";
+// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a strong
+// content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
+// device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
+const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
 // The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
 // keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
 // journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
@@ -7188,12 +7303,29 @@ class CommentsService {
     if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     const { anchor, ...result } = cached; return clone(result);
   }
-  // Valid hints for a thread on its located document: newer than the thread's anchor, for the same document identity,
-  // written by a member who may edit the document.
+  // Valid hints for a thread on its located document: for the same document identity, written by a member who may
+  // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
   hintsFor(root, doc) {
-    const since = anchorSetAt(root), key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
-    return this.hints.get(root.id).filter(hint => hint.at >= since && (!key || !hint.documentKey || hint.documentKey === key)
+    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
+    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
       && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  }
+  // A stable random ID for this device, kept only on this device: hint files are per device, so two devices of one
+  // member never write the same file.
+  deviceId() {
+    if (this.device) return this.device;
+    let id = "";
+    try { id = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { id = ""; }
+    if (!/^[0-9a-f]{8}$/.test(id)) {
+      id = newId().replace(/-/g, "").slice(0, 8);
+      try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ }
+    }
+    return (this.device = id);
+  }
+  // Whether this member may record where a thread's passage is (members who may edit its document).
+  canHint(topicId) {
+    const root = this.journal.get("comment", topicId), doc = root ? this.locate(topicId, root.values.anchor).doc : null;
+    return Boolean(doc && this.healthy() && canEdit(doc, this.plugin.getActor?.()));
   }
   async refresh({ scan = false } = {}) {
     if (scan) await this.workspace.scan();
@@ -7201,13 +7333,15 @@ class CommentsService {
     this.running = (async () => {
       do {
         this.pending = false;
-        const next = new Map();
+        // Each note is read and hashed once per refresh, whatever its number of threads.
+        const next = new Map(), texts = new Map();
         for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
           if (this.disposed) return;
           const found = this.locate(root.id, root.values.anchor);
           if (!found.doc) continue;
           const doc = found.doc;
-          const raw = await this.app.vault.read(doc.file), hash = digest(raw);
+          if (!texts.has(doc.file)) { const raw = await this.app.vault.read(doc.file); texts.set(doc.file, { raw, hash: digest(raw) }); }
+          const { raw, hash } = texts.get(doc.file);
           if (!this.healthy() || !this.validDocument(doc) || hash !== doc.source.documentHash) continue;
           const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
           if (result.status === "attached") this.lastLines.set(root.id, result.line);
@@ -7218,31 +7352,62 @@ class CommentsService {
         }
         const changed = !equal([...next], [...this.locations]); this.locations = next;
         if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+        void this.cleanHints().catch(() => {});
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
     return this.running;
   }
+  // This device's own hint files that no longer serve: their thread is gone (deleted or purged) or was reattached since.
+  async cleanHints() {
+    const actor = this.plugin.getActor?.(), device = this.deviceId();
+    if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
+    this.cleaning = true;
+    try {
+      for (const [topicId, files] of [...this.hints.byTopic]) for (const hint of [...files.values()]) {
+        if (hint.writer !== actor || hint.device !== device) continue;
+        const root = this.journal.get("comment", topicId);
+        let hidden = null; if (!root) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
+        // A thread deleted a moment ago may still come back with Undo: its hint stays until the undo window ends (a later
+        // restore finds the passage from its anchor).
+        const undoable = hidden && !(Date.parse(hidden.at || "") + UNDO_MS < Date.now());
+        const stale = root ? root.values.anchor?.kind !== "range" || anchorHash(root.values.anchor) !== hint.anchorHash : !undoable;
+        if (stale && !this.disposed) await this.hints.remove(topicId, actor, device);
+      }
+    } finally { this.cleaning = false; }
+  }
   // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
-  // never accumulates on top of an old anchor.
+  // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
+  // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
   confirm(root, result, doc, hash) {
-    if (result.status !== "attached" || result.exact || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()) { this.confirmations.delete(root.id); return; }
+    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+    if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
+      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
     if (seen?.key !== key) {
       this.confirmations.set(root.id, { key, count: 1 });
       setTimeout(() => this.schedule(), CONFIRM_MS);
-    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to }, 0);
+    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
   }
-  // An editor followed a thread's passage through edits: `from`..`to` are offsets in the LF-normalized, BOM-free text
-  // whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases resolve there exactly.
+  // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
+  // it adds nothing.
+  reproducible(root, doc, result) {
+    return result.status === "attached" && (result.exact || [root.values.anchor, ...this.hintsFor(root, doc)].some(basis => basis.quote === result.quote));
+  }
+  // This device's editor followed a thread's passage through the member's own edits: `from`..`to` are offsets in the
+  // LF-normalized, BOM-free text whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases
+  // already resolve there (exactly or by content) or the thread is resolved.
   noteMapped(topicId, { path, documentHash, from, to } = {}) {
     if (this.disposed || typeof path !== "string" || typeof documentHash !== "string" || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return;
     const known = this.locations.get(topicId);
     if (known?.status === "attached" && known.exact && known.documentHash === documentHash && known.from === from && known.to === to) return;
-    this.queueHint(topicId, { path, documentHash, from, to }, HINT_DELAY);
+    if (this.journal.get("comment", topicId)?.values.resolved) return;
+    this.queueHint(topicId, { path, documentHash, from, to, source: "mapped" }, HINT_DELAY);
   }
   queueHint(topicId, target, delay) {
     clearTimeout(this.hintQueue.get(topicId)?.timer);
     const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
+    // A queued editor mapping is never replaced by a confirmation.
+    if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
     const timer = setTimeout(() => { this.hintQueue.delete(topicId); void this.persistHint(topicId, target).catch(() => {}); }, wait);
     this.hintQueue.set(topicId, { target, timer });
   }
@@ -7250,15 +7415,17 @@ class CommentsService {
     const actor = this.plugin.getActor?.();
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.journal.get("comment", topicId);
-    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range") return false;
+    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
     const doc = this.locate(topicId, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
     const raw = await this.app.vault.read(doc.file);
     // The text moved on since: a newer mapping follows.
     if (this.disposed || digest(raw) !== target.documentHash) return false;
     const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
-    if (current.status === "attached" && current.exact && current.from === target.from && current.to === target.to) return false;
-    const hint = makeHint({ topicId, writer: actor, path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
+    // Nothing to record where the stored bases already find this very place on their own.
+    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
+    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source: target.source === "confirmed" ? "confirmed" : "mapped", anchor: root.values.anchor,
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
     await this.hints.write(hint);
     this.hintWritten.set(topicId, Date.now()); this.schedule();
@@ -7825,39 +7992,51 @@ module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, qu
 
 // Position hints: where a comment thread's passage is now, written by any member whose editor followed the text
 // (R4, R7). The journal anchor is owner-only (core.js projects only the owner's comment events), so another member's
-// edit could never move it; a hint can. Each thread and writer has one file, `<topicId>--<login>.json`, so two members
-// never write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a resolve basis
-// (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback to the anchor.
+// edit could never move it; a hint can. Each thread, writer and device has one file, `<topicId>--<login>--<device>.json`,
+// so no two devices ever write the same file and Git never conflicts on it. Old builds ignore this folder. A hint is a
+// resolve basis (comment-anchor.js resolveAnchor), never a journal record, and a bad one only ever costs a fallback.
+//
+// `source` says how the place was learned: "mapped" (an editor followed the member's own typing) outranks "confirmed"
+// (the thread owner's device saw the same content match twice). `anchorHash` binds the hint to one revision of the
+// thread's anchor, so a reattach retires every older hint whatever the writers' clocks say.
 const { STORE, safePath, digest, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { normalized, anchorHash } = __orbitUse("orbit-collab-core/comment-anchor.js");
 
 const HINTS_ROOT = `${STORE}/anchors`;
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})\.json$/;
-const KEYS = "at,documentHash,documentKey,from,path,prefix,quote,schema,suffix,textHash,to,topicId,writer";
-const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/, DEVICE = /^[0-9a-f]{8}$/;
+const FILE = /^([0-9a-f-]{36})--([a-z0-9-]{1,39})--([0-9a-f]{8})\.json$/;
+const KEYS = "anchorHash,at,device,documentHash,documentKey,from,path,prefix,quote,schema,source,suffix,textHash,to,topicId,writer";
+const SOURCES = new Set(["mapped", "confirmed"]);
+const MAX_OFFSET = 1048576, MAX_QUOTE = 4000, CONTEXT = 64, MAX_BYTES = 16384, DAY = 864e5, READ_BATCH = 16;
 
-const hintPath = (topicId, writer) => `${HINTS_ROOT}/${topicId}--${writer}.json`;
+const hintPath = (topicId, writer, device) => `${HINTS_ROOT}/${topicId}--${writer}--${device}.json`;
+// Canonical ISO time (the journal's rule), never more than a day ahead of this device's clock.
+function canonicalTime(value, now = Date.now()) {
+  try { return typeof value === "string" && new Date(value).toISOString() === value && Date.parse(value) <= now + DAY; } catch { return false; }
+}
 // Strict: exactly these keys and types, a point (from === to, empty quote) or a range whose quote is its length.
 function validateHint(value, name = "") {
   const fail = () => { throw new Error("Invalid comment position hint."); };
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== KEYS) fail();
-  if (value.schema !== 1 || !UUID.test(value.topicId) || !LOGIN.test(value.writer) || typeof value.at !== "string" || !Number.isFinite(Date.parse(value.at))) fail();
-  if (!safePath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || !HASH.test(value.documentHash) || !HASH.test(value.textHash)) fail();
+  if (value.schema !== 1 || !UUID.test(value.topicId) || !LOGIN.test(value.writer) || !DEVICE.test(value.device) || !SOURCES.has(value.source) || !canonicalTime(value.at)) fail();
+  if (!safePath(value.path) || !(value.documentKey === "" || UUID.test(value.documentKey)) || ![value.documentHash, value.textHash, value.anchorHash].every(hash => HASH.test(hash))) fail();
   if (!Number.isInteger(value.from) || !Number.isInteger(value.to) || value.from < 0 || value.to < value.from || value.to > MAX_OFFSET) fail();
   if (["quote", "prefix", "suffix"].some(key => typeof value[key] !== "string" || value[key].includes("\0"))) fail();
   if (value.quote.length > MAX_QUOTE || value.prefix.length > CONTEXT || value.suffix.length > CONTEXT || value.to - value.from !== value.quote.length) fail();
-  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.topicId || match[2] !== value.writer) fail(); }
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.topicId || match[2] !== value.writer || match[3] !== value.device) fail(); }
   return value;
 }
-// A hint for offsets `from`..`to` of the LF-normalized, BOM-free text of `raw`; null when the passage is too long to keep.
-function makeHint({ topicId, writer, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
+// A hint for offsets `from`..`to` of the LF-normalized, BOM-free text of `raw`, for the thread whose anchor is `anchor`;
+// null when the note or the passage is too long to keep (such notes simply get no hints).
+function makeHint({ topicId, writer, device, source = "mapped", anchor, path, documentKey = "", raw, from, to, at = new Date().toISOString() }) {
   const text = normalized(raw);
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
-  return validateHint({ schema: 1, topicId, writer, at, path, documentKey, documentHash: digest(raw), textHash: digest(text), from, to,
-    quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
+  if (text.length > MAX_OFFSET || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > text.length || to - from > MAX_QUOTE) return null;
+  try {
+    return validateHint({ schema: 1, topicId, writer, device, source, anchorHash: anchorHash(anchor), at, path, documentKey, documentHash: digest(raw), textHash: digest(text), from, to,
+      quote: text.slice(from, to), prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) });
+  } catch { return null; }
 }
 const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_ROOT}/`) ? path.slice(HINTS_ROOT.length + 1) : "";
 
@@ -7865,55 +8044,65 @@ const fileName = path => typeof path === "string" && path.startsWith(`${HINTS_RO
 class AnchorHints {
   constructor(app, { onChange = () => {} } = {}) {
     this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
+    // Reads of one file may finish out of order: only the newest started read may store its result.
+    this.generations = new Map();
   }
   get adapter() { return this.app.vault.adapter; }
-  // Hints of one thread, newest first.
-  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])].sort((a, b) => b.at.localeCompare(a.at)); }
-  set(hint) {
+  // Hints of one thread (resolveAnchor orders them).
+  get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
+  set(name, hint) {
     if (!this.byTopic.has(hint.topicId)) this.byTopic.set(hint.topicId, new Map());
-    const writers = this.byTopic.get(hint.topicId), old = writers.get(hint.writer);
+    const files = this.byTopic.get(hint.topicId), old = files.get(name);
     if (old && JSON.stringify(old) === JSON.stringify(hint)) return false;
-    writers.set(hint.writer, hint); return true;
+    files.set(name, hint); return true;
   }
   drop(name) {
-    const match = FILE.exec(name), writers = match && this.byTopic.get(match[1]);
-    if (!writers?.delete(match[2])) return false;
-    if (!writers.size) this.byTopic.delete(match[1]);
+    const match = FILE.exec(name), files = match && this.byTopic.get(match[1]);
+    if (!files?.delete(name)) return false;
+    if (!files.size) this.byTopic.delete(match[1]);
     return true;
   }
-  // Reads every hint once; later changes arrive through `changed`.
+  // Reads every hint once, a few files at a time; later changes arrive through `changed`.
   load() {
     if (!this.loading) this.loading = (async () => {
       if (this.disposed || !await this.adapter.exists(HINTS_ROOT)) return;
-      const listing = await this.adapter.list(HINTS_ROOT);
-      for (const path of listing.files || []) await this.read(path, false);
+      const files = ((await this.adapter.list(HINTS_ROOT)).files || []).filter(path => FILE.test(fileName(path)));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
       if (!this.disposed) this.onChange();
     })().catch(() => { this.loading = null; });
     return this.loading;
   }
-  // An invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
+  // An oversized, invalid, unreadable or orphan-named file is ignored (and forgotten if it held a hint before).
   async read(path, notify = true) {
     const name = fileName(path);
     if (!FILE.test(name) || this.disposed) return;
-    let changed;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let hint = null;
     try {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      changed = this.set(validateHint(JSON.parse(await this.adapter.read(path)), name));
-    } catch { changed = this.drop(name); }
-    if (changed && notify && !this.disposed) this.onChange();
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Hint too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Hint too large.");
+      hint = validateHint(JSON.parse(raw), name);
+    } catch { hint = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const changed = hint ? this.set(name, hint) : this.drop(name);
+    if (changed && notify) this.onChange();
   }
   // Vault events: create, modify, delete, rename (with the old path).
   changed(path, removed = false) {
     const name = fileName(path);
     if (!FILE.test(name) || this.disposed) return;
-    if (removed) { if (this.drop(name)) this.onChange(); return; }
+    if (removed) { this.generations.set(name, (this.generations.get(name) || 0) + 1); if (this.drop(name)) this.onChange(); return; }
     void this.read(path);
   }
-  // Replaces this writer's hint of a thread. The text goes to a temporary name first (`*.tmp` stays out of Git), then
+  // Replaces this device's hint of a thread. The text goes to a temporary name first (`*.tmp` stays out of Git), then
   // replaces the file in one rename, so a reader never sees half a hint.
   async write(hint) {
     validateHint(hint);
-    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer), text = `${JSON.stringify(hint, null, 2)}\n`;
+    const adapter = this.adapter, path = hintPath(hint.topicId, hint.writer, hint.device), text = `${JSON.stringify(hint, null, 2)}\n`;
     const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
     if (!await adapter.exists(HINTS_ROOT)) { try { await adapter.mkdir(HINTS_ROOT); } catch { /* Created meanwhile. */ } }
@@ -7928,12 +8117,22 @@ class AnchorHints {
       } catch { written = false; }
     }
     if (!written) await adapter.write(path, text);
-    this.set(hint);
+    const name = fileName(path);
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    this.set(name, hint);
     return path;
+  }
+  // Removes one of this device's own hint files (a deleted thread, or a hint for an older anchor revision).
+  async remove(topicId, writer, device) {
+    const path = hintPath(topicId, writer, device), name = fileName(path);
+    assertPhysicalPath(this.adapter.getBasePath?.(), path);
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (await this.adapter.exists(path)) await this.adapter.remove(path);
+    if (this.drop(name)) this.onChange();
   }
   dispose() { this.disposed = true; this.byTopic.clear(); }
 }
-module.exports = { AnchorHints, HINTS_ROOT, hintPath, validateHint, makeHint };
+module.exports = { AnchorHints, HINTS_ROOT, hintPath, validateHint, makeHint, canonicalTime };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {
@@ -9150,7 +9349,7 @@ class MarginRail {
     return true;
   }
   // The toggle command: open the rail and move focus into it; with focus already inside, fold it (with folding off,
-  // return to the text). Narrow panes open the comments sidebar instead.
+  // return to the text). Narrow panes open the thread at the cursor in a popover instead.
   toggle() {
     if (!this.alive) return;
     if (!this.shown) { if (this.cursorTopic) this.popover(this.cursorTopic); return; }
@@ -9158,12 +9357,12 @@ class MarginRail {
     this.unfold(); this.focusInside();
   }
   // Keyboard entry: the expanded note's collapse button, else the note at the cursor or the first one in view, else
-  // the header's new comment button (focus shows the header).
+  // the header's new comment button, or its Board button while commenting is unavailable (focus shows the header).
   focusInside() {
     const g = this.geometry, top = this.scrollTop || 0, bottom = top + (g ? g.bottom - g.top : Infinity);
     const visible = card => Boolean(card) && !card.el.hidden && card.el.isConnected, active = this.cards.get(this.activeId), cursor = this.cards.get(this.cursorTopic);
     const inView = [...this.cards.values()].filter(visible).map(card => [card, parseFloat(card.el.style.top) || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
-    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.sidebar : this.add);
+    const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.board : this.add);
     target.focus?.({ preventScroll: true });
   }
   noteFocused(el) { if (this.isFolded && this.shown && el.matches?.(":focus-visible")) this.setOpen(true); }
@@ -9661,9 +9860,14 @@ function stackedRanges(ranges, length) {
     const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
     ends[index] = range.to; lanes.set(range.id, index);
   }
+  // Sweep the endpoints with the set of ranges open at each segment: linear in segments plus ranges, not their product.
+  const byStart = [...valid].sort((a, b) => a.from - b.from), open = new Set();
+  let next = 0;
   for (let i = 0; i < points.length - 1; i++) {
     const from = points[i], to = points[i + 1];
-    const marks = valid.filter(r => r.from <= from && r.to >= to).map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
+    while (next < byStart.length && byStart[next].from <= from) open.add(byStart[next++]);
+    for (const r of open) if (r.to <= from) open.delete(r);
+    const marks = [...open].map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
     if (marks.length) result.push({ from, to, marks });
   }
   return result;
@@ -9724,38 +9928,60 @@ const { personColor } = __orbitUse("orbit-collab-core/person-style.js");
 const { editorRail, pickThread } = __orbitUse("orbit-comments/src/margin.js");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
 // reload, a large paste): the range only follows it loosely until the service finds the passage again.
-const SLACK = 64, GROWTH = 400;
+const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
+// Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
+const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
+const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
-// it leaves a point (the place of the deleted passage), and text inserted at a point becomes the passage again (undo).
-function mapRange(range, changes, before = null, after = null) {
+// it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
+// `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
+// over the service's result and written as a hint. A reload from disk never counts as followed.
+function mapRange(range, changes, before = null, after = null, local = true) {
   const point = range.from === range.to;
   let whole = null, atEnd = true;
   changes.iterChanges((fromA, toA, fromB, toB) => {
     if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = { fromA, toA, fromB, toB };
     if (toA !== range.to || fromA < range.from) atEnd = false;
   });
+  const mapped = Boolean(range.mapped) || local;
   if (whole) {
     const length = range.to - range.from, inserted = whole.toB - whole.fromB;
-    if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) return { from: whole.fromB, to: whole.toB, mapped: true, grow: inserted > 0 };
+    const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
+    // The deleted passage comes back (undo, or the same paragraph pasted again): exactly its text, not the whole insert.
+    if (point && range.quote && insertedText) {
+      const at = insertedText.indexOf(range.quote);
+      if (at !== -1) return { from: whole.fromB + at, to: whole.fromB + at + range.quote.length, mapped, grow: false };
+    }
+    if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
+      const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
+      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...(quote ? { quote } : {}) };
+    }
     // A file reloaded from disk (a Git pull) arrives as one large replacement: find the old passage in the inserted
-    // text, nearest its old place, so the underline stays put. A unique hit counts as followed; otherwise the service
-    // decides once the text is saved, and meanwhile only the start is kept (never a long underline over new text).
+    // text where it kept some of its surroundings, so the underline stays put while the service checks it. Otherwise
+    // keep the last good range on screen until the service answers. Neither counts as followed.
     const quote = length && before && after ? before.sliceString(range.from, range.to) : "";
-    if (quote) {
-      const inserted = after.sliceString(whole.fromB, whole.toB), expected = range.from - whole.fromA, hits = [];
-      for (let at = inserted.indexOf(quote); at !== -1 && hits.length < 50; at = inserted.indexOf(quote, at + 1)) hits.push(at);
+    if (quote && insertedText) {
+      const oldBefore = before.sliceString(Math.max(0, range.from - CONTEXT), range.from), oldAfter = before.sliceString(range.to, Math.min(before.length, range.to + CONTEXT));
+      const expected = range.from - whole.fromA, hits = [];
+      for (let at = insertedText.indexOf(quote); at !== -1 && hits.length < 50; at = insertedText.indexOf(quote, at + 1)) {
+        const absolute = whole.fromB + at;
+        const kept = commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute)) + commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT)));
+        if (kept >= MIN_CONTEXT) hits.push(at);
+      }
       if (hits.length) {
         const at = hits.reduce((best, hit) => Math.abs(hit - expected) < Math.abs(best - expected) ? hit : best);
-        return { from: whole.fromB + at, to: whole.fromB + at + quote.length, mapped: hits.length === 1, grow: false };
+        return { from: whole.fromB + at, to: whole.fromB + at + quote.length, mapped: false, grow: false };
       }
     }
-    const at = changes.mapPos(range.from, -1);
-    return { from: at, to: at, mapped: true, loose: true };
+    const size = after ? after.length : Infinity;
+    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true };
   }
   const grow = Boolean(range.grow) && atEnd, from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, grow ? 1 : -1);
-  return { from, to: Math.max(from, to), mapped: true, grow, loose: Boolean(range.loose) };
+  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...(range.quote && Math.max(from, to) === from ? { quote: range.quote } : {}) };
 }
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
@@ -9815,18 +10041,22 @@ function createCommentsExtension(plugin) {
       return snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
     }
     // The editor text equals the saved file. An exact service result wins. Otherwise a range this editor followed
-    // through the edits stays (and becomes a shared hint, so Reading view, other members and reloads agree); without
-    // one, a passage the service found again by content is shown. While the service rechecks, the last range stays.
+    // through the member's own edits stays (and becomes a shared hint, so Reading view, other members and reloads
+    // agree) when the member may record it; without one, a passage the service found again by content is shown. While
+    // the service rechecks, the last range stays. A resolved thread never writes hints.
     prove(context, { snapshot, shift }) {
-      const next = new Map(), owners = new Map();
+      const next = new Map(), owners = new Map(), comments = context.api.comments;
       for (const anchor of documentAnchors(context.api, context.path, snapshot.hash)) {
         const id = anchor.topicId, held = this.anchors.get(id);
         owners.set(id, anchor.owners);
-        if (anchor.status === "attached" && anchor.exact) next.set(id, { from: anchor.from + shift, to: anchor.to + shift });
-        else if (held?.mapped && !held.loose && held.from >= shift) {
+        const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift } : null;
+        const keep = held?.mapped && !held.loose && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
+        if (anchor.status === "attached" && anchor.exact) next.set(id, service);
+        else if (keep) {
           next.set(id, held);
-          if (anchor.status !== "pending") context.api.comments.noteMapped?.(id, { path: context.path, documentHash: snapshot.hash, from: held.from - shift, to: held.to - shift });
-        } else if (anchor.status === "attached") next.set(id, { from: anchor.from + shift, to: anchor.to + shift });
+          // The service skips the write when its own bases already find this place.
+          if (anchor.status !== "pending") comments.noteMapped?.(id, { path: context.path, documentHash: snapshot.hash, from: held.from - shift, to: held.to - shift });
+        } else if (service) next.set(id, service);
         else if (anchor.status === "pending" && held) next.set(id, held);
       }
       this.anchors = next; this.owners = owners;
@@ -9839,10 +10069,10 @@ function createCommentsExtension(plugin) {
       this.owners = new Map([...this.anchors.keys()].map(id => [id, threads.get(id).owners]));
     }
     // Never drops a thread: a collapsed range stays as a point.
-    map(changes, before, after) {
+    map(changes, before, after, local) {
       if (this.anchors.size) {
         const next = new Map();
-        for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after));
+        for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after, local));
         this.anchors = next;
       }
       if (this.draftPos !== null) this.draftPos = changes.mapPos(this.draftPos, 1);
@@ -9962,7 +10192,7 @@ function createCommentsExtension(plugin) {
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
         else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
-      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc);
+      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions));
       if (refreshed) this.refresh();
       else if (update.docChanged) this.edited();
       else {
@@ -9998,7 +10228,7 @@ function createCommentsExtension(plugin) {
     },
   } });
 }
-module.exports = { createCommentsExtension, mapRange };
+module.exports = { createCommentsExtension, mapRange, localEdit };
 
 },
 "orbit-collab-core/comment-selection.js": (module, exports) => {

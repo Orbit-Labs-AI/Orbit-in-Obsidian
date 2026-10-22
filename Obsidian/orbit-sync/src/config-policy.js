@@ -129,9 +129,10 @@ function applyDefaults(base, entry) {
 }
 
 // Three-way choice per top-level key of the shared projection: what this device changed since the last agreed state
-// wins on a maintainer's device; remote changes win otherwise.
+// wins on a maintainer's device; remote changes win otherwise. Without an agreed state (a second maintainer device, lost
+// state) the shared file wins: only later changes on this device are captured.
 function threeWay(base, local, remote, preferLocal) {
-  if (!preferLocal) return clone(remote);
+  if (!preferLocal || !base) return clone(remote);
   const out = {};
   for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
     const value = same(local[key], base?.[key]) ? remote[key] : local[key];
@@ -151,43 +152,59 @@ const same = (a, b) => stable(a) === stable(b);
 // folders end with one.
 const formatJson = (value, newline = true) => `${JSON.stringify(value, null, 2)}${newline ? "\n" : ""}`;
 
-// Values that must never reach the shared repository: device paths, secrets and tokens. Returns the offending paths.
+// Values that must never reach the shared repository: device paths, secrets and tokens. Returns the offending leaf
+// paths. Numbers and booleans are never secrets.
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|passphrase|credential|cookie|session)/i;
 const DEVICE_PATH = /^(?:\/(?:Users|home|private|var|tmp|opt|Volumes)\/|[A-Za-z]:[\\/]|\\\\|~\/)/;
+const secretValue = item => typeof item === "string" ? item !== "" && !/^\d+(?:\.\d+)?$/.test(item) : item !== null && typeof item === "object" ? JSON.stringify(item) !== "{}" && JSON.stringify(item) !== "[]" : false;
 function unsafePaths(value, prefix = "") {
   const found = [];
   if (Array.isArray(value)) value.forEach((item, index) => found.push(...unsafePaths(item, `${prefix}[${index}]`)));
   else if (value && typeof value === "object") {
     for (const [key, item] of Object.entries(value)) {
       const path = prefix ? `${prefix}.${key}` : key;
-      if (SECRET_KEY.test(key) && item !== "" && item !== null && item !== false && !(typeof item === "number")) found.push(path);
+      if (SECRET_KEY.test(key) && secretValue(item)) found.push(path);
       else found.push(...unsafePaths(item, path));
     }
   } else if (typeof value === "string" && DEVICE_PATH.test(value)) found.push(prefix);
   return found;
 }
-// The projection without unsafe values (their keys are left out, never written).
+// The projection without unsafe values: only the offending leaf (object key or array item) is left out.
 function scrub(projection) {
-  const bad = unsafePaths(projection);
-  if (!bad.length) return { value: projection, removed: [] };
-  const value = clone(projection);
-  for (const path of bad) {
-    const top = path.split(/[.[]/)[0];
-    delete value[top];
-  }
-  return { value, removed: [...new Set(bad.map(path => path.split(/[.[]/)[0]))] };
+  const removed = [];
+  const walk = (value, prefix) => {
+    if (Array.isArray(value)) {
+      const out = [];
+      value.forEach((item, index) => { const path = `${prefix}[${index}]`; if (typeof item === "string" && DEVICE_PATH.test(item)) removed.push(path); else out.push(walk(item, path)); });
+      return out;
+    }
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        const path = prefix ? `${prefix}.${key}` : key;
+        if ((SECRET_KEY.test(key) && secretValue(item)) || (typeof item === "string" && DEVICE_PATH.test(item))) { removed.push(path); continue; }
+        out[key] = walk(item, path);
+      }
+      return out;
+    }
+    return value;
+  };
+  const value = walk(projection, "");
+  return { value: removed.length ? value : projection, removed };
 }
 
-// Splits the engine's changed paths for commit. entries: strings or { path, status } (porcelain XY; "??" untracked).
-// untracked: optional Set of untracked paths when entries are plain strings. A path whose tracked state is unknown
-// counts as tracked.
-function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null } = {}) {
+// Splits the engine's changed paths for commit. entries: strings, or porcelain entries { path, x, y, untracked } /
+// { path, status }. untracked: optional Set of untracked paths for plain strings; an unknown state counts as tracked.
+// Members may change types.json (property types are team content); every other shared file is the maintainers'. A
+// maintainer shares plugin builds only for plugins in the shared enabled list (and Orbit Sync itself).
+// holdRevert: paths that keep coming back; they are held instead of being undone again.
+function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = null, untracked = null, self = "orbit-sync", holdRevert = null } = {}) {
   const stage = [], revert = [], held = [];
   for (const entry of entries || []) {
     const path = typeof entry === "string" ? entry : entry?.path;
     if (typeof path !== "string") continue;
-    const status = typeof entry === "object" ? String(entry.status ?? (entry.untracked ? "??" : "")) : "";
-    const isUntracked = status === "??" || entry?.untracked === true || !!untracked?.has?.(path);
+    const status = typeof entry === "object" && entry ? String(entry.status ?? `${entry.x ?? ""}${entry.y ?? ""}`) : "";
+    const isUntracked = status === "??" || (typeof entry === "object" && entry?.untracked === true) || !!untracked?.has?.(path);
     const kind = classify(path, configDir);
     if (!kind) {
       // Other files inside the configuration folder (data.json, workspace.json, caches) never leave the device.
@@ -195,9 +212,11 @@ function filterPaths(entries, { configDir = ".obsidian", maintainer, enabled = n
       continue;
     }
     if (maintainer) {
-      // A maintainer shares new plugin builds only for plugins in the shared enabled list.
-      if (kind.kind === "build" && isUntracked && enabled && !enabled.has(kind.id)) held.push(path); else stage.push(path);
-    } else if (isUntracked) held.push(path);
+      // Builds of plugins outside the shared list stay on the device, unless a tracked build is being deleted.
+      const deleted = typeof entry === "object" && entry && (entry.x === "D" || entry.y === "D" || /D/.test(String(entry.status || "")));
+      if (kind.kind === "build" && kind.id !== self && enabled && !enabled.has(kind.id) && !(deleted && !isUntracked)) held.push(path); else stage.push(path);
+    } else if (kind.kind === "config" && kind.name === "types.json") stage.push(path);
+    else if (isUntracked || holdRevert?.has?.(path)) held.push(path);
     else revert.push(path);
   }
   return { stage, revert, held };

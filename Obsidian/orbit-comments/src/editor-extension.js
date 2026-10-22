@@ -5,38 +5,60 @@ const { personColor } = require("../../orbit-collab-core/person-style");
 const { editorRail, pickThread } = require("./margin");
 // A replacement this much larger than the range, or inserting this much more, is a rewrite of the surrounding text (a
 // reload, a large paste): the range only follows it loosely until the service finds the passage again.
-const SLACK = 64, GROWTH = 400;
+const SLACK = 64, GROWTH = 400, CONTEXT = 16, MIN_CONTEXT = 4;
+// Transactions that are the member's own typing in this editor (not a reload from disk or another plugin's edit).
+const USER_EVENTS = ["input", "delete", "undo", "redo", "move", "paste", "drop"];
+const localEdit = transactions => (transactions || []).some(tr => typeof tr.isUserEvent === "function" && USER_EVENTS.some(event => tr.isUserEvent(event)));
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
 // Follows one display range through a CodeMirror change set (R4). Typing inside extends it and typing at its edges
 // does not, except right after the range took inserted text (`grow`): then typing on at its end extends it, so a
 // retyped passage stays underlined. A change that replaces the whole range gives the range the inserted text; deleting
-// it leaves a point (the place of the deleted passage), and text inserted at a point becomes the passage again (undo).
-function mapRange(range, changes, before = null, after = null) {
+// it leaves a point that remembers the deleted text, and inserting that text again (undo) restores exactly that range.
+// `mapped` marks a range this editor followed through the member's own edits (`local`); only such a range is ever kept
+// over the service's result and written as a hint. A reload from disk never counts as followed.
+function mapRange(range, changes, before = null, after = null, local = true) {
   const point = range.from === range.to;
   let whole = null, atEnd = true;
   changes.iterChanges((fromA, toA, fromB, toB) => {
     if (!whole && (point ? fromA <= range.from && range.from <= toA : fromA <= range.from && toA >= range.to && toA > fromA)) whole = { fromA, toA, fromB, toB };
     if (toA !== range.to || fromA < range.from) atEnd = false;
   });
+  const mapped = Boolean(range.mapped) || local;
   if (whole) {
     const length = range.to - range.from, inserted = whole.toB - whole.fromB;
-    if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) return { from: whole.fromB, to: whole.toB, mapped: true, grow: inserted > 0 };
+    const insertedText = after && inserted ? after.sliceString(whole.fromB, whole.toB) : "";
+    // The deleted passage comes back (undo, or the same paragraph pasted again): exactly its text, not the whole insert.
+    if (point && range.quote && insertedText) {
+      const at = insertedText.indexOf(range.quote);
+      if (at !== -1) return { from: whole.fromB + at, to: whole.fromB + at + range.quote.length, mapped, grow: false };
+    }
+    if (whole.toA - whole.fromA <= length + SLACK && inserted <= 4 * length + GROWTH) {
+      const quote = !inserted ? (point ? range.quote || "" : before ? before.sliceString(range.from, range.to) : "") : undefined;
+      return { from: whole.fromB, to: whole.toB, mapped, grow: inserted > 0 && local, ...(quote ? { quote } : {}) };
+    }
     // A file reloaded from disk (a Git pull) arrives as one large replacement: find the old passage in the inserted
-    // text, nearest its old place, so the underline stays put. A unique hit counts as followed; otherwise the service
-    // decides once the text is saved, and meanwhile only the start is kept (never a long underline over new text).
+    // text where it kept some of its surroundings, so the underline stays put while the service checks it. Otherwise
+    // keep the last good range on screen until the service answers. Neither counts as followed.
     const quote = length && before && after ? before.sliceString(range.from, range.to) : "";
-    if (quote) {
-      const inserted = after.sliceString(whole.fromB, whole.toB), expected = range.from - whole.fromA, hits = [];
-      for (let at = inserted.indexOf(quote); at !== -1 && hits.length < 50; at = inserted.indexOf(quote, at + 1)) hits.push(at);
+    if (quote && insertedText) {
+      const oldBefore = before.sliceString(Math.max(0, range.from - CONTEXT), range.from), oldAfter = before.sliceString(range.to, Math.min(before.length, range.to + CONTEXT));
+      const expected = range.from - whole.fromA, hits = [];
+      for (let at = insertedText.indexOf(quote); at !== -1 && hits.length < 50; at = insertedText.indexOf(quote, at + 1)) {
+        const absolute = whole.fromB + at;
+        const kept = commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute)) + commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT)));
+        if (kept >= MIN_CONTEXT) hits.push(at);
+      }
       if (hits.length) {
         const at = hits.reduce((best, hit) => Math.abs(hit - expected) < Math.abs(best - expected) ? hit : best);
-        return { from: whole.fromB + at, to: whole.fromB + at + quote.length, mapped: hits.length === 1, grow: false };
+        return { from: whole.fromB + at, to: whole.fromB + at + quote.length, mapped: false, grow: false };
       }
     }
-    const at = changes.mapPos(range.from, -1);
-    return { from: at, to: at, mapped: true, loose: true };
+    const size = after ? after.length : Infinity;
+    return { from: Math.min(range.from, size), to: Math.min(range.to, size), mapped: false, loose: true };
   }
   const grow = Boolean(range.grow) && atEnd, from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, grow ? 1 : -1);
-  return { from, to: Math.max(from, to), mapped: true, grow, loose: Boolean(range.loose) };
+  return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...(range.quote && Math.max(from, to) === from ? { quote: range.quote } : {}) };
 }
 // Host externals: never bundle a second CodeMirror instance into Obsidian.
 function createCommentsExtension(plugin) {
@@ -96,18 +118,22 @@ function createCommentsExtension(plugin) {
       return snapshot.text === normalized(text) ? { snapshot, shift: text.startsWith("\uFEFF") ? 1 : 0 } : null;
     }
     // The editor text equals the saved file. An exact service result wins. Otherwise a range this editor followed
-    // through the edits stays (and becomes a shared hint, so Reading view, other members and reloads agree); without
-    // one, a passage the service found again by content is shown. While the service rechecks, the last range stays.
+    // through the member's own edits stays (and becomes a shared hint, so Reading view, other members and reloads
+    // agree) when the member may record it; without one, a passage the service found again by content is shown. While
+    // the service rechecks, the last range stays. A resolved thread never writes hints.
     prove(context, { snapshot, shift }) {
-      const next = new Map(), owners = new Map();
+      const next = new Map(), owners = new Map(), comments = context.api.comments;
       for (const anchor of documentAnchors(context.api, context.path, snapshot.hash)) {
         const id = anchor.topicId, held = this.anchors.get(id);
         owners.set(id, anchor.owners);
-        if (anchor.status === "attached" && anchor.exact) next.set(id, { from: anchor.from + shift, to: anchor.to + shift });
-        else if (held?.mapped && !held.loose && held.from >= shift) {
+        const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift } : null;
+        const keep = held?.mapped && !held.loose && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
+        if (anchor.status === "attached" && anchor.exact) next.set(id, service);
+        else if (keep) {
           next.set(id, held);
-          if (anchor.status !== "pending") context.api.comments.noteMapped?.(id, { path: context.path, documentHash: snapshot.hash, from: held.from - shift, to: held.to - shift });
-        } else if (anchor.status === "attached") next.set(id, { from: anchor.from + shift, to: anchor.to + shift });
+          // The service skips the write when its own bases already find this place.
+          if (anchor.status !== "pending") comments.noteMapped?.(id, { path: context.path, documentHash: snapshot.hash, from: held.from - shift, to: held.to - shift });
+        } else if (service) next.set(id, service);
         else if (anchor.status === "pending" && held) next.set(id, held);
       }
       this.anchors = next; this.owners = owners;
@@ -120,10 +146,10 @@ function createCommentsExtension(plugin) {
       this.owners = new Map([...this.anchors.keys()].map(id => [id, threads.get(id).owners]));
     }
     // Never drops a thread: a collapsed range stays as a point.
-    map(changes, before, after) {
+    map(changes, before, after, local) {
       if (this.anchors.size) {
         const next = new Map();
-        for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after));
+        for (const [id, range] of this.anchors) next.set(id, mapRange(range, changes, before, after, local));
         this.anchors = next;
       }
       if (this.draftPos !== null) this.draftPos = changes.mapPos(this.draftPos, 1);
@@ -243,7 +269,7 @@ function createCommentsExtension(plugin) {
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
         else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
-      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc);
+      if (update.docChanged) this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions));
       if (refreshed) this.refresh();
       else if (update.docChanged) this.edited();
       else {
@@ -279,4 +305,4 @@ function createCommentsExtension(plugin) {
     },
   } });
 }
-module.exports = { createCommentsExtension, mapRange };
+module.exports = { createCommentsExtension, mapRange, localEdit };

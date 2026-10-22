@@ -12,9 +12,14 @@ function stackedRanges(ranges, length) {
     const lane = ends.findIndex(end => end <= range.from), index = lane < 0 ? ends.length : lane;
     ends[index] = range.to; lanes.set(range.id, index);
   }
+  // Sweep the endpoints with the set of ranges open at each segment: linear in segments plus ranges, not their product.
+  const byStart = [...valid].sort((a, b) => a.from - b.from), open = new Set();
+  let next = 0;
   for (let i = 0; i < points.length - 1; i++) {
     const from = points[i], to = points[i + 1];
-    const marks = valid.filter(r => r.from <= from && r.to >= to).map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
+    while (next < byStart.length && byStart[next].from <= from) open.add(byStart[next++]);
+    for (const r of open) if (r.to <= from) open.delete(r);
+    const marks = [...open].map(r => ({ id: r.id, topicId: r.topicId || r.id, owner: r.owner, lane: lanes.get(r.id), hue: hue(r.owner) })).sort((a, b) => a.lane - b.lane);
     if (marks.length) result.push({ from, to, marks });
   }
   return result;

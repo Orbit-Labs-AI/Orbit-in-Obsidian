@@ -124,6 +124,21 @@ async function reloadPlugin(app, id, between = null) {
   const restored = await restoreLeaves(app, lost);
   return { reloaded: true, restored };
 }
+// A plugin is busy while one of its views is the active leaf or reports unsaved work (Excalidraw keeps a drawing's
+// unsaved state until its autosave), so a reload never discards it.
+function pluginBusy(app, id) {
+  const instance = app.plugins?.plugins?.[id];
+  if (!instance) return false;
+  const active = app.workspace?.activeLeaf;
+  for (const leaf of allLeaves(app)) {
+    const view = leaf.view;
+    if (!view || view.plugin !== instance) continue;
+    if (leaf === active) return true;
+    try { if (view.semaphores?.dirty || view.dirty === true || (typeof view.isDirty === "function" && view.isDirty())) return true; } catch { return true; }
+  }
+  return false;
+}
+
 async function restoreLeaves(app, lost) {
   let restored = 0;
   for (const item of lost) {
@@ -170,4 +185,4 @@ async function runStartup(app, steps) {
   return done;
 }
 
-module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, runStartup, wait };
+module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, wait };

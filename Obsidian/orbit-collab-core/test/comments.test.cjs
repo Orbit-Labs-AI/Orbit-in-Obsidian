@@ -46,7 +46,7 @@ test("anchors retain UTF-16 offsets, normalized line endings, context and exact 
   const text = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""), from = text.indexOf("😀"), to = from + "😀 target".length;
   const anchor = captureAnchor("Notes/a.md", raw, { from, to });
   assert.equal(anchor.quote, "😀 target"); assert.equal(anchor.documentHash, md.digest(raw));
-  assert.deepEqual(resolveAnchor(anchor, raw), { status: "attached", from, to, line: 1, exact: true, quote: "😀 target" });
+  assert.deepEqual(resolveAnchor(anchor, raw), { status: "attached", from, to, line: 1, exact: true, quote: "😀 target", strong: true });
   assert.throws(() => captureAnchor("private/a.md", raw), /Invalid/);
   assert.throws(() => captureAnchor("Notes/a.md", "x".repeat(5000), { from: 0, to: 5000 }), /Invalid/);
 });

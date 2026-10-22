@@ -3,7 +3,7 @@
 const { newId, validateFields, validLogin } = require("./core");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash } = require("./comment-anchor");
 const { AnchorHints, HINTS_ROOT, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -14,11 +14,10 @@ const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
 // How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
 const UNDO_MS = 8000;
-// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a fuzzy
-// result the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS.
-const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000;
-// When the thread's anchor was last set (capture or reattach): hints written before it describe an older passage.
-const anchorSetAt = root => [...(root?.history || [])].reverse().find(event => Object.hasOwn(event?.patch || {}, "anchor"))?.at || "";
+// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a strong
+// content match the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS, unless another
+// device wrote a hint for the thread within QUIET_MS (its editor may have followed the text; that hint is on its way).
+const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000, QUIET_MS = 600000, DEVICE_KEY = "orbit-comments-device";
 // The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
 // keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
 // journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
@@ -115,12 +114,29 @@ class CommentsService {
     if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     const { anchor, ...result } = cached; return clone(result);
   }
-  // Valid hints for a thread on its located document: newer than the thread's anchor, for the same document identity,
-  // written by a member who may edit the document.
+  // Valid hints for a thread on its located document: for the same document identity, written by a member who may
+  // edit the document. resolveAnchor drops hints of another anchor revision (`anchorHash`).
   hintsFor(root, doc) {
-    const since = anchorSetAt(root), key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
-    return this.hints.get(root.id).filter(hint => hint.at >= since && (!key || !hint.documentKey || hint.documentKey === key)
+    const key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
+    return this.hints.get(root.id).filter(hint => (!key || !hint.documentKey || hint.documentKey === key)
       && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  }
+  // A stable random ID for this device, kept only on this device: hint files are per device, so two devices of one
+  // member never write the same file.
+  deviceId() {
+    if (this.device) return this.device;
+    let id = "";
+    try { id = String(this.app.loadLocalStorage?.(DEVICE_KEY) || ""); } catch { id = ""; }
+    if (!/^[0-9a-f]{8}$/.test(id)) {
+      id = newId().replace(/-/g, "").slice(0, 8);
+      try { this.app.saveLocalStorage?.(DEVICE_KEY, id); } catch { /* This session keeps it. */ }
+    }
+    return (this.device = id);
+  }
+  // Whether this member may record where a thread's passage is (members who may edit its document).
+  canHint(topicId) {
+    const root = this.journal.get("comment", topicId), doc = root ? this.locate(topicId, root.values.anchor).doc : null;
+    return Boolean(doc && this.healthy() && canEdit(doc, this.plugin.getActor?.()));
   }
   async refresh({ scan = false } = {}) {
     if (scan) await this.workspace.scan();
@@ -128,13 +144,15 @@ class CommentsService {
     this.running = (async () => {
       do {
         this.pending = false;
-        const next = new Map();
+        // Each note is read and hashed once per refresh, whatever its number of threads.
+        const next = new Map(), texts = new Map();
         for (const root of this.journal.list("comment").filter(record => record.values.documentId === record.id && !record.values.parentId && !conflict(record))) {
           if (this.disposed) return;
           const found = this.locate(root.id, root.values.anchor);
           if (!found.doc) continue;
           const doc = found.doc;
-          const raw = await this.app.vault.read(doc.file), hash = digest(raw);
+          if (!texts.has(doc.file)) { const raw = await this.app.vault.read(doc.file); texts.set(doc.file, { raw, hash: digest(raw) }); }
+          const { raw, hash } = texts.get(doc.file);
           if (!this.healthy() || !this.validDocument(doc) || hash !== doc.source.documentHash) continue;
           const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
           if (result.status === "attached") this.lastLines.set(root.id, result.line);
@@ -145,31 +163,62 @@ class CommentsService {
         }
         const changed = !equal([...next], [...this.locations]); this.locations = next;
         if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
+        void this.cleanHints().catch(() => {});
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
     return this.running;
   }
+  // This device's own hint files that no longer serve: their thread is gone (deleted or purged) or was reattached since.
+  async cleanHints() {
+    const actor = this.plugin.getActor?.(), device = this.deviceId();
+    if (this.cleaning || this.disposed || !this.healthy() || !validLogin(actor)) return;
+    this.cleaning = true;
+    try {
+      for (const [topicId, files] of [...this.hints.byTopic]) for (const hint of [...files.values()]) {
+        if (hint.writer !== actor || hint.device !== device) continue;
+        const root = this.journal.get("comment", topicId);
+        let hidden = null; if (!root) { try { hidden = this.journal.hidden?.("comment", topicId) || null; } catch { hidden = null; } }
+        // A thread deleted a moment ago may still come back with Undo: its hint stays until the undo window ends (a later
+        // restore finds the passage from its anchor).
+        const undoable = hidden && !(Date.parse(hidden.at || "") + UNDO_MS < Date.now());
+        const stale = root ? root.values.anchor?.kind !== "range" || anchorHash(root.values.anchor) !== hint.anchorHash : !undoable;
+        if (stale && !this.disposed) await this.hints.remove(topicId, actor, device);
+      }
+    } finally { this.cleaning = false; }
+  }
   // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
-  // never accumulates on top of an old anchor.
+  // never accumulates on top of an old anchor. Only strong matches (both contexts, or a well-anchored quote) of unresolved
+  // threads count, and never while another device's hint is fresh: an editor that followed the text knows better.
   confirm(root, result, doc, hash) {
-    if (result.status !== "attached" || result.exact || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()) { this.confirmations.delete(root.id); return; }
+    const device = this.deviceId(), recent = this.hints.get(root.id).some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+    if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
+      || this.reproducible(root, doc, result)) { this.confirmations.delete(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
     if (seen?.key !== key) {
       this.confirmations.set(root.id, { key, count: 1 });
       setTimeout(() => this.schedule(), CONFIRM_MS);
-    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to }, 0);
+    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to, source: "confirmed" }, 0);
   }
-  // An editor followed a thread's passage through edits: `from`..`to` are offsets in the LF-normalized, BOM-free text
-  // whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases resolve there exactly.
+  // A place the stored bases find again on their own: one of them quotes exactly this text (it only moved), so recording
+  // it adds nothing.
+  reproducible(root, doc, result) {
+    return result.status === "attached" && (result.exact || [root.values.anchor, ...this.hintsFor(root, doc)].some(basis => basis.quote === result.quote));
+  }
+  // This device's editor followed a thread's passage through the member's own edits: `from`..`to` are offsets in the
+  // LF-normalized, BOM-free text whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases
+  // already resolve there (exactly or by content) or the thread is resolved.
   noteMapped(topicId, { path, documentHash, from, to } = {}) {
     if (this.disposed || typeof path !== "string" || typeof documentHash !== "string" || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return;
     const known = this.locations.get(topicId);
     if (known?.status === "attached" && known.exact && known.documentHash === documentHash && known.from === from && known.to === to) return;
-    this.queueHint(topicId, { path, documentHash, from, to }, HINT_DELAY);
+    if (this.journal.get("comment", topicId)?.values.resolved) return;
+    this.queueHint(topicId, { path, documentHash, from, to, source: "mapped" }, HINT_DELAY);
   }
   queueHint(topicId, target, delay) {
     clearTimeout(this.hintQueue.get(topicId)?.timer);
     const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
+    // A queued editor mapping is never replaced by a confirmation.
+    if (target.source === "confirmed" && this.hintQueue.get(topicId)?.target.source === "mapped") return;
     const timer = setTimeout(() => { this.hintQueue.delete(topicId); void this.persistHint(topicId, target).catch(() => {}); }, wait);
     this.hintQueue.set(topicId, { target, timer });
   }
@@ -177,15 +226,17 @@ class CommentsService {
     const actor = this.plugin.getActor?.();
     if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
     const root = this.journal.get("comment", topicId);
-    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range") return false;
+    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range" || root.values.resolved) return false;
     const doc = this.locate(topicId, root.values.anchor).doc;
     if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
     const raw = await this.app.vault.read(doc.file);
     // The text moved on since: a newer mapping follows.
     if (this.disposed || digest(raw) !== target.documentHash) return false;
     const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
-    if (current.status === "attached" && current.exact && current.from === target.from && current.to === target.to) return false;
-    const hint = makeHint({ topicId, writer: actor, path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
+    // Nothing to record where the stored bases already find this very place on their own.
+    if (current.from === target.from && current.to === target.to && this.reproducible(root, doc, current)) return false;
+    const hint = makeHint({ topicId, writer: actor, device: this.deviceId(), source: target.source === "confirmed" ? "confirmed" : "mapped", anchor: root.values.anchor,
+      path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
     if (!hint) return false;
     await this.hints.write(hint);
     this.hintWritten.set(topicId, Date.now()); this.schedule();
