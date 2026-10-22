@@ -55,9 +55,10 @@ class AccountState {
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
   // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
-  // `lastError` keeps the latest until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
@@ -66,6 +67,7 @@ class AccountState {
     this.retention = Math.max(1, Number(days.default) || 180) * DAY;
     this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
       .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
     this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
@@ -210,13 +212,16 @@ class AccountState {
       this.dirty = false;
       const now = this.clock();
       for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
-      // per write through onError, and the newest marks always stay.
-      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
       const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
-      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
       }
       const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
