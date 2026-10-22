@@ -237,10 +237,13 @@ function compareVersions(a, b) {
 // Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
 const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
 const GITIGNORE_END = "# END Orbit Sync";
+// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
+// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
+const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
 const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
-function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [], configFiles = [] }) {
+function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
   const dir = configDir, lines = [GITIGNORE_BEGIN];
-  for (const name of [...new Set(configFiles)].filter(name => CONFIG_FILES.includes(name)).sort()) lines.push(`!${dir}/${name}`);
+  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
   if (ids.length) lines.push(`!${dir}/plugins/`);
   for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
@@ -252,11 +255,6 @@ function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", sni
   if (names.length) lines.push(`!${dir}/snippets/`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
   lines.push(GITIGNORE_END);
   return lines.join("\n");
-}
-// The config files named in an existing block (they stay named: a file one device lacks must not flap the block).
-function blockConfigFiles(text, configDir = ".obsidian") {
-  const block = splitGitignore(text).block || "";
-  return block.split("\n").map(line => line.startsWith(`!${configDir}/`) ? line.slice(configDir.length + 2) : "").filter(name => CONFIG_FILES.includes(name));
 }
 // { before, block, after } of a .gitignore text; block is "" when it has none.
 function splitGitignore(text) {
@@ -285,7 +283,7 @@ function resolveStartup(steps, values) {
 
 module.exports = {
   SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
-  gitignoreBlock, blockConfigFiles, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
   compareVersions, resolveStartup, clone,
 };

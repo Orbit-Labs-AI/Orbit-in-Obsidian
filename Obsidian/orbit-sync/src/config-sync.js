@@ -721,8 +721,8 @@ class ConfigSync {
 
   // ---- The managed .gitignore block (maintainer devices) ----
 
-  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the enabled plugins'
-  // builds, the theme, the enabled snippets and the config files that exist. Only on a maintainer's device with
+  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
+  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
   // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
   async updateGitignore(now = false) {
     if (!this.running || this.role !== "maintainer" || !this.sync) return false;
@@ -732,9 +732,7 @@ class ConfigSync {
       const dir = this.configDir, path = ".gitignore";
       const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
       const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
-      const configFiles = [...policy.blockConfigFiles(text, dir)];
-      for (const name of policy.CONFIG_FILES) if (await this.adapter.exists(`${dir}/${name}`)) configFiles.push(name);
-      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId], configFiles,
+      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
         theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
       const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
       this.problems.delete("gitignore");
