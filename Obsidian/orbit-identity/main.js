@@ -67,6 +67,11 @@ function topicSpec(args) {
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
   return spec;
 }
+// Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
+function teamSettings(app, id) {
+  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
+  catch { return null; }
+}
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -208,6 +213,10 @@ class OrbitIdentityPlugin extends Plugin {
     this.listeners = new Set();
     this.dialogs = new Set();
     this.issues = {};
+    // The device ID first, before anything awaits: account state (Notify, reminders, Sync's layout) keys its files by it,
+    // and the shared deviceIdOf() reads the same local-storage value while this API is not published yet.
+    this.device = null;
+    try { this.deviceId(); } catch { /* Local storage unavailable: deviceId() stays null and nothing per device is written. */ }
     this.settings = settingsFrom(null);
     configureI18n(() => this.settings.language);
     this.settingsTrusted = false;
@@ -287,8 +296,11 @@ class OrbitIdentityPlugin extends Plugin {
       team: () => this.team(),
       setTeam: patch => this.setTeam(patch),
       readiness: () => { this.assertActive(); return this.readiness(); },
-      // This device's ID as written in its readiness record (null when local storage cannot keep one).
-      deviceId: () => { this.assertActive(); return this.deviceId(); },
+      // This device's ID as written in its readiness record (null when local storage cannot keep one). Available as soon
+      // as the API exists (it is created at the start of onload) and stable for the session.
+      deviceId: () => this.disposed ? null : this.deviceId(),
+      // The suite's preferences that other plugins follow ({language}); "orbit-identity:preferences" fires when they change.
+      preferences: () => this.preferences(),
       tiebreak: (id, choice) => this.tiebreak(id, choice),
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
@@ -315,7 +327,8 @@ class OrbitIdentityPlugin extends Plugin {
       }
     });
 
-    this.addSettingTab(new IdentitySettingsTab(this.app, this));
+    this.settingTab = new IdentitySettingsTab(this.app, this);
+    this.addSettingTab(this.settingTab);
     this.registerIdentityCommands();
 
     // Keep the explicit shortcut alongside provenance-gated native creation.
@@ -336,6 +349,8 @@ class OrbitIdentityPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
+      // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
+      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingTab?.settingsChanged?.()));
       this.startDocumentUi();
       this.watchTeamFiles();
       void this.bootstrapSync();
@@ -773,11 +788,12 @@ class OrbitIdentityPlugin extends Plugin {
   // This device's random ID, created once; null when local storage cannot keep it, so no record is written that the next
   // session would repeat under another ID.
   deviceId() {
+    if (typeof this.device === "string" && UUID.test(this.device)) return this.device;
     const stored = this.localValue(DEVICE_KEY);
-    if (typeof stored === "string" && UUID.test(stored)) return stored;
+    if (typeof stored === "string" && UUID.test(stored)) return (this.device = stored);
     const id = newId();
     this.saveLocalValue(DEVICE_KEY, id);
-    return this.localValue(DEVICE_KEY) === id ? id : null;
+    return this.localValue(DEVICE_KEY) === id ? (this.device = id) : null;
   }
 
   // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
@@ -1218,26 +1234,55 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.settingsSaving) throw new Error(t("Settings are already being saved. Please wait."));
     const next = settingsFrom(draft);
     if (next.defaultFolder) this.validateNotePath(`${next.defaultFolder}/Untitled.md`, next);
-    const oldLanguage = this.settings.language, oldRemindersEnabled = this.settings.remindersEnabled;
     this.settingsSaving = true;
     try {
       await this.saveData(next);
       if (this.disposed) return;
-      this.settings = next;
-      this.settingsTrusted = true;
-      this.settingsError = "";
-      if (oldLanguage !== next.language) {
-        if (this.commandsRegistered) this.registerIdentityCommands();
-        this.app.workspace.trigger("orbit-language:changed", next.language); this.changed(true);
-      }
-      if (oldRemindersEnabled !== next.remindersEnabled) this.changed(true);
-      if (this.extension?.ready) this.workspaceService.schedule();
+      this.applySettings(next);
     } catch (error) {
       this.settingsError = t("Local settings were not saved: {error}", { error: messageOf(error) });
       throw error;
     } finally {
       this.settingsSaving = false;
       this.changed();
+    }
+  }
+
+  // The suite's preferences that other plugins follow (Split Explorer's language).
+  preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
+
+  // Makes settings current: a save here, or a team change that Orbit Sync wrote into data.json.
+  applySettings(next) {
+    const old = this.settings;
+    this.settings = next;
+    this.settingsTrusted = true;
+    this.settingsError = "";
+    this.setIssue("settings-sync", null);
+    let identity = false;
+    if (old.language !== next.language) {
+      if (this.commandsRegistered) this.registerIdentityCommands();
+      this.app.workspace.trigger("orbit-language:changed", next.language);
+      this.app.workspace.trigger("orbit-identity:preferences", this.preferences());
+      identity = true;
+    }
+    if (old.remindersEnabled !== next.remindersEnabled) identity = true;
+    if (this.extension?.ready) this.workspaceService.schedule();
+    this.settingTab?.settingsChanged?.();
+    if (identity) this.changed(true);
+  }
+
+  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings). The new values apply at
+  // once; invalid ones keep the current settings and say so. It never throws, so a bad file cannot break startup.
+  async onExternalSettingsChange() {
+    if (this.disposed || this.settingsSaving || !this.journal) return;
+    try {
+      const next = settingsFrom(await this.loadData());
+      if (this.disposed || this.settingsSaving) return;
+      if (JSON.stringify(next) === JSON.stringify(this.settings) && this.settingsTrusted) return;
+      this.applySettings(next);
+    } catch (error) {
+      if (this.disposed) return;
+      this.setIssue("settings-sync", new Error(t("The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}", { error: messageOf(error) })));
     }
   }
 
@@ -1943,9 +1988,18 @@ class IdentitySettingsTab extends PluginSettingTab {
     const draft = { ...this.plugin.settings, excludedFolders: [...this.plugin.settings.excludedFolders] };
     let exclusions = draft.excludedFolders.join("\n");
     let statusEl = null;
+    this.dirty = false;
     // Edits stay a draft until saved; say so next to the save button.
-    const edited = () => { if (statusEl) { statusEl.setText(t("Unsaved changes.")); statusEl.dataset.state = "pending"; } };
+    const edited = () => { this.dirty = true; if (statusEl) { statusEl.setText(t("Unsaved changes.")); statusEl.dataset.state = "pending"; } };
     const heading = (name) => new Setting(container).setName(name).setHeading();
+    // A member under team settings: the shared preferences are read-only here (their local keys stay editable).
+    const team = teamSettings(this.app, "orbit-identity"), locked = Boolean(team?.managed && !team.editable);
+    const localKeys = new Set(Array.isArray(team?.local) ? team.local : []), lockedKey = key => locked && !localKeys.has(key);
+    const lock = (key, control) => { if (lockedKey(key)) control.setDisabled?.(true); return control; };
+    if (locked) {
+      const maintainers = (Array.isArray(team.maintainers) ? team.maintainers : []).map(login => `@${login}`).join(", ");
+      banner(container, "info", t("Team settings · managed by {maintainers}", { maintainers: maintainers || "—" }));
+    }
 
     heading(t("Identity"));
     new Setting(container).setName(t("GitHub identity")).setDesc(t("Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token."))
@@ -1953,24 +2007,24 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addButton(control => control.setButtonText(t("Identity and members")).onClick(() => this.plugin.openOverview()));
     new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."))
       .addButton(control => control.setButtonText(t("Edit my alias")).onClick(() => this.plugin.openMemberCard()));
-    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated."))
-      .addDropdown(control => control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); }));
+    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated."))
+      .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
     new Setting(container).setName(t("Automatically attribute locally created notes"))
       .setDesc(t("Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled."))
-      .addToggle(toggle => toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); }));
+      .addToggle(toggle => lock("autoAttributeNewNotes", toggle.setValue(draft.autoAttributeNewNotes).onChange(value => { draft.autoAttributeNewNotes = value; edited(); })));
     new Setting(container).setName(t("Attribute new notes from the folder menu"))
       .setDesc(t("Adds “New attributed Markdown note” to the folder context menu."))
-      .addToggle(toggle => toggle.setValue(draft.enableFolderAttribution).onChange(value => { draft.enableFolderAttribution = value; edited(); }));
+      .addToggle(toggle => lock("enableFolderAttribution", toggle.setValue(draft.enableFolderAttribution).onChange(value => { draft.enableFolderAttribution = value; edited(); })));
     new Setting(container).setName(t("Default new-note folder"))
       .setDesc(t("Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root."))
-      .addText(text => text.setValue(draft.defaultFolder).setPlaceholder(t("Notes")).onChange(value => { draft.defaultFolder = value; edited(); }));
+      .addText(text => lock("defaultFolder", text.setValue(draft.defaultFolder).setPlaceholder(t("Notes")).onChange(value => { draft.defaultFolder = value; edited(); })));
 
     heading(t("Reminders"));
     new Setting(container).setName(t("Enable local reminders"))
-      .setDesc(t("Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone."))
-      .addToggle(toggle => toggle.setValue(draft.remindersEnabled).onChange(value => { draft.remindersEnabled = value; edited(); }));
+      .setDesc(t("Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one."))
+      .addToggle(toggle => lock("remindersEnabled", toggle.setValue(draft.remindersEnabled).onChange(value => { draft.remindersEnabled = value; edited(); })));
 
     heading(t("Privacy"));
     new Setting(container).setName(t("Additional excluded folders"))
@@ -1978,11 +2032,13 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addTextArea((text) => {
         text.setValue(exclusions).setPlaceholder(t("Personal\nResearch/Restricted")).onChange((value) => { exclusions = value; edited(); });
         text.inputEl.rows = 4;
+        lock("excludedFolders", text);
       });
 
     const save = new Setting(container).setName(t("Save settings"))
-      .setDesc(t("Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync."));
-    save.addButton((control) => control.setButtonText(t("Save")).setCta().onClick(async () => {
+      .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
+    const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders"].every(lockedKey);
+    save.addButton((control) => control.setButtonText(t("Save")).setCta().setDisabled(allLocked).onClick(async () => {
       control.setDisabled(true);
       statusEl.setText(""); delete statusEl.dataset.state;
       try {
@@ -1995,7 +2051,8 @@ class IdentitySettingsTab extends PluginSettingTab {
     }));
     // Inline confirmation survives the re-render after saving; no toast.
     statusEl = save.infoEl.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
-    if (this.saved) { statusEl.setText(t("Settings saved on this device.")); statusEl.dataset.state = "saved"; this.saved = false; }
+    this.saveStatusEl = statusEl;
+    if (this.saved) { statusEl.setText(t("Settings saved.")); statusEl.dataset.state = "saved"; this.saved = false; }
 
     // The team's decision settings are shared by every member (Agent/collaboration/team.json), not this device's: they
     // save at once. ("Team settings" is Orbit Sync's shared Obsidian configuration.)
@@ -2007,6 +2064,15 @@ class IdentitySettingsTab extends PluginSettingTab {
     this.teamRef = this.app.workspace.on("orbit-team:changed", () => this.renderTeam());
     this.renderTeam();
     container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+  }
+
+  // The settings changed outside this tab (the team settings arrived): an open tab without edits shows them at once; one
+  // with unsaved edits keeps the draft and says so.
+  settingsChanged() {
+    if (!this.containerEl?.isConnected || !this.saveStatusEl) return;
+    if (!this.dirty) { this.display(); return; }
+    this.saveStatusEl.setText(t("The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft."));
+    this.saveStatusEl.dataset.state = "pending";
   }
 
   // The team's tie-breaker, and decision format 2 (editing and links) with each member's recorded devices. Once a
@@ -2158,6 +2224,7 @@ class IdentitySettingsTab extends PluginSettingTab {
   }
 
   hide() {
+    this.saveStatusEl = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.teamRef) this.app.workspace.offref(this.teamRef);
@@ -2589,8 +2656,9 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
-    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
   "Share this device's plugin settings now": "立即共享本设备的插件设置",
@@ -2674,6 +2742,8 @@ module.exports = {
   "name is reserved on Windows": "文件名是 Windows 保留名称",
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
+  "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "executable program": "可执行程序",
   // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
@@ -2733,6 +2803,54 @@ module.exports = {
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
   "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
+  // Round 5: the shared conflict card, the status panel and presence.
+  "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
+  "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
+  "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
+  "@{a} and @{b} changed this passage at the same time": "@{a} 和 @{b} 同时修改了这一段",
+  "You and @{login} changed this file at the same time": "你和 @{login} 同时修改了这个文件",
+  "You changed this file on two devices at the same time": "你在两台设备上同时修改了这个文件",
+  "@{a} and @{b} changed this file at the same time": "@{a} 和 @{b} 同时修改了这个文件",
+  "Your version (kept)": "你的版本（已保留）",
+  "Your version": "你的版本",
+  "@{login}'s version": "@{login} 的版本",
+  "@{login}'s version (kept)": "@{login} 的版本（已保留）",
+  "Kept version": "已保留的版本",
+  "Your change on another device": "你在另一台设备上的修改",
+  "Keep mine": "保留我的",
+  "Use @{login}'s": "用 @{login} 的",
+  "Keep @{login}'s": "保留 @{login} 的",
+  "Use the other device's": "用另一台设备的",
+  "You deleted this file on one device and changed it on another": "你在一台设备上删除了这个文件，又在另一台设备上修改了它",
+  "You deleted this file while @{login} changed it": "你删除了这个文件，而 @{login} 修改了它",
+  "@{login} deleted this file while you changed it": "@{login} 删除了这个文件，而你修改了它",
+  "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
+  "Keep the file": "保留文件",
+  "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
+  "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
+  "Got it": "知道了",
+  "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",
+  "The other version is long; it was saved as a copy next to the note.": "对方的版本较长，已另存为笔记旁的副本。",
+  "Last synced {time}": "上次同步 {time}",
+  "{count} commits to push": "{count} 个提交待推送",
+  "Paused until {time}": "暂停到 {time}",
+  "Conflicts to resolve": "待处理的冲突",
+  "and {count} more": "另有 {count} 项",
+  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
+  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
+  "@{login} is editing": "@{login} 正在编辑",
+  "{count} people are editing": "{count} 人正在编辑",
+  // Follow-up: own other device's presence, team layout at startup only.
+  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
+  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
+  "Editing on your other device": "你在另一台设备上正在编辑",
+  "Apply team layout": "应用团队布局",
+  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
+  "Apply now": "立即应用",
+  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
+  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
+  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
+  "There is no team layout yet.": "还没有团队布局。",
 };
 
 },
@@ -2936,7 +3054,6 @@ module.exports = {
   "Fold window (minutes)": "合并时间窗（分钟）",
   "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
   "Git activity": "Git 动态",
-  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // Errors and diagnostics shown in the inbox, the settings tab or a notice.
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
@@ -3013,6 +3130,31 @@ module.exports = {
   "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
   "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
   "The page": "该页面",
+  // Suite releases (release records) and their update to-do.
+  "{name} released {item}": "{name} 发布了{item}",
+  "{name} released {title}": "{name} 发布了 {title}",
+  "{name} released an update: {item}": "{name} 发布了更新：{item}",
+  "{name} released an update": "{name} 发布了更新",
+  "Update to {item}": "更新到{item}",
+  "Update available": "有可用更新",
+  "Update": "更新",
+  "Copy update prompt": "复制更新提示词",
+  "View release notes": "查看更新说明",
+  "Open the update guide": "打开更新指南",
+  "Restart Obsidian": "重启 Obsidian",
+  "Restart Obsidian?": "重启 Obsidian？",
+  "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
+  "Restart": "重启",
+  "This release record is no longer available.": "这条发布记录已不可用。",
+  "The update guide is not available yet.": "更新指南暂不可用。",
+  "The update guide must hold exactly one text block with the prompt.": "更新指南中必须恰好有一个包含提示词的 text 代码块。",
+  "The clipboard is unavailable.": "剪贴板不可用。",
+  // The inbox: the item line names a note in book-title marks; history loads once per new device.
+  "“{note}”": "《{note}》",
+  "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
+  "the maintainers": "维护者",
+  "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
+  "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
 };
 
 },
@@ -4141,8 +4283,6 @@ module.exports = {
   "No document authors": "尚无文档作者",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒的已读记录无效。请保留该文件并检查，然后重新加载 Orbit Identity。",
-  "Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.": "仅为本机收件箱。其他成员同步并打开 Obsidian 后，才能查看各自的提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
@@ -4153,7 +4293,6 @@ module.exports = {
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
   "Show my reminders": "查看我的提醒",
-  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "根据本机已有的协作记录显示提醒。已读状态只保存在本机，不代表对方已收到。",
   "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
   "Untitled": "未命名",
   "Decision requested": "请你做决定",
@@ -4179,7 +4318,6 @@ module.exports = {
   "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
-  "Acknowledge on this device": "在本机标为已读",
   "An unexpected error occurred.": "发生了意外错误。",
   "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
   "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
@@ -4404,15 +4542,12 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated.": "本机 Orbit 协作插件的界面语言。成员别名和笔记内容不会被翻译。",
   "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
-  "Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync.": "设置只保存在本机此插件的 data.json 中，不会写入协作日志。请不要把 data.json 提交到 Git 或同步。",
   "Unsaved changes.": "有未保存的更改。",
-  "Settings saved on this device.": "设置已保存到本机。",
   "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
@@ -4481,6 +4616,17 @@ module.exports = {
   "Let Obsidian Git sync": "改由 Obsidian Git 同步",
   "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
   "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
+  "Acknowledge": "标为已读",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
+  "Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated.": "Orbit 协作插件和 Split Explorer 的界面语言。成员别名和笔记内容不会被翻译。",
+  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
+  "Settings saved.": "设置已保存。",
+  "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
+  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
 };
 
 },
@@ -4741,7 +4887,8 @@ module.exports = {
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
+  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
 };
 
 },
@@ -8483,15 +8630,18 @@ function gitFailure(command, error, stderr = "") {
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
 // -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
-function parseLog(text) {
+// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
+function parseLog(text, details = false) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i].replace(/^\n+/, "");
     if (!token) continue;
     if (token === MARK) {
-      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
       if (!SHA.test(sha || "")) throw unexpected("log");
-      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] }; commits.push(current); continue;
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
+      commits.push(current); continue;
     }
     const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
     const first = tokens[++i], second = two ? tokens[++i] : "";
@@ -8606,10 +8756,26 @@ class GitHistory {
     const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
     return SHA.test(sha) ? sha : null;
   }
-  async log(base, head) {
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
+  async log(base, head, { details = false } = {}) {
+    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"));
+      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
+  // 30-day activity backfill starts.
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The oldest first-parent ancestor of head (the root commit), or null.
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
   }
   // One page's history, newest first, following renames: author, time, subject, whether the message carries an
   // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
@@ -8624,8 +8790,10 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
-  async diff(base, head) {
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });
+  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
+  async diff(base, head, paths = []) {
+    const only = [...new Set(Array.from(paths || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
     return parseRaw(stdout.toString("utf8"));
   }
   // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
@@ -8824,6 +8992,14 @@ const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitU
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
 const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
+// Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
+// one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
+const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
+// A receipt of a reminder that is still listed is refreshed when it is this old, so retention never drops it while the
+// reminder applies (an acknowledged reminder must not come back). Migration copies at most this many of each map.
+const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
+const PENDING = Symbol("pending");
 // Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
 // Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
@@ -8987,17 +9163,30 @@ class ReminderService {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
     this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
+    // The account store of the current actor (null while there is none or it cannot open), ready once loaded.
+    this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
-  async start() {
-    if (this.started || this.disposed) return;
+  // The receipts this device kept before they moved to the account (reminders.json) are read once: they seed the
+  // account state and still count as receipts. An unreadable or invalid file is left as it is (never rewritten) and
+  // reported; reminders keep working.
+  async readLegacy() {
     const adapter = this.app.vault.adapter;
-    if (await adapter.exists(this.path)) {
+    try {
+      if (!await adapter.exists(this.path)) return;
       const state = JSON.parse(await adapter.read(this.path));
       if (state.schema !== 1 || ![state.shown, state.acknowledged].every(map => map && typeof map === "object" && !Array.isArray(map)
-        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error(t("Invalid local reminder receipts; preserve the file and review it before restarting Identity."));
+        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error("invalid");
       this.state = state;
+      this.plugin.setIssue?.("reminder-receipts", null);
+    } catch {
+      this.legacyBlocked = true;
+      this.plugin.setIssue?.("reminder-receipts", new Error(t("Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.", { path: this.path })));
     }
+  }
+  async start() {
+    if (this.started || this.disposed) return;
+    await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
     for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
@@ -9023,6 +9212,7 @@ class ReminderService {
   }
   list() {
     this.assertAvailable();
+    this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
     const documentTopic = record => {
@@ -9034,7 +9224,7 @@ class ReminderService {
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
       team: api.team?.() || {} })
-      .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
+      .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
   // a reminder. Only cached front matter is consulted, never file contents.
@@ -9058,7 +9248,91 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
     }); }, 500);
   }
+  // The account store for the current actor: the store once loaded, PENDING while it loads, null when there is no actor
+  // or no device ID (receipts then stay in reminders.json, as before). A new actor gets a new store.
+  accountStore() {
+    if (this.disposed) return null;
+    let actor = null;
+    try { actor = this.plugin.getActor?.() || null; } catch { actor = null; }
+    if (this.storeActor !== actor) this.openStore(actor);
+    return this.store ? (this.storeReady ? this.store : PENDING) : null;
+  }
+  openStore(actor) {
+    const old = this.store;
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor });
+    if (old) void old.dispose();
+    let device = null;
+    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
+    if (!actor || !device || !this.app?.vault) return;
+    let store;
+    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, onChange: () => this.remoteChanged() }); }
+    catch (error) { console.error("Orbit reminders", error); return; }
+    this.store = store;
+    void store.load().then(() => {
+      if (this.store !== store || this.disposed) return;
+      this.migrate(store, device);
+      this.storeReady = true;
+      this.remoteChanged();
+    }).catch(error => console.error("Orbit reminders", error));
+  }
+  // Copies this device's earlier receipts into its own account file once (values keep their times; entries older than
+  // the old 90-day limit are dropped, so a later rerun never revives anything).
+  migrate(store, device) {
+    const marker = `reminders.migrated:${device}`;
+    if (this.legacyBlocked || store.has(marker)) return;
+    const values = {}, oldest = Date.now() - LEGACY_DAYS * DAY;
+    for (const kind of ["shown", "acknowledged"]) {
+      const entries = Object.entries(this.state[kind] || {}).filter(([, time]) => time > oldest).sort((a, b) => b[1] - a[1]).slice(0, MIGRATE_MAX);
+      for (const [id, time] of entries) if (!store.has(RECEIPT[kind] + id)) values[RECEIPT[kind] + id] = Math.floor(time);
+    }
+    values[marker] = Date.now();
+    try { store.setMany(values); } catch (error) { console.error("Orbit reminders", error); }
+  }
+  // Another device of the account changed receipts (or the store finished loading): show it everywhere at once.
+  remoteChanged() {
+    if (this.disposed) return;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.plugin.changed?.(true);
+  }
+  // When a receipt was written (ms), else 0: the account's, else this device's earlier file.
+  receipt(kind, id) {
+    const store = this.storeReady ? this.store : null, value = store ? store.get(RECEIPT[kind] + id) : undefined;
+    return Number.isFinite(value) ? value : this.state[kind]?.[id] || 0;
+  }
+  // Records receipts. While the store loads, shown receipts wait for the next refresh; an acknowledgement waits for it.
+  async record(kind, ids, { wait = false } = {}) {
+    let store = this.accountStore();
+    if (store === PENDING) {
+      if (!wait) return false;
+      const pending = this.store;
+      await pending.load();
+      store = this.store === pending && this.storeReady ? pending : this.accountStore();
+      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
+    }
+    const time = Date.now();
+    if (store) {
+      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
+      if (wait) await store.flush();
+      return true;
+    }
+    for (const id of ids) this.state[kind][id] = time;
+    await this.save();
+    return true;
+  }
+  // Keeps receipts of reminders that are still listed from expiring (at most one write per key in TOUCH_AFTER).
+  keepAlive(rows) {
+    const store = this.storeReady ? this.store : null, now = Date.now();
+    if (!store) return;
+    for (const row of rows) for (const prefix of Object.values(RECEIPT)) {
+      const key = prefix + row.id;
+      if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
+    }
+  }
+  // Fallback only (no actor store): this device's reminders.json, never rewritten when it was invalid.
   save() {
+    // An invalid earlier file is kept for review: receipts then stay in memory for this session.
+    if (this.legacyBlocked) return Promise.resolve();
     const operation = this.queue.then(async () => {
       for (const name of ["shown", "acknowledged"]) this.state[name] = Object.fromEntries(Object.entries(this.state[name])
         .filter(([, time]) => Date.now() - time < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
@@ -9067,22 +9341,23 @@ class ReminderService {
     this.queue = operation.catch(() => {}); return operation;
   }
   async refresh() {
-    const pending = this.list().filter(row => !row.acknowledged); this.lastError = "";
+    const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
+    this.keepAlive?.(rows);
     this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
-    const unseen = pending.filter(row => !this.state.shown[row.id]);
+    const unseen = pending.filter(row => !this.receipt("shown", row.id));
     if (!unseen.length) return;
     // Show a persistent local status, not a new popup on each synchronization cycle.
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    const time = Date.now(); for (const row of unseen) this.state.shown[row.id] = time;
-    await this.save();
+    await this.record("shown", unseen.map(row => row.id));
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    this.state.acknowledged[id] = Date.now(); await this.save(); this.schedule();
-    return { id, acknowledged: true, deviceLocal: true };
+    await this.record("acknowledged", [id], { wait: true }); this.schedule();
+    // deviceLocal: false once the receipt is the account's (every device of this login), true on the reminders.json fallback.
+    return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
     const current = this.list().find(item => item.id === row.id);
@@ -9103,14 +9378,18 @@ class ReminderService {
     if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); for (const modal of [...this.modals]) modal.close(); this.status?.remove(); }
+  dispose() {
+    this.disposed = true; clearTimeout(this.timer);
+    if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
+    for (const modal of [...this.modals]) modal.close(); this.status?.remove();
+  }
 }
 class ReminderModal extends Modal {
   constructor(service) { super(service.app); this.service = service; }
   onOpen() { this.render(); }
   render() {
     this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
-    this.contentEl.createEl("p", { text: t("Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.") });
+    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
     let rows;
     try { rows = this.service.list().filter(row => !row.acknowledged); }
     catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
@@ -9122,7 +9401,7 @@ class ReminderModal extends Modal {
       // A decision reason may name when voting now ends ({date}, the row's due time).
       item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
-      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
+      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge", () => this.service.acknowledge(row.id)]]) {
         const button = item.createEl("button", { text: t(label) });
         button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
       }
@@ -9134,11 +9413,272 @@ class ReminderModal extends Modal {
 module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
 
 },
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+const DAY = 864e5, MAX_BYTES = 1048576, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+
+const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  if (value === null) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key).
+  constructor(app, { login, namespace, device, onChange = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, clock, debounce });
+    this.retention = Math.max(1, retentionDays) * DAY;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  expired(at) { return at < this.clock() - this.retention || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
+      if (notify) this.fold(); return;
+    }
+    this.others.set(name, entries);
+    if (notify) this.fold(true);
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (this.others.delete(name)) this.fold(true);
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it.
+  fold(remote = false) {
+    const next = new Map();
+    const offer = (key, entry) => { if (!this.expired(entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+    for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+    const changed = new Set();
+    for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+      const a = this.merged.get(key), b = next.get(key);
+      if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+    }
+    this.merged = next;
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. `at` defaults to now; a write older than the merged value is ignored (the newer one stays). null deletes.
+  set(key, value, at = this.clock()) { return this.setMany({ [key]: value }, at); }
+  delete(key, at = this.clock()) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it.
+  touch(key, at = this.clock()) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }, at); }
+  setMany(values, at = this.clock()) {
+    if (this.disposed || !isObject(values)) return false;
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const stamp = Math.max(Math.floor(at), (this.own.get(key)?.at || 0) + 1);
+      const current = this.merged.get(key);
+      if (current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed = true;
+    }
+    if (!changed) return false;
+    this.fold();
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    if (this.timer || this.disposed) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(entry.at) && entry.at < now) this.own.delete(key);
+      let keys = [...this.own.keys()].sort();
+      if (keys.length > MAX_ENTRIES) {
+        const keep = new Set([...this.own].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_ENTRIES).map(([key]) => key));
+        for (const key of keys) if (!keep.has(key)) this.own.delete(key);
+        keys = keys.filter(key => keep.has(key));
+      }
+      const entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => `    ${JSON.stringify(key)}: ${JSON.stringify(entries[key])}`);
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+    }).catch(error => { this.dirty = true; console.error("Orbit account state", error); });
+    return this.writing;
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
+
+},
 "orbit-collab-core/notifications.js": (module, exports) => {
 "use strict";
 
 // Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
-// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
+// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
+// member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
+// passes it in through the `shared` hooks.
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
@@ -9149,19 +9689,23 @@ const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 18
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release"];
+// The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
+// rows. A bucket of an older feed is rebuilt once (FEED below).
+const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
-// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
-const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
+// suite updates from release records.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
 // Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
 const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 // Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
@@ -9186,6 +9730,7 @@ const REASONS = [
   ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
+  ["release-published", ["{name} released {item}", "{name} released {title}"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -9206,6 +9751,8 @@ const REMINDERS = {
   "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
   // The member whose change met yours; Orbit Sync names the other side of the conflict.
   "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // A suite release that this device does not run yet; it completes by itself once every plugin of the release runs.
+  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
   // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
@@ -9227,7 +9774,7 @@ const text = max => value => typeof value === "string" && value.length <= max;
 const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
 const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
 const receipt = (status, at, until = 0) => ({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED });
 // The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
 const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const FIELDS = {
@@ -9249,7 +9796,7 @@ const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
   kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
 function initialState() {
-  return { schema: 2, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
 }
 function validRow(row) {
   return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
@@ -9258,12 +9805,13 @@ function validCursor(value) {
   return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
 }
 function validateState(value) {
-  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 2
+  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
     || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   let count = 0;
   for (const [actor, bucket] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1
       || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
       || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
     const folds = Object.entries(bucket.folds);
@@ -9276,8 +9824,14 @@ function validateState(value) {
   return clone(value);
 }
 // Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
-// because reminder IDs became stable per subject in schema 2.
+// because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
+// rebuilds them once in the deterministic format (feed 2).
 function migrateState(value) {
+  if (object(value) && value.schema === 2 && object(value.actors)) {
+    const next = clone(value); next.schema = 3;
+    for (const bucket of Object.values(next.actors)) if (object(bucket) && !Object.hasOwn(bucket, "feed")) bucket.feed = 1;
+    return validateState(next);
+  }
   if (!object(value) || value.schema !== 1) return validateState(value);
   if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
@@ -9311,11 +9865,31 @@ function inboxRow(input, now) {
   }
   return row;
 }
-function merge(target, row) {
-  if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
-  target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
-  if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
-  for (const key of ["added", "removed"]) if (row[key]) target[key] = Math.min(1e6, (target[key] || 0) + row[key]);
+// The inbox's folding, computed when it shows rows (never stored, so every device folds the same rows alike): rows of
+// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. Each
+// entry leads with its newest row and carries `rows` (all of them, newest first), `count`, `senders`, the summed `added`
+// and `removed`, and the most specific reason among them as `reason` (with that row's headline fields). Notices and
+// agent and release rows never fold.
+function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
+  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), open = new Map(), out = [];
+  for (const row of sorted) {
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "agent", "release"].includes(row.kind);
+    const entry = solo ? null : open.get(row.group);
+    if (entry && entry.oldest - row.at < window) {
+      entry.rows.push(row); entry.oldest = row.at;
+      continue;
+    }
+    const next = { rows: [row], oldest: row.at };
+    out.push(next); if (!solo) open.set(row.group, next);
+  }
+  return out.map(({ rows: members }) => {
+    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
+    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
+    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
+    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
+    return entry;
+  });
 }
 // Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
 // expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
@@ -9372,7 +9946,7 @@ function activityText(row, name, item = "", facts = {}) {
   const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
   if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
   const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
-  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "" });
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
 }
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
@@ -9395,10 +9969,15 @@ function contextText(parts = []) {
 
 class NotificationDelivery {
   // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
+  // shared: the member's account state, as hooks. seen(id, activity) is true when another device of the account delivered
+  // or read the row; snooze(id) is { until, at } when a device of the account snoozed the reminder (at: when);
+  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner.
   constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    facts = async () => ({}), preview = async () => "", clock = Date.now }) {
+    facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
     this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
     this.preview = preview; this.clock = clock;
+    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined) };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -9418,23 +9997,29 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Merges activity rows into the inbox and moves the cursor in one save. A crash before that save replays the
-  // batch; stable row IDs and their receipts make the replay silent.
+  // Adds activity rows to the inbox and moves the cursor in one save. A crash before that save replays the batch;
+  // stable row IDs and their receipts make the replay silent. Rows are never merged: every device of the reader keeps
+  // the same rows, and the inbox folds a group's rows only when it shows them. A row whose group had a banner within its
+  // fold window waits as `folded` (no banner). quiet: true (a backfill or rebuild) records every row as `baseline`.
   ingest(actor, batch, context) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
+      // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
+      if (batch.reset === true) bucket.inbox = [];
       let added = 0, folded = 0, duplicates = 0;
       for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
         const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
         if (!row) throw new Error("Activity rows need a SHA-256 id.");
         if (bucket.receipts[row.id]) { duplicates++; continue; }
         if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        // A group that had a banner within its fold window updates its inbox row instead of raising another banner.
-        const recent = this.recent(next, bucket, row.group, now), target = created.get(row.group) || (recent ? bucket.inbox.find(item => item.group === row.group) : null);
-        if (target) { merge(target, row); bucket.receipts[row.id] = receipt("folded", now); folded++; continue; }
+        if (bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
+        if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
+        // A group that had a banner within its fold window (or earlier in this batch) adds its row without a banner.
+        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group);
         bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
         if (recent) folded++; else added++;
       }
@@ -9448,6 +10033,9 @@ class NotificationDelivery {
         bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
       }
       if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
+      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
+      // A batch that changed nothing (every row known, the same cursor) is not written again.
+      if (!fresh && !added && !folded && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
       await this.persist(next);
       return { status: "ingested", added, folded, duplicates };
     });
@@ -9468,9 +10056,16 @@ class NotificationDelivery {
       }
       if (prune(bucket, rows, now)) dirty = true;
       if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
-      const banner = [], quiet = [], previous = new Map();
+      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false ? banner : quiet).push({ activity: true, row });
+      // Another device of the account that delivered or read a row already told the member: no second banner.
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) ? banner : quiet).push({ activity: true, row });
+      // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
+      for (const row of rows) {
+        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
+        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
+        bucket.receipts[row.id] = receipt("snoozed", now, snooze.until); dirty = true;
+      }
       banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
       // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
       for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
@@ -9486,9 +10081,13 @@ class NotificationDelivery {
         if (waiting && entry.until > now) continue;
         if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
-        // An expired snooze is the member's own request, so it always fires.
+        // An expired snooze is the member's own request, so it fires once per account: not when another device of the
+        // account already delivered it after the snooze was set.
         const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
-        const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
+        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
+        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
+        // Release to-dos stay quiet: their activity row carries the banner.
+        const silent = !snoozed && (announced || row.kind === "release" || shared.seen(row.id, false) || (kind && next.kinds[kind] === false)
           || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
           || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
           || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
@@ -9512,6 +10111,7 @@ class NotificationDelivery {
       // small window can lose a banner, not the inbox.
       for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
       await this.persist(next);
+      shared.delivered(banner.map(({ row }) => row.id));
       const fail = async () => {
         const failed = clone(next), target = failed.actors[actor];
         for (const { row } of banner) target.receipts[row.id].status = "failed";
@@ -9575,7 +10175,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {

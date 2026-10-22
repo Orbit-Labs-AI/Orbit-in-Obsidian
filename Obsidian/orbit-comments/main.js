@@ -78,7 +78,11 @@ class OrbitCommentsPlugin extends Plugin {
     try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
-    addSettingsTab(this);
+    this.settingsTab = addSettingsTab(this);
+    // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
+    if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function") this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
+      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    }));
     this.addCommand({ id: "comment-document", name: t("Comment on active document"), callback: () => { void this.run(() => this.captureActive(false)); } });
     this.addCommand({ id: "comment-selection", name: t("Comment on selected source text"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "m" }], callback: () => {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
@@ -458,6 +462,17 @@ class OrbitCommentsPlugin extends Plugin {
       .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
   }
+  // Obsidian calls this when data.json changed on disk, such as Orbit Sync applying the team settings: the margin follows
+  // at once and an open settings tab shows the new values. Unreadable data keeps the current settings.
+  async onExternalSettingsChange() {
+    if (!this.active || typeof this.loadData !== "function") return;
+    let next;
+    try { next = settingsFrom(await this.loadData()); } catch { return; }
+    if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.settings = next;
+    this.applySettings();
+    if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+  }
   applySettings() {
     if (!this.active) return;
     for (const rail of this.rails) { rail.requestSync(); rail.schedule(); }
@@ -561,8 +576,9 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
-    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
   "Share this device's plugin settings now": "立即共享本设备的插件设置",
@@ -646,6 +662,8 @@ module.exports = {
   "name is reserved on Windows": "文件名是 Windows 保留名称",
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
+  "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "executable program": "可执行程序",
   // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
@@ -705,6 +723,54 @@ module.exports = {
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
   "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
+  // Round 5: the shared conflict card, the status panel and presence.
+  "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
+  "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
+  "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
+  "@{a} and @{b} changed this passage at the same time": "@{a} 和 @{b} 同时修改了这一段",
+  "You and @{login} changed this file at the same time": "你和 @{login} 同时修改了这个文件",
+  "You changed this file on two devices at the same time": "你在两台设备上同时修改了这个文件",
+  "@{a} and @{b} changed this file at the same time": "@{a} 和 @{b} 同时修改了这个文件",
+  "Your version (kept)": "你的版本（已保留）",
+  "Your version": "你的版本",
+  "@{login}'s version": "@{login} 的版本",
+  "@{login}'s version (kept)": "@{login} 的版本（已保留）",
+  "Kept version": "已保留的版本",
+  "Your change on another device": "你在另一台设备上的修改",
+  "Keep mine": "保留我的",
+  "Use @{login}'s": "用 @{login} 的",
+  "Keep @{login}'s": "保留 @{login} 的",
+  "Use the other device's": "用另一台设备的",
+  "You deleted this file on one device and changed it on another": "你在一台设备上删除了这个文件，又在另一台设备上修改了它",
+  "You deleted this file while @{login} changed it": "你删除了这个文件，而 @{login} 修改了它",
+  "@{login} deleted this file while you changed it": "@{login} 删除了这个文件，而你修改了它",
+  "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
+  "Keep the file": "保留文件",
+  "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
+  "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
+  "Got it": "知道了",
+  "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",
+  "The other version is long; it was saved as a copy next to the note.": "对方的版本较长，已另存为笔记旁的副本。",
+  "Last synced {time}": "上次同步 {time}",
+  "{count} commits to push": "{count} 个提交待推送",
+  "Paused until {time}": "暂停到 {time}",
+  "Conflicts to resolve": "待处理的冲突",
+  "and {count} more": "另有 {count} 项",
+  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
+  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
+  "@{login} is editing": "@{login} 正在编辑",
+  "{count} people are editing": "{count} 人正在编辑",
+  // Follow-up: own other device's presence, team layout at startup only.
+  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
+  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
+  "Editing on your other device": "你在另一台设备上正在编辑",
+  "Apply team layout": "应用团队布局",
+  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
+  "Apply now": "立即应用",
+  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
+  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
+  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
+  "There is no team layout yet.": "还没有团队布局。",
 };
 
 },
@@ -908,7 +974,6 @@ module.exports = {
   "Fold window (minutes)": "合并时间窗（分钟）",
   "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
   "Git activity": "Git 动态",
-  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // Errors and diagnostics shown in the inbox, the settings tab or a notice.
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
@@ -985,6 +1050,31 @@ module.exports = {
   "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
   "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
   "The page": "该页面",
+  // Suite releases (release records) and their update to-do.
+  "{name} released {item}": "{name} 发布了{item}",
+  "{name} released {title}": "{name} 发布了 {title}",
+  "{name} released an update: {item}": "{name} 发布了更新：{item}",
+  "{name} released an update": "{name} 发布了更新",
+  "Update to {item}": "更新到{item}",
+  "Update available": "有可用更新",
+  "Update": "更新",
+  "Copy update prompt": "复制更新提示词",
+  "View release notes": "查看更新说明",
+  "Open the update guide": "打开更新指南",
+  "Restart Obsidian": "重启 Obsidian",
+  "Restart Obsidian?": "重启 Obsidian？",
+  "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
+  "Restart": "重启",
+  "This release record is no longer available.": "这条发布记录已不可用。",
+  "The update guide is not available yet.": "更新指南暂不可用。",
+  "The update guide must hold exactly one text block with the prompt.": "更新指南中必须恰好有一个包含提示词的 text 代码块。",
+  "The clipboard is unavailable.": "剪贴板不可用。",
+  // The inbox: the item line names a note in book-title marks; history loads once per new device.
+  "“{note}”": "《{note}》",
+  "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
+  "the maintainers": "维护者",
+  "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
+  "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
 };
 
 },
@@ -2113,8 +2203,6 @@ module.exports = {
   "No document authors": "尚无文档作者",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒的已读记录无效。请保留该文件并检查，然后重新加载 Orbit Identity。",
-  "Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.": "仅为本机收件箱。其他成员同步并打开 Obsidian 后，才能查看各自的提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
@@ -2125,7 +2213,6 @@ module.exports = {
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
   "Show my reminders": "查看我的提醒",
-  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "根据本机已有的协作记录显示提醒。已读状态只保存在本机，不代表对方已收到。",
   "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
   "Untitled": "未命名",
   "Decision requested": "请你做决定",
@@ -2151,7 +2238,6 @@ module.exports = {
   "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
-  "Acknowledge on this device": "在本机标为已读",
   "An unexpected error occurred.": "发生了意外错误。",
   "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
   "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
@@ -2376,15 +2462,12 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated.": "本机 Orbit 协作插件的界面语言。成员别名和笔记内容不会被翻译。",
   "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
-  "Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync.": "设置只保存在本机此插件的 data.json 中，不会写入协作日志。请不要把 data.json 提交到 Git 或同步。",
   "Unsaved changes.": "有未保存的更改。",
-  "Settings saved on this device.": "设置已保存到本机。",
   "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
@@ -2453,6 +2536,17 @@ module.exports = {
   "Let Obsidian Git sync": "改由 Obsidian Git 同步",
   "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
   "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
+  "Acknowledge": "标为已读",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
+  "Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated.": "Orbit 协作插件和 Split Explorer 的界面语言。成员别名和笔记内容不会被翻译。",
+  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
+  "Settings saved.": "设置已保存。",
+  "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
+  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
 };
 
 },
@@ -2713,7 +2807,8 @@ module.exports = {
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
+  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
 };
 
 },
@@ -2862,7 +2957,8 @@ module.exports = {
 "orbit-comments/src/settings.js": (module, exports) => {
 "use strict";
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// Device-local preferences in this plugin's data.json; never shared and never written to the journal.
+// Preferences in this plugin's data.json, never written to the journal. Orbit Sync can share them as team settings
+// (tools/obsidian/sync.json); a change it writes applies live through the plugin's onExternalSettingsChange.
 // The margin's 未解决/全部 toggle is showResolved. listFilter/listSort belonged to the retired comments sidebar: still read
 // and kept so data.json stays as it was, but nothing uses them.
 // marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
@@ -2881,6 +2977,11 @@ function settingsFrom(data) {
     listSort: LIST_SORTS.includes(source.listSort) ? source.listSort : DEFAULT_SETTINGS.listSort,
   };
 }
+// Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
+function teamSettings(app, id) {
+  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
+  catch { return null; }
+}
 // Defined on demand: hosts without PluginSettingTab (and offline fixtures) simply get no tab.
 function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting } = require("obsidian");
@@ -2889,19 +2990,26 @@ function addSettingsTab(plugin) {
     display() {
       const el = this.containerEl, settings = plugin.settings, save = patch => { void plugin.updateSettings(patch); };
       el.replaceChildren(); el.classList.add("orbit-comments-settings");
+      // A member under team settings: shared controls are read-only (keys the policy keeps local stay editable).
+      const team = teamSettings(plugin.app, "orbit-comments"), locked = Boolean(team?.managed && !team.editable);
+      const local = new Set(Array.isArray(team?.local) ? team.local : []), lock = (key, control) => { if (locked && !local.has(key)) control.setDisabled?.(true); return control; };
+      if (locked) {
+        const maintainers = (Array.isArray(team.maintainers) ? team.maintainers : []).map(login => `@${login}`).join(", ");
+        el.createEl?.("p", { cls: "setting-item-description orbit-comments-team-note", text: t("Team settings · managed by {maintainers}", { maintainers: maintainers || "—" }) });
+      }
       new Setting(el).setName(t("Comments in the margin"))
         .setDesc(t("Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, threads open in a popover beside their passage and the Comments button lists them on the Board."))
-        .addToggle(toggle => toggle.setValue(settings.margin).onChange(value => save({ margin: value })));
+        .addToggle(toggle => lock("margin", toggle.setValue(settings.margin).onChange(value => save({ margin: value }))));
       new Setting(el).setName(t("Fold comments when not in use"))
         .setDesc(t("Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment."))
-        .addToggle(toggle => toggle.setValue(settings.marginAutoFold).onChange(value => save({ marginAutoFold: value })));
+        .addToggle(toggle => lock("marginAutoFold", toggle.setValue(settings.marginAutoFold).onChange(value => save({ marginAutoFold: value }))));
       new Setting(el).setName(t("Margin width"))
         .setDesc(t("Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.", { min: MARGIN_WIDTH.min, max: MARGIN_WIDTH.max }))
-        .addSlider(slider => slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value })));
+        .addSlider(slider => lock("marginWidth", slider.setLimits(MARGIN_WIDTH.min, MARGIN_WIDTH.max, MARGIN_WIDTH.step).setValue(settings.marginWidth).setDynamicTooltip().onChange(value => save({ marginWidth: value }))));
       new Setting(el).setName(t("Show resolved threads"))
         .setDesc(t("Keep resolved threads as notes in the margin. Board's Posts lists them either way."))
-        .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
-      el.createEl?.("p", { cls: "setting-item-description", text: t("Stored only on this device, in this plugin's data.json. Keep it out of shared sync.") });
+        .addToggle(toggle => lock("showResolved", toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value }))));
+      el.createEl?.("p", { cls: "setting-item-description", text: t("Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.") });
     }
   }
   const tab = new CommentsSettingsTab(plugin.app, plugin);
