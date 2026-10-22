@@ -1073,7 +1073,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // until (ms) · `b:<id>` banner delivered · `ui:tab`, `ui:open:<group>` the inbox's tab and folded groups.
   // The loaded account (ensureAccount follows the current actor on every snapshot and refresh), else memory.
   store(actor = this.account?.login) {
-    if (this.account?.login === actor && this.account.store) return this.account.store;
+    if (this.account && this.account.login === actor && this.account.store) return this.account.store;
     return this.memoryStore || (this.memoryStore = memoryStore());
   }
   async ensureAccount(actor, api) {
