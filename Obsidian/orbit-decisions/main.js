@@ -7763,6 +7763,8 @@ module.exports = {
   "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
   "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
   "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
+  "This action is not available for that to-do.": "这条待办没有这个操作。",
+  "read must be true or false.": "read 必须是 true 或 false。",
 };
 
 },
