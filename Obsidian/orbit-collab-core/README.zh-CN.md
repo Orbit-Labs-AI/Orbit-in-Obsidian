@@ -51,8 +51,8 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `reveal.js` | `revealInNote` 在笔记中打开某个位置；位置移动后按内容键、块 ID、引文、行号或标题重新找到，并短暂高亮；`flashElement` 可高亮任意元素。套件的[导航规则（英文）](CONTRACT.md#navigation-matrix)以它为基础。 |
 | `pickers.js` | Board 和 Decisions 的字段控件：任务、决策和笔记选择器、标签块、词条、组合框、周期和日期时间字段。 |
 | `anchor-hints.js` | `Agent/collaboration/anchors/` 中的共享提示，让每台设备在编辑之后都能重新找到评论的原文段落（[跟随文字（英文）](CONTRACT.md#following-the-text)）。 |
-| `reminders.js`、`notifications.js`、`native-notification.js` | 提醒（稳定 ID、类别、Agent 页面审阅，回执保存在账号状态中）及 Notify 投递状态（schema 3：回执、合并时间、Git 读取位置、动态格式和收件箱，合并只在显示时进行）；`native-notification.js` 由 pi-notify 生成。 |
-| `account-state.js` | [账号状态（英文）](CONTRACT.md#account-state)：在 `Agent/collaboration/accounts/` 中按账号、插件命名空间和设备各写一个文件，读取时按“最新写入优先”合并，用于同一 GitHub 账号的所有设备必须一致的内容（提醒回执、Notify 的已读和归档、打开的标签页）。打包进 Identity、Notify 和 Orbit Sync。 |
+| `reminders.js`、`notifications.js`、`native-notification.js` | 提醒（稳定 ID、类别、Agent 页面审阅，回执保存在账号状态中）及 Notify 投递状态（schema 3：回执、合并时间、Git 读取位置、动态格式、最近改动的记录和收件箱，合并只在显示时进行）；`native-notification.js` 由 pi-notify 生成。 |
+| `account-state.js` | [账号状态（英文）](CONTRACT.md#account-state)：在 `Agent/collaboration/accounts/` 中按账号、插件命名空间和设备各写一个文件，读取时按“最新写入优先”合并，用于同一 GitHub 账号的所有设备必须一致的内容（提醒回执、Notify 的已读和归档、打开的标签页）。支持按键前缀设置保留期和永不裁剪的前缀，文件保持在约 900 KB 以下（先裁剪保留期最短的键），且本次写入不受设备时钟偏差影响。打包进 Identity、Notify 和 Orbit Sync。 |
 | `editing.js` | [编辑会话（英文）](CONTRACT.md#editing-sessions-and-presence)：`Orbit-Editing` 提交尾注，以及 Orbit Sync（发送方、在线状态）和 Notify 动态（接收方）共用的暂缓、过期、分组和在线时长。 |
 | `git-history.js`、`activity.js` | Orbit Notify 动态背后的只读 Git 历史读取器和动态分类器；它把提交分组为编辑改动（`groupChanges`），让每台设备得出相同的动态行。`activity.js` 只打包进 Orbit Notify；`git-history.js` 也打包进 Identity，用于审阅时间线。 |
 | `canvas.js`、`bases-view.js` | 白板快照及可选 Bases 视图。 |
