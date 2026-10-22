@@ -33,7 +33,7 @@ export default {
     const activityText = await openInbox(bob) || '';
     await ctx.shot(bob, 'activity-release');
     ctx.check('the Activity tab says "maint 发布了 Orbit 协作套件 0.0.3"', /maint\s*发布了\s*Orbit 协作套件 0\.0\.3/.test(activityText), activityText.slice(0, 300));
-    // The to-do lives in the To-do tab: two buttons on the card, 重启 Obsidian in its overflow menu.
+    // The to-do lives in the To-do tab: two buttons on the card; 重启 Obsidian is an overflow action (api.actions; menus do not render in background hosts).
     const card = await bob.eval(async version => {
       const root = document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]'); if (!root) return { error: 'no inbox' };
       const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -43,18 +43,18 @@ export default {
       const box = candidates.sort((x, y) => x.innerText.length - y.innerText.length)[0];
       if (!box) return { tab: root.innerText.slice(0, 600), error: 'no to-do card' };
       const buttons = [...box.querySelectorAll('button')].map(el => el.innerText.trim()).filter(Boolean);
-      const stubbed = String(navigator.clipboard?.writeText).includes('keep');
+      let electronStub = false; try { electronStub = String(require('electron').clipboard.writeText).includes('keep'); } catch {}
+      const stubs = { navigator: String(navigator.clipboard?.writeText).includes('keep'), electron: electronStub };
       [...box.querySelectorAll('button')].find(el => /复制更新提示词/.test(el.innerText))?.click();
       for (let i = 0; i < 15 && !window.__e2eClipboard.length; i++) await wait(200);
-      box.querySelector('.orbit-notify-overflow').click(); await wait(500);
-      const menu = [...document.querySelectorAll('.menu .menu-item')].map(el => el.innerText.trim());
-      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('.menu')?.remove();
-      return { title: box.innerText.includes(title), buttons, menu, stubbed, clipboard: window.__e2eClipboard.slice(-1)[0] || null, tab: root.innerText.slice(0, 600) };
+      return { title: box.innerText.includes(title), buttons, stubs, clipboard: window.__e2eClipboard.slice(-1)[0] || null, tab: root.innerText.slice(0, 600) };
     }, VERSION);
     ctx.check('the To-do tab shows "更新到 Orbit 协作套件 0.0.3"', card.title === true, card.error || card.tab?.slice(0, 300));
     ctx.check('the card\'s buttons are 查看更新说明 and 复制更新提示词', ['查看更新说明', '复制更新提示词'].every(x => card.buttons?.includes(x)), card.buttons);
-    ctx.check('重启 Obsidian is in the card\'s overflow menu', Boolean(card.menu?.some(x => x.includes('重启 Obsidian'))), card.menu);
-    ctx.check('复制更新提示词 copies exactly the guide\'s text block (captured clipboard)', card.stubbed && card.clipboard?.trim() === PROMPT, { stubbed: card.stubbed, clipboard: card.clipboard });
+    const actions = await bob.eval(id => { try { return window.app.plugins.plugins['orbit-notify'].api.actions(id); } catch (error) { return { error: String(error?.message || error) }; } }, rows.todo[0]?.id);
+    ctx.check('the to-do offers restart (重启 Obsidian) among its actions', Array.isArray(actions) && actions.some(a => a.action === 'restart'), actions);
+    // Passes when a stub captured exactly the block; fails if neither stub was active (the real clipboard could have been written).
+    ctx.check('复制更新提示词 copies exactly the guide\'s text block (captured, not the system clipboard)', (card.stubs?.navigator || card.stubs?.electron) && card.clipboard?.trim() === PROMPT, { stubs: card.stubs, clipboard: card.clipboard });
     await ctx.shot(bob, 'todo-release');
     await bob.eval(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     // A record that a non-maintainer commits (even with "by": "maint") is ignored.

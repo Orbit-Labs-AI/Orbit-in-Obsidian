@@ -1,6 +1,6 @@
 // Two devices of one GitHub account (bob1, bob2) see identical Notify state (brief §1.3b, §2.1): the same activity rows
 // with the same IDs, and a row read or a to-do archived on one device is read or archived on the other after one sync.
-// Uses Notify internals to act like the UI (delivery.markRead, archiveTodos); missing methods report BLOCKED.
+// Acts through Notify's public API (api.markRead, api.archive); a build without them reports BLOCKED.
 import { createRequire } from 'node:module';
 import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, sleep } from '../lib.mjs';
 
@@ -37,14 +37,13 @@ export default {
     if (!a.activity.length || !a.todo.length) return;
     const row = a.activity[0], todo = a.todo[0];
     const acted = await bob1.eval(async (rowId, todoId) => {
-      const p = window.app.plugins.plugins['orbit-notify'], actor = window.app.plugins.plugins['orbit-identity'].api.getActor();
-      const out = {};
-      if (typeof p.delivery?.markRead === 'function') { await p.delivery.markRead(actor, [rowId]); out.read = true; }
-      if (typeof p.archiveTodos === 'function') { await p.archiveTodos([todoId]); out.archived = true; }
-      await p.accountState?.flush?.(); await p.account?.flush?.();
+      const api = window.app.plugins.plugins['orbit-notify']?.api, out = {};
+      if (typeof api?.markRead === 'function') out.read = await api.markRead([rowId]);
+      if (typeof api?.archive === 'function') out.archived = await api.archive([todoId]);
       return out;
     }, row.id, todo.id);
-    ctx.require(acted.read && acted.archived, `Notify internals changed (delivery.markRead: ${Boolean(acted.read)}, archiveTodos: ${Boolean(acted.archived)}); update this scenario to the new method names`);
+    ctx.require(acted.read && acted.archived, `Notify api.markRead/api.archive missing (markRead: ${Boolean(acted.read)}, archive: ${Boolean(acted.archived)})`);
+    ctx.check('api.markRead and api.archive each updated one item on bob1', acted.read.updated >= 1 && acted.archived.updated >= 1, acted);
     await sleep(1500);
     const stateFile = await bob1.eval(() => window.app.vault.adapter.list('Agent/collaboration/accounts/bob').then(l => l.files).catch(() => []));
     ctx.check('bob1 wrote its Notify account state file', stateFile.some(f => /\/notify--[^/]+\.json$/.test(f)), stateFile);

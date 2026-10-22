@@ -3,9 +3,10 @@
 // and announces the team layout, which applies at the next start or through Apply team layout.
 import { syncNow, readDisk, sleep, runCommand } from '../lib.mjs';
 
-// The team layout applies at startup only; mid-session the status panel announces it and Apply team layout applies it.
+// The team layout applies at startup only; mid-session api.status().teamLayoutPending announces it and Apply team layout applies it.
 const SHARED = 'tools/obsidian/plugins/orbit-split-explorer.json', LAYOUT = 'tools/obsidian/layout.json';
 const hiddenShown = host => host.eval(() => { const view = window.app.workspace.getLeavesOfType('split-explorer-agent')[0]?.view; return Boolean(view?.containerEl.querySelector('[data-path=".agents"]')); });
+const pending = host => host.eval(() => window.app.plugins.plugins['orbit-sync']?.api?.status()?.teamLayoutPending ?? null);
 const rightTypes = host => host.eval(() => { const types = []; const walk = node => { if (!node) return; if (node.type === 'leaf') types.push(node.state?.type); (node.children || []).forEach(walk); }; walk(window.app.workspace.getLayout().right); return types; });
 
 export default {
@@ -40,24 +41,21 @@ export default {
     for (let i = 0; i < 20; i++) {
       await syncNow(bob); await sleep(3000);
       applied = await bob.eval(() => ({ showHidden: window.app.plugins.plugins['orbit-split-explorer'].settings.showHidden, same: window.app.plugins.plugins['orbit-split-explorer'].__e2eInstance === true }));
-      if (applied.showHidden === false && await bob.eval(() => Boolean(window.app.plugins.plugins['orbit-sync'].layoutSync?.pendingTeam))) break;
+      if (applied.showHidden === false && await pending(bob)) break;
     }
     ctx.check('bob1 applied showHidden:false', applied.showHidden === false, applied);
     ctx.check('bob1 applied it live (same plugin instance, no reload)', applied.same === true, applied);
     ctx.check('bob1 no longer shows .agents', !(await hiddenShown(bob)));
-    // The team layout applies at the next start (applying resets editors' undo history); the status panel says so.
+    // The team layout applies at the next start (applying resets editors' undo history); the status reports it.
     ctx.check('bob1 does not change its sidebars while running', !(await rightTypes(bob)).includes('localgraph'), await rightTypes(bob));
-    const panel = await bob.eval(async () => {
-      window.app.plugins.plugins['orbit-sync'].openPanel(); await new Promise(r => setTimeout(r, 600));
-      const modal = [...document.querySelectorAll('.modal-container .modal')].pop(), text = modal?.innerText || '';
-      document.querySelectorAll('.modal-container .modal-close-button').forEach(b => b.click()); return text;
-    });
-    ctx.check('bob1\'s status panel says "团队布局已更新 · 下次启动时生效"', panel.includes('团队布局已更新 · 下次启动时生效'), panel.slice(0, 300));
+    // Modals do not render in background hosts, so read the status the panel shows ("团队布局已更新 · 下次启动时生效").
+    ctx.check('bob1 reports teamLayoutPending before applying', (await pending(bob)) === true, await pending(bob));
     await ctx.shot(bob, 'pending-layout');
     ctx.check('the command orbit-sync:apply-team-layout exists', await runCommand(bob, 'orbit-sync:apply-team-layout'));
     let types = [];
     for (let i = 0; i < 10 && !types.includes('localgraph'); i++) { await sleep(1000); types = await rightTypes(bob); }
     ctx.check('after Apply team layout, bob1\'s right sidebar has the local graph', types.includes('localgraph'), types);
+    ctx.check('bob1 reports teamLayoutPending false after applying', (await pending(bob)) === false, await pending(bob));
     const own = await bob.eval(() => window.app.plugins.plugins['orbit-split-explorer'].settings.author ?? null);
     ctx.check('bob1 kept its own history author (a local key)', own !== 'maint', own);
     await ctx.shot(bob, 'after-apply');
