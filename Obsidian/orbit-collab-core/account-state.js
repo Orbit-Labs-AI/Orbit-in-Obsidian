@@ -17,7 +17,9 @@ const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
 const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
 const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-const DAY = 864e5, MAX_BYTES = 1048576, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
 const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
@@ -52,13 +54,19 @@ class AccountState {
   // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key).
-  constructor(app, { login, namespace, device, onChange = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
+  // `lastError` keeps the latest until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, clock, debounce });
-    this.retention = Math.max(1, retentionDays) * DAY;
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
     this.merged = new Map();   // key -> { value, at, device }
@@ -75,7 +83,8 @@ class AccountState {
     const name = path.slice(prefix.length), match = FILE.exec(name);
     return match && match[1] === this.namespace ? name : "";
   }
-  expired(at) { return at < this.clock() - this.retention || at > this.clock() + FUTURE; }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
 
   // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
   // the folder through vault events. Safe to call again: it returns the same promise.
@@ -117,7 +126,7 @@ class AccountState {
     } catch { file = null; }
     if (this.disposed || this.generations.get(name) !== generation) return;
     const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(at)) entries.set(key, { value, at, device: file.device });
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
     if (name === this.fileName) {
       // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
       for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
@@ -135,7 +144,7 @@ class AccountState {
   // Recomputes the merged view; reports the keys whose value changed when other files caused it.
   fold(remote = false) {
     const next = new Map();
-    const offer = (key, entry) => { if (!this.expired(entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
     for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
     for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
     const changed = new Set();
@@ -159,20 +168,23 @@ class AccountState {
     return out;
   }
 
-  // Writes. `at` defaults to now; a write older than the merged value is ignored (the newer one stays). null deletes.
-  set(key, value, at = this.clock()) { return this.setMany({ [key]: value }, at); }
-  delete(key, at = this.clock()) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it.
-  touch(key, at = this.clock()) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }, at); }
-  setMany(values, at = this.clock()) {
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
     if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
     let changed = false;
     for (const [key, value] of Object.entries(values)) {
       if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
       if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const stamp = Math.max(Math.floor(at), (this.own.get(key)?.at || 0) + 1);
-      const current = this.merged.get(key);
-      if (current && current.at > stamp) continue;
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
       if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
         // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
         if (stamp - current.at < DAY) continue;
@@ -197,23 +209,33 @@ class AccountState {
       if (!this.dirty) return;
       this.dirty = false;
       const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(entry.at) && entry.at < now) this.own.delete(key);
-      let keys = [...this.own.keys()].sort();
-      if (keys.length > MAX_ENTRIES) {
-        const keep = new Set([...this.own].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_ENTRIES).map(([key]) => key));
-        for (const key of keys) if (!keep.has(key)) this.own.delete(key);
-        keys = keys.filter(key => keep.has(key));
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
+      // per write through onError, and the newest marks always stay.
+      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
+      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
       }
-      const entries = {};
+      const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
       const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
       // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => `    ${JSON.stringify(key)}: ${JSON.stringify(entries[key])}`);
+      const lines = keys.map(key => line([key, this.own.get(key)]));
       const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
       if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
       await this.writeText(text);
-    }).catch(error => { this.dirty = true; console.error("Orbit account state", error); });
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
     return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
   }
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
