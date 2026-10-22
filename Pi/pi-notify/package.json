@@ -1,7 +1,7 @@
 {
   "name": "pi-notify",
-  "version": "0.0.3",
-  "description": "Reliable macOS notifications from the command line: always-visible dialog, Notification Center banner, sound, and terminal bell.",
+  "version": "0.0.4",
+  "description": "macOS Notification Center banners by default, a Pi adapter, and a host-neutral Web Notification adapter for desktop apps.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,8 +18,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "npm run test:cli && npm run test:extension",
+    "test": "npm run test:cli && npm run test:extension && npm run test:notification",
     "test:cli": "python3 -m unittest discover -s test -v",
-    "test:extension": "node --test test/extension.test.mjs"
+    "test:extension": "node --test test/extension.test.mjs",
+    "test:notification": "node --test test/notification.test.cjs"
   }
 }
