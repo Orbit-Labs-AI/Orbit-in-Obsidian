@@ -1,9 +1,10 @@
 /*
  * Split Explorer (Orbit Labs). The label above each section's list, which is also a drop
- * target, the hint the Agent section shows while it is empty, the settings page and the
- * history window. The lists themselves are Obsidian's own file explorer and keep the
- * theme's styles. Colours and sizes come from Obsidian's variables, so that light and
- * dark themes both apply.
+ * target (Obsidian's drag manager adds is-drop-target while items hover over it), the hint
+ * the Agent section shows while it is empty, the settings page and the history window. The
+ * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
+ * sizes come from Obsidian's variables, and the Orbit suite's where it is loaded, so that light
+ * and dark themes both apply.
  */
 
 .split-explorer-label {
@@ -13,7 +14,7 @@
   gap: var(--size-4-1);
   margin: 0 var(--size-4-2);
   padding: var(--size-4-1) var(--size-4-2);
-  border-radius: var(--radius-s);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   font-weight: var(--font-semibold);
@@ -267,13 +268,40 @@
   overflow-y: auto;
 }
 
-/* While items dragged from the other list hover over a section, the whole section is the target. */
-.split-explorer-drop-target {
-  box-shadow: inset 0 0 0 2px var(--interactive-accent);
-  background-color: var(--background-modifier-hover);
+/* A setting the team shares: a quiet chip after its name, in the Orbit suite's pill style when it is loaded. */
+.split-explorer-team {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.6;
+  vertical-align: middle;
 }
 
-.split-explorer-drop-target > .split-explorer-label {
-  background-color: var(--interactive-accent);
-  color: var(--text-on-accent);
+.split-explorer-team-note {
+  margin-top: var(--size-4-2);
+  padding-top: var(--size-4-2);
+  border-top: var(--border-width) solid var(--orbit-ui-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+/* Team settings that only maintainers may change. */
+.split-explorer-locked .setting-item-control {
+  opacity: 0.6;
+}
+
+/* The Undo button in the notice after a drop. */
+.split-explorer-notice-undo {
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  height: auto;
+  border-radius: var(--orbit-ui-radius-s, var(--radius-s));
+  font-size: var(--font-ui-small);
 }

@@ -16,6 +16,7 @@ const defaults = {
   hidden: [],
   history: true,
   author: "",
+  archive: "Archive",
 };
 
 test("missing or invalid settings fall back to the defaults", () => {
@@ -45,6 +46,7 @@ test("valid settings are kept, with rule lines trimmed and blank lines dropped",
     hidden: [".claude", "/.github"],
     history: false,
     author: "yhyfhgs",
+    archive: "Archive",
   });
 });
 
