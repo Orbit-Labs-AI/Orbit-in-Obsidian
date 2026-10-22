@@ -995,6 +995,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) return;
     const rows = (await this.releases()).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
       kind: "release", reason: "release-published", sender: record.by, senders: [record.by], path: record.path, line: 0, at: Date.parse(record.at), count: 1 }));
+    const known = id => Boolean(this.delivery.receipt(actor, id));
+    rows.splice(0, rows.length, ...rows.filter(row => !known(row.id) && Number.isFinite(row.at)));
     if (!rows.length) return;
     const fresh = rows.filter(row => Date.now() - row.at < 7 * DAY), old = rows.filter(row => Date.now() - row.at >= 7 * DAY);
     if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);

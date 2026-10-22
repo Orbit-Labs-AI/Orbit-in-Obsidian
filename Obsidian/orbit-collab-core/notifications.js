@@ -331,7 +331,8 @@ class NotificationDelivery {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
       // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
       if (batch.reset === true) bucket.inbox = [];
       let added = 0, folded = 0, duplicates = 0;
@@ -358,6 +359,8 @@ class NotificationDelivery {
       }
       if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
       if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
+      // A batch that changed nothing (every row known, the same cursor) is not written again.
+      if (!fresh && !added && !folded && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
       await this.persist(next);
       return { status: "ingested", added, folded, duplicates };
     });
