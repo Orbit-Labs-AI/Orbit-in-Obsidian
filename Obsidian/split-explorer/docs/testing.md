@@ -1,11 +1,14 @@
 # Split Explorer test record
 
-Verification for unreleased changes and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
+Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
-## Unreleased: hidden items by default and the settings layout — 2026-10-20
+## 0.0.4 verification — 2026-10-22
 
-- `npm test` in `Obsidian/split-explorer`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS; this includes `node --check main.js`. Assertions changed only where the intended behaviour changed: the settings shape and defaults (`showHidden`, `hiddenSection`), a nested hidden file example (`.claude/.env` instead of `.DS_Store`, which is now protected) and Hidden choices that now always write a `!` line.
+Hidden items by default and the settings layout. The checks below were first run on 2026-10-20 and the automated ones repeated for the release on 2026-10-22.
+
+- `npm test` in `Obsidian/split-explorer`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS, on 2026-10-20 and again on the 0.0.4 release candidate on 2026-10-22; this includes `node --check main.js`. Assertions changed only where the intended behaviour changed: the settings shape and defaults (`showHidden`, `hiddenSection`), a nested hidden file example (`.claude/.env` instead of `.DS_Store`, which is now protected) and Hidden choices that now always write a `!` line.
 - `git diff --check -- Obsidian/split-explorer`: passed.
+- Release checks on 2026-10-22: `bash -n Obsidian/split-explorer/install.sh` passed; `node --test scripts/release-policy.test.mjs` **31 passed, 0 failed, 0 skipped**; the release PR records committed-candidate validation against `origin/main`.
 - Throwaway scripts, not added to the repository, exercised the visibility rules, protected paths, `!node_modules` inside a dot folder, the default section with and without a show line, the root-folder choices, the **Check an item** reasons and, with a stand-in adapter, the pass that adds and removes hidden items when a `!` line is added or removed; they also rendered the settings tab against minimal DOM and `Setting` stand-ins in English and Chinese without errors. This is not a host check: it does not show the real layout, styles or themes.
 - **Not verified:** the settings page and default-on hidden items inside Obsidian, light and dark themes, vaults with large hidden folders (startup time, memory, file-watcher load), real Git sync, and other Obsidian versions.
 
