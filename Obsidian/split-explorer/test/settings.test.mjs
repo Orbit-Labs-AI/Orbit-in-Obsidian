@@ -6,10 +6,13 @@ const { sanitizeSettings, DEFAULTS, STRINGS } = loadPlugin(["sanitizeSettings", 
 
 const defaults = {
   property: "workspace",
+  language: "zh",
   rules: [...DEFAULTS.rules],
   labels: true,
   position: "below",
   moves: "vault",
+  showHidden: true,
+  hiddenSection: "agent",
   hidden: [],
   history: true,
   author: "",
@@ -20,21 +23,25 @@ test("missing or invalid settings fall back to the defaults", () => {
   assert.deepEqual(settings, defaults);
   assert.deepEqual(sanitizeSettings({
     property: "  ", rules: "AGENTS.md", labels: "no", position: "left", unknown: 1,
-    moves: "cloud", hidden: ".claude", history: "yes", author: 7,
+    moves: "cloud", showHidden: "yes", hiddenSection: "left", hidden: ".claude", history: "yes", author: 7,
   }), settings);
 });
 
 test("valid settings are kept, with rule lines trimmed and blank lines dropped", () => {
   const settings = sanitizeSettings({
     property: " audience ", rules: ["  /Specs ", "", 3, "# note"], labels: false, position: "above",
-    moves: "device", hidden: [" .claude ", "", "/.github", null], history: false, author: "  yhyfhgs ",
+    moves: "device", showHidden: false, hiddenSection: "human",
+    hidden: [" .claude ", "", "/.github", null], history: false, author: "  yhyfhgs ",
   });
   assert.deepEqual(settings, {
     property: "audience",
+    language: "zh",
     rules: ["/Specs", "# note"],
     labels: false,
     position: "above",
     moves: "device",
+    showHidden: false,
+    hiddenSection: "human",
     hidden: [".claude", "/.github"],
     history: false,
     author: "yhyfhgs",
@@ -97,7 +104,11 @@ test("rule drafts retain an absent-file baseline through redraws and further typ
   assert.deepEqual(tab.drafts.vault, { before: null, value: "/Draft\n/More" });
 });
 
-test("the interface follows Obsidian's language", () => {
+test("Chinese is the default and explicit English/host-language settings remain available", () => {
+  assert.equal(sanitizeSettings({}).language, "zh");
+  assert.equal(sanitizeSettings({ language: "en" }).language, "en");
+  assert.equal(sanitizeSettings({ language: "auto" }).language, "auto");
+  assert.equal(sanitizeSettings({ language: "invalid" }).language, "zh");
   const chinese = loadPlugin(["T", "STRINGS"], { locale: "zh-cn" });
   assert.equal(chinese.T, chinese.STRINGS.zh);
   const english = loadPlugin(["T", "STRINGS"], { locale: "fr" });

@@ -1,6 +1,13 @@
 # Split Explorer test record
 
-Verification for 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
+Verification for unreleased changes and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
+
+## Unreleased: hidden items by default and the settings layout — 2026-10-20
+
+- `npm test` in `Obsidian/split-explorer`: **105 passed, 0 failed, 0 skipped**, Node.js 26.12.0 on macOS; this includes `node --check main.js`. Assertions changed only where the intended behaviour changed: the settings shape and defaults (`showHidden`, `hiddenSection`), a nested hidden file example (`.claude/.env` instead of `.DS_Store`, which is now protected) and Hidden choices that now always write a `!` line.
+- `git diff --check -- Obsidian/split-explorer`: passed.
+- Throwaway scripts, not added to the repository, exercised the visibility rules, protected paths, `!node_modules` inside a dot folder, the default section with and without a show line, the root-folder choices, the **Check an item** reasons and, with a stand-in adapter, the pass that adds and removes hidden items when a `!` line is added or removed; they also rendered the settings tab against minimal DOM and `Setting` stand-ins in English and Chinese without errors. This is not a host check: it does not show the real layout, styles or themes.
+- **Not verified:** the settings page and default-on hidden items inside Obsidian, light and dark themes, vaults with large hidden folders (startup time, memory, file-watcher load), real Git sync, and other Obsidian versions.
 
 ## 0.0.3 verification — 2026-10-19
 

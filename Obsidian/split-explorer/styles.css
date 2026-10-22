@@ -2,7 +2,8 @@
  * Split Explorer (Orbit Labs). The label above each section's list, which is also a drop
  * target, the hint the Agent section shows while it is empty, the settings page and the
  * history window. The lists themselves are Obsidian's own file explorer and keep the
- * theme's styles.
+ * theme's styles. Colours and sizes come from Obsidian's variables, so that light and
+ * dark themes both apply.
  */
 
 .split-explorer-label {
@@ -79,11 +80,91 @@
   overflow-x: auto;
 }
 
-/* The introduction and status at the top of the settings, as wide as the groups below. */
-.split-explorer-head {
+/* The status card at the top of the settings, as wide as the groups below. */
+.split-explorer-status {
   width: 100%;
   max-width: var(--setting-group-max-width);
-  margin-inline: auto;
+  margin: 0 auto var(--size-4-6);
+  padding: var(--size-4-3) var(--size-4-4);
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-l);
+  background-color: var(--background-secondary);
+}
+
+.split-explorer-status-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  font-weight: var(--font-semibold);
+}
+
+.split-explorer-status-dot {
+  flex: none;
+  width: var(--size-4-2);
+  height: var(--size-4-2);
+  border-radius: 50%;
+  background-color: var(--text-faint);
+}
+
+.split-explorer-status-dot.is-on {
+  background-color: var(--color-green);
+}
+
+.split-explorer-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+}
+
+.split-explorer-stat {
+  flex: 1 1 0;
+  min-width: 8em;
+  padding: var(--size-4-2) var(--size-4-3);
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+}
+
+.split-explorer-stat-value {
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-stat-label,
+.split-explorer-small,
+.split-explorer-default {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--line-height-tight);
+}
+
+.split-explorer-status > .split-explorer-small {
+  margin-top: var(--size-4-3);
+}
+
+.split-explorer-small,
+.split-explorer-default {
+  margin-top: var(--size-4-1);
+}
+
+/* Core features: the main switches, set apart from the advanced settings by an accent
+   border, a larger title and a plain sentence in normal text. */
+.split-explorer-core .setting-items {
+  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
+  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));
+}
+
+.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {
+  font-size: calc(var(--font-ui-medium) * 1.1);
+  font-weight: var(--font-bold);
+}
+
+.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: var(--line-height-normal);
 }
 
 /* Groups drawn inside a wrapper keep Obsidian's spacing between groups. */
@@ -92,11 +173,24 @@
   margin-top: var(--size-4-6);
 }
 
-.split-explorer-status {
-  margin: var(--size-4-2) 0 var(--size-4-4);
-  padding: var(--size-4-3) var(--size-4-4);
-  border-radius: var(--radius-m);
-  background-color: var(--background-secondary);
+/* The language, in a small row below the last group. */
+.split-explorer-footer {
+  width: 100%;
+  max-width: var(--setting-group-max-width);
+  margin: var(--size-4-6) auto 0;
+  border-top: var(--border-width) solid var(--background-modifier-border);
+}
+
+.split-explorer-footer .setting-item {
+  margin: 0;
+  padding: var(--size-4-3) var(--size-4-1) 0;
+  border: none;
+  background-color: transparent;
+}
+
+.split-explorer-footer .setting-item-name {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
 }
 
 /* Rows that only explain: their text takes the whole width. */
