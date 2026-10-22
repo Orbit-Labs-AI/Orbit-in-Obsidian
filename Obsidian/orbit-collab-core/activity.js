@@ -663,13 +663,16 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 // or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
 // so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
 function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
-  const units = [], open = new Map(), byCommit = new Map();
+  const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
+  // Seeds are matched before ordinary grouping and never closed by other commits, so a commit dated earlier (from an
+  // offline device) cannot cut a late commit off its change.
   for (const seed of Array.isArray(seeds) ? seeds : []) {
     if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
     const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
       at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
-    for (const path of unit.paths) open.set(`${unit.sender}\0${path}`, unit);
+    for (const path of unit.paths) { const key = `${unit.sender}\0${path}`; if (!seeded.has(key)) seeded.set(key, []); seeded.get(key).push(unit); }
   }
+  const seedFor = (sender, path, session, at) => (seeded.get(`${sender}\0${path}`) || []).find(unit => (session ? unit.session === session : !unit.session && at >= unit.firstAt && at - unit.at < GROUP_GAP_MS));
   const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
   const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
   const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
@@ -689,14 +692,23 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
       if (!path || !relevant(path, previous)) continue;
       const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
       const key = `${sender}\0${previous || path}`;
+      const seed = seedFor(sender, previous || path, session, commit.at || 0);
+      if (seed) {
+        if (!seed.pushed) { seed.pushed = true; seed.first = commit.sha; seed.index = index; units.push(seed); }
+        if (!seed.paths.includes(path)) seed.paths.push(path);
+        seed.path = path; seed.last = commit.sha; seed.at = Math.max(seed.at, commit.at || 0); seed.shas.push(commit.sha);
+        // A rename carries the change to the new name.
+        if (previous) { const renamed = `${sender}\0${path}`; seeded.set(renamed, [...(seeded.get(renamed) || []), seed]); }
+        join(commit.sha, seed);
+        continue;
+      }
       let unit = open.get(key);
-      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS && (!unit.seeded || (commit.at || 0) >= unit.firstAt));
+      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
       if (!continues) {
         if (unit) close(sender, previous || path);
         unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
         units.push(unit);
       }
-      if (unit.seeded && !unit.pushed) { unit.pushed = true; unit.first = commit.sha; unit.index = index; units.push(unit); }
       if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
       if (!unit.paths.includes(path)) unit.paths.push(path);
       unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);

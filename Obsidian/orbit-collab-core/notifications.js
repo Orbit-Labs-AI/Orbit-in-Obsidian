@@ -442,7 +442,9 @@ class NotificationDelivery {
         // An expired snooze is the member's own request, so it fires once per account: not when another device of the
         // account already delivered it after the snooze was set.
         const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
-        const announced = QUIET.has(row.category) && ((feedHealthy && (row.category === "comment-mention" || analyzed(row.sourcePath || ""))) || holding(row.sourcePath || ""));
+        // Only pages the feed reads for mentions can be announced (or held) by it; member task pages and boards keep banners.
+        const source = row.sourcePath || "";
+        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
         const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
         // Release to-dos stay quiet: their activity row carries the banner.

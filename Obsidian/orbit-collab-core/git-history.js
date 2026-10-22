@@ -175,14 +175,27 @@ class GitHistory {
       format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
   }
-  // Every non-merge commit reachable from HEAD that touched one path, oldest first, without following renames or
-  // simplifying history: { sha, email, login, at, status } (status of that path: A, M, D, R or T). Used to check who
-  // wrote a release record.
+  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
+  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
+  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
   async pathHistory(path) {
-    const file = repoPath(path);
-    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const [plain, merges] = await Promise.all([
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names the path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+    ]);
+    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const tokens = merges.stdout.toString("utf8").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      let changed = false;
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
+      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+    }
+    return list.sort((a, b) => a.at - b.at);
   }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
