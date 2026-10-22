@@ -53,7 +53,20 @@ const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
 const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version";
+// A release's notes or guide page: an existing Markdown file outside archives, hidden and private folders.
+function releasePage(app, path) {
+  if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
+  const file = app.vault.getAbstractFileByPath(path);
+  return file && file.extension === "md" && file.path === path ? file : null;
+}
 const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+// A release record is trusted when its `by` is a maintainer, every commit that added the file was authored by `by`, and
+// every other commit that changed it was authored by a maintainer. No history (not committed yet, Git unavailable) fails.
+function trustedRelease(record, history, maintainers) {
+  if (!record || !maintainers.includes(record.by) || !Array.isArray(history) || !history.length) return false;
+  const adds = history.filter(commit => commit.status === "A");
+  return adds.length > 0 && adds.every(commit => commit.login === record.by) && history.every(commit => commit.login && maintainers.includes(commit.login));
+}
 function validRelease(value, name) {
   const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
   if (!match || !value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== RELEASE_KEYS || value.schema !== 1) return null;
@@ -302,6 +315,9 @@ class ReminderView extends ItemView {
     const state = plugin.bannerState(), [icon, text, tone] = BANNER_STATUS[state] || BANNER_STATUS.unavailable;
     if (tone === "warning") item(icon, text, tone);
     const feed = FEED_STATUS[plugin.feed?.status?.state] || FEED_STATUS.idle;
+    // Account state that could not be written (or had to drop old entries) stays visible until a write succeeds.
+    const accountError = plugin.account?.store?.lastError;
+    if (accountError) item("cloud-off", "Your read marks could not be saved for your other devices", "warning", String(accountError?.message || accountError));
     if (plugin.feed?.status?.catchingUp) item("history", "Loading the last 30 days of activity…", "", plugin.feedDetails());
     else if (feed[1] !== "ok") item("git-branch", feed[0], feed[1], plugin.feedDetails());
     status.hidden = !status.childElementCount;
@@ -607,7 +623,7 @@ class ReminderView extends ItemView {
     const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
     if (state) reviewUi().stateChip(top, state);
     else { const pill = node(top, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = late ? "red" : tone; }
-    const title = node(top, "span", plainTitle(facts.item || row.title || t(chip), 120), "orbit-notify-card-title");
+    const name = plainTitle(facts.item || row.title || t(chip), 120), title = node(top, "span", row.kind === "release" ? t("Update to {item}", { item: name }) : name, "orbit-notify-card-title");
     this.label(item, title);
     // Line 2: who and why, then context (due date, priority, round, state).
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
@@ -631,7 +647,9 @@ class ReminderView extends ItemView {
     else this.todoActions(bar, row, data, facts, error, menu);
     if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({})]);
     if (!bar.childElementCount) bar.remove();
-    this.overflow(top, menu, error);
+    // The overflow button sits at the card's top end, outside the title line.
+    this.overflow(main, menu, error);
+    item.classList.add("has-overflow");
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
     if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
@@ -689,8 +707,9 @@ class ReminderView extends ItemView {
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
       const copy = add("copy", "Copy update prompt", async control => {
-        await plugin.copyReleasePrompt(row.targetId);
-        if (control) { control.textContent = t("Copied"); setTimeout(() => { if (control.isConnected) control.textContent = t("Copy update prompt"); }, 2000); }
+        const say = (label, title = "") => { if (!control) return; control.textContent = t(label); control.title = title; setTimeout(() => { if (control.isConnected) { control.textContent = t("Copy update prompt"); control.title = ""; } }, 3000); };
+        try { await plugin.copyReleasePrompt(row.targetId); say("Copied"); }
+        catch (failure) { say("Could not copy", t(failure?.message || "")); throw failure; }
         return false;
       }, { primary: true });
       if (copy) copy.dataset.action = "copy";
@@ -852,7 +871,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
       // start counts as read, so the rebuilt history arrives without a flood of unread rows.
       this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml,
-        onStart: actor => { const store = this.store(actor); if (!Number.isSafeInteger(store.get("feed:readBefore"))) store.set("feed:readBefore", Date.now()); } });
+        onStart: actor => {
+          const store = this.store(actor);
+          if (store.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
+          if (!Number.isSafeInteger(store.get("feed:readBefore"))) store.set("feed:readBefore", Date.now());
+        } });
     } catch { this.lastError = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent."; }
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
@@ -955,21 +978,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (entry?.stamp !== stamp) {
           if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
           const record = validRelease(JSON.parse(await adapter.read(path)), path.slice(folder.length + 1));
-          entry = { stamp, record, author: record ? await this.releaseAuthor(path) : "" };
+          // Unverified until Git answers: nothing is listed for a record whose history could not be read.
+          entry = { stamp, record, history: record ? await this.releaseHistory(path) : null };
           cache.set(path, entry);
         }
-        if (entry.record && maintainers.includes(entry.record.by) && entry.author === entry.record.by) found.push({ ...entry.record, path });
+        if (entry.record && trustedRelease(entry.record, entry.history, maintainers)) found.push({ ...entry.record, path });
       } catch { cache.set(path, { stamp: "", record: null, author: "" }); }
     }
     return found;
   }
-  // The author login of the commit that added a vault file (the oldest entry of its history), or "".
-  async releaseAuthor(path) {
+  // Every non-merge commit that touched a release record (no rename following), or null when Git cannot tell.
+  async releaseHistory(path) {
     const root = this.app.vault.adapter?.getBasePath?.();
-    if (!root) return "";
+    if (!root) return null;
     const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
     const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
-    try { return (await git.fileLog(path, 200)).at(-1)?.login || ""; } catch { return ""; } finally { try { git.dispose(); } catch { /* Closed. */ } }
+    try { const list = await git.pathHistory(path); return Array.isArray(list) && list.length ? list : null; } catch { return null; } finally { try { git.dispose(); } catch { /* Closed. */ } }
   }
   // Whether this device runs every plugin of a release at its version or later. A plugin that is not installed here has
   // nothing to update; an updated plugin that is still running its old build waits for the restart.
@@ -1007,22 +1031,30 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async openRelease(path, which = "notes") {
     const record = this.releaseOf(path), target = record?.[which];
     if (!target) throw new Error("This release record is no longer available.");
-    if (!this.allowed(target)) throw new Error("This page is no longer available.");
+    if (!releasePage(this.app, target)) throw new Error("This page is no longer available.");
     return revealInNote(this.app, { path: target });
   }
   // The agent prompt of a release: the one ```text block of its update guide.
   async releasePrompt(path) {
-    const record = this.releaseOf(path), file = record?.guide ? this.app.vault.getAbstractFileByPath(record.guide) : null;
-    if (!file || file.extension !== "md" || !this.allowed(record.guide)) throw new Error("The update guide is not available yet.");
+    const record = this.releaseOf(path);
+    if (!record) throw new Error("This release record is no longer available.");
+    // The guide is a team page (any folder outside archives and private ones), not necessarily in Identity's scope.
+    const file = record.guide ? releasePage(this.app, record.guide) : null;
+    if (!file) throw new Error("The update guide is not available yet.");
     const blocks = [...(await this.app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").matchAll(/^```text[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm)];
     if (blocks.length !== 1) throw new Error("The update guide must hold exactly one text block with the prompt.");
     return blocks[0][1];
   }
+  // Electron's clipboard first (it needs no focused document), else the web clipboard.
   async copyReleasePrompt(path) {
     const text = await this.releasePrompt(path);
+    let electron = null;
+    try { electron = require("electron")?.clipboard || null; } catch { electron = null; }
+    if (typeof electron?.writeText === "function") { electron.writeText(text); return text; }
     const clipboard = globalThis.navigator?.clipboard;
     if (typeof clipboard?.writeText !== "function") throw new Error("The clipboard is unavailable.");
     await clipboard.writeText(text);
+    return text;
   }
   // Restarting reloads every plugin with its new build; it asks first.
   restartObsidian() {
@@ -1078,18 +1110,30 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async ensureAccount(actor, api) {
     if (!validLogin(actor || "")) return null;
-    if (this.account?.login === actor) { await this.account.ready; return this.account.store; }
+    // A session that started without a device ID (Identity not ready) switches to the real store once there is one.
+    let known = null;
+    try { known = api?.deviceId?.() || null; } catch { known = null; }
+    if (this.account?.login === actor && !(this.account.store.memory && (known || deviceIdOf(this.app)))) { await this.account.ready; return this.account.store; }
     const previous = this.account; this.account = null;
     if (previous?.store?.dispose) void previous.store.dispose();
     let device = null;
     try { device = api?.deviceId?.() || null; } catch { device = null; }
     device ||= deviceIdOf(this.app);
     let store = null;
-    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, onChange: () => { this.changed(); this.schedule(); } }); }
+    // Busy keys (activity read marks, delivered banners, snoozes) live 30 days; the rest 180, refreshed while needed.
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } },
+      onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() }); }
     catch (error) { console.error("Orbit Notify account state", error); store = null; }
     // Without a device ID (Identity not ready), marks live in memory for this session.
     const entry = { login: actor, store: store || memoryStore(), ready: null };
-    entry.ready = (async () => { try { await entry.store.load(); } catch { /* An unreadable store counts as empty. */ } this.migrate(actor, entry.store); })();
+    entry.ready = (async () => {
+      try { await entry.store.load(); } catch { /* An unreadable store counts as empty. */ }
+      // Migration and the feed start wait for the real store: in memory they would be lost at the next start.
+      if (entry.store.memory) return;
+      this.migrate(actor, entry.store);
+      const pending = this.pendingStart?.[actor];
+      if (pending) { if (!Number.isSafeInteger(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
+    })();
     this.account = entry; await entry.ready;
     return entry.store;
   }
@@ -1098,7 +1142,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // Older values never override newer ones from other devices (each keeps its own time).
   migrate(actor, store) {
     this.device ||= this.loadDevice();
-    if (this.device.migrated[actor] || !store?.setMany) return;
+    if (this.device.migrated[actor] || !store?.setMany || store.memory) return;
     const legacy = this.device.legacy || {}, now = Date.now(), at = value => (Number.isSafeInteger(value) && value > 0 && value <= now ? value : now), stable = new Set(["mention", "comment", "decision"]);
     const writes = [];
     const put = (key, value, time = now) => { if (store.stamp(key) < time) writes.push([key, value, time]); };
@@ -1298,7 +1342,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch { /* The banner then names less. */ } }
         const snapshot = await this.snapshot();
         if (snapshot.actor !== actor || snapshot.api !== api) { this.refreshPending = true; continue; }
-        const result = await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path) }, api);
+        const result = await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
         if (["submitted", "baseline"].includes(result.status)) this.lastError = "";
       } while (this.refreshPending && this.active);
       this.changed();

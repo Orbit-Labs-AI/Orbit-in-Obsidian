@@ -278,7 +278,8 @@ module.exports = {
   "{name} released {title}": "{name} 发布了 {title}",
   "{name} released an update: {item}": "{name} 发布了更新：{item}",
   "{name} released an update": "{name} 发布了更新",
-  "Update to {item}": "更新到{item}",
+  "Update to {item}": "更新到 {item}",
+  "Could not copy": "无法复制",
   "Update available": "有可用更新",
   "Update": "更新",
   "Copy update prompt": "复制更新提示词",
@@ -298,4 +299,5 @@ module.exports = {
   "the maintainers": "维护者",
   "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
   "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
 };

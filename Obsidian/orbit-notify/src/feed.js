@@ -16,6 +16,9 @@ const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { m
 // One run analyzes changes for at most RUN_BUDGET, then yields (the plugin runs again shortly), POOL changes at a time.
 // A commit that changes more than BULK pages is a unit of its own (one bulk summary instead of its edit rows).
 const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 50000;
+// Analyzed changes are remembered (data.json `recent`) for RECENT_MS by commit time, at most RECENT_MAX: later commits that
+// belong to one of them join it and update its row in place.
+const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
@@ -27,7 +30,10 @@ class ActivityFeed {
   }
   // Per reader and session: when each commit first arrived here, the changes already analyzed, how far journal events
   // were read, the backfill in progress and the last window's commits.
-  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null }; }
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null, held: new Set() }; }
+  // Pages with a change by another member that is still being edited (held): their mention reminders stay quiet, and the
+  // feed's row announces the finished change.
+  held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
@@ -96,8 +102,10 @@ class ActivityFeed {
           cursor: { head: plan.head, at: this.clock() } });
       } else if (plan.action === "window") result = await this.window(actor, api, git, modules, plan);
       else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      // A finished backfill or a reset cursor analyzed nothing recent, so mention reminders keep their banners for a while.
-      const settled = plan.action === "settle" || plan.action === "rewritten" || (plan.quiet === true && !result.more);
+      if (plan.action !== "window") this.memory.held = new Set();
+      // A reset cursor (rewritten history, or a backfill with no history to read) analyzed nothing, so mention reminders
+      // keep their banners for a while. A backfill that analyzed its window vouches for them at once.
+      const settled = plan.action === "settle" || plan.action === "rewritten";
       const freshUntil = settled ? this.clock() + GRACE : this.status.freshUntil || 0;
       this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) }; this.retryAt = 0;
     } catch (error) { await this.fail(actor, api, error); result = {}; }
@@ -112,8 +120,17 @@ class ActivityFeed {
     for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
     if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
     const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && this.relevant(entry.path, api)).length;
-    const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK,
+    const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
+    const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
       relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
+    // The memory after this window: every change analyzed here replaces its entry.
+    const remembered = new Map(recent.map(entry => [entry.key, entry]));
+    const remember = unit => {
+      if (unit.type !== "change" || !unit.base) return;
+      remembered.delete(unit.key);
+      remembered.set(unit.key, { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
+    };
+    const memoryList = () => [...remembered.values()].filter(entry => now - entry.at < RECENT_MS).slice(-RECENT_MAX);
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
       // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
       packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
@@ -129,8 +146,10 @@ class ActivityFeed {
     // Finished changes by other members, oldest first; this reader's own changes need no analysis.
     const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : unit.last}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
+    memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
     let rows = [], notices = [], next = 0, more = false;
-    const flush = async () => { if (rows.length || notices.length) { const batch = { rows, notices, quiet }; rows = []; notices = []; await this.ingest(actor, api, batch); } };
+    let memoryDirty = false;
+    const flush = async () => { if (rows.length || notices.length || memoryDirty) { const batch = { rows, notices, quiet, recent: memoryList() }; rows = []; notices = []; memoryDirty = false; await this.ingest(actor, api, batch); } };
     const one = async unit => {
       if (!unit.base) return;
       if (unit.type === "bulk") {
@@ -152,7 +171,7 @@ class ActivityFeed {
       if (this.clock() - started > RUN_BUDGET) { more = true; break; }
       const slice = waiting.slice(next, next + POOL); next += slice.length;
       const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
-      outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); });
+      outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); remember(slice[at]); memoryDirty = true; });
       if (rows.length + notices.length >= INGEST_EVERY) await flush();
     }
     await flush();
