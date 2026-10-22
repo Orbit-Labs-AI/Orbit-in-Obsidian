@@ -13,7 +13,23 @@ const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 *
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
+// While the note in front is "hot" (another member changed it in the last minutes or is editing it), the fetch timer runs
+// this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
+const HOT_MS = 3000;
+// Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
+const DERIVED = path => path.startsWith("Agent/collaboration/index/") || path === "Agent/collaboration/members.json";
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+// Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
+const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\//i;
+// A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
+// a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
+// one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
+function unsharedName(path, trackedDotFolders) {
+  const parts = path.split("/");
+  if (parts.length > 1 && parts[0].startsWith(".") && !trackedDotFolders.has(parts[0])) return "inside a new hidden folder";
+  if (EXECUTABLE.test(path) || APP_BUNDLE.test(path)) return "executable program";
+  return "";
+}
 const STOPS = [["rebase-merge", "A rebase is in progress. Finish or abort it, then sync again."],
   ["rebase-apply", "A rebase is in progress. Finish or abort it, then sync again."],
   ["CHERRY_PICK_HEAD", "A cherry-pick is in progress. Finish or abort it, then sync again."],
@@ -79,7 +95,7 @@ class SyncEngine {
   constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
     this.git = git; this.fs = fs; this.root = root; this.hooks = hooks;
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
-    this.settings = { fetchMs: 10000, conflictFolder: "Agent/collaboration/conflicts", maxBytes: MAX_BYTES, ...settings };
+    this.settings = { fetchMs: 10000, conflictFolder: "Agent/collaboration/conflicts", maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
     this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
@@ -113,6 +129,9 @@ class SyncEngine {
       try {
         do { this.again = false; delay = await this.cycle(reason); } while (this.again && !this.stopped);
       } finally { this.running = null; }
+      if (delay === this.settings.fetchMs && this.state.state === "synced" && delay > HOT_MS) {
+        try { if (this.hooks.hot?.()) delay = HOT_MS; } catch { /* The normal interval stays. */ }
+      }
       this.schedule(delay);
       return this.status();
     })();
@@ -359,7 +378,8 @@ class SyncEngine {
     if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); return 0; }
     // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
     const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
-    for (const path of tracked) lower.set(path.toLowerCase(), path);
+    const dotFolders = new Set();
+    for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
       if (UNMERGED.has(entry.x + entry.y)) continue;
@@ -371,7 +391,7 @@ class SyncEngine {
         const path = item.path;
         if (path.endsWith("/") || candidates.has(path)) continue;
         const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
-        let reason = added ? invalidName(path) : "";
+        let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
         if (!reason && added) {
           const other = lower.get(path.toLowerCase());
           if (other && other !== path) reason = "name differs from another file only in letter case";
@@ -402,12 +422,18 @@ class SyncEngine {
     if (stage.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(stage.map(path => `${path}\0`).join(""), "utf8") });
     const staged = await this.git.fields(["diff", "--cached", "--name-only", "-z"]);
     if (!staged.length) return 0;
-    const result = await this.git.run(["commit", "-q", "-m", commitTitle(new Date(this.clock.now()), staged.length)], { ok: [0, 1] });
+    // Editing-session trailers (orbit-collab-core/editing.js) go in a second paragraph; the title keeps its format. A
+    // failing hook never stops the commit.
+    let trailer = "";
+    try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
+    const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
+    const result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1] });
     if (result.code === 1) {
       const output = `${result.stdout.toString("utf8")}\n${result.stderr}`.trim();
       if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(output)) return 0;
       throw new SyncStop("error", "A Git hook stopped the commit", output.slice(0, 2000));
     }
+    try { this.hooks.afterCommit?.(staged); } catch { /* Bookkeeping only. */ }
     return staged.length;
   }
 
@@ -424,7 +450,7 @@ class SyncEngine {
     await this.git.run(["merge", "--ff-only", "--quiet", target]);
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
-      await this.hooks.afterIntegrate?.({ changed, before });
+      await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
       if (changed.some(path => path.startsWith(`${this.settings.conflictFolder}/`))) this.hooks.onConflicts?.();
     }
     return changed;
@@ -496,9 +522,21 @@ class SyncEngine {
       records.push(item);
       return item;
     };
+    // The newer side of a derived file: the side whose last commit of the path is later (ours on a tie).
+    const newerSide = async path => {
+      const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
+      return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
+    };
+    const derived = path => { try { return Boolean(this.settings.derived?.(path)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
+      if (derived(path) && (result.conflicts.length || result.copies.length)) {
+        // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
+        const keep = (await newerSide(path)) === "theirs" ? other : mine;
+        if (keep === null) await drop(path); else await put(path, keep, mode);
+        return;
+      }
       if (result.content === null) await drop(path); else await put(path, result.content, mode);
       for (const copy of result.copies) await put(copy.path, copy.content, "100644");
       for (const conflict of result.conflicts) {
@@ -534,7 +572,7 @@ class SyncEngine {
       if (base && !mine !== !other) {
         const keep = mine || other;
         await putEntry(path, fileMode(keep.mode), keep.sha);
-        await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
+        if (!derived(path)) await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
         continue;
       }
       await merge(path, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
@@ -556,4 +594,4 @@ class SyncEngine {
   }
 }
 
-module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE };
+module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };

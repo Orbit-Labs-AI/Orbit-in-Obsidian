@@ -50,6 +50,8 @@ module.exports = {
   "name is reserved on Windows": "文件名是 Windows 保留名称",
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
+  "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "executable program": "可执行程序",
   // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
