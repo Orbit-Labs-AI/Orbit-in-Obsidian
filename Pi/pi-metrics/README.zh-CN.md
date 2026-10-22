@@ -4,7 +4,7 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.5`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)）；父会话测量 schema 为 **2**，agent 事件契约为 **1**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.6`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.6)）；父会话测量 schema 为 **2**，agent 事件契约为 **1**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -292,9 +292,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
-**Unreleased 验证：** 不执行安装的子集在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **80 项测试**，包括真实 SDK 子会话接入／工具 details 计量及两种单次加载终端模式。最终这次运行明确排除了四项原有的依赖安装操作的 CLI 测试（不是因缺少宿主而跳过）。使用已存在的编译器及文档中的 `PI_TSC_PATH` 覆盖参数，通过严格 SDK 类型检查。LSP 仅提供语法诊断，不是额外的类型检查。双语本地链接和未改变的版本元数据已检查。这不代表最终修订的安装／卸载完整验证。
-
-**本机发布验证：** 0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
+**本机发布验证：** 0.0.6 通过完整测试集 **84 项测试，无跳过**，包括在临时配置中执行的四项依赖安装操作的 CLI 测试、真实 SDK 子会话接入／工具 details 计量，以及隔离 tmux 的 fullscreen／regular 检查；环境为 macOS、Pi 1.4.0 SDK、Node.js 26.12.0、tmux 3.8。使用已存在的 TypeScript 5.9.3 编译器及文档中的 `PI_TSC_PATH` 覆盖参数，通过严格 SDK 类型检查。较早一次完整运行在本机同时运行其他测试集时，fullscreen 终端测试等待折叠页脚超时；随后的完整重跑及另外两次 `test:cli` 运行均通过。0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
 
 **验证边界：** 本机检查不是 CI 或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
 

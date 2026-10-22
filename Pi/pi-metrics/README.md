@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.5` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)); parent measurement schema **2**, agent event contract **1**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.6` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.6)); parent measurement schema **2**, agent event contract **1**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -292,9 +292,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
-**Unreleased verification:** the non-installation subset passed **80 tests**, including real-SDK child instrumentation/tool-details accounting and both one-run terminal modes, on macOS with Pi 1.3.0 and Node.js 26.12.0. Four original install-dependent CLI cases were explicitly excluded from this final run (not host skips). Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing compiler. LSP diagnostics were syntax-only, not an additional type check. Bilingual local links and unchanged version metadata were checked. This is not a complete final-revision install/uninstall verification.
-
-**Local release verification:** version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
+**Local release verification:** version 0.0.6 passed the full suite, **84 tests with zero skips**, including the four install-dependent CLI cases in temporary profiles, real-SDK child instrumentation/tool-details accounting and isolated tmux fullscreen/regular checks, on macOS with the Pi 1.4.0 SDK, Node.js 26.12.0 and tmux 3.8. Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing TypeScript 5.9.3 compiler. One earlier full run, made while other test suites shared the machine, timed out in the fullscreen terminal test waiting for the collapsed footer; the full rerun and two further `test:cli` runs passed. Version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
 
 **Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 

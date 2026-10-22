@@ -4,7 +4,9 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
-## Unreleased
+## 0.0.6 — 2026-10-22
+
+The footer and `/metrics` can now show TTFT/TPS for explicitly instrumented child or other agents separately from the parent session, and the collapsed one-line footer leads with the parent TTFT/TPS.
 
 ### Added
 
@@ -14,7 +16,7 @@ User-visible changes to Pi Metrics. Measurement schema versions are independent 
 
 ### Changed
 
-- Make the collapsed one-line footer prioritize parent TTFT/TPS with the same retained/pending/provisional qualifiers as the expanded view. Context warnings, active statuses and attributed agent performance take precedence over optional model/path metadata; details retain hidden values. The expanded row limit, parent request/activity semantics and version remain unchanged.
+- Make the collapsed one-line footer prioritize parent TTFT/TPS with the same retained/pending/provisional qualifiers as the expanded view. Context warnings, active statuses and attributed agent performance take precedence over optional model/path metadata; details retain hidden values. The expanded row limit, parent request/activity semantics and parent measurement schema 2 remain unchanged.
 
 ## 0.0.5 — 2026-10-18
 
