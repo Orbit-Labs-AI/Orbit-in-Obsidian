@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 未发布
+
+第 5 轮（“Bug Fix 2”）：同一 GitHub 账号在每台设备上看到相同的 Orbit 状态，团队共用一套配置，编辑完成后才通知，Split Explorer 加入套件。
+
+- **账号状态（新增 `account-state.js`）。** 同一 GitHub 账号的所有设备必须一致的内容保存在 `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`：每个账号、插件和设备各一个文件，因此 Git 不会在其上产生冲突，读取时按“最新写入优先”合并。Identity 把提醒回执存在这里，在一台设备上标为已读，所有设备上都标为已读；Notify 存放已读、已归档的待办、稍后提醒和已送达的横幅；Orbit Sync 存放你打开的标签页。每台设备会把它早先保存在本机的回执和标记迁移过来一次，旧文件保持不变。这些文件不含笔记或评论文字，但每位成员都能读到。
+- **编辑会话（新增 `editing.js`）。** Orbit Sync 在每个提交中用 `Orbit-Editing` 尾注标明你正在输入的章节。你的文字仍在几秒内同步，但其他成员只会在你完成后收到一次通知（在该处 2 分钟没有输入，或离开该章节、关闭笔记），而不是每次同步都收到。其他人会在笔记上看到“@x 正在编辑”。
+- **每台设备上的动态历史相同。** 动态把提交分组为编辑改动，动态行的 ID 和时间取自提交（`groupChanges`、限定范围的 `analyzeBatch`，以及能读取父提交、提交说明和按路径限定差异的 `git-history.js`），因此同一账号的两台设备或一台新设备显示完全相同的动态行。新设备会安静地载入最近 30 天的动态；本版本首次运行时会重建一次历史。Notify 的 `data.json` 升级为 schema 3，收件箱只在显示时合并。
+- **发布记录。** 维护者安装某个版本时提交 `Agent/collaboration/releases/<tool>-v<version>.json`；每位成员会收到一条动态和一条更新待办，可从更新指南中复制 Agent 提示词；设备运行该版本后，待办自动完成。
+- **团队设置与布局的基础支持。** 除身份和设备绑定外，插件设置都是团队设置：Orbit Sync 通过各插件的 `onExternalSettingsChange()`（Identity、Board、Comments、Notify、Split Explorer）即时应用，并通过 `api.teamSettings(id)` 和 `orbit-sync:team-settings` 告诉插件由谁管理；成员看到的共享控件处于锁定状态。Identity 新增 `api.preferences()` 和 `orbit-identity:preferences` 事件，并在启动时最先创建设备 ID。维护者的侧栏成为团队布局（`tools/obsidian/layout.json`），在启动时应用。
+- **隔离的端到端测试环境**（`e2e/`，`pnpm run test:e2e`）：两位成员以及同一账号的第二台设备分别运行在独立的 Obsidian 实例中，连接本地裸远程仓库和合成仓库，从不使用团队仓库。见[测试指南（英文）](docs/testing.md)；它发现 Obsidian 1.14.4 没有 `app:quit` 命令。
+- **开发规范**见[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，隔离测试，然后安装、发送分发通知并写双语修复记录。
+- **Split Explorer 加入套件**，成为第七个插件，从 0.0.3 起通过 `orbit-collab` 发布。
+
 ## 0.0.2 — 2026-10-22
 
 Orbit 协作套件共享核心的首个发布：为六个 Obsidian 插件提供同一套协作日志协议、Markdown 工作区服务、构建器与离线检查。
