@@ -17,10 +17,15 @@ const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
 // this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
 const HOT_MS = 3000;
 // Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
-const DERIVED = path => path.startsWith("Agent/collaboration/index/") || path === "Agent/collaboration/members.json";
+// Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
+// every device at startup) only when both sides created them independently (no common version), so a later edit by a
+// person still gets a record. `base` is the merge base's content, or null.
+const SEED = /^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/;
+const DERIVED = (path, base = undefined) => /^Agent\/collaboration\/index\/.+\.json$/.test(path) || path === "Agent/collaboration/members.json"
+  || (base === null && SEED.test(path));
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
-const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\//i;
+const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
 // A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
 // a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
 // one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
@@ -107,11 +112,11 @@ class SyncEngine {
   // Scheduling: one cycle at a time, a fetch timer, and debounced vault changes (3 s, at most 15 s while edits continue).
   start() { this.stopped = false; return this.sync("startup"); }
   stop() { this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.timer = this.touchTimer = null; }
-  schedule(delay) {
+  schedule(delay, reason = "timer") {
     if (this.stopped) return;
     this.clock.clearTimeout(this.timer);
     this.set({ next: this.clock.now() + delay });
-    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync("timer"); }, delay);
+    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync(reason); }, delay);
   }
   touch() {
     // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way.
@@ -122,17 +127,19 @@ class SyncEngine {
     const delay = Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
     this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; void this.sync("change"); }, delay);
   }
+  // reason "hot": a fast timer cycle while the note in front is busy; it only fetches and integrates (and pushes what is
+  // already committed). Commits keep the edit debounce, so typing in a hot note is not committed every 3 s.
   sync(reason = "manual") {
-    if (this.running) { this.again = true; return this.running; }
+    if (this.running) { this.again = true; if (reason !== "hot") this.againFull = true; return this.running; }
     this.running = (async () => {
-      let delay = this.settings.fetchMs;
+      let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       try {
-        do { this.again = false; delay = await this.cycle(reason); } while (this.again && !this.stopped);
+        do { this.again = false; this.againFull = false; delay = await this.cycle(next); if (this.againFull) next = "change"; } while (this.again && !this.stopped);
       } finally { this.running = null; }
       if (delay === this.settings.fetchMs && this.state.state === "synced" && delay > HOT_MS) {
-        try { if (this.hooks.hot?.()) delay = HOT_MS; } catch { /* The normal interval stays. */ }
+        try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch { /* The normal interval stays. */ }
       }
-      this.schedule(delay);
+      this.schedule(delay, nextReason);
       return this.status();
     })();
     return this.running;
@@ -216,7 +223,7 @@ class SyncEngine {
       this.set({ state: "syncing", reason });
       await this.hooks.saveEditors?.();
       await this.onBranch(repo);
-      await this.commitLocal(repo);
+      if (reason !== "hot") await this.commitLocal(repo);
       let pushes = 0, dirty = 0;
       for (;;) {
         await this.checkPause();
@@ -527,11 +534,11 @@ class SyncEngine {
       const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
       return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
     };
-    const derived = path => { try { return Boolean(this.settings.derived?.(path)); } catch { return false; } };
+    const derived = (path, base) => { try { return Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
-      if (derived(path) && (result.conflicts.length || result.copies.length)) {
+      if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
         // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
         const keep = (await newerSide(path)) === "theirs" ? other : mine;
         if (keep === null) await drop(path); else await put(path, keep, mode);
