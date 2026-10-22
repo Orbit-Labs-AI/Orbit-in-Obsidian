@@ -1,17 +1,33 @@
 "use strict";
 // Git activity feed host. The Git reader and the classifier load lazily: if either fails, the feed reports
 // "unavailable" while reminders keep their banners. Git is read, never written.
-const { archivedPath } = require("../../orbit-collab-core/markdown");
-const { rowId } = require("../../orbit-collab-core/notifications");
-const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000;
+//
+// Every device of a reader derives the same rows (feed 2): commits are grouped into editing changes per note
+// (activity.groupChanges, from Orbit Sync's session trailers or author and time), and each finished change is analyzed
+// as one net diff with IDs and times taken from its commits, never from when this device pulled. Changes that are still
+// being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
+// their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
+// and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
+const { archivedPath, STORE, within, safePath } = require("../../orbit-collab-core/markdown");
+const { rowId, FEED } = require("../../orbit-collab-core/notifications");
+const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
 const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
-const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0 });
+// One run analyzes changes for at most RUN_BUDGET, then yields (the plugin runs again shortly), POOL changes at a time.
+// A commit that changes more than BULK pages is a unit of its own (one bulk summary instead of its edit rows).
+const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 50000;
+const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
+const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
-  constructor({ app, delivery, current, parseYaml, clock = Date.now }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock });
+  // onStart(actor) runs once when a reader's feed starts from scratch (a new device or a rebuild), before its backfill.
+  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {} }) {
+    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
+    this.memory = this.fresh("");
   }
+  // Per reader and session: when each commit first arrived here, the changes already analyzed, how far journal events
+  // were read, the backfill in progress and the last window's commits.
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null }; }
   modules() { return { ...require("../../orbit-collab-core/git-history"), ...require("../../orbit-collab-core/activity") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
@@ -26,58 +42,164 @@ class ActivityFeed {
     try { return this.modules().watchHead({ root, onChange }); }
     catch (error) { this.status = { ...idle(this.status.actor), state: "unavailable", reason: error?.message || "Git activity is unavailable." }; return () => {}; }
   }
+  // Resolves to { more: true } while a backfill or a long catch-up still has changes to analyze.
   run(actor, api, options = {}) {
     if (!this.running) this.running = this.once(actor, api, options).finally(() => { this.running = null; });
     return this.running;
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
+  // Paths that can carry document activity: visible, in scope, outside the Orbit store.
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
-    if (this.disposed) return;
+    if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
-    if (!force && this.clock() < this.retryAt) return;
-    let git;
+    if (this.memory.actor !== actor) this.memory = this.fresh(actor);
+    if (!force && this.clock() < this.retryAt) return {};
+    let git, result = {};
     try {
       const root = this.root();
       if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const { GitHistory, gitBinary, planBatch, analyzeBatch } = this.modules();
+      const modules = this.modules(), { GitHistory, gitBinary, planBatch } = modules;
       const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
       git = new GitHistory({ root, gitPath });
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
-      const cursor = this.delivery.cursor(actor), plan = await planBatch({ git, cursor: cursor?.head || null });
-      if (plan.action === "baseline") await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } });
+      // A reader whose rows predate feed 2 starts again from an empty inbox (its receipts stay, so unchanged IDs stay silent).
+      const bucket = this.delivery.state.actors[actor];
+      if (bucket && bucket.feed < FEED) {
+        await this.ingest(actor, api, { reset: true, cursor: null, feed: FEED, quiet: true });
+        this.memory = this.fresh(actor);
+      }
+      const cursor = this.delivery.cursor(actor);
+      let plan;
+      if (!cursor) {
+        // Backfill: the last 30 days by commit time, quietly. It may take several runs; the cursor is set at its end.
+        const head = await git.head();
+        if (!head) plan = { action: "none" };
+        else {
+          if (!this.memory.backfill) {
+            await this.onStart(actor);
+            const base = (await git.commitBefore(head, this.clock() - BACKFILL_DAYS * DAY)) || (await git.rootOf(head)) || head;
+            this.memory.backfill = { base };
+          }
+          const base = this.memory.backfill.base;
+          plan = base === head ? { action: "settle", head } : { action: "window", base, head, quiet: true };
+        }
+      } else {
+        const planned = await planBatch({ git, cursor: cursor.head });
+        plan = planned.action === "analyze" ? { action: "window", base: planned.base, head: planned.head, quiet: false } : planned;
+      }
+      if (plan.action === "settle") { await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } }); this.memory.backfill = null; }
       else if (plan.action === "rewritten") {
+        this.memory = this.fresh(actor);
         await this.ingest(actor, api, { notices: [{ id: rowId(actor, "history-rewritten", cursor?.head || "", plan.head), kind: "notice", reason: "history-rewritten", base: cursor?.head || "", head: plan.head, at: this.clock() }],
           cursor: { head: plan.head, at: this.clock() } });
-      } else if (plan.action === "analyze") await this.analyze(actor, api, git, analyzeBatch, plan.base, plan.head);
+      } else if (plan.action === "window") result = await this.window(actor, api, git, modules, plan);
       else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      const freshUntil = ["baseline", "rewritten"].includes(plan.action) ? this.clock() + GRACE : this.status.freshUntil || 0;
-      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil }; this.retryAt = 0;
-    } catch (error) { await this.fail(actor, api, error); }
+      // A finished backfill or a reset cursor analyzed nothing recent, so mention reminders keep their banners for a while.
+      const settled = plan.action === "settle" || plan.action === "rewritten" || (plan.quiet === true && !result.more);
+      const freshUntil = settled ? this.clock() + GRACE : this.status.freshUntil || 0;
+      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) }; this.retryAt = 0;
+    } catch (error) { await this.fail(actor, api, error); result = {}; }
     finally { try { git?.dispose(); } catch { /* Already closed. */ } }
+    return result;
   }
-  async analyze(actor, api, git, analyzeBatch, base, head) {
-    const batch = (from, to, limits) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
+  // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
+  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+    const memory = this.memory, started = this.clock();
+    if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
+    const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
+    for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
+    if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
+    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && this.relevant(entry.path, api)).length;
+    const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK,
+      relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
+    const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
       // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
-      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
-        packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) },
-      locate: id => api.comments?.location?.(id) ?? null, limits });
-    const whole = await batch(base, head, LIMITS);
-    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, cursor: { head, at: this.clock() } });
-    // Each part ends at a commit that descends from the previous end, so every part is a true net change and the
-    // saved cursor never passes an unanalyzed commit.
-    let from = base, rest = [...whole.tooLarge.commits];
-    while (from !== head) {
+      packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
+    const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
+      journal, locate: id => api.comments?.location?.(id) ?? null, ...extra });
+    // Journal events (comments, decisions) as they arrive, from where the last run stopped.
+    if (memory.eventsTo !== head) {
+      let from = base;
+      if (memory.eventsTo && memory.eventsTo !== base && await git.isAncestor(base, memory.eventsTo) && await git.isAncestor(memory.eventsTo, head)) from = memory.eventsTo;
+      await this.events(actor, api, git, analyze, from, head, quiet);
+      memory.eventsTo = head;
+    }
+    // Finished changes by other members, oldest first; this reader's own changes need no analysis.
+    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : unit.last}`;
+    const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
+    let rows = [], notices = [], next = 0, more = false;
+    const flush = async () => { if (rows.length || notices.length) { const batch = { rows, notices, quiet }; rows = []; notices = []; await this.ingest(actor, api, batch); } };
+    const one = async unit => {
+      if (!unit.base) return;
+      if (unit.type === "bulk") {
+        const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
+        rows.push(...part.rows); notices.push(...part.notices); return;
+      }
+      // The commits between the change's first and last that touch its note, other members' included (blame tells them apart).
+      const from = index.get(unit.first) ?? 0, to = index.get(unit.last) ?? commits.length - 1, names = new Set(unit.paths);
+      const span = commits.slice(from, to + 1).filter(commit => (commit.paths || []).some(entry => names.has(entry.path) || names.has(entry.oldPath)));
+      const part = await analyze(unit.base, unit.last, { scope: { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
+      rows.push(...part.rows); notices.push(...part.notices);
+    };
+    const failed = (unit, error) => {
+      if (FATAL.includes(error?.code)) throw error;
+      notices.push({ id: rowId(actor, "notice", "git-failed", unit.path || "", unit.key), kind: "notice", reason: "git-failed", ...(unit.path ? { path: unit.path } : {}), at: unit.at || this.clock() });
+    };
+    while (next < waiting.length) {
+      if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
+      if (this.clock() - started > RUN_BUDGET) { more = true; break; }
+      const slice = waiting.slice(next, next + POOL); next += slice.length;
+      const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
+      outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); });
+      if (rows.length + notices.length >= INGEST_EVERY) await flush();
+    }
+    await flush();
+    if (quiet && more) return { more };
+    // The cursor moves to the newest commit of the parent chain that no unanalyzed change reaches back past.
+    const open = units.filter(unit => unit.sender !== actor && !memory.done.has(doneKey(unit))).map(unit => (unit.type === "bulk" ? unit.commit.sha : unit.first));
+    const settled = await this.settle(git, base, head, open, index), cursor = this.delivery.cursor(actor);
+    if (settled && settled !== cursor?.head && (settled !== base || !cursor)) await this.ingest(actor, api, { cursor: { head: settled, at: this.clock() } });
+    // Nothing settled yet (a change right after the backfill's start is still open): the backfill's start is the cursor.
+    else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
+    if (quiet) memory.backfill = null;
+    return { more };
+  }
+  // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
+  // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.
+  async settle(git, base, head, open, index) {
+    if (!open.length) return head;
+    const chain = await git.ancestry(base, head);
+    if (!chain.length) return null;
+    // The earliest open commits decide; a few suffice, since later changes mostly descend from them.
+    const firsts = [...new Set(open)].sort((a, b) => (index.get(a) ?? 0) - (index.get(b) ?? 0)).slice(0, 8);
+    const clear = async sha => { for (const first of firsts) if (first === sha || await git.isAncestor(first, sha)) return false; return true; };
+    let low = 0, high = chain.length - 1, found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (await clear(chain[middle])) { found = middle; low = middle + 1; } else high = middle - 1;
+    }
+    return found >= 0 ? chain[found] : null;
+  }
+  // Journal events of from..head, split at commits of the ancestry chain when the batch is too large. Each part ingests
+  // on its own; the cursor is not touched here (stable event row IDs make a repeat silent).
+  async events(actor, api, git, analyze, from, head, quiet) {
+    const batch = (a, b, limits) => analyze(a, b, { scope: { pages: false }, limits });
+    const whole = await batch(from, head, LIMITS);
+    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, quiet });
+    let start = from, rest = [...whole.tooLarge.commits];
+    while (start !== head) {
       let budget = PART, part, to;
       for (;;) {
-        to = await this.splitPoint(git, from, rest, budget, head);
-        part = await batch(from, to, budget === 1 ? UNLIMITED : LIMITS);
+        to = await this.splitPoint(git, start, rest, budget, head);
+        part = await batch(start, to, budget === 1 ? UNLIMITED : LIMITS);
         if (!part.tooLarge) break;
         if (budget === 1) throw new Error("A commit is too large to analyze.");
         budget = Math.max(1, Math.floor(budget / 2));
       }
-      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, cursor: { head: to, at: this.clock() } });
-      const index = rest.indexOf(to); rest = index < 0 ? [] : rest.slice(index + 1); from = to;
+      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, quiet });
+      const at = rest.indexOf(to); rest = at < 0 ? [] : rest.slice(at + 1); start = to;
     }
   }
   async splitPoint(git, from, rest, budget, head) {
@@ -95,7 +217,7 @@ class ActivityFeed {
   async fail(actor, api, error) {
     this.checked = "";
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
-    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0 };
+    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
     this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }
