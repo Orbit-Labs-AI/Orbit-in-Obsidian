@@ -53,14 +53,24 @@ test('initial Tweet Card release remains independent', t => {
   const f = fixture(t); f.tool('tweet-card', '0.0.1'); f.commit();
   assert.equal(f.check({ branch: 'tweet-card' }).version, '0.0.1');
 });
-test('initial Split Explorer release uses its own branch, zero baseline and both manifests', t => {
-  const f = fixture(t); f.tool('split-explorer', '0.0.1'); f.commit();
-  const result = f.check({ branch: 'split-explorer', tag: 'split-explorer-v0.0.1' });
-  assert.equal(result.before, '0.0.0');
-  assert.equal(result.directory, 'Obsidian/split-explorer');
-  assert.throws(() => f.check({ branch: 'tweet-card' }), /split-explorer releases/);
-  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ version: '0.0.2' })); f.commit();
-  assert.throws(() => f.check({ branch: 'split-explorer' }), /manifest.json must match/);
+test('Split Explorer is released with the orbit-collab suite from its 0.0.4 baseline, checking both manifests', t => {
+  assert.equal(TOOLS['split-explorer'], undefined);
+  assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
+  const f = fixture(t); f.tool('orbit-collab', '0.0.2');
+  for (const [directory, version] of Object.entries(TOOLS['orbit-collab'].plugins)) {
+    for (const manifest of ['package.json', 'manifest.json']) f.write(`${directory}/${manifest}`, JSON.stringify({ version }));
+  }
+  const released = f.commit();
+  f.tool('orbit-collab', '0.0.3');
+  for (const manifest of ['package.json', 'manifest.json']) f.write(`Obsidian/split-explorer/${manifest}`, JSON.stringify({ version: '0.0.5' }));
+  for (const lang of ['', '.zh-CN']) f.write(`Obsidian/split-explorer/CHANGELOG${lang}.md`, '## 0.0.5 — 2026-10-23\n\n- Fixture release.\n');
+  f.commit();
+  const result = f.check({ base: released, branch: 'orbit-collab', tag: 'orbit-collab-v0.0.3' });
+  assert.equal(result.tool, 'orbit-collab');
+  assert.deepEqual(result.plugins.find(plugin => plugin.directory === 'Obsidian/split-explorer'), { directory: 'Obsidian/split-explorer', before: '0.0.4', version: '0.0.5' });
+  assert.throws(() => f.check({ base: released, branch: 'split-explorer' }), /orbit-collab releases/);
+  f.write('Obsidian/split-explorer/manifest.json', JSON.stringify({ version: '0.0.6' })); f.commit();
+  assert.throws(() => f.check({ base: released, branch: 'orbit-collab' }), /manifest.json must match/);
 });
 test('initial Pi Metrics release uses its own branch and zero baseline', t => {
   const f = fixture(t); f.tool('pi-metrics', '0.0.1'); f.commit();
