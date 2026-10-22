@@ -39,7 +39,7 @@ function decode(text) { try { return decodeURIComponent(text); } catch { return 
 // One trailer line, or "" when the session or path is unusable.
 function formatTrailer({ session, path, section = "" }) {
   if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
-  const heading = typeof section === "string" ? section.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
   return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
 }
 // The trailer paragraph for a commit message ("" when no session edited the commit's notes): sessions is an array of
