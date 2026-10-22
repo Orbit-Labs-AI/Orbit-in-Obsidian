@@ -1,164 +1,191 @@
 #!/usr/bin/env python3
-"""pi-notify — reliable macOS notifications from the command line.
+"""Request macOS Notification Center banners; dialogs are explicit opt-in.
 
-Notification Center banners from `osascript display notification` and
-legacy NSUserNotification tools (terminal-notifier, alerter) can be
-silently suppressed on modern macOS. pi-notify defaults to a lightweight
-dialog that appears on top of all windows and auto-dismisses, which
-bypasses Notification Center entirely.
-
-Pure standard library; macOS 12+.
+A successful command submits a request, not proof of display. macOS controls
+permission, Focus, notification style, placement and duration. No dialog fallback.
+Pure standard library; macOS 12+ (dry runs also work on other platforms).
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
+import re
 import subprocess
 import sys
 
+OSASCRIPT = "/usr/bin/osascript"
+AFPLAY = "/usr/bin/afplay"
 SOUNDS_DIR = "/System/Library/Sounds"
 DEFAULT_SOUND = "Glass"
+COMMAND_TIMEOUT = 10
+MAX_DIALOG_TIMEOUT = 300
+BANNER_SCRIPT = """on run argv
+    display notification (item 2 of argv) with title (item 1 of argv)
+end run"""
+DIALOG_SCRIPT = """on run argv
+    display alert (item 1 of argv) message (item 2 of argv) giving up after ((item 3 of argv) as integer)
+end run"""
 
 
-def run_detached(argv: list[str]) -> None:
-    """Run a command without waiting; failures are intentionally ignored."""
+def diagnostic(text: str) -> str:
+    """Bound subprocess diagnostics and remove terminal control characters."""
+    return "".join(char if char.isprintable() else " " for char in text[:500]).strip()
+
+
+def error(message: str) -> None:
+    print(f"pi-notify: error: {message}", file=sys.stderr)
+
+
+def run_command(label: str, argv: list[str], timeout: int = COMMAND_TIMEOUT) -> bool:
+    """Wait for a bounded local command so launch and execution errors are visible."""
     try:
-        subprocess.Popen(
+        result = subprocess.run(
             argv,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            shell=False,
         )
-    except OSError:
-        pass
+    except subprocess.TimeoutExpired:
+        error(f"{label} timed out after {timeout}s; delivery is unknown (not retried)")
+        return False
+    except OSError as exc:
+        error(f"{label} could not start: {diagnostic(str(exc))}")
+        return False
+    if result.returncode != 0:
+        detail = diagnostic(result.stderr or "") or "no diagnostic output"
+        error(f"{label} exited with status {result.returncode}: {detail}")
+        return False
+    return True
 
 
-def applescript_quote(text: str) -> str:
-    """Quote a string for embedding in an AppleScript source literal."""
-    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+def notify_banner(title: str, message: str) -> bool:
+    """Request a system banner using data arguments, never interpolated source."""
+    return run_command("banner", [OSASCRIPT, "-e", BANNER_SCRIPT, "--", title, message])
 
 
-def notify_dialog(title: str, message: str, timeout: int) -> None:
-    """Show an alert dialog on top of all windows; auto-dismisses."""
-    script = (
-        f"display alert {applescript_quote(title)} "
-        f"message {applescript_quote(message)} "
-        f"giving up after {timeout}"
+def notify_dialog(title: str, message: str, timeout: int) -> bool:
+    """Show a centered alert only when the caller explicitly selected it."""
+    return run_command(
+        "dialog",
+        [OSASCRIPT, "-e", DIALOG_SCRIPT, "--", title, message, str(timeout)],
+        timeout=timeout + COMMAND_TIMEOUT,
     )
-    run_detached(["osascript", "-e", script])
 
 
-def notify_banner(title: str, message: str, sound: str | None) -> None:
-    """Post a Notification Center banner via osascript.
-
-    Attributed to "Script Editor"; requires banners or alerts enabled in
-    System Settings > Notifications > Script Editor.
-    """
-    script = f"display notification {applescript_quote(message)} with title {applescript_quote(title)}"
-    if sound:
-        script += f" sound name {applescript_quote(sound)}"
-    run_detached(["osascript", "-e", script])
+def play_sound(sound: str) -> bool:
+    path = f"{SOUNDS_DIR}/{sound}.aiff"
+    if not os.path.isfile(path):
+        error(f"sound file not found: {path}")
+        return False
+    # Only afplay requests sound: no duplicate AppleScript sound name request.
+    return run_command("sound", [AFPLAY, path])
 
 
-def play_sound(sound: str) -> None:
-    """Play a system sound, e.g. Glass, Ping, Hero, Submarine."""
-    run_detached(["afplay", f"{SOUNDS_DIR}/{sound}.aiff"])
+def ring_bell() -> bool:
+    try:
+        sys.stdout.write("\a")
+        sys.stdout.flush()
+    except OSError as exc:
+        error(f"terminal bell failed: {diagnostic(str(exc))}")
+        return False
+    return True
 
 
-def ring_bell() -> None:
-    """Ring the terminal bell; Terminal.app bounces its Dock icon."""
-    sys.stdout.write("\a")
-    sys.stdout.flush()
-
-
-def check_dependencies(sound: str | None) -> list[str]:
-    """Return warnings for missing executables or sound files."""
-    warnings = []
-    if shutil.which("osascript") is None:
-        warnings.append("osascript not found; dialog/banner modes unavailable")
-    if sound and shutil.which("afplay") is None:
-        warnings.append("afplay not found; sound unavailable")
-    if sound and not os.path.exists(f"{SOUNDS_DIR}/{sound}.aiff"):
-        warnings.append(f"sound file not found: {SOUNDS_DIR}/{sound}.aiff")
-    return warnings
+def dialog_timeout(args: argparse.Namespace) -> int:
+    return min(max(args.timeout, 1), MAX_DIALOG_TIMEOUT)
 
 
 def plan_actions(args: argparse.Namespace) -> list[str]:
-    """Describe the actions a run would perform, in execution order."""
+    """Describe actions in execution order; no dependencies or OS calls required."""
     actions = []
-    if args.mode in ("dialog", "both"):
-        actions.append(f"dialog(title={args.title!r}, message={args.message!r}, timeout={max(args.timeout, 1)})")
     if args.mode in ("banner", "both"):
         actions.append(f"banner(title={args.title!r}, message={args.message!r})")
     if args.sound:
         actions.append(f"sound({args.sound})")
     if args.bell:
         actions.append("bell()")
+    if args.mode in ("dialog", "both"):
+        actions.append(f"dialog(title={args.title!r}, message={args.message!r}, timeout={dialog_timeout(args)})")
     return actions
+
+
+def text_argument(value: str) -> str:
+    if "\0" in value:
+        raise argparse.ArgumentTypeError("text must not contain NUL characters")
+    return value
+
+
+def sound_argument(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,63}", value):
+        raise argparse.ArgumentTypeError("sound must be a system sound name, not a path (for example Glass)")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pi-notify",
-        description="Reliable macOS notifications: dialog (default, always "
-        "visible), Notification Center banner, sound, and terminal bell.",
+        description="Request a macOS Notification Center banner (default), or opt in to a dialog. "
+        "macOS controls visibility and placement; there is no dialog fallback.",
     )
-    parser.add_argument("message", help="notification body text")
-    parser.add_argument("--title", default="pi-notify", help="notification title (default: pi-notify)")
+    parser.add_argument("message", type=text_argument, help="notification body text")
+    parser.add_argument("--title", type=text_argument, default="pi-notify", help="notification title (default: pi-notify)")
     parser.add_argument(
         "--mode",
-        choices=["dialog", "banner", "both", "silent"],
-        default="dialog",
-        help="dialog: alert window on top, auto-dismisses (default); "
-        "banner: Notification Center banner; both; silent: sound/bell only",
+        choices=["banner", "dialog", "both", "silent"],
+        default="banner",
+        help="banner: Notification Center (default); dialog: centered alert, auto-dismisses; "
+        "both: explicitly request both; silent: sound/bell only",
     )
     parser.add_argument(
         "--timeout",
         type=int,
         default=15,
         metavar="SECONDS",
-        help="dialog auto-dismiss delay (default: 15)",
+        help="dialog-only auto-dismiss delay (default: 15, clamped to 1–300); does not control banners",
     )
     parser.add_argument(
         "--sound",
+        type=sound_argument,
         nargs="?",
         const=DEFAULT_SOUND,
         default=None,
         metavar="NAME",
-        help=f"play a system sound from {SOUNDS_DIR} (default name: {DEFAULT_SOUND})",
+        help=f"play a system sound once via afplay from {SOUNDS_DIR} (default name: {DEFAULT_SOUND})",
     )
     parser.add_argument("--bell", action="store_true", help="ring the terminal bell")
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="print the planned actions without executing them",
-    )
+    parser.add_argument("--dry-run", action="store_true", help="print planned actions without executing them")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-
     if args.dry_run:
-        actions = plan_actions(args)
-        print("pi-notify dry run:", "; ".join(actions) or "(nothing)")
+        print("pi-notify dry run:", "; ".join(plan_actions(args)) or "(nothing)")
         return 0
+    if sys.platform != "darwin":
+        error("macOS is required; use --dry-run to inspect the plan on other hosts")
+        return 1
 
-    for warning in check_dependencies(args.sound):
-        print(f"pi-notify: warning: {warning}", file=sys.stderr)
-
-    if args.mode in ("dialog", "both"):
-        notify_dialog(args.title, args.message, max(args.timeout, 1))
+    ok = True
     if args.mode in ("banner", "both"):
-        notify_banner(args.title, args.message, args.sound)
-    if args.sound:
-        play_sound(args.sound)
-    if args.bell:
-        ring_bell()
-    return 0
+        if not notify_banner(args.title, args.message):
+            error("banner request failed; check System Settings > Notifications (usually Script Editor) "
+                  "and Focus. No dialog fallback was attempted")
+            ok = False
+    # Independent, explicitly requested actions still run after a failure.
+    if args.sound and not play_sound(args.sound):
+        ok = False
+    if args.bell and not ring_bell():
+        ok = False
+    if args.mode in ("dialog", "both") and not notify_dialog(args.title, args.message, dialog_timeout(args)):
+        ok = False
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

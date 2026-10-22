@@ -26,7 +26,7 @@ Tweet Card is an Obsidian plugin. It turns links to X (Twitter) posts into cards
 - **Images shown whole.** Photos, videos and GIFs keep their own proportions and are never cropped. Two to four items share rows of equal height, arranged to suit their shapes. Anything taller than the media height limit is scaled down as a whole, so a tall screenshot becomes narrower rather than cut. Link previews and article covers keep their proportions too.
 - **Every kind of post.** Author and verified badge; text with links, mentions, hashtags and cashtags; photos, videos and GIFs (videos play inside the card); quoted posts; link previews, including video previews; polls, with choice images when a poll has them; X Articles with their cover, title and opening lines; Community Notes, also on quoted posts; "Replying to"; **Show more** for long posts; an *Edited* mark, and a link to the newest version when a post was edited later.
 - **Clear failure states.** A deleted or private post, or an unavailable quoted post, shows a notice; a post that fails to load offers **Retry**.
-- **Fits your vault.** Colours follow the active Obsidian theme unless you choose always light or always dark. The card's words follow Obsidian's language (English or Simplified Chinese) unless you pick one.
+- **Fits your vault.** Colours follow the active Obsidian theme unless you choose always light or always dark. The card and settings default to Simplified Chinese. English and Follow Obsidian remain available; existing explicit language choices are preserved.
 
 Recognised links: `x.com`, `twitter.com` and their `www.` and `mobile.` hosts, plus `fxtwitter.com`, `vxtwitter.com`, `fixupx.com` and `fixvx.com`. Tracking parameters such as `?s=20` and suffixes such as `/photo/1` are ignored.
 
@@ -68,12 +68,13 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 | Cards in Live Preview | Show cards while editing | On |
 | Cards in Reading view | Show cards in Reading view, embeds, callouts and hover previews | On |
 | Cards for named links | Also turn `[text](post link)` into a card when it is alone on a line | Off |
+| Skip archived notes | No cards and no network requests in a folder named `Archive` (any depth, any case) or in Obsidian's **Files and links → Excluded files** | On |
 | Card width | Largest card width, 320–800 px; narrow panes shrink cards further | 550 |
 | Media height limit | Tallest photo or video box, 160–900 px; taller media are scaled down whole, never cropped. Quoted posts use half | 440 |
 | Alignment | Left, or centred in the note | Left |
 | Colours | Follow the theme, always light, or always dark | Follow the theme |
 | Density | Comfortable, or compact with less padding and smaller type | Comfortable |
-| Language | Follow Obsidian, English or Simplified Chinese | Follow Obsidian |
+| Language | Follow Obsidian, English or Simplified Chinese | Simplified Chinese |
 | Date | Date and time, or date only | Date and time |
 | **Content** | | |
 | Photos and videos | Show media | On |
