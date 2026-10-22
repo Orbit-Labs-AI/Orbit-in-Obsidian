@@ -43,7 +43,10 @@ export default {
       return out;
     }, row.id, todo.id);
     ctx.require(acted.read && acted.archived, `Notify api.markRead/api.archive missing (markRead: ${Boolean(acted.read)}, archive: ${Boolean(acted.archived)})`);
-    ctx.check('api.markRead and api.archive each updated one item on bob1', acted.read.updated >= 1 && acted.archived.updated >= 1, acted);
+    // markRead may update nothing: a row older than the account's feed:readBefore is already read.
+    ctx.check('api.archive archived the to-do on bob1', acted.archived.updated >= 1, acted);
+    const own = (await rowsFor(bob1)).activity.find(x => x.id === row.id);
+    ctx.check('the row is read on bob1 after api.markRead', Boolean(own && isRead(own)), { markRead: acted.read, read: own?.read });
     await sleep(1500);
     const stateFile = await bob1.eval(() => window.app.vault.adapter.list('Agent/collaboration/accounts/bob').then(l => l.files).catch(() => []));
     ctx.check('bob1 wrote its Notify account state file', stateFile.some(f => /\/notify--[^/]+\.json$/.test(f)), stateFile);

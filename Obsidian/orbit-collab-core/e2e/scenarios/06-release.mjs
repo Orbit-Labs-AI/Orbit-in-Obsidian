@@ -19,7 +19,9 @@ export default {
     // Versions one patch above this build, so the to-do stays open (this device does not run them yet).
     const plugins = Object.fromEntries(Object.entries(ctx.env.versions).map(([id, v]) => [id, bump(v)]));
     const record = { schema: 1, tool: 'orbit-collab', version: VERSION, build: `${VERSION}+2026.10.23`, plugins, at: new Date().toISOString(), by: 'maint',
-      title: `Orbit 协作套件 ${VERSION}`, summary: '修复多设备同步与通知，拆分资源管理器加入套件。', notes: NOTES, guide: GUIDE };
+      title: `Orbit 协作套件 ${VERSION}`, summary: '修复多设备同步与通知，拆分资源管理器加入套件。', notes: NOTES, guide: GUIDE,
+      // Optional field: 复制更新提示词 copies it; the guide's ```text block holds the same text.
+      prompt: PROMPT };
     await writeNote(maint, NOTES, `# 修复记录 ${VERSION}\n\n## 中文\n\n- 修复归档待办复现。\n\n## English\n\n- Archived to-dos no longer come back.\n`);
     await writeNote(maint, GUIDE, `# 更新 Orbit 协作套件 ${VERSION}\n\n复制下面的提示词交给你的智能体：\n\n\`\`\`text\n${PROMPT}\n\`\`\`\n`);
     await writeNote(maint, `Agent/collaboration/releases/orbit-collab-v${VERSION}.json`, JSON.stringify(record, null, 2) + '\n');
@@ -54,7 +56,7 @@ export default {
     const actions = await bob.eval(id => { try { return window.app.plugins.plugins['orbit-notify'].api.actions(id); } catch (error) { return { error: String(error?.message || error) }; } }, rows.todo[0]?.id);
     ctx.check('the to-do offers restart (重启 Obsidian) among its actions', Array.isArray(actions) && actions.some(a => a.action === 'restart'), actions);
     // Passes when a stub captured exactly the block; fails if neither stub was active (the real clipboard could have been written).
-    ctx.check('复制更新提示词 copies exactly the guide\'s text block (captured, not the system clipboard)', (card.stubs?.navigator || card.stubs?.electron) && card.clipboard?.trim() === PROMPT, { stubs: card.stubs, clipboard: card.clipboard });
+    ctx.check('复制更新提示词 copies exactly the record\'s prompt (= the guide\'s text block; captured, not the system clipboard)', (card.stubs?.navigator || card.stubs?.electron) && card.clipboard?.trim() === PROMPT, { stubs: card.stubs, clipboard: card.clipboard });
     await ctx.shot(bob, 'todo-release');
     await bob.eval(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     // A record that a non-maintainer commits (even with "by": "maint") is ignored.
