@@ -3,7 +3,7 @@
   "version": "0.0.7",
   "private": true,
   "type": "module",
-  "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi 1.3.0.",
+  "description": "Display-only rich Markdown, equations, diagrams and private previews for Pi 1.3.0 and 1.4.0.",
   "license": "MIT",
   "repository": {
     "type": "git",

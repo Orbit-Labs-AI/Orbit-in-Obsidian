@@ -1,12 +1,13 @@
 import type { CustomEditor } from '@earendil-works/pi-coding-agent';
 import type { TuiMouseEvent, TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { MarkdownAssist, type EditPlan } from './editor-assist.ts';
+import { supportsPi } from './compatibility.ts';
 import { editorBlocks, lineOffsets, sourcePosition, type EditorBlock } from './editor-document.ts';
 
 type Tui = typeof import('@earendil-works/pi-tui');
 type VisualLine = { logicalLine: number; startCol: number; length: number };
 type LayoutLine = { text: string; hasCursor: boolean; cursorPos?: number };
-// This is a pinned, guarded Pi 1.3.0 compatibility surface, not a public API.
+// This is an exact-version guarded compatibility surface, not a public API.
 // No live source/state projection is ever swapped into the editor.
 interface NativeEditor {
   state: { lines: string[]; cursorLine: number; cursorCol: number };
@@ -64,7 +65,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, version:
   let disposed = false, epoch = 0, active = false;
   let records = new WeakMap<NativeEditor, { assist: MarkdownAssist; frame?: Frame }>();
   const unavailable = { ready: false, invalidate() {}, dispose() {} };
-  if (version !== '1.3.0' || !Object.isExtensible(prototype) ||
+  if (!supportsPi(version) || !Object.isExtensible(prototype) ||
       names.some(name => Object.hasOwn(prototype, name) || prototype[name] !== native[name] || typeof native[name] !== 'function') ||
       Object.getOwnPropertyDescriptor(native, 'handleInput')?.writable !== true ||
       ['getText', 'getCursor', 'segment', 'setCursorCol', 'cancelAutocomplete', 'pushUndoSnapshot', 'exitHistoryBrowsing']
@@ -107,7 +108,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, version:
     active = true;
     options.begin(signature);
     const starts = lineOffsets(editor.state.lines), offset = starts[cursor.line] + cursor.col;
-    // Pi 1.3.0 recursively wraps a single wide grapheme at width=1. Calculate
+    // Pi 1.3.0/1.4.0 recursively wrap a single wide grapheme at width=1. Calculate
     // literal rows at >=2, then bound their display without altering source.
     const safeWidth = Math.max(2, width);
     const raw = original.layoutText.call(editor, safeWidth);

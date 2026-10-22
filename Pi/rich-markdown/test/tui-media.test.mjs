@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { tui, sdk, styledTheme, sdkFile } from './host.mjs';
+import { tui, sdk, piVersion, styledTheme, sdkFile } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { ThumbnailCache } from '../src/thumbnail-cache.ts';
 import { renderedCells } from './terminal.mjs';
@@ -16,7 +16,7 @@ function fixture(t, options = {}) {
   tui.setCapabilities({ images: 'kitty', hyperlinks: false, trueColor: true });
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
   const state = { diagrams: true, streaming: false };
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => true, foreground: () => '#fff',
     // Model the non-placeholder backend, where colored/nested math stays text.
     placeholders: () => false,
