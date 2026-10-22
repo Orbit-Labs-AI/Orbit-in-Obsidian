@@ -15,7 +15,7 @@
  */
 
 const {
-  MarkdownView, Plugin, PluginSettingTab, Setting, debounce, moment, requestUrl, editorLivePreviewField,
+  MarkdownView, Plugin, PluginSettingTab, Setting, debounce, moment, requestUrl, editorLivePreviewField, editorInfoField,
 } = require('obsidian');
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
@@ -33,12 +33,13 @@ const DEFAULTS = Object.freeze({
   livePreview: true,
   readingView: true,
   namedLinks: false,
+  skipArchive: true,
   width: 550,
   mediaHeight: 440,
   align: 'left',
   scheme: 'auto',
   density: 'comfortable',
-  language: 'auto',
+  language: 'zh',
   dateStyle: 'datetime',
   showMedia: true,
   playInline: true,
@@ -90,6 +91,7 @@ const STRINGS = {
     livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
     readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
     namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
+    skipArchive: 'Skip archived notes', skipArchiveDesc: 'No cards and no network requests in a folder named Archive or in Obsidian’s excluded files (Files and links).',
     width: 'Card width', widthDesc: (n) => `Largest width in pixels; narrow panes shrink cards further. Default ${n}.`,
     mediaHeight: 'Media height limit', mediaHeightDesc: (n) => `Taller images and videos are scaled down whole, never cropped. Default ${n}.`,
     align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
@@ -119,6 +121,7 @@ const STRINGS = {
     livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片。',
     readingView: '在阅读视图中显示卡片', readingViewDesc: '也包括嵌入、标注块和悬停预览。',
     namedLinks: '为带文字的链接生成卡片', namedLinksDesc: '单独成行的 [文字](帖子链接) 也显示为卡片。',
+    skipArchive: '跳过归档笔记', skipArchiveDesc: '名为 Archive 的文件夹和 Obsidian 排除文件（文件与链接）中的笔记不显示卡片，也不发送网络请求。',
     width: '卡片宽度', widthDesc: (n) => `最大宽度（像素），窄窗口中会继续缩小。默认 ${n}。`,
     mediaHeight: '图片与视频的最大高度', mediaHeightDesc: (n) => `超出时整体等比缩小，绝不裁切。默认 ${n}。`,
     align: '对齐', alignLeft: '左对齐', alignCenter: '居中',
@@ -1073,6 +1076,7 @@ class CardWidget extends WidgetType {
 function cardDecorations(plugin, view) {
   const { state } = view;
   if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) return Decoration.none;
+  if (plugin.skips(state.field(editorInfoField, false)?.file?.path)) return Decoration.none;
   const builder = new RangeSetBuilder();
   const tree = syntaxTree(state);
   for (const { from, to } of view.visibleRanges) {
@@ -1128,8 +1132,8 @@ function lineEdge(node, step) {
 
 // Replaces post links in rendered Markdown with cards: bare links (text equals the
 // URL) that stand on their own line, and named links when that setting is on.
-function renderLinks(plugin, el) {
-  if (!plugin.settings.readingView) return;
+function renderLinks(plugin, el, ctx) {
+  if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
   for (const anchor of el.querySelectorAll('a.external-link')) {
     const href = anchor.getAttribute('href') || '';
     const id = postIdOf(href);
@@ -1192,6 +1196,7 @@ class TweetCardSettingTab extends PluginSettingTab {
     toggle('livePreview', T.livePreview, T.livePreviewDesc);
     toggle('readingView', T.readingView, T.readingViewDesc);
     toggle('namedLinks', T.namedLinks, T.namedLinksDesc);
+    toggle('skipArchive', T.skipArchive, T.skipArchiveDesc);
     slider('width', T.width, T.widthDesc, 10, 'style');
     slider('mediaHeight', T.mediaHeight, T.mediaHeightDesc, 20, 'style');
     dropdown('align', T.align, '', [T.alignLeft, T.alignCenter], 'style');
@@ -1264,9 +1269,15 @@ module.exports = class TweetCardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('window-open', (_, win) => applyStyle(win.document, this.settings)));
 
     this.registerEditorExtension(editorExtension(this));
-    this.registerMarkdownPostProcessor((el) => renderLinks(this, el));
+    this.registerMarkdownPostProcessor((el, ctx) => renderLinks(this, el, ctx));
     this.addCommand({ id: 'refresh-cards', name: T.refresh, callback: () => this.refreshViews(true) });
     this.addSettingTab(new TweetCardSettingTab(this.app, this));
+  }
+
+  // Archived and excluded notes are history: no cards, no requests (on by default).
+  skips(path) {
+    if (!this.settings.skipArchive || typeof path !== 'string' || !path) return false;
+    return path.split('/').some((part) => /^archive$/i.test(part)) || this.app.metadataCache?.isUserIgnored?.(path) === true;
   }
 
   onunload() {

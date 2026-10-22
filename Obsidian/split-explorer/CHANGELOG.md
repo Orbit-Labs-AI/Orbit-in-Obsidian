@@ -4,6 +4,26 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## 0.0.4 — 2026-10-22
+
+Hidden items shown in the Agent section by default, a clearer settings page, and Simplified Chinese by default.
+
+### Added
+
+- **Hidden items are shown by default, in the Agent section.** The new core setting **Show hidden items** is on by default on every device, including devices that already have saved settings. Every file and folder whose name starts with a dot is listed, at any depth and with what it contains, in the section chosen beside the switch (**In Agent** by default, or **In Human**) unless a property or rule places it; what is inside a hidden folder follows that folder. **Check an item** names this reason. Turn the switch off to show only the hidden items you choose, as before.
+
+### Changed
+
+- **Simplified Chinese by default.** The interface defaults to Simplified Chinese, with an explicit English / Follow Obsidian language preference. Chinese section labels, commands, settings and explanations consistently use 人工 and 智能体; stored section values and rules stay unchanged. Restart to refresh command names.
+- **More paths are never shown.** Besides `.git`, Obsidian's settings folder and `.split-explorer-history`, Split Explorer now always hides Obsidian's `.trash` folder at the vault root, `.DS_Store` files and `Thumbs.db` files inside hidden folders, and the settings say why.
+- **Hidden-item settings became exceptions.** Each hidden folder at the vault root offers **Default**, **Show in Agent**, **Show in Human** or **Hidden**. **Hidden items to show** became **Hidden item patterns**: lines without `!` show items even with the switch off, and `!` lines now also hide what they match inside hidden folders, for example `!node_modules`. Choosing **Hidden** always writes a `!` line.
+- **A clearer settings page.** A status card shows whether the split is on, where the Agent section is, how many files each section lists and how many hidden items are shown. The **Core features** follow as highlighted cards, each with one sentence on what turning it on or off does; then **Classification**, **Hidden items**, **History** and **Git**, with the language at the end. Complex settings show their default, an explanation and examples to unfold.
+
+### Notes
+
+- **What to check after updating.** Saved lines keep their meaning: `!` lines still hide, and other lines still show their items and place them by rules and folder. A folder set back to **Hidden** in 0.0.3 kept no line, so it is shown now; choose **Hidden** again.
+- Hide large or private hidden folders and files, such as `node_modules`, `.venv`, `.cache` or `.env`, with a `!` line or **Hidden**: everything shown is indexed by Obsidian and visible to other plugins on that device.
+
 ## 0.0.3 — 2026-10-19
 
 Hidden folders, a split that travels with the vault, and a history that can be undone.

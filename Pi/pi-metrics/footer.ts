@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ContextUsage, Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { effectiveRate, type Measurement, type MetricRecord, type RunRecord, type Totals } from "./metrics.ts";
+import { agentRate, summarizeAgents, type AgentView } from "./agents.ts";
 
 export interface FooterState {
   cwd: string;
@@ -20,6 +21,7 @@ export interface FooterState {
   statuses: ReadonlyMap<string, string>;
   recordingError?: boolean;
   collapsed?: boolean;
+  agents?: AgentView;
 }
 
 export interface FooterLayout {
@@ -116,6 +118,9 @@ function statuses(state: FooterState): Status[] {
       warning: /\b(?:error|failed|failure|warning|aborted|unavailable)\b|[⚠✖]/i.test(text),
     };
   }).filter(status => status.text);
+  const activeAgents = state.agents?.requests.filter(r => r.state === "running").length ?? 0;
+  if (activeAgents) result.unshift({ text: `Agents: ${activeAgents} active requests`, idle: false, warning: false });
+  if (state.agents?.rejected) result.unshift({ text: `Metrics: ${state.agents.rejected} agent events rejected`, idle: false, warning: true });
   if (state.recordingError) result.unshift({ text: "Metrics could not be saved", idle: false, warning: true });
   return result.sort((a, b) => Number(b.warning) - Number(a.warning));
 }
@@ -129,25 +134,25 @@ function header(state: FooterState, theme: Theme, width: number, activeStatuses:
   const label = width >= 72 ? `[${arrow} ${state.collapsed ? "Expand" : "Collapse"}]` : width >= 3 ? `[${arrow}]` : arrow;
   const toggleWidth = visibleWidth(label);
   const available = Math.max(0, width - toggleWidth - 2);
-  const locationReserve = state.collapsed ? Math.min(18, Math.floor(available * .25)) : Math.min(24, Math.floor(available * .3));
-  const rightLimit = Math.max(0, available - locationReserve - 3);
-  let right = theme.fg("muted", modelName(state));
   if (state.collapsed) {
+    const p = performanceValues(state);
     const percent = state.context?.percent;
-    const highContext = percent != null && percent >= 70;
-    const context = theme.fg(percent != null && percent >= 90 ? "error" : highContext ? "warning" : "accent",
-      `◫ CTX ${percent == null ? "?" : percent.toFixed(1)}%`);
-    if (activeStatuses.length) {
-      // Reserve high-context warnings independently of optional model/status text.
-      const prefix = highContext ? truncateToWidth(context, rightLimit, "…") : "";
-      const remaining = Math.max(0, rightLimit - (prefix ? visibleWidth(prefix) + 3 : 0));
-      const status = statusLine(activeStatuses, theme, Math.min(remaining, Math.max(1, Math.floor(available * .55))));
-      right = prefix + (prefix && status ? "   " : "") + status;
-    } else {
-      const full = context + "   " + right;
-      right = visibleWidth(full) <= rightLimit ? full : truncateToWidth(context, rightLimit, "…");
-    }
+    const high = percent != null && percent >= 70;
+    const context = theme.fg(percent != null && percent >= 90 ? "error" : high ? "warning" : "accent",
+      `◫ CTX ${percent == null ? "?" : Number(percent.toFixed(1))}%`);
+    const performance = `${theme.fg("muted", "TTFT")} ${theme.bold(p.ttft)}  ${theme.fg("success", "TPS")} ${theme.bold(p.rate === null ? "—" : p.rate.toFixed(1))}${p.qualifier}${p.failure}`;
+    const groups = [performance, ...(high ? [context] : []),
+      ...activeStatuses.map(s => theme.fg(s.warning ? "warning" : "muted", s.text)),
+      ...(state.run?.state === "running" ? [theme.fg("accent", "active")] : []),
+      ...agentPerformance(state, theme), ...(!high ? [context] : []),
+      theme.fg("muted", modelName(state)), location(state, theme, available)];
+    const content = fitGroups(groups, available, theme);
+    const start = Math.max(0, width - toggleWidth);
+    return { lines: [content + " ".repeat(Math.max(0, start - visibleWidth(content))) + theme.fg("accent", theme.bold(label))], toggle: { start, end: width } };
   }
+  const locationReserve = Math.min(24, Math.floor(available * .3));
+  const rightLimit = Math.max(0, available - locationReserve - 3);
+  const right = theme.fg("muted", modelName(state));
   // Do not let a long model name crowd the location into a second row.
   const rightWidth = visibleWidth(right);
   const keepRight = rightWidth > 0 && rightWidth <= rightLimit;
@@ -160,25 +165,35 @@ function header(state: FooterState, theme: Theme, width: number, activeStatuses:
   };
 }
 
-/** Activity TTFT, effective and observed throughput, and session token totals. */
-function performanceGroups(state: FooterState, theme: Theme): string[] {
-  const chip = chips(theme);
+/** Shared values keep collapsed, expanded and details semantics identical. */
+function performanceValues(state: FooterState) {
   const activity = state.run;
   const waiting = activity?.state === "running" && activity.ttftMs === null && activity.elapsedMs !== null;
   const ttft = waiting ? `… ${formatTime(activity.elapsedMs)}` : formatTime(activity?.ttftMs ?? null);
   const rate = activity ? activity.effectiveTps : state.latest ? effectiveRate(state.latest) : null;
   const retained = rate === null && state.retainedEffectiveTps != null;
-  const tps = formatRate(rate ?? state.retainedEffectiveTps ?? null)
-    + (retained ? " · last" : state.active ? " · pending" : activity?.state === "running" ? " · so far" : "");
-  const observedRate = state.active?.liveTps;
+  const qualifier = retained ? " · last" : state.active ? " · pending" : activity?.state === "running" ? " · so far" : "";
   const sameActivity = !activity || (state.latest?.schemaVersion === 2 && state.latest.runId === activity.runId);
   const failure = activity?.aborted ? " · aborted"
     : !state.active && sameActivity && state.latest && ["error", "aborted", "deferred"].includes(state.latest.stopReason)
       ? ` · ${state.latest.stopReason}` : activity?.state === "interrupted" ? " · incomplete" : "";
+  return { ttft, rate: rate ?? state.retainedEffectiveTps ?? null, qualifier, failure };
+}
+
+function agentPerformance(state: FooterState, theme: Theme): string[] {
+  const latest = state.agents?.requests.at(-1);
+  return latest ? [chips(theme)("◇", `AGENT ${clean(latest.source)}/${clean(latest.agentId)}`, `TTFT ${formatTime(latest.ttftMs)} · TPS ${formatRate(agentRate(latest))} · ${latest.state}`)] : [];
+}
+
+/** Activity TTFT, effective and observed throughput, and session token totals. */
+function performanceGroups(state: FooterState, theme: Theme): string[] {
+  const chip = chips(theme), p = performanceValues(state);
+  const observedRate = state.active?.liveTps;
   return [
-    chip("◷", "TTFT", `${ttft} obs${failure}`),
-    chip("↯", "EFF TPS", tps, "success"),
+    chip("◷", "TTFT", `${p.ttft} obs${p.failure}`),
+    chip("↯", "EFF TPS", formatRate(p.rate) + p.qualifier, "success"),
     ...(observedRate != null && observedRate > 0 ? [chip("⋯", "OBS TPS", `≈${formatRate(observedRate)}`)] : []),
+    ...agentPerformance(state, theme),
     chip("↗", "IN", formatTokens(state.totals.input)),
     chip("↙", "OUT", formatTokens(state.totals.output)),
   ];
@@ -226,6 +241,18 @@ export function renderFooter(state: FooterState, theme: Theme, width: number): s
   return layoutFooter(state, theme, width).lines;
 }
 
+/** Separate accounting: these values are NEVER added to parent EFF TPS or native session totals. */
+export function agentDetails(view: AgentView): string[] {
+  return ["Other agents · active branch · opt-in request observations",
+    ...summarizeAgents(view.requests).map(g => `${g.source}/${g.agentId}: latest request TTFT(obs) ${formatTime(g.ttftMs)} · covered EFF TPS ${formatRate(g.tps)} · coverage ${g.covered}/${g.requests} · ${g.active} active`),
+    ...view.requests.map(d => `${d.source}/${d.agentId}/${d.requestId} · ${d.provider ?? "?"}/${d.model ?? "?"} · ${d.state}/${d.stopReason ?? "pending"} · TTFT(obs) ${formatTime(d.ttftMs)} · EFF TPS ${formatRate(agentRate(d))}\n  response ${formatTime(d.responseMs)} · elapsed ${formatTime(d.elapsedMs)} · output ${d.outputTokens ?? "?"} · reasoning subset ${d.reasoningTokens ?? "?"} · ${d.timingBasis} · seq ${d.sequence}\n  target ${d.sessionId}/${d.anchorId} · tool ${d.toolCallId ?? "none"}`),
+    ...(view.requests.length ? [] : ["No instrumented agent requests. Parent tool duration cannot supply child TTFT/TPS."]),
+    "Subagent tool reports · usage only, no observed TTFT/TPS; not added to session totals or request coverage",
+    ...view.delegations.flatMap(d => d.results.map(r => `${d.toolCallId}[${r.slot}] · ${d.mode} · ${r.agent} · ${r.model ?? "?"} · exit ${r.exitCode} · turns ${r.turns ?? "?"} · IN ${r.input ?? "?"} · OUT ${r.output ?? "?"} · CACHE R ${r.cacheRead ?? "?"} W ${r.cacheWrite ?? "?"} · COST ${r.cost === null ? "?" : `$${r.cost}`} · entry ${d.toolResultEntryId}`)),
+    `Rejected agent events since restore: ${view.rejected}. Pending history restores as interrupted.`,
+  ];
+}
+
 /** Complete, copyable text. Native editor edits are discarded; nothing enters model context. */
 export function footerDetails(state: FooterState, theme: Theme): string {
   return [
@@ -233,6 +260,7 @@ export function footerDetails(state: FooterState, theme: Theme): string {
     ...(state.name ? [`Session: ${clean(state.name)}`] : []), "", "Model", modelName(state),
     "", "Performance · current activity", ...performanceGroups(state, theme).map(clean),
     "", "Usage · whole session", ...usageGroups(state, theme).map(clean),
+    "", ...agentDetails(state.agents ?? { requests: [], delegations: [], rejected: 0 }),
     "", "Extension statuses · includes known idle states",
     ...statuses(state).map(status => status.text + (status.idle ? " (hidden when idle)" : "")),
   ].join("\n");

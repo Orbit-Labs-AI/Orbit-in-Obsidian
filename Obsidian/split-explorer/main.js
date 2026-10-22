@@ -27,9 +27,11 @@
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
  * are missing. Closing the Agent section turns the split off: Files then lists
  * everything again. Obsidian also leaves files and folders whose names start with a dot
- * out of the vault; for those the settings list, the plugin wraps the file system
- * adapter's reconcileDeletion, so that they are indexed like any other file. `.git` and
- * Obsidian's configuration folder never are.
+ * out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
+ * they are indexed like any other file: all of them by default, listed in the Agent
+ * section unless a property or rule places them, or only those the settings choose.
+ * `.git`, Obsidian's configuration folder and trash, the history, `.DS_Store` and
+ * `Thumbs.db` never are.
  *
  * Plain CommonJS with no build step: this file is the source.
  */
@@ -57,7 +59,8 @@ const UNION_LINE = `${VAULT_RULES_FILE} merge=union`;
 const GIT_PLUGIN = 'obsidian-git';
 const EXPLORER_METHODS = ['getSortedFolderItems', 'onFileOpen', 'revealActiveFile', 'revealInFolder', 'afterCreate'];
 const ADAPTER_METHODS = ['reconcileDeletion', 'reconcileFileInternal', 'reconcileInternalFile', 'queue', 'getRealPath', 'getFullPath'];
-const NEVER_SHOWN = new Set(['.git']);         // with the configuration folder: hidden whatever the settings say
+const NEVER_SHOWN = new Set(['.git', '.ds_store', 'thumbs.db']); // names hidden at any depth, whatever the settings say
+const TRASH_DIR = '.trash';                    // Obsidian's local trash: like the history, hidden at the vault root
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
@@ -70,25 +73,33 @@ const VAULT_RULES_HEADER = '# Split Explorer: Agent rules for this vault, writte
 
 const DEFAULTS = Object.freeze({
   property: 'workspace',
+  language: 'zh',                            // English and host-language options remain available
   rules: Object.freeze(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']),
   labels: true,
   position: 'below',                         // the Agent section's place: below or above Files
   moves: 'vault',                            // where moving a folder or other file saves its rule line
-  hidden: Object.freeze([]),                 // hidden files and folders to show, as patterns
+  showHidden: true,                          // show every hidden file and folder that is not protected
+  hiddenSection: AGENT,                      // where hidden items shown by default go when nothing places them
+  hidden: Object.freeze([]),                 // exceptions for hidden items, as patterns: show, or ! to hide
   history: true,                             // record changes in the vault's history folder
   author: '',                                // the name shown next to this device's changes
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
+const VAULT_EXAMPLES = [2, 6, 4, 1];           // the patterns shown as examples for the vault's rules
+const DEVICE_EXAMPLES = [0, 5, 3, 7];          // and for this device's
 
 // Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeSettings(saved) {
   const settings = { ...DEFAULTS, rules: [...DEFAULTS.rules], hidden: [...DEFAULTS.hidden] };
   if (safePropertyKey(saved?.property)) settings.property = saved.property.trim();
+  if (['zh', 'en', 'auto'].includes(saved?.language)) settings.language = saved.language;
   if (Array.isArray(saved?.rules)) settings.rules = cleanLines(saved.rules.filter((line) => typeof line === 'string'));
   if (typeof saved?.labels === 'boolean') settings.labels = saved.labels;
   if (POSITIONS.includes(saved?.position)) settings.position = saved.position;
   if (MOVE_TARGETS.includes(saved?.moves)) settings.moves = saved.moves;
+  if (typeof saved?.showHidden === 'boolean') settings.showHidden = saved.showHidden;
+  if (SECTIONS.includes(saved?.hiddenSection)) settings.hiddenSection = saved.hiddenSection;
   if (Array.isArray(saved?.hidden)) settings.hidden = cleanLines(saved.hidden.filter((line) => typeof line === 'string'));
   if (typeof saved?.history === 'boolean') settings.history = saved.history;
   if (typeof saved?.author === 'string') settings.author = saved.author.trim().slice(0, 100);
@@ -107,6 +118,8 @@ function sameLines(a, b) {
 
 const STRINGS = {
   en: {
+    language: 'Language', languageDesc: 'Interface language. Restart to update command names.',
+    languageChoice: { zh: 'Simplified Chinese', en: 'English', auto: 'Follow Obsidian' },
     section: { [AGENT]: 'Agent', [HUMAN]: 'Human' },
     moveTo: { [AGENT]: 'Move to Agent section', [HUMAN]: 'Move to Human section' },
     moveManyTo: {
@@ -138,25 +151,37 @@ const STRINGS = {
     skipped: (list) => `Left as they are, because they were renamed, deleted or changed since: ${list}`,
     savedSplit: 'Saved the current split in the history.',
     historyOff: 'The change history is off. Turn it on in Settings → Split Explorer.',
-    intro: 'Split Explorer shows Files as two lists, Human and Agent, without moving anything on disk: a note’s property or an Agent rule decides where an item is listed, and everything else is Human.',
+    intro: 'Split Explorer shows Files as two lists, Human and Agent, without moving anything on disk. A note’s property or an Agent rule decides where an item is listed.',
     statusOn: (place) => `The split is on: the Agent section is ${place} Files.`,
     statusOff: 'The split is off: Files lists every file.',
-    statusCounts: (agent, human) => `Agent lists ${agent} ${agent === 1 ? 'file' : 'files'}, Human ${human}.`,
+    statAgent: 'files in Agent',
+    statHuman: 'files in Human',
+    statHidden: 'hidden items shown',
     place: { below: 'below', above: 'above' },
-    groupSections: 'Sections',
+    groupCore: 'Core features',
     split: 'Split the file explorer',
-    splitDesc: 'Show the Agent section next to Files. Turn this off, or close the Agent tab, and Files lists everything again.',
+    splitDesc: 'On: Files shows two lists, Human and Agent; off: Files lists every file again, as it does without the plugin.',
+    showHidden: 'Show hidden items',
+    showHiddenDesc: 'On: every folder and file whose name starts with a dot, such as .claude, is listed in the section chosen here; off: only the hidden items you choose under Hidden items are.',
+    hiddenSectionChoice: { [AGENT]: 'In Agent', [HUMAN]: 'In Human' },
     position: 'Agent section position',
-    positionDesc: 'Where the Agent section sits. Changing it moves an open Agent section.',
+    positionDesc: 'Puts the Agent section below or above Files; an open Agent section moves at once.',
     positionChoice: { below: 'Below Files', above: 'Above Files' },
     labels: 'Section labels',
-    labelsDesc: 'Show “Agent” and “Human” above the two lists. Files and folders dropped on a label, or anywhere in the other list, move to that section.',
-    groupNotes: 'Notes',
+    labelsDesc: 'On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section; off: the lists have no labels.',
+    groupClassify: 'Classification',
+    classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human.',
+    defaultIs: 'Default: ',
+    defaultEmpty: 'empty',
+    defaultNoFile: 'empty, and no .split-explorer file',
+    examples: 'Examples',
     property: 'Property',
     propertyDesc: (property) => `A note with ${property}: agent is listed in Agent, ${property}: human in Human. Moving a note sets this property, or removes it when the note’s folder already puts it there. Changing the property name does not migrate existing notes; use the same name on each device.`,
-    groupRules: 'Folders and other files',
-    rulesIntro: 'Folders, images and other files that are not notes follow Agent rules, patterns written as in .gitignore. A match goes to Agent, a line starting with ! sends it to Human, and the last matching line wins. An item no rule matches follows its folder.',
-    patternHelp: 'Pattern examples',
+    propertyExamples: (property) => [
+      [`${property}: agent`, 'Listed in Agent, wherever its folder is'],
+      [`${property}: human`, 'Listed in Human, even inside a folder that is in Agent'],
+      [`${property.charAt(0).toUpperCase()}${property.slice(1)}: Agent`, 'The same as agent: names and values ignore case'],
+    ],
     patterns: [
       ['AGENTS.md', 'Every item with this name, at any depth: a pattern without a slash matches names'],
       ['*.prompt.md', 'Every name ending in .prompt.md'],
@@ -170,6 +195,11 @@ const STRINGS = {
     moves: 'Save moves in',
     movesDesc: 'Moving a folder or a file that is not a note adds or removes a rule line. In this vault, the line goes into .split-explorer at the vault root, which Git shares with everyone who has the vault. On this device only, it stays in this device’s rules.',
     movesChoice: { vault: 'This vault (.split-explorer)', device: 'This device only' },
+    movesExamples: [
+      ['/Projects/Specs', 'Moving the folder Projects/Specs to Agent writes this line: in .split-explorer for This vault, in this device’s rules for This device only'],
+      ['!/Projects/Specs/Drafts', 'Moving its subfolder Drafts back to Human writes this line in the same place'],
+      ['/board.canvas', 'A file that is not a note works the same way; moving it back removes the line'],
+    ],
     vaultRules: 'Agent rules for this vault',
     vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. While this box is empty, no file is created.',
     vaultNone: 'There is no .split-explorer file yet.',
@@ -186,28 +216,43 @@ const STRINGS = {
     checkPlaceholder: 'Projects/Specs',
     explain: {
       missing: 'There is no file or folder at this path.',
-      hidden: 'Obsidian leaves this hidden item out of the vault; choose to show it under Hidden folders.',
+      protected: 'Never shown: Split Explorer keeps Git data, Obsidian’s settings and trash, its history, .DS_Store and Thumbs.db out of the vault.',
+      hiddenOff: 'Hidden: Show hidden items is off on this device, and nothing under Hidden items shows this item.',
+      hiddenLine: (line) => `Hidden on this device by the line ${line} under Hidden items.`,
       pending: (section) => `${section}: it is being moved there.`,
       property: (section, property, value) => `${section}: its property ${property}: ${value}.`,
       rule: (section, rule, where, line) => `${section}: the rule ${rule} in ${where}, line ${line}.`,
       folder: (section, folder, rule, where, line) => `${section}, like its folder ${folder}: the rule ${rule} in ${where}, line ${line}.`,
+      hidden: (section) => `${section}: hidden items shown by default go to ${section} when no property or rule places them.`,
+      hiddenFolder: (section, folder) => `${section}, like its hidden folder ${folder}: hidden items shown by default go to ${section} when no property or rule places them.`,
+      listed: (section, item) => `${section}: a line under Hidden items lists ${item}, so it follows its folder instead of the default section of hidden items, and no property or rule places it.`,
       default: 'Human: no property or rule places it or a folder above it.',
     },
     where: { vault: 'this vault’s rules', device: 'this device’s rules' },
-    groupHidden: 'Hidden folders',
-    hiddenIntro: 'Obsidian leaves out files and folders whose names start with a dot, such as .claude or .github. Choose the ones to show on this device: they are then listed and sorted into sections like any other folder.',
+    groupHidden: 'Hidden items',
+    hiddenIntro: 'Exceptions for this device, on top of Show hidden items. Show in Agent or Show in Human keeps a folder listed in that section even with the switch off, Hidden leaves it out, and Default follows the switch.',
+    hiddenProtected: (config) => `Always hidden: .git, ${config}, .trash, .split-explorer-history, .DS_Store and Thumbs.db. They hold Git data, settings, deleted files, this history and system files that other plugins must not index or change.`,
     hiddenNone: 'There are no hidden folders at the vault root.',
     hiddenChoice: { hidden: 'Hidden', [AGENT]: 'Show in Agent', [HUMAN]: 'Show in Human' },
+    hiddenDefaultChoice: { [AGENT]: 'Default (Agent)', [HUMAN]: 'Default (Human)', hidden: 'Default (hidden)' },
     hiddenGit: 'Git’s own data. Never shown.',
     hiddenConfig: 'Obsidian’s settings folder. Never shown.',
     hiddenHistory: 'Split Explorer’s change history. Never shown.',
-    hiddenList: 'Hidden items to show',
-    hiddenListDesc: 'One name or path per line, as in the Agent rules: .github shows every folder named .github, /Projects/App/.vscode only that one, and a line starting with ! hides a match again. A hidden folder inside another needs a line of its own. The choices above add lines here.',
+    hiddenTrash: 'Obsidian’s trash for deleted files. Never shown.',
+    hiddenList: 'Hidden item patterns',
+    hiddenListDesc: 'One name or path per line, written like the Agent rules. A line starting with ! hides what it matches inside hidden items, with everything in it. A line without ! shows matches even with Show hidden items off; an item listed this way is placed by its rules and folder, as in earlier versions, not by the default section. The choices above add lines here.',
+    hiddenListExamples: [
+      ['!.venv', 'Hides every folder named .venv, at any depth'],
+      ['!node_modules', 'Hides dependency folders inside hidden folders, such as .pi/node_modules'],
+      ['/.github', 'Shows .github even when Show hidden items is off'],
+      ['!/Projects/App/.vscode', 'Hides only this one folder'],
+    ],
     hiddenNote: 'Notes in shown folders appear in search, the graph and links like any other note. JSON, YAML and other files that Obsidian cannot open are listed only when Files and links → Detect all file extensions is on.',
-    hiddenUnsupported: 'This version of Obsidian does not let Split Explorer show hidden folders.',
+    hiddenUnsupported: 'This version of Obsidian does not let Split Explorer show hidden items.',
     groupHistory: 'History',
     history: 'Keep a change history',
-    historyDesc: 'Record every move, rules edit, undo and restore in .split-explorer-history at the vault root, one file per device and month. Git shares it like any other file, so every device can undo a change or restore an earlier split.',
+    historyDesc: 'On: every move, rules edit, undo and restore is saved in .split-explorer-history, so any device can undo it; off: nothing new is recorded, and undo and restore are unavailable.',
+    historyIntro: 'Changes are recorded in .split-explorer-history at the vault root, one file per device and month. Git shares it like any other file, so every device can undo a change or restore an earlier split.',
     author: 'Your name in the history',
     authorDesc: (id) => `Shown next to the changes made on this device, for example your GitHub account. Without a name, the history shows this device’s ID, ${id}.`,
     historyOpen: 'Show the history',
@@ -272,18 +317,20 @@ const STRINGS = {
     list: (shown, more) => (more ? `${shown.join(', ')} and ${more} more` : shown.join(', ')),
   },
   zh: {
-    section: { [AGENT]: 'Agent', [HUMAN]: 'Human' },
-    moveTo: { [AGENT]: '移到 Agent 区', [HUMAN]: '移到 Human 区' },
-    moveManyTo: { [AGENT]: (n) => `把 ${n} 项移到 Agent 区`, [HUMAN]: (n) => `把 ${n} 项移到 Human 区` },
-    moveActive: { [AGENT]: '把当前文件移到 Agent 区', [HUMAN]: '把当前文件移到 Human 区' },
-    showAgent: '显示 Agent 区',
+    language: '语言', languageDesc: '界面语言；命令名称将在重启后更新。',
+    languageChoice: { zh: '简体中文', en: 'English', auto: '跟随 Obsidian' },
+    section: { [AGENT]: '智能体', [HUMAN]: '人工' },
+    moveTo: { [AGENT]: '移到智能体区', [HUMAN]: '移到人工区' },
+    moveManyTo: { [AGENT]: (n) => `把 ${n} 项移到智能体区`, [HUMAN]: (n) => `把 ${n} 项移到人工区` },
+    moveActive: { [AGENT]: '把当前文件移到智能体区', [HUMAN]: '把当前文件移到人工区' },
+    showAgent: '显示智能体区',
     undoLast: '撤销最近一次分区更改',
     showHistory: '查看分区更改历史',
     saveSplit: '保存当前分区',
-    empty: (property) => `这里还没有内容。从 Human 列表把文件或文件夹拖到这里，或者右键选择“移到 Agent 区”，也可以给笔记加上属性 ${property}: agent。`,
-    writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的 front matter 是否为有效的 YAML。`,
+    empty: (property) => `这里还没有内容。从人工列表把文件或文件夹拖到这里，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。`,
+    writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
     unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
-    coreDisabled: '请先启用核心插件“文件列表”，才能使用 Agent 区。',
+    coreDisabled: '请先启用核心插件“文件列表”，才能使用智能体区。',
     vaultWriteFailed: 'Split Explorer 无法保存仓库根目录的 .split-explorer。',
     historyWriteFailed: 'Split Explorer 无法把更改历史保存到 .split-explorer-history。更改可能已生效，但没有撤销记录；请检查磁盘权限，修复后保存恢复点。',
     settingsWriteFailed: 'Split Explorer 无法保存本设备的设置。请检查磁盘权限后重试。',
@@ -300,25 +347,37 @@ const STRINGS = {
     skipped: (list) => `以下项目自那以后被重命名、删除或修改过，保持不变：${list}`,
     savedSplit: '已把当前分区保存到历史中。',
     historyOff: '更改历史已关闭，请在“设置 → Split Explorer”中开启。',
-    intro: 'Split Explorer 把文件列表分成 Human 和 Agent 两个列表，不移动磁盘上的任何文件：笔记的属性或 Agent 规则决定每一项列在哪个区，其余都在 Human 区。',
-    statusOn: (place) => `分区已开启：Agent 区位于文件列表${place}。`,
+    intro: 'Split Explorer 把文件列表分成人工和智能体两个列表，不移动磁盘上的任何文件；笔记的属性或智能体规则决定每一项列在哪个区。',
+    statusOn: (place) => `分区已开启：智能体区位于文件列表${place}。`,
     statusOff: '分区已关闭：文件列表显示全部文件。',
-    statusCounts: (agent, human) => `Agent 区列出 ${agent} 个文件，Human 区列出 ${human} 个。`,
+    statAgent: '智能体区的文件',
+    statHuman: '人工区的文件',
+    statHidden: '已显示的隐藏项',
     place: { below: '下方', above: '上方' },
-    groupSections: '分区',
+    groupCore: '核心功能',
     split: '拆分文件列表',
-    splitDesc: '在文件列表旁显示 Agent 区。关闭此项或关闭 Agent 标签页后，文件列表重新显示全部文件。',
-    position: 'Agent 区的位置',
-    positionDesc: 'Agent 区放在哪里。修改后，已打开的 Agent 区会随之移动。',
+    splitDesc: '开启：文件列表分成人工和智能体两个列表；关闭：文件列表重新显示全部文件，与未使用插件时相同。',
+    showHidden: '显示隐藏项',
+    showHiddenDesc: '开启：名称以点开头的文件夹和文件（例如 .claude）全部列在这里选择的分区；关闭：只显示你在“隐藏项”中选择显示的项目。',
+    hiddenSectionChoice: { [AGENT]: '放在智能体区', [HUMAN]: '放在人工区' },
+    position: '智能体区的位置',
+    positionDesc: '把智能体区放在文件列表下方或上方；修改后，已打开的智能体区会立即移动。',
     positionChoice: { below: '文件列表下方', above: '文件列表上方' },
     labels: '分区标签',
-    labelsDesc: '在两个列表上方显示“Agent”和“Human”。把文件或文件夹拖到标签上，或拖到另一个列表的任意位置，即可移到该区。',
-    groupNotes: '笔记',
+    labelsDesc: '开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目会移到该区；关闭：列表上方不显示标签。',
+    groupClassify: '分区规则',
+    classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。',
+    defaultIs: '默认值：',
+    defaultEmpty: '空',
+    defaultNoFile: '空，不创建 .split-explorer 文件',
+    examples: '示例',
     property: '属性',
-    propertyDesc: (property) => `属性为 ${property}: agent 的笔记列在 Agent 区，${property}: human 的列在 Human 区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。更改属性名不会迁移已有笔记；各设备应使用相同名称。`,
-    groupRules: '文件夹和其他文件',
-    rulesIntro: '文件夹、图片等非笔记文件按 Agent 规则分区，规则写法同 .gitignore。匹配的项进入 Agent 区，以 ! 开头的行把匹配项送回 Human 区，多行匹配时以最后一行为准。没有规则匹配的项跟随所在文件夹。',
-    patternHelp: '规则示例',
+    propertyDesc: (property) => `属性为 ${property}: agent 的笔记列在智能体区，${property}: human 的列在人工区。移动笔记时会写入这个属性；如果笔记所在的文件夹本来就属于目标区，则删除该属性。更改属性名不会迁移已有笔记；各设备应使用相同名称。`,
+    propertyExamples: (property) => [
+      [`${property}: agent`, '列在智能体区，不论它在哪个文件夹'],
+      [`${property}: human`, '列在人工区，即使所在文件夹属于智能体区'],
+      [`${property.charAt(0).toUpperCase()}${property.slice(1)}: Agent`, '与 agent 相同：属性名和值都不区分大小写'],
+    ],
     patterns: [
       ['AGENTS.md', '任意层级中名为 AGENTS.md 的项：不含斜杠的模式按名称匹配'],
       ['*.prompt.md', '名称以 .prompt.md 结尾的项'],
@@ -326,19 +385,24 @@ const STRINGS = {
       ['Projects/*/Specs', 'Projects 下一层任意文件夹中的 Specs；* 不跨文件夹'],
       ['Projects/**/Specs', 'Projects 下任意层级的 Specs；** 可跨文件夹'],
       ['Logs/', '只匹配名为 Logs 的文件夹：末尾的斜杠表示只匹配文件夹'],
-      ['!/00-System/Templates', '把这个文件夹送回 Human 区'],
+      ['!/00-System/Templates', '把这个文件夹送回人工区'],
       ['# 说明', '注释'],
     ],
     moves: '移动后保存到',
     movesDesc: '移动文件夹或非笔记文件时，会添加或删除一行规则。选“本仓库”时，这一行写入仓库根目录的 .split-explorer，通过 Git 与所有拥有该仓库的人共享；选“仅本设备”时，它留在本设备的规则中。',
     movesChoice: { vault: '本仓库（.split-explorer）', device: '仅本设备' },
-    vaultRules: '本仓库的 Agent 规则',
-    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或 Agent 都能打开它。此框为空时不会创建该文件。',
+    movesExamples: [
+      ['/Projects/Specs', '把文件夹 Projects/Specs 移到智能体区时写入这一行：选“本仓库”写入 .split-explorer，选“仅本设备”写入本设备的规则'],
+      ['!/Projects/Specs/Drafts', '把其中的子文件夹 Drafts 移回人工区时，在同一处写入这一行'],
+      ['/board.canvas', '非笔记文件同样如此；移回原来的区时删除这一行'],
+    ],
+    vaultRules: '本仓库的智能体规则',
+    vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。此框为空时不会创建该文件。',
     vaultNone: '还没有 .split-explorer 文件。',
     vaultCount: (n) => `.split-explorer 中有 ${n} 条规则。`,
     conflict: '.split-explorer 存在 Git 合并冲突。解决之前，冲突两侧的行都会生效。',
     resolve: '保留两侧',
-    rules: '本设备的 Agent 规则',
+    rules: '本设备的智能体规则',
     rulesDesc: '写法相同，保存在本设备的插件设置中，在本仓库的规则之后生效，所以这里的行优先。“移动后保存到”选“仅本设备”时，移动会写在这里。',
     shareName: '共享本设备的规则',
     share: '移入本仓库的规则',
@@ -348,28 +412,43 @@ const STRINGS = {
     checkPlaceholder: 'Projects/Specs',
     explain: {
       missing: '这个路径下没有文件或文件夹。',
-      hidden: 'Obsidian 没有把这个隐藏项收入仓库；可以在“隐藏文件夹”中选择显示它。',
+      protected: '始终隐藏：Split Explorer 不会把 Git 数据、Obsidian 的设置和回收站、它自己的更改历史、.DS_Store 和 Thumbs.db 收入仓库。',
+      hiddenOff: '隐藏：本设备关闭了“显示隐藏项”，“隐藏项”中也没有选择显示它。',
+      hiddenLine: (line) => `隐藏：本设备“隐藏项”中的 ${line} 这一行隐藏了它。`,
       pending: (section) => `${section}：正在移到这里。`,
       property: (section, property, value) => `${section}：它的属性 ${property}: ${value}。`,
       rule: (section, rule, where, line) => `${section}：${where}第 ${line} 行的规则 ${rule}。`,
       folder: (section, folder, rule, where, line) => `${section}，跟随所在文件夹 ${folder}：${where}第 ${line} 行的规则 ${rule}。`,
-      default: 'Human：没有属性或规则指定它或它上层的文件夹。',
+      hidden: (section) => `${section}：没有属性或规则指定时，默认显示的隐藏项列在${section}区。`,
+      hiddenFolder: (section, folder) => `${section}，跟随所在的隐藏文件夹 ${folder}：没有属性或规则指定时，默认显示的隐藏项列在${section}区。`,
+      listed: (section, item) => `${section}：“隐藏项”中的一行列出了 ${item}，所以它跟随所在文件夹，而不使用隐藏项的默认分区；也没有属性或规则指定它。`,
+      default: '人工：没有属性或规则指定它或它上层的文件夹。',
     },
     where: { vault: '本仓库规则', device: '本设备规则' },
-    groupHidden: '隐藏文件夹',
-    hiddenIntro: 'Obsidian 不显示名称以点开头的文件和文件夹，例如 .claude 或 .github。选择要在本设备上显示的项后，它们会像其他文件夹一样出现在列表中并参与分区。',
+    groupHidden: '隐藏项',
+    hiddenIntro: '在“显示隐藏项”之外为本设备设置例外。选择“显示在智能体区”或“显示在人工区”后，即使关闭开关，该文件夹也列在对应的区；选择“隐藏”则不显示；“默认”跟随开关。',
+    hiddenProtected: (config) => `始终隐藏：.git、${config}、.trash、.split-explorer-history、.DS_Store 和 Thumbs.db。它们存放 Git 数据、设置、已删除的文件、更改历史和系统文件，不应被其他插件收录或修改。`,
     hiddenNone: '仓库根目录下没有隐藏文件夹。',
-    hiddenChoice: { hidden: '隐藏', [AGENT]: '显示在 Agent 区', [HUMAN]: '显示在 Human 区' },
+    hiddenChoice: { hidden: '隐藏', [AGENT]: '显示在智能体区', [HUMAN]: '显示在人工区' },
+    hiddenDefaultChoice: { [AGENT]: '默认（智能体区）', [HUMAN]: '默认（人工区）', hidden: '默认（隐藏）' },
     hiddenGit: 'Git 自身的数据，始终隐藏。',
     hiddenConfig: 'Obsidian 的设置文件夹，始终隐藏。',
     hiddenHistory: 'Split Explorer 的更改历史，始终隐藏。',
-    hiddenList: '要显示的隐藏项',
-    hiddenListDesc: '每行一个名称或路径，写法同 Agent 规则：.github 显示所有名为 .github 的文件夹，/Projects/App/.vscode 只显示这一个，以 ! 开头的行重新隐藏匹配项。隐藏文件夹里的隐藏文件夹需要单独写一行。上方的选择也会在这里添加对应的行。',
+    hiddenTrash: 'Obsidian 存放已删除文件的回收站，始终隐藏。',
+    hiddenList: '隐藏项模式',
+    hiddenListDesc: '每行一个名称或路径，写法同智能体规则。以 ! 开头的行让隐藏项中与它匹配的项目连同其中的全部内容不再显示；不带 ! 的行即使在关闭“显示隐藏项”时也会显示匹配项，这样列出的项目像以前一样由规则和所在文件夹决定分区，不使用默认分区。上方的选择也会在这里添加对应的行。',
+    hiddenListExamples: [
+      ['!.venv', '隐藏任意层级中所有名为 .venv 的文件夹'],
+      ['!node_modules', '排除隐藏文件夹里的依赖文件夹，例如 .pi/node_modules'],
+      ['/.github', '即使关闭“显示隐藏项”，也显示 .github'],
+      ['!/Projects/App/.vscode', '只隐藏这一个文件夹'],
+    ],
     hiddenNote: '已显示文件夹中的笔记会像其他笔记一样出现在搜索、关系图谱和链接中。JSON、YAML 等 Obsidian 无法打开的文件，只有开启“文件与链接 → 检测所有类型文件”后才会列出。',
-    hiddenUnsupported: '当前版本的 Obsidian 不允许 Split Explorer 显示隐藏文件夹。',
+    hiddenUnsupported: '当前版本的 Obsidian 不允许 Split Explorer 显示隐藏项。',
     groupHistory: '历史',
     history: '记录更改历史',
-    historyDesc: '把每次移动、规则编辑、撤销和恢复记录在仓库根目录的 .split-explorer-history 中，每台设备每月一个文件。Git 会像对待其他文件一样同步它，因此每台设备都能撤销更改或恢复以前的分区。',
+    historyDesc: '开启：每次移动、规则编辑、撤销和恢复都保存在 .split-explorer-history 中，任何设备都能撤销；关闭：不再记录新的更改，也无法撤销或恢复。',
+    historyIntro: '更改记录在仓库根目录的 .split-explorer-history 中，每台设备每月一个文件。Git 会像对待其他文件一样同步它，因此每台设备都能撤销更改或恢复以前的分区。',
     author: '你在历史中的名字',
     authorDesc: (id) => `显示在本设备所做的更改旁，例如你的 GitHub 账号。不填写时，历史中显示本设备的 ID：${id}。`,
     historyOpen: '查看历史',
@@ -651,37 +730,64 @@ function isHiddenPath(path) {
   return String(path).split('/').some((name) => name.startsWith('.'));
 }
 
+// The folder a path is in, or '' at the vault root.
+function parentOf(path) {
+  const slash = String(path).lastIndexOf('/');
+  return slash < 0 ? '' : path.slice(0, slash);
+}
+
 // The show list's patterns: a match shows a hidden item and a `!` line hides it again. A
 // trailing slash makes no difference, since a path's last name may be a file or a folder.
 function parseShowList(lines) {
   return parseRules(lines.map((line) => String(line).trim().replace(/\/+$/, '')));
 }
 
-// Whether a hidden path may enter the vault: never inside .git, the configuration folder or
-// the history; otherwise each name on the way that starts with a dot needs a matching line.
-function hiddenShown(path, rules, configDir) {
-  if (!safeVaultPath(path)) return false;
-  const names = path.split('/');
-  const lower = path.toLowerCase();
+// Whether a path is one Split Explorer never shows, whatever the settings say: .git,
+// .DS_Store and Thumbs.db at any depth, the configuration folder, and the history and
+// Obsidian's trash at the vault root. Case does not matter, so .GIT cannot get past it.
+function protectedPath(path, configDir) {
+  const names = String(path).split('/');
+  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return true;
+  const lower = String(path).toLowerCase();
   const config = configDir?.toLowerCase().replace(/\/+$/, '');
-  if (names.some((name) => NEVER_SHOWN.has(name.toLowerCase()))) return false;
-  if (config && (lower === config || lower.startsWith(`${config}/`))) return false;
-  if (names[0].toLowerCase() === HISTORY_DIR) return false;
-  for (let index = 0; index < names.length; index++) {
-    if (!names[index].startsWith('.')) continue;
-    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
-    if (ruleSection(rules, item) !== AGENT) return false;
-  }
-  return true;
+  if (config && (lower === config || lower.startsWith(`${config}/`))) return true;
+  const root = names[0].toLowerCase();
+  return root === HISTORY_DIR || root === TRASH_DIR;
 }
 
-// The show list after showing or hiding the item at `path`: lines naming exactly that path
-// go, and one is added when the remaining lines would not already do it.
+// Whether a hidden path may enter the vault, and why. Protected and unsafe paths never do.
+// Otherwise each name from the first one that starts with a dot is checked against the show
+// list: a `!` line hides a match and everything in it, a line shows it, and a name with a
+// dot that no line names follows `all`, whether Show hidden items is on.
+function hiddenVisibility(path, rules, configDir, all = false) {
+  if (!safeVaultPath(path)) return { shown: false, by: 'unsafe' };
+  if (protectedPath(path, configDir)) return { shown: false, by: 'protected' };
+  const names = path.split('/');
+  const first = names.findIndex((name) => name.startsWith('.'));
+  if (first < 0) return { shown: true, by: 'shown' };   // not hidden: Obsidian lists it anyway
+  for (let index = first; index < names.length; index++) {
+    const item = { path: names.slice(0, index + 1).join('/'), name: names[index], folder: true };
+    const rule = ruleMatch(rules, item);
+    if (rule?.section === HUMAN) return { shown: false, by: 'line', rule };
+    if (!rule && !all && names[index].startsWith('.')) return { shown: false, by: 'off' };
+  }
+  return { shown: true, by: 'shown' };
+}
+
+function hiddenShown(path, rules, configDir, all = false) {
+  return hiddenVisibility(path, rules, configDir, all).shown;
+}
+
+// The show list after a choice for the item at `path`: lines naming exactly that path go.
+// Then `show` true or false adds a line when the remaining lines would not already show or
+// hide it, so the choice holds whether Show hidden items is on or off; null leaves the item
+// to that switch.
 function linesForShow(lines, path, show) {
   const kept = lines.filter((line) => !isLiteralLineFor(line, path));
+  if (show === null) return kept;
   const item = { path, name: path.split('/').pop(), folder: true };
-  const shown = ruleSection(parseShowList(kept), item) === AGENT;
-  return shown === show ? kept : [...kept, `${show ? '' : '!'}/${path}`];
+  const want = show ? AGENT : HUMAN;
+  return ruleSection(parseShowList(kept), item) === want ? kept : [...kept, `${show ? '' : '!'}/${path}`];
 }
 
 // Obsidian's adapter treats a hidden path as deleted, so it never enters the vault. For the
@@ -1071,9 +1177,10 @@ function toSection(value) {
 // Decides which section every file and folder belongs to, and which folders each section
 // shows. Results are cached until the vault, the rules or a section property changes.
 class Classifier {
-  constructor({ readProperty, isDisplayable }) {
+  constructor({ readProperty, isDisplayable, hiddenDefault = () => null }) {
     this.readProperty = readProperty;     // (TFile) => the raw property value, or undefined
     this.isDisplayable = isDisplayable;   // (TFile) => whether Files shows the file at all
+    this.hiddenDefault = hiddenDefault;   // (item) => the section a hidden item takes by default, or null
     this.rules = [];
     this.pending = new Map();             // item => { section, expect, value, timer }, until the note's property is read back
     this.properties = new WeakMap();      // note => the section its property named when last read
@@ -1115,23 +1222,30 @@ class Classifier {
     return parent && !isRoot(parent) ? this.sectionOf(parent) : HUMAN;
   }
 
+  // Where an item goes when nothing of its own places it: a hidden item shown by default
+  // takes the default section of hidden items, anything else its folder's section.
+  fallbackSection(item) {
+    return this.hiddenDefault(item) ?? this.parentSection(item);
+  }
+
   sectionOf(item) {
     if (!item || isRoot(item)) return HUMAN;
     let section = this.sections.get(item);
     if (!section) {
-      section = this.ownSection(item) ?? this.parentSection(item);
+      section = this.ownSection(item) ?? this.fallbackSection(item);
       this.sections.set(item, section);
     }
     return section;
   }
 
-  // Where a note would be without its own property: its own rules, then its folder.
+  // Where a note would be without its own property: its own rules, then the defaults.
   inheritedSection(item) {
-    return this.ownSection(item, { property: false }) ?? this.parentSection(item);
+    return this.ownSection(item, { property: false }) ?? this.fallbackSection(item);
   }
 
   // What decides an item's section: a pending move, the note's property, a rule for the
-  // item itself, a rule for the nearest folder above it, or nothing, which leaves it Human.
+  // item itself or the nearest folder above it, the default section of the hidden item it
+  // is or is in, or nothing, which leaves it Human.
   explain(item) {
     const section = this.sectionOf(item);
     if (this.pending.has(item)) return { section, by: 'pending' };
@@ -1140,8 +1254,10 @@ class Classifier {
       if (value) return { section, by: 'property', value };
     }
     for (let level = item; level && !isRoot(level); level = level.parent) {
+      const folder = level === item ? null : level.path;
       const rule = ruleMatch(this.rules, describe(level));
-      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder: level === item ? null : level.path };
+      if (rule) return { section, by: level === item ? 'rule' : 'folder', rule, folder };
+      if (this.hiddenDefault(level)) return { section, by: 'hidden', folder };
     }
     return { section, by: 'default' };
   }
@@ -1364,8 +1480,8 @@ class PathSuggest extends AbstractInputSuggest {
 
 class SplitExplorerPlugin extends Plugin {
   async onload() {
-    setLanguage(moment?.locale());
     this.settings = sanitizeSettings(await this.loadData());
+    setLanguage(this.settings.language === 'auto' ? moment?.locale() : this.settings.language);
     this.savedSettings = sanitizeSettings(this.settings);
     this.settingsWrite = Promise.resolve(true);
     this.deviceId = this.loadDeviceId();
@@ -1373,6 +1489,7 @@ class SplitExplorerPlugin extends Plugin {
       readProperty: (file) => propertyValue(this.app.metadataCache.getFileCache(file)?.frontmatter, this.settings.property),
       isDisplayable: (file) => this.app.viewRegistry.isExtensionRegistered(file.extension)
         || Boolean(this.app.vault.getConfig('showUnsupportedFiles')),
+      hiddenDefault: (item) => this.hiddenDefaultSection(item.path),
     });
     this.vaultText = await this.readVaultRules();   // the text of .split-explorer, or null
     this.persistedVaultText = this.vaultText;
@@ -1798,8 +1915,8 @@ class SplitExplorerPlugin extends Plugin {
 
   /* ----- Hidden files and folders ----- */
 
-  // Wraps the adapter's reconcileDeletion before the layout is ready, so that hidden items
-  // that the show list names enter the vault whenever Obsidian looks at them.
+  // Wraps the adapter's reconcileDeletion before the layout is ready, so that the hidden
+  // items this device shows enter the vault whenever Obsidian looks at them.
   installHidden() {
     const adapter = this.app.vault.adapter;
     this.showRules = parseShowList(this.settings.hidden);
@@ -1817,13 +1934,42 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   showsHidden(path) {
-    return this.hiddenActive !== false && hiddenShown(path, this.showRules, this.app.vault.configDir);
+    return this.hiddenActive !== false && this.hiddenVisibility(path).shown;
   }
 
-  // Brings the vault in line with the show list: hidden items it no longer names leave the
-  // vault, and named ones on disk enter it with what they contain. Runs one at a time.
+  // Whether a hidden path is shown on this device, and if not, why.
+  hiddenVisibility(path) {
+    return hiddenVisibility(path, this.showRules ?? [], this.app.vault.configDir, this.settings.showHidden);
+  }
+
+  // The section a hidden item is listed in when no property or rule places it. It applies
+  // while Show hidden items is on, to the outermost item whose name starts with a dot, so
+  // that what is inside follows it, and only when no line of the show list names the item:
+  // a listed item keeps the meaning its line always had, placed by its rules and folder.
+  hiddenDefaultSection(path) {
+    if (!this.settings.showHidden) return null;
+    const name = String(path).split('/').pop();
+    if (!name.startsWith('.') || isHiddenPath(parentOf(path))) return null;
+    if (ruleSection(this.showRules ?? [], { path, name, folder: true }) === AGENT) return null;
+    return this.settings.hiddenSection;
+  }
+
+  // The outermost hidden item on a path when, with Show hidden items on, a line of the show
+  // list names it: its rules and folder place it then, not the default section.
+  listedHidden(path) {
+    if (!this.settings.showHidden) return null;
+    const names = String(path).split('/');
+    const first = names.findIndex((name) => name.startsWith('.'));
+    if (first < 0) return null;
+    const outer = names.slice(0, first + 1).join('/');
+    return ruleSection(this.showRules ?? [], { path: outer, name: names[first], folder: true }) === AGENT ? outer : null;
+  }
+
+  // Brings the vault in line with the settings: hidden items no longer shown leave the vault,
+  // and shown ones on disk enter it with what they contain. Runs one at a time.
   syncHidden() {
     this.showRules = parseShowList(this.settings.hidden);
+    this.classifier?.invalidate();
     if (!this.hiddenSupported) return this.hiddenSync;
     this.watchWindow();
     this.hiddenSync = this.hiddenSync
@@ -1843,11 +1989,17 @@ class SplitExplorerPlugin extends Plugin {
       if (vault.getAbstractFileByPath(item.path) !== item) continue;   // gone with its folder
       await adapter.queue(() => this.reconcileDeletion.call(adapter, adapter.getRealPath(item.path), item.path, true));
     }
-    if (this.showRules.length === 0) return;
-    // Lines for items at the vault root need only the root; others need every folder.
-    const deep = this.showRules.some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
-    const folders = deep ? vault.getAllLoadedFiles().filter((item) => item instanceof TFolder) : [vault.getRoot()];
+    if (!this.settings.showHidden && this.showRules.length === 0) return;
+    // Hidden items may be in any folder while Show hidden items is on. Otherwise lines for
+    // items at the vault root need only the root, and other lines every folder. Shown hidden
+    // folders are always read again: a `!` line taken away may have hidden something in them.
+    const deep = this.settings.showHidden
+      || this.showRules.some((rule) => !rule.anchored || rule.text.replace(/^!?\s*\/*/, '').includes('/'));
+    const folders = vault.getAllLoadedFiles()
+      .filter((item) => item instanceof TFolder && (deep || isRoot(item) || isHiddenPath(item.path)));
     for (const folder of folders) {
+      // Inside a hidden folder every name is hidden, with or without a dot of its own.
+      const inside = !isRoot(folder) && isHiddenPath(folder.path);
       let names;
       try {
         names = await adapter.fsPromises.readdir(adapter.getFullPath(folder.path));
@@ -1855,7 +2007,7 @@ class SplitExplorerPlugin extends Plugin {
         continue;
       }
       for (const name of names) {
-        if (!name.startsWith('.')) continue;
+        if (!inside && !name.startsWith('.')) continue;
         const path = normalizePath(isRoot(folder) ? name : `${folder.path}/${name}`);
         if (!this.showsHidden(path) || this.vaultItem(path)) continue;
         await adapter.queue(() => adapter.reconcileInternalFile(path));
@@ -1868,9 +2020,9 @@ class SplitExplorerPlugin extends Plugin {
     this.hiddenActive = false;
     if (!this.hiddenSupported || !this.reconcileDeletion) return;
     const adapter = this.app.vault.adapter, original = this.reconcileDeletion;
+    // Removing the outermost hidden items takes everything inside them along.
     const hidden = this.app.vault.getAllLoadedFiles()
-      .filter((item) => isHiddenPath(item.path))
-      .sort((a, b) => a.path.length - b.path.length);
+      .filter((item) => isHiddenPath(item.path) && !isHiddenPath(parentOf(item.path)));
     for (const item of hidden) {
       adapter.queue(() => original.call(adapter, adapter.getRealPath(item.path), item.path, true))
         .catch((error) => console.error('Split Explorer: could not hide', item.path, error));
@@ -1887,14 +2039,45 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // Hides a root folder, or shows it in a section, which may also move it there.
+  // Sets a root folder to Default, Hidden or a section. Hidden and a section are lines of the
+  // show list, so they hold whether Show hidden items is on or off; a section may also move
+  // the folder there. Default drops the folder's own lines, in the show list and the rules.
   async setHiddenFolder(path, choice) {
-    const show = choice !== 'hidden';
-    await this.updateSettings({ hidden: linesForShow(this.settings.hidden, path, show) });
-    if (!show) return;
+    const show = choice === 'default' ? null : choice !== 'hidden';
+    const saved = await this.updateSettings({ hidden: linesForShow(this.settings.hidden, path, show) });
+    if (!saved || choice === 'hidden') return;
     await this.hiddenSync;
     const folder = this.vaultItem(path);
-    if (folder && this.classifier.sectionOf(folder) !== choice) await this.moveItems([folder], choice);
+    if (!folder) return;
+    if (choice !== 'default') {
+      if (this.classifier.sectionOf(folder) !== choice) await this.moveItems([folder], choice);
+      return;
+    }
+    const named = (line) => isLiteralLineFor(line, path);
+    if (!splitText(this.vaultText).some(named) && !this.settings.rules.some(named)) return;
+    const others = sourcedLines(this.vaultText, this.settings.rules).filter((line) => !named(line.text));
+    await this.moveItems([folder], ruleSection(parseRules(others), describe(folder)) ?? this.classifier.fallbackSection(folder));
+  }
+
+  // What a root folder's choice shows: Hidden; Default when nothing sets it apart from the
+  // defaults; or else the section it is listed in.
+  hiddenChoice(path) {
+    const line = ruleSection(this.showRules ?? [], { path, name: path.split('/').pop(), folder: true });
+    if (!this.showsHidden(path)) return line === HUMAN || this.settings.showHidden ? 'hidden' : 'default';
+    const section = this.sectionOfPath(path);
+    return line !== AGENT && section === this.hiddenDefaultSection(path) ? 'default' : section;
+  }
+
+  // The files each section lists, and the hidden folders and files that are listed.
+  sectionCounts() {
+    const counts = { [AGENT]: 0, [HUMAN]: 0, hidden: 0 };
+    for (const item of this.app.vault.getAllLoadedFiles()) {
+      if (isRoot(item)) continue;
+      const listed = item instanceof TFolder || this.classifier.isDisplayable(item);
+      if (listed && isHiddenPath(item.path)) counts.hidden += 1;
+      if (listed && item instanceof TFile) counts[this.classifier.sectionOf(item)] += 1;
+    }
+    return counts;
   }
 
   vaultItem(path) {
@@ -1902,11 +2085,13 @@ class SplitExplorerPlugin extends Plugin {
     return item instanceof TFile || item instanceof TFolder ? item : null;
   }
 
-  // The section of an item, or for a root folder not in the vault yet, the one rules give it.
+  // The section of an item, or for a root folder not in the vault yet, the one rules or the
+  // defaults give it.
   sectionOfPath(path) {
     const item = this.vaultItem(path);
     if (item) return this.classifier.sectionOf(item);
-    return ruleSection(this.classifier.rules, { path, name: path.split('/').pop(), folder: true }) ?? HUMAN;
+    return ruleSection(this.classifier.rules, { path, name: path.split('/').pop(), folder: true })
+      ?? this.hiddenDefaultSection(path) ?? HUMAN;
   }
 
   /* ----- Moving between sections ----- */
@@ -1943,7 +2128,7 @@ class SplitExplorerPlugin extends Plugin {
 
   // Sets the line for an item, noting in `rules` which rules changed.
   moveByRule(item, section, rules = { vault: false, device: false }) {
-    const parent = this.classifier.parentSection(item);
+    const parent = this.classifier.fallbackSection(item);
     let device;
     if (this.settings.moves === 'vault') {
       const next = vaultRulesForMove(this.vaultText, this.settings.rules, describe(item), section, parent);
@@ -2249,14 +2434,16 @@ class SplitExplorerPlugin extends Plugin {
   }
 
   async updateSettings(change) {
-    const hidden = this.settings.hidden;
+    const { hidden, showHidden } = this.settings;
     Object.assign(this.settings, change);
     this.settings = sanitizeSettings(this.settings);
+    this.showRules = parseShowList(this.settings.hidden);   // the default section of hidden items reads it
     this.classifier.properties = new WeakMap();
     this.classifier.setRules(this.allRules());
     const saved = await this.persistSettings();
+    setLanguage(this.settings.language === 'auto' ? moment?.locale() : this.settings.language);
     this.refresh();
-    if (!sameLines(hidden, this.settings.hidden)) await this.syncHidden();
+    if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden();
     return saved;
   }
 
@@ -2715,10 +2902,15 @@ class SplitExplorerPlugin extends Plugin {
 
 /* ---------- Settings tab ---------- */
 
-// A titled group of settings; Obsidian 1.11 and later draw it as one card.
-function settingGroup(containerEl, heading) {
+// A titled group of settings; Obsidian 1.11 and later draw it as one card. `cls` marks the
+// group, so that the core features can stand apart.
+function settingGroup(containerEl, heading, cls = null) {
   if (typeof SettingGroup === 'function') {
     const group = new SettingGroup(containerEl).setHeading(heading);
+    if (cls) {
+      if (typeof group.addClass === 'function') group.addClass(cls);
+      else group.groupEl?.addClass?.(cls);
+    }
     return (build) => {
       let added;
       group.addSetting((setting) => {
@@ -2728,12 +2920,36 @@ function settingGroup(containerEl, heading) {
       return added;
     };
   }
-  new Setting(containerEl).setName(heading).setHeading();
+  const parent = cls ? containerEl.createDiv({ cls }) : containerEl;
+  new Setting(parent).setName(heading).setHeading();
   return (build) => {
-    const setting = new Setting(containerEl);
+    const setting = new Setting(parent);
     build(setting);
     return setting;
   };
+}
+
+// Below a setting's explanation: its default value, given as `value` text or as `codes`,
+// then examples folded away, each a pattern or value with what it does.
+function addHelp(el, { value = '', codes = null, examples = [], open = false }) {
+  const line = el.createDiv({ cls: 'split-explorer-default' });
+  line.appendText(T.defaultIs);
+  if (codes) {
+    codes.forEach((code, index) => {
+      if (index) line.appendText(' ');
+      line.createEl('code', { text: code });
+    });
+  } else line.appendText(value);
+  if (examples.length === 0) return;
+  const details = el.createEl('details', { cls: 'split-explorer-help' });
+  details.open = open;
+  details.createEl('summary', { text: T.examples });
+  const table = details.createEl('table');
+  for (const [example, meaning] of examples) {
+    const row = table.createEl('tr');
+    row.createEl('td').createEl('code', { text: example });
+    row.createEl('td', { text: meaning });
+  }
 }
 
 class SplitExplorerSettingTab extends PluginSettingTab {
@@ -2745,19 +2961,21 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.saves = new Set();
   }
 
+  // A status card and the core features first; then classification, hidden items, history
+  // and Git; the language last.
   display() {
     const { containerEl } = this;
     const scroll = containerEl.scrollTop;
     this.cancelSaves(true);
     containerEl.empty();
     containerEl.addClass('split-explorer-settings');
-    this.renderIntro(containerEl);
-    this.renderSections(containerEl);
-    this.renderNotes(containerEl);
-    this.renderRules(containerEl);
+    this.renderStatus(containerEl);
+    this.renderCore(containerEl);
+    this.renderClassification(containerEl);
     this.renderHidden(containerEl);
     this.renderHistory(containerEl);
     this.renderGit(containerEl);
+    this.renderLanguage(containerEl);
     containerEl.scrollTop = scroll;
   }
 
@@ -2768,24 +2986,33 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     super.hide?.();
   }
 
-  renderIntro(containerEl) {
+  // Whether the split is on, where the Agent section is, and what each section lists.
+  renderStatus(containerEl) {
     const { plugin } = this;
-    const head = containerEl.createDiv({ cls: 'split-explorer-head' });
-    head.createEl('p', { cls: 'setting-item-description', text: T.intro });
-    const status = head.createDiv({ cls: 'split-explorer-status' });
+    const card = containerEl.createDiv({ cls: 'split-explorer-status' });
+    const head = card.createDiv({ cls: 'split-explorer-status-head' });
+    head.createSpan({ cls: plugin.splitActive ? 'split-explorer-status-dot is-on' : 'split-explorer-status-dot' });
+    head.createSpan({ text: plugin.splitActive ? T.statusOn(T.place[plugin.settings.position]) : T.statusOff });
+    const counts = plugin.sectionCounts();
+    const stats = card.createDiv({ cls: 'split-explorer-stats' });
+    const stat = (value, label) => {
+      const tile = stats.createDiv({ cls: 'split-explorer-stat' });
+      tile.createDiv({ cls: 'split-explorer-stat-value', text: value.toLocaleString() });
+      tile.createDiv({ cls: 'split-explorer-stat-label', text: label });
+    };
     if (plugin.splitActive) {
-      const counts = { [AGENT]: 0, [HUMAN]: 0 };
-      for (const file of plugin.app.vault.getFiles()) {
-        if (plugin.classifier.isDisplayable(file)) counts[plugin.classifier.sectionOf(file)] += 1;
-      }
-      status.createDiv({ text: T.statusOn(T.place[plugin.settings.position]) });
-      status.createDiv({ cls: 'setting-item-description', text: T.statusCounts(counts[AGENT], counts[HUMAN]) });
-    } else status.createDiv({ text: T.statusOff });
+      stat(counts[AGENT], T.statAgent);
+      stat(counts[HUMAN], T.statHuman);
+    }
+    if (plugin.hiddenSupported) stat(counts.hidden, T.statHidden);
+    if (!stats.hasChildNodes()) stats.remove();
+    card.createDiv({ cls: 'split-explorer-small', text: T.intro });
   }
 
-  renderSections(containerEl) {
+  // The switches that change what the explorer shows, set apart from the advanced settings.
+  renderCore(containerEl) {
     const { plugin } = this;
-    const add = settingGroup(containerEl, T.groupSections);
+    const add = settingGroup(containerEl, T.groupCore, 'split-explorer-core');
     add((setting) => setting
       .setName(T.split)
       .setDesc(T.splitDesc)
@@ -2794,6 +3021,33 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         else plugin.hideAgentSection();
         this.display();
       })));
+    add((setting) => {
+      setting.setName(T.showHidden).setDesc(plugin.hiddenSupported ? T.showHiddenDesc : T.hiddenUnsupported);
+      if (!plugin.hiddenSupported) return;
+      setting.addDropdown((dropdown) => dropdown
+        .addOptions(T.hiddenSectionChoice)
+        .setValue(plugin.settings.hiddenSection)
+        .setDisabled(!plugin.settings.showHidden)
+        .onChange(async (value) => {
+          await plugin.updateSettings({ hiddenSection: value });
+          this.display();
+        }));
+      setting.addToggle((toggle) => toggle.setValue(plugin.settings.showHidden).onChange(async (value) => {
+        await plugin.updateSettings({ showHidden: value });
+        this.display();
+      }));
+    });
+    add((setting) => setting
+      .setName(T.history)
+      .setDesc(T.historyDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.history).onChange(async (value) => {
+        await plugin.updateSettings({ history: value });
+        this.display();
+      })));
+    add((setting) => setting
+      .setName(T.labels)
+      .setDesc(T.labelsDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))));
     add((setting) => setting
       .setName(T.position)
       .setDesc(T.positionDesc)
@@ -2805,50 +3059,45 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           await plugin.placeAgentSection();
           this.display();
         })));
-    add((setting) => setting
-      .setName(T.labels)
-      .setDesc(T.labelsDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))));
   }
 
-  renderNotes(containerEl) {
+  // The property and the rules that decide where items are listed, and a check for any path.
+  renderClassification(containerEl) {
     const { plugin } = this;
-    const add = settingGroup(containerEl, T.groupNotes);
+    const add = settingGroup(containerEl, T.groupClassify);
     add((setting) => {
-      setting.setName(T.property).setDesc(T.propertyDesc(plugin.settings.property));
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(T.classifyIntro);
+    });
+    add((setting) => {
+      setting.setName(T.property);
+      // Drawn again in place after a save, so that the text box keeps its focus.
+      const help = setting.descEl.createDiv();
+      const draw = () => {
+        const open = help.querySelector('details')?.open ?? false;
+        help.empty();
+        help.createDiv({ text: T.propertyDesc(plugin.settings.property) });
+        addHelp(help, { codes: [DEFAULTS.property], examples: T.propertyExamples(plugin.settings.property), open });
+      };
+      draw();
       const save = this.deferSave(async (value) => {
         await plugin.updateSettings({ property: value.trim() || DEFAULTS.property });
-        setting.setDesc(T.propertyDesc(plugin.settings.property));
+        draw();
       }, 500);
       setting.addText((text) => text.setPlaceholder(DEFAULTS.property).setValue(plugin.settings.property).onChange(save));
     });
-  }
-
-  renderRules(containerEl) {
-    const { plugin } = this;
-    const add = settingGroup(containerEl, T.groupRules);
     add((setting) => {
-      setting.settingEl.addClass('split-explorer-text');
-      setting.setDesc(T.rulesIntro);
-      const details = setting.descEl.createEl('details', { cls: 'split-explorer-help' });
-      details.createEl('summary', { text: T.patternHelp });
-      const table = details.createEl('table');
-      for (const [pattern, meaning] of T.patterns) {
-        const row = table.createEl('tr');
-        row.createEl('td').createEl('code', { text: pattern });
-        row.createEl('td', { text: meaning });
-      }
-    });
-    add((setting) => setting
-      .setName(T.moves)
-      .setDesc(T.movesDesc)
-      .addDropdown((dropdown) => dropdown
+      setting.setName(T.moves).setDesc(T.movesDesc);
+      addHelp(setting.descEl, { value: T.movesChoice[DEFAULTS.moves], examples: T.movesExamples });
+      setting.addDropdown((dropdown) => dropdown
         .addOptions(T.movesChoice)
         .setValue(plugin.settings.moves)
-        .onChange((value) => plugin.updateSettings({ moves: value }))));
+        .onChange((value) => plugin.updateSettings({ moves: value })));
+    });
 
     add((setting) => {
       setting.setName(T.vaultRules).setDesc(T.vaultRulesDesc).setClass('split-explorer-rules');
+      addHelp(setting.descEl, { value: T.defaultNoFile, examples: VAULT_EXAMPLES.map((index) => T.patterns[index]) });
       this.draftArea(setting, 'vault', plugin.vaultText, 8);
       const status = setting.controlEl.createDiv({ cls: 'split-explorer-rule-status' });
       if (plugin.vaultConflict) {
@@ -2865,6 +3114,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
 
     add((setting) => {
       setting.setName(T.rules).setDesc(T.rulesDesc).setClass('split-explorer-rules');
+      addHelp(setting.descEl, { codes: DEFAULTS.rules, examples: DEVICE_EXAMPLES.map((index) => T.patterns[index]) });
       this.draftArea(setting, 'device', plugin.settings.rules, 6);
     });
     const count = plugin.settings.rules.filter((line) => !line.startsWith('#')).length;
@@ -2889,10 +3139,20 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     });
   }
 
+  // Why an item is listed where it is, or for a hidden item outside the vault, why it is not shown.
   explainPath(path) {
     const { plugin } = this;
-    const item = plugin.vaultItem(normalizePath(path.replace(/\/+$/, '')));
-    if (!item) return isHiddenPath(path) ? T.explain.hidden : T.explain.missing;
+    const clean = normalizePath(path.replace(/\/+$/, ''));
+    const item = plugin.vaultItem(clean);
+    if (!item) {
+      if (!isHiddenPath(clean)) return T.explain.missing;
+      if (!plugin.hiddenSupported) return T.hiddenUnsupported;
+      const visibility = plugin.hiddenVisibility(clean);
+      if (visibility.by === 'protected') return T.explain.protected;
+      if (visibility.by === 'line') return T.explain.hiddenLine(visibility.rule.text);
+      if (visibility.by === 'off') return T.explain.hiddenOff;
+      return T.explain.missing;
+    }
     const reason = plugin.classifier.explain(item);
     const section = T.section[reason.section];
     const where = (rule) => T.where[rule.source] ?? T.where.device;
@@ -2901,16 +3161,25 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       case 'property': return T.explain.property(section, plugin.settings.property, reason.value);
       case 'rule': return T.explain.rule(section, reason.rule.text, where(reason.rule), reason.rule.line);
       case 'folder': return T.explain.folder(section, reason.folder, reason.rule.text, where(reason.rule), reason.rule.line);
-      default: return T.explain.default;
+      case 'hidden': return reason.folder ? T.explain.hiddenFolder(section, reason.folder) : T.explain.hidden(section);
+      default: {
+        const listed = plugin.listedHidden(item.path);
+        return listed ? T.explain.listed(section, listed) : T.explain.default;
+      }
     }
   }
 
+  // This device's exceptions to Show hidden items: a choice per hidden folder at the vault
+  // root, and pattern lines for anything deeper.
   renderHidden(containerEl) {
     const { plugin } = this;
     const add = settingGroup(containerEl, T.groupHidden);
     add((setting) => {
       setting.settingEl.addClass('split-explorer-text');
       setting.setDesc(plugin.hiddenSupported ? T.hiddenIntro : T.hiddenUnsupported);
+      if (plugin.hiddenSupported) {
+        setting.descEl.createDiv({ cls: 'split-explorer-small', text: T.hiddenProtected(plugin.app.vault.configDir || '.obsidian') });
+      }
     });
     if (!plugin.hiddenSupported) return;
     // The folders are read from disk, so their rows arrive later, in this row's place.
@@ -2918,23 +3187,32 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     plugin.hiddenRootFolders().then((names) => {
       if (!anchor.settingEl.isConnected) return;
       const insert = (build) => anchor.settingEl.before(add(build).settingEl);
-      const configDir = plugin.app.vault.configDir?.toLowerCase();
+      const configDir = plugin.app.vault.configDir;
       const never = (name) => {
-        if (name.toLowerCase() === configDir) return T.hiddenConfig;
-        if (name.toLowerCase() === HISTORY_DIR) return T.hiddenHistory;
-        return NEVER_SHOWN.has(name.toLowerCase()) ? T.hiddenGit : null;
+        const lower = name.toLowerCase();
+        if (lower === configDir?.toLowerCase()) return T.hiddenConfig;
+        if (lower === HISTORY_DIR) return T.hiddenHistory;
+        if (lower === TRASH_DIR) return T.hiddenTrash;
+        if (lower === '.git') return T.hiddenGit;
+        return protectedPath(name, configDir) ? T.explain.protected : null;
+      };
+      // Default names what the folder gets without an exception: Show hidden items decides.
+      const options = {
+        default: T.hiddenDefaultChoice[plugin.settings.showHidden ? plugin.settings.hiddenSection : 'hidden'],
+        [AGENT]: T.hiddenChoice[AGENT],
+        [HUMAN]: T.hiddenChoice[HUMAN],
+        hidden: T.hiddenChoice.hidden,
       };
       for (const name of names) {
         if (never(name)) {
           insert((setting) => setting.setName(name).setDesc(never(name)).setDisabled(true));
           continue;
         }
-        const value = plugin.showsHidden(name) ? plugin.sectionOfPath(name) : 'hidden';
         insert((setting) => setting
           .setName(name)
           .addDropdown((dropdown) => dropdown
-            .addOptions(T.hiddenChoice)
-            .setValue(value)
+            .addOptions(options)
+            .setValue(plugin.hiddenChoice(name))
             .onChange(async (choice) => {
               await plugin.setHiddenFolder(name, choice);
               this.display();
@@ -2945,6 +3223,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     });
     add((setting) => {
       setting.setName(T.hiddenList).setDesc(T.hiddenListDesc).setClass('split-explorer-rules');
+      addHelp(setting.descEl, { value: T.defaultEmpty, examples: T.hiddenListExamples });
       this.draftArea(setting, 'hidden', plugin.settings.hidden, 4);
     });
     add((setting) => {
@@ -2953,16 +3232,15 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     });
   }
 
+  // Tools for the change history; the switch that keeps it is among the core features.
   renderHistory(containerEl) {
     const { plugin } = this;
     const add = settingGroup(containerEl, T.groupHistory);
-    add((setting) => setting
-      .setName(T.history)
-      .setDesc(T.historyDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.history).onChange(async (value) => {
-        await plugin.updateSettings({ history: value });
-        this.display();
-      })));
+    add((setting) => {
+      setting.settingEl.addClass('split-explorer-text');
+      setting.setDesc(T.historyIntro);
+      if (!plugin.settings.history) setting.descEl.createDiv({ cls: 'split-explorer-warning', text: T.historyOffNote });
+    });
     add((setting) => setting
       .setName(T.author)
       .setDesc(T.authorDesc(plugin.deviceId))
@@ -3018,6 +3296,17 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         this.display();
       }));
     });
+  }
+
+  // The interface language, in a small row at the end of the page.
+  renderLanguage(containerEl) {
+    const footer = containerEl.createDiv({ cls: 'split-explorer-footer' });
+    new Setting(footer).setName(T.language).setDesc(T.languageDesc)
+      .addDropdown((dropdown) => dropdown.addOptions(T.languageChoice).setValue(this.plugin.settings.language)
+        .onChange(async (value) => {
+          await this.plugin.updateSettings({ language: value });
+          this.display();
+        }));
   }
 
   deferSave(callback, delay) {

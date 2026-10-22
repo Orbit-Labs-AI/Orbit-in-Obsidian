@@ -18,7 +18,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
-| [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动；还能显示 `.claude` 等隐藏文件夹，并通过可由 Git 同步的历史撤销更改、恢复已保存的分区 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
+| [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动；`.claude` 等隐藏项默认显示在 Agent 区，并可通过可由 Git 同步的历史撤销更改、恢复已保存的分区 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
 | [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
 | [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown／斜杠决策、成员提案、具名选票／Other 及明确确认后应用的结论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) · [English](Obsidian/orbit-decisions/README.md) |
@@ -26,7 +26,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
-| [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 固定的活动 TTFT、排除 TTFT 的解码速度估计、实时已观测流速率及会话用量／费用；完整数值测量保存在 Pi 会话中 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
+| [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，单列只有用量的 subagent 报告 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi 版本恰好为 1.3.0 | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
@@ -79,7 +79,7 @@ cd Orbit-Tools/Obsidian/tweet-card
 - **不新建文件夹。** 两个区都显示仓库里真实的文件夹，各自只列出本区的文件以及通往它们的文件夹。
 - **按属性或规则归类。** 带有 `workspace: agent` 的笔记进入 Agent 区；写法同 `.gitignore` 的规则可以把文件夹和其他文件送进 Agent 区。其余都在 Human 区。
 - **拖一下就能移动。** 把文件或文件夹从一个列表拖到另一个列表，或右键 → **移到 Agent 区**；磁盘上的文件不会移动。Agent 设置这个属性，就能自己归档笔记。
-- **按需显示隐藏文件夹。** `.claude`、`.agents`、`.github` 等文件夹可以显示在任意一个区。
+- **隐藏项放在 Agent 区。** `.claude`、`.agents`、`.github` 等名称以点开头的文件和文件夹默认显示在 Agent 区；每一项都可以改放到任意一个区，或者隐藏。
 - **可共享、可撤销。** 仓库规则保存在 `.split-explorer`，更改记录和还原点保存在 `.split-explorer-history/`。用 Git 跟踪这些文件即可共享；撤销会保护后来的编辑，恢复前会显示预览。
 - **仍是 Obsidian 的文件列表。** 排序、筛选框、拖放、重命名和 Iconic 图标在两个区都可用。
 
@@ -115,9 +115,9 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 ### Pi Metrics
 
-本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
+本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。0.0.6 版增加性能优先单行布局，以及显式接入的子／其他智能体 TTFT／TPS。自带 subagent 详情只有用量、没有请求时钟；调度器接入文档所述桥接前，这些报告仍只显示用量，绝不用父工具总耗时替代。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
 
-需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.5`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.5) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
+需要 Pi 1.1.0+ 和 Node.js 22.19+；依赖由 Pi 提供，无需 npm install 或构建。版本 [`0.0.6`](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/pi-metrics-v0.0.6) 通过 GitHub Release 分发；包保持 private，未发布到 npm。在仓库根目录试用一次：
 
 ```sh
 pi -e ./Pi/pi-metrics/index.ts
@@ -234,7 +234,7 @@ npm audit --omit=dev
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-collab`（六个 Orbit 协作插件及其核心）。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

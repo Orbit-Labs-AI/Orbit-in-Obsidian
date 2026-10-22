@@ -1,6 +1,6 @@
 # Tweet Card test record
 
-What was tested for the current release, 0.0.3, and how. Automated tests run with `npm test`. The rendering comparison below shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+What was tested for the current release, 0.0.4, and how. Automated tests run with `npm test`. 0.0.4 adds the *Skip archived notes* switch and changes the default language; the path check was exercised outside Obsidian, as described below. The rendering comparison shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
 ## Automated
 
@@ -11,11 +11,17 @@ What was tested for the current release, 0.0.3, and how. Automated tests run wit
 | `links.test.mjs` | Post URL recognition, look-alike hosts and non-ASCII digits, which lines become cards, URL safety, the syndication token |
 | `posts.test.mjs` | Text entities, replies, link and video previews, polls, quoted posts, video selection, long posts, X Articles, Community Notes in both index conventions and next to emoji and punctuation, unavailable and wrapped quotes, edits, links that return when their block is hidden, fetch outcomes, formatting, normalisation without `Array.prototype.at` (iOS 15.0 to 15.3) |
 | `layout.test.mjs` | Every row arrangement is considered; single items keep their ratio; familiar arrangements for common mixes; the box's aspect ratio |
-| `settings.test.mjs` | Defaults, unknown keys, clamping, valid choices, named links |
+| `settings.test.mjs` | Defaults (including Simplified Chinese as the default language, with saved `en` and `auto` kept), unknown keys, clamping, valid choices, named links |
 | `store.test.mjs` | Shared requests, at most four at once, failure expiry, reload, cache schema and size, background refresh |
 | `release.test.mjs` | `manifest.json` and `package.json` agree, the version stays below 1.0.0, and both changelogs describe it |
 
-Result for 0.0.3 on 2026-10-14: 41 passed, 0 failed (Node.js 26.8 on macOS). An independent review of 0.0.3 also fuzzed post normalisation and the link splitter against 0.0.2 and compared computed styles in headless Chrome; see the [development record](development.md#003--2026-10-14). For 0.0.2, an independent review also fuzzed post normalisation and rendering and simulated the media sizing; see the [development record](development.md#002--2026-10-09).
+Result for 0.0.4 on 2026-10-22: 41 passed, 0 failed, 0 skipped (Node.js 26.12 on macOS). Result for 0.0.3 on 2026-10-14: 41 passed, 0 failed (Node.js 26.8 on macOS). An independent review of 0.0.3 also fuzzed post normalisation and the link splitter against 0.0.2 and compared computed styles in headless Chrome; see the [development record](development.md#003--2026-10-14). For 0.0.2, an independent review also fuzzed post normalisation and rendering and simulated the media sizing; see the [development record](development.md#002--2026-10-09).
+
+## Skip archived notes (0.0.4)
+
+The plugin's `skips(path)` check was called directly on the plugin class loaded with the same stubs, outside the test suite. With the switch on: `Archive/a.md`, `x/archive/y/b.md` and `ARCHIVE/c.md` are skipped, as is a path that Obsidian's `metadataCache.isUserIgnored` reports as excluded; `Archived/d.md`, `notes/Archive.md`, an ordinary note and a missing or empty path are not. With the switch off nothing is skipped, and without a `metadataCache` only the `Archive` folder rule applies. The switch is on by default.
+
+Not verified for 0.0.4: the switch, the default language and the settings page inside Obsidian, embeds and hover previews of archived notes, and Obsidian mobile.
 
 ## Rendering comparison, 0.0.2 against 0.0.3
 
@@ -43,4 +49,4 @@ These checks were made for 0.0.2 and not repeated for 0.0.3, which renders the s
 | Live Preview | Cards appear when a link is typed or pasted; the link text hides off the cursor line; clicking the card body moves the cursor to the line, clicking media does not; no cards in Source mode or in code, math and comments; named links become cards only when enabled |
 | Network | Real syndication responses, the oEmbed fallback, and 404 for a missing post |
 
-Not verified: Obsidian mobile, pixel screenshots of the Live Preview editor itself, and 0.0.3 inside Obsidian.
+Not verified: Obsidian mobile, pixel screenshots of the Live Preview editor itself, and 0.0.3 and 0.0.4 inside Obsidian.

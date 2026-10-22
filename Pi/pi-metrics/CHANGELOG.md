@@ -4,6 +4,20 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.6 — 2026-10-22
+
+The footer and `/metrics` can now show TTFT/TPS for explicitly instrumented child or other agents separately from the parent session, and the collapsed one-line footer leads with the parent TTFT/TPS.
+
+### Added
+
+- Separate, branch-local request TTFT/EFF TPS for explicitly instrumented child/other agents. Add a numeric-only `orbit.pi-metrics.agent.v1` bus/tool-details contract and `createAgentMetricsBridge` for child Pi SDK sessions, with local monotonic clocks, final usage, attribution, validation, persistent deduplication, interruption handling and explicit coverage. No child spawning, provider wrapping, extra model calls or automatic IPC injection.
+- Import final usage-only reports from the shipped Pi 1.3.0 `subagent` single/parallel/chain details shape. That tool does not expose request/delta clocks: TTFT/TPS remain unavailable without instrumentation, never inferred from tool wall time. Agent records and details usage never inflate parent performance or Pi-native token/cost totals.
+- Show separate agent performance/status as space allows; `/metrics` and details retain all agent identities, model/timing/usage fields, coverage and rejected-event counts. Add deterministic regressions, real-SDK localhost parallel-child/continuation/resume tests and no-install one-run terminal tests.
+
+### Changed
+
+- Make the collapsed one-line footer prioritize parent TTFT/TPS with the same retained/pending/provisional qualifiers as the expanded view. Context warnings, active statuses and attributed agent performance take precedence over optional model/path metadata; details retain hidden values. The expanded row limit, parent request/activity semantics and parent measurement schema 2 remain unchanged.
+
 ## 0.0.5 — 2026-10-18
 
 ### Changed
