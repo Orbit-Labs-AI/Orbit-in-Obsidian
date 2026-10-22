@@ -290,8 +290,6 @@ module.exports = {
   "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
   "Restart": "重启",
   "This release record is no longer available.": "这条发布记录已不可用。",
-  "The update guide is not available yet.": "更新指南暂不可用。",
-  "The update guide must hold exactly one text block with the prompt.": "更新指南中必须恰好有一个包含提示词的 text 代码块。",
   "The clipboard is unavailable.": "剪贴板不可用。",
   // The inbox: the item line names a note in book-title marks; history loads once per new device.
   "“{note}”": "《{note}》",
@@ -302,4 +300,5 @@ module.exports = {
   "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
+  "This release has no update prompt.": "这个版本没有更新提示词。",
 };

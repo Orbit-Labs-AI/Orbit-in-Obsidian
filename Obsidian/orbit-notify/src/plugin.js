@@ -52,7 +52,7 @@ const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", doc
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
-const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version";
+const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
 // A release's notes or guide page: an existing Markdown file outside archives, hidden and private folders.
 function releasePage(app, path) {
   if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
@@ -61,7 +61,8 @@ function releasePage(app, path) {
 }
 const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
 // A release record is trusted when its `by` is a maintainer, every commit that added the file was authored by `by`, and
-// every other commit that changed it was authored by a maintainer. No history (not committed yet, Git unavailable) fails.
+// every other commit that changed it (merges that wrote their own content there included) was authored by a maintainer.
+// No history (not committed yet, Git unavailable) fails.
 function trustedRelease(record, history, maintainers) {
   if (!record || !maintainers.includes(record.by) || !Array.isArray(history) || !history.length) return false;
   const adds = history.filter(commit => commit.status === "A");
@@ -69,12 +70,14 @@ function trustedRelease(record, history, maintainers) {
 }
 function validRelease(value, name) {
   const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
-  if (!match || !value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== RELEASE_KEYS || value.schema !== 1) return null;
+  // `prompt` (optional) is the agent prompt to copy: it lives in the record, whose Git history is what is verified.
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).filter(key => key !== "prompt").sort().join(",") : "";
+  if (!match || keys !== RELEASE_KEYS || value.schema !== 1 || (value.prompt !== undefined && !(typeof value.prompt === "string" && value.prompt.trim() && value.prompt.length <= PROMPT_MAX))) return null;
   if (value.tool !== match[1] || value.version !== match[2] || !text(value.build, 64) || !validLogin(value.by) || !text(value.title, 120) || !value.title.trim() || !text(value.summary, 200)) return null;
   if (!text(value.at, 40) || !Number.isFinite(Date.parse(value.at)) || !["notes", "guide"].every(key => text(value[key], 1024) && (!value[key] || (safePath(value[key]) && /\.md$/i.test(value[key]))))) return null;
   const plugins = value.plugins;
   if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
-  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide };
+  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide, ...(value.prompt ? { prompt: value.prompt } : {}) };
 }
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
@@ -712,7 +715,7 @@ class ReminderView extends ItemView {
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
-      const copy = add("copy", "Copy update prompt", async control => {
+      const copy = !plugin.releaseOf(row.targetId)?.prompt ? null : add("copy", "Copy update prompt", async control => {
         const say = (label, title = "") => { if (!control) return; control.textContent = t(label); control.title = title; setTimeout(() => { if (control.isConnected) { control.textContent = t("Copy update prompt"); control.title = ""; } }, 3000); };
         try { await plugin.copyReleasePrompt(row.targetId); say("Copied"); }
         catch (failure) { say("Could not copy", t(failure?.message || "")); throw failure; }
@@ -720,7 +723,7 @@ class ReminderView extends ItemView {
       }, { primary: true });
       if (copy) copy.dataset.action = "copy";
       textButton(bar, "View release notes", this.rowAction(actor, api, error, () => plugin.openRelease(row.targetId, "notes")), "mod-quiet").dataset.action = "notes";
-      add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
+      if (plugin.releaseOf(row.targetId)?.guide) add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
       add("restart", "Restart Obsidian", async () => { await plugin.restartObsidian(); return false; }, { icon: "rotate-ccw" });
     }
     else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
@@ -988,8 +991,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (entry?.stamp !== stamp) {
           if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
           const record = validRelease(JSON.parse(await adapter.read(path)), path.slice(folder.length + 1));
-          // Unverified until Git answers: nothing is listed for a record whose history could not be read.
+          // Unverified until Git answers: nothing is listed for a record whose history could not be read, and that
+          // answer is not kept (Git may be missing for a moment or the read may meet a fast-forward); the next refresh asks again.
           entry = { stamp, record, history: record ? await this.releaseHistory(path) : null };
+          if (record && !entry.history) { cache.delete(path); continue; }
           cache.set(path, entry);
         }
         if (entry.record && trustedRelease(entry.record, entry.history, maintainers)) found.push({ ...entry.record, path });
@@ -1044,16 +1049,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!releasePage(this.app, target)) throw new Error("This page is no longer available.");
     return revealInNote(this.app, { path: target });
   }
-  // The agent prompt of a release: the one ```text block of its update guide.
+  // The agent prompt of a release: the record's own `prompt` (the guide page is for people and any member can edit it).
   async releasePrompt(path) {
     const record = this.releaseOf(path);
     if (!record) throw new Error("This release record is no longer available.");
-    // The guide is a team page (any folder outside archives and private ones), not necessarily in Identity's scope.
-    const file = record.guide ? releasePage(this.app, record.guide) : null;
-    if (!file) throw new Error("The update guide is not available yet.");
-    const blocks = [...(await this.app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").matchAll(/^```text[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm)];
-    if (blocks.length !== 1) throw new Error("The update guide must hold exactly one text block with the prompt.");
-    return blocks[0][1];
+    if (!record.prompt) throw new Error("This release has no update prompt.");
+    return record.prompt;
   }
   // Electron's clipboard first (it needs no focused document), else the web clipboard.
   async copyReleasePrompt(path) {
@@ -1131,7 +1132,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     device ||= deviceIdOf(this.app);
     let store = null;
     // Busy keys (activity read marks, delivered banners, snoozes) live 30 days; the rest 180, refreshed while needed.
-    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } },
+    // `feed:` keys (the account's feed start) are never trimmed away when the file must shrink.
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } }, keep: ["feed:"],
       onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() }); }
     catch (error) { console.error("Orbit Notify account state", error); store = null; }
     // Without a device ID (Identity not ready), marks live in memory for this session.

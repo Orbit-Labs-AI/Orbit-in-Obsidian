@@ -123,12 +123,14 @@ class ActivityFeed {
     const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
     const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
       relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
-    // The memory after this window: every change analyzed here replaces its entry.
-    const remembered = new Map(recent.map(entry => [entry.key, entry]));
+    // The memory after this window: every change analyzed here replaces its entry. One commit without a trailer that
+    // touches several notes makes one change per note under the same key, so entries are told apart by author and note.
+    const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;
+    const remembered = new Map(recent.map(entry => [identity(entry), entry]));
     const remember = unit => {
       if (unit.type !== "change" || !unit.base) return;
-      remembered.delete(unit.key);
-      remembered.set(unit.key, { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
+      remembered.delete(identity(unit));
+      remembered.set(identity(unit), { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
     };
     const memoryList = () => [...remembered.values()].filter(entry => now - entry.at < RECENT_MS).slice(-RECENT_MAX);
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
@@ -144,7 +146,7 @@ class ActivityFeed {
       memory.eventsTo = head;
     }
     // Finished changes by other members, oldest first; this reader's own changes need no analysis.
-    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : unit.last}`;
+    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
     let rows = [], notices = [], next = 0, more = false;
@@ -237,6 +239,8 @@ class ActivityFeed {
     this.checked = "";
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
     this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
+    // A failed run vouches for nothing: no page counts as held until the feed answers again.
+    this.memory.held = new Set();
     this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }

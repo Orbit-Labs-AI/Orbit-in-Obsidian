@@ -11,7 +11,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - **Calmer inbox.** Activity rows read "who did what · when" with the item (《note》 › heading) below and a two-line excerpt; to-do cards show a kind chip and title, one meta line, one primary action and an overflow menu. Sync conflicts show Orbit Sync's conflict card. The status line appears only when something needs a look.
 - **Team settings.** Preferences are shared by Orbit Sync from the maintainers' devices and apply live; locked controls say who manages them.
 - **API.** `markRead(ids, read)`, `archive(ids)`, `restore(ids)`, `actions(id)` and `runAction(id, action)` on `api` (version 1), and the agent requests `notify.read`, `notify.archive` and `notify.restore`.
-- `data.json` moves to schema 3 (adds a per-identity feed version); builds before this one refuse it, so do not downgrade without reviewing the file.
+- Release records may carry `prompt` (at most 8,000 characters): the text that **Copy update prompt** copies.
+
+### Upgrading
+
+- `data.json` moves to schema 3 (a per-identity feed version and a short memory of analyzed changes, `recent`). Earlier builds refuse it, so a rollback needs the file reviewed first.
 
 ## 0.0.1 — 2026-10-22
 
