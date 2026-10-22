@@ -10,6 +10,7 @@ const { isPersonalTaskPath, parsePersonalTasks } = require("./personal-tasks");
 const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = require("./reveal");
+const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = require("./editing");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -129,12 +130,21 @@ async function planBatch({ git, cursor }) {
   return base ? { action: "analyze", base, head } : { action: "rewritten", head, cursor };
 }
 
-async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 } }) {
+// scope (optional) narrows a batch: { events: false } skips journal event files, { pages: false } skips pages and member
+// task documents, and a change scope { paths, sender, key, at } analyzes one editing change of one note (groupChanges):
+// only the diff of those paths, only rows whose sender is the change's author ("<login>" or "email:<address>"), row IDs
+// keyed by the change instead of the batch head, and the change's last commit time as the rows' time. commits (optional)
+// are the batch's commits as git.log returns them, so a caller that already read them saves a Git call.
+async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
   const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
-  const commits = await git.log(base, head), changes = await git.diff(base, head);
+  const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
+  const commits = Array.isArray(given) ? given : await git.log(base, head), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
+  // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
+  const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
+  const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map();
   for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
     if (!touched.has(path)) touched.set(path, []);
@@ -171,7 +181,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   for (const change of changes) {
     const who = touchers(change);
     if (who.every(entry => entry.login === actor)) continue;
-    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { eventFiles.push({ change, who }); continue; }
+    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { if (wantEvents) eventFiles.push({ change, who }); continue; }
+    if (!wantPages) continue;
     // Member task documents are read for their task blocks only (assigned-task rows), never for mentions or edits.
     if ([change.path, change.oldPath].some(path => path && isPersonalTaskPath(path))) {
       if (visible(change.path) && !movedUnseen(change) && (change.status !== "R" || visible(change.oldPath))) taskFiles.push({ change, who });
@@ -464,9 +475,10 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     // base commit, so the inbox can show what changed even after later commits.
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
+      if (!fromChange(author)) return;
       const sender = author?.login || "";
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        agent, request, at: only?.at || latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
         ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
     };
 
@@ -562,13 +574,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
         const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
         let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line, endLine,
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, only ? only.key : head), line, endLine,
           added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
       }
     }
     if (gained) {
       const pick = assignment.map(item => ({ line: item.line, author: authorAt(item.line) })).find(item => item.author.login !== actor);
-      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, head), line: pick.line });
+      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, only ? only.key : head), line: pick.line });
     }
   };
   for (let index = 0; index < pages.length; index += CHUNK) {
@@ -605,11 +617,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
       for (const { task, lines } of picks) {
         const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
-        if (!author) continue;
+        if (!author || !fromChange(author)) continue;
         const sender = author.login || "";
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
           path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
-          at: latestAt(who, author), count: 1, head });
+          at: only?.at || latestAt(who, author), count: 1, head });
       }
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
   }
@@ -624,7 +636,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     changedBy.get(key).add(change.path);
   }
   for (const [sender, files] of changedBy) {
-    if (files.size <= bulkFiles) continue;
+    if (only || files.size <= bulkFiles) continue;
     const own = [...rows.values()].filter(row => row.kind === "edit" && row.sender === sender);
     if (!own.length) continue;
     for (const row of own) rows.delete(row.id);
@@ -635,6 +647,60 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
 }
 
+// Editing changes (editing.js): the commits of a batch (git.log with details, oldest first) grouped per note into the
+// changes that the feed analyzes one by one, so every device of a reader derives the same rows whatever its pull timing.
+// A change is one author's commits to one note: those that name the same editing session in an `Orbit-Editing` trailer,
+// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time. A change has ended when the same
+// author's next commit to that note starts another change, when its last commit is older than STALE_MS (commit time), or
+// when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a trailer); arrived(sha) is when this device first
+// saw a commit. Commits that touch more than bulkFiles pages (bulk(commit) says so) are units of their own and end the
+// changes they touch. Returns { units, commits } where units are
+//   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
+//   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
+// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to.
+function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true } = {}) {
+  const units = [], open = new Map(), byCommit = new Map();
+  const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
+  const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
+  const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
+  commits.forEach((commit, index) => {
+    const parent = (commit.parents || [])[0] || "", sender = senderOf(commit);
+    if (bulk(commit)) {
+      const unit = { type: "bulk", key: `b:${commit.sha}`, sender, commit, base: parent, at: commit.at || 0, index, finished: true, shas: [commit.sha] };
+      units.push(unit); join(commit.sha, unit);
+      for (const entry of commit.paths || []) for (const path of [entry.path, entry.oldPath]) if (path) close(sender, path);
+      return;
+    }
+    // The first trailer for a path wins: the sender lists the session typed most recently first.
+    const sessions = new Map();
+    for (const item of parseTrailers(commit.message)) if (!sessions.has(item.path)) sessions.set(item.path, item.session);
+    for (const entry of commit.paths || []) {
+      const path = entry.path, previous = entry.oldPath && entry.oldPath !== path ? entry.oldPath : "";
+      if (!path || !relevant(path, previous)) continue;
+      const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
+      const key = `${sender}\0${previous || path}`;
+      let unit = open.get(key);
+      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
+      if (!continues) {
+        if (unit) close(sender, previous || path);
+        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
+        units.push(unit);
+      }
+      if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
+      if (!unit.paths.includes(path)) unit.paths.push(path);
+      unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
+      open.set(`${sender}\0${path}`, unit); join(commit.sha, unit);
+    }
+  });
+  for (const unit of units) {
+    if (unit.type !== "change") continue;
+    const age = now - (Number(arrived(unit.last)) || now), hold = unit.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
+    unit.finished = Boolean(unit.closed) || now - unit.at >= STALE_MS || age >= hold;
+    delete unit.closed;
+  }
+  return { units, commits: byCommit };
+}
+
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-module.exports = { planBatch, analyzeBatch, rowId, lineKey, diffKeys };
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
