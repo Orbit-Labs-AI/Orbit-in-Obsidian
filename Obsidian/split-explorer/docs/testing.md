@@ -2,6 +2,14 @@
 
 Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
+## Unreleased verification — 2026-10-23
+
+Drops into folders and the archive, undo of moves, and the suite adaptation.
+
+- `npm test` in `Obsidian/split-explorer`: **105 passed, 0 failed, 0 skipped**, Node.js on macOS, on 2026-10-23; this includes `node --check main.js`. Assertions changed only for the new `archive` setting in the settings shape (`settings.test.mjs`).
+- A throwaway script (not in the repository) drove the plugin against an in-memory vault with renames, folder creation and removal: a cross-section drop into a folder and its undo and redo; a drop on the Agent list's empty area (root, `workspace: agent`, no `项目` folder in Agent) and its undo; a folder drop whose rule line follows and is dropped where the new folder already places it, and its exact undo; a taken folder name left in place and a taken file name numbered; an archive drop that reuses and merges archived folders, suffixes a clash with the date, removes the emptied folder and is undone exactly; an archive drop that creates only missing folders, whose undo removes only those; a source folder kept while it holds a file Obsidian does not list; an undo refused without changes when the old place is taken; an undo that follows a later rename of the target folder; a human note archived from its menu losing its property, restored by undo; a restore across two drops; and `onExternalSettingsChange` applying once and doing nothing the second time. All 13 checks passed. This is not a host check.
+- **Not verified:** dragging inside Obsidian (the drop target found from the rows, the native highlight and auto-expand in both lists, label drops through the drag manager), the Undo notice, the settings page with Orbit Identity and Orbit Sync running, Windows, and real Git sync of the new history entries.
+
 ## 0.0.4 verification — 2026-10-22
 
 Hidden items by default and the settings layout. The checks below were first run on 2026-10-20 and the automated ones repeated for the release on 2026-10-22.

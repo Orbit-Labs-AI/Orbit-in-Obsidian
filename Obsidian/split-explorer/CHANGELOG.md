@@ -4,6 +4,22 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Split Explorer, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+Split Explorer joins the Orbit collaboration suite: dragging works like normal dragging, archiving keeps folder paths and every drop can be undone.
+
+### Added
+
+- **Archiving keeps the folder path.** Items dropped into the archive folder (the new **Archive folder** setting, `Archive` by default) from outside it, or archived with the new menu item **Archive (keep the folder path)**, go to `Archive/<their path>`. Existing archived folders are reused and merged into one by one, missing ones are created, an emptied source folder is removed, and a taken file name gets ` (归档 YYYY-MM-DD)` (in English ` (archived YYYY-MM-DD)`) and then a number. Nothing is ever overwritten.
+- **Every drop is one undoable change.** The history records the files and folders a drop moved, created or removed together with its property and rule changes. **Undo** moves the items back, removes the folders the drop created when they are empty and restores properties and rules; it refuses, and moves nothing, when an item is gone or its old place is taken. A notice after a drop between the lists or into the archive offers **Undo**.
+- **Suite adaptation.** With Orbit Identity running, the language follows its setting live and the history names changes by the member's GitHub login. With Orbit Sync sharing the plugin's settings, the settings page marks team settings with **Team**, says who manages them and locks them on members' devices; team settings received from Orbit Sync apply at once (`onExternalSettingsChange`). Without the other Orbit plugins nothing changes.
+
+### Changed
+
+- **Dragging between the lists moves items into the folder under the pointer.** A drop on a folder row moves the items into that folder on disk (with links updated), a drop on a file row into its folder and a drop on the empty part of a list to the vault root; the items then belong to the section they were dropped in, writing a property or rule line only when their new folder would put them elsewhere. Dropping on a section label still changes only the section. Before, a drop anywhere in the other list only changed the section, so a note from `项目` dropped into the Agent list made `项目` appear in both lists.
+- **Native drag feedback.** Obsidian's own highlight on the folder under the pointer and its opening of a folder after a short hover now work in both lists; the highlight of the whole list is gone.
+- **No duplicate folders.** A dropped folder whose name is taken in the target folder stays where it is, with a notice.
+
 ## 0.0.4 — 2026-10-22
 
 Hidden items shown in the Agent section by default, a clearer settings page, and Simplified Chinese by default.

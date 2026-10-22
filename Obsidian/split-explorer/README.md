@@ -27,7 +27,9 @@ Split Explorer is an Obsidian plugin for vaults that people share with AI agents
 - **Two sections, the same folders.** A note about a project can sit in the Human section while its agent instructions sit in the Agent section, both under the same project folder. A folder appears in each section that has something inside it; an empty folder stays in the section it belongs to.
 - **Notes say where they belong.** A note with the property `workspace: agent` goes to the Agent section, `workspace: human` to the Human section. Agents can set the property themselves when they write notes, and any tool that reads front matter sees it.
 - **Rules for folders and other files.** Agent rules, written like `.gitignore`, send whole folders, file types or names to the Agent section; a line starting with `!` sends them back. The vault keeps its shared rules in a `.split-explorer` file, and each device can add rules of its own. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` start in Agent.
-- **Moving is one drag.** Drag files, folders or a selection from one list into the other, or right-click and choose **Move to Agent section** or **Move to Human section**. Notes and folders created from a section's buttons or menus stay in that section.
+- **Dragging works as in Obsidian.** Drop files, folders or a selection on a folder in either list and they move into that folder on disk; dropped in the other list, they also belong to that section afterwards. Drop them on a section's **Agent** or **Human** label, or right-click and choose **Move to Agent section** or **Move to Human section**, to change only their section. Notes and folders created from a section's buttons or menus stay in that section.
+- **Archiving keeps the folder path.** Items dropped into the archive folder (`Archive` by default), or archived from their menu, go to `Archive/<their path>`, reusing archived folders that are already there. No folder is ever created twice.
+- **Every drop can be undone.** Each drop, archive and section change is one entry in the history; Undo moves the items back, removes the folders it created and restores properties and rules, or refuses when that is no longer safe.
 - **Hidden items, in Agent by default.** Files and folders whose names start with a dot, such as `.claude`, `.agents` or `.github`, are listed in the Agent section without any setup. Each device can turn this off, choose Human instead or make exceptions; Git data, Obsidian's settings and trash, the history and system files always stay hidden.
 - **Undo with safety checks.** While enabled, a history records moves and saved rules edits. Undo one change, preview going back to before it, or restore a split you saved, subject to the safeguards below.
 - **Made for Git.** The rules and the history are plain files you can track and sync through Git, with optional Git-plugin integration.
@@ -94,7 +96,9 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
 
 ## Usage
 
-- **Move items between sections.** Drag files, folders or a selection from one list and drop them anywhere in the other list, or on its **Agent** or **Human** label. Or right-click → **Move to Agent section** / **Move to Human section**; with several items selected, the menu offers to move those that are not already there. A command does the same for the open file.
+- **Drag items to a folder.** Drop files, folders or a selection on a folder row to move them into that folder on disk, on a file row to move them into that file's folder, or on the empty part of a list to move them to the vault root. Obsidian highlights the folder under the pointer and opens a closed folder after a short hover, as usual, and links to the moved items are updated. Dropped in the *other* list, the items afterwards belong to that list's section: a note's property or an item's rule line is set or removed only when the folder it landed in would put it elsewhere. A file whose name is taken in the target folder gets a number, as in Obsidian (`Note 1.md`); a folder whose name is taken stays where it is, so no second folder of that name appears.
+- **Change only the section.** Drop items on the other list's **Agent** or **Human** label, or right-click → **Move to Agent section** / **Move to Human section**: nothing moves on disk. With several items selected, the menu offers to move those that are not already there. A command does the same for the open file.
+- **Archive.** Drop items from outside the archive folder (**Archive folder**, `Archive` by default) on it or on any folder inside it, or right-click → **Archive (keep the folder path)**. Each item goes to `Archive/<its current path>`: `Projects/App/Notes.md` to `Archive/Projects/App/Notes.md`. Archived folders that already exist are reused, missing ones are created, and a folder that is already archived takes the dropped folder's contents one by one, after which the emptied folder is removed (it stays, with a notice, while it still holds files Obsidian does not list, such as `.DS_Store`). A file name that is taken gets the date, `Notes (归档 2026-10-23).md` (in English, `archived`), then a number. Archived items belong to the archive's section. Items already in the archive move exactly where they are dropped.
 - **What moving changes.** Moving a note sets its property, or removes it when the note's folder already puts it in the target section. Moving a folder, an image or any other file that is not a note adds a line such as `/Projects/Specs` (or `!/Projects/Specs` for Human) to this vault's `.split-explorer`, or to this device's rules when **Save moves in** says so, and removes it when it is no longer needed. Rule lines, the device's and the vault's, follow renames and moves made inside Obsidian.
 - **Create in a section.** The **New note** and **New folder** buttons and folder menus of a section keep what they create in that section. A note created this way gets its property right away; with Templater's folder templates, the template is still applied and the property is kept.
 - **Have agents file their notes.** Ask your agents, for example in `AGENTS.md`, to start the notes they write for themselves with:
@@ -108,7 +112,7 @@ Then, in Obsidian, open **Settings → Community plugins**, reload the list of i
 - **Undo a change.** Run **Undo the last section change**, or open the history; see [History, undo and restore](#history-undo-and-restore).
 - **Turn the split off.** Turn off **Split the file explorer** in the settings, or close the Agent section's tab: Files lists everything again. The same switch, or the command **Show Agent section**, brings it back.
 
-Dragging between the two lists only changes the items' section: nothing moves on disk, wherever in the other list you drop them. Dragging within one list still moves files between folders, as in Obsidian.
+Every drop in either list is made by Split Explorer and recorded as one change, so **Undo** reverses it: the items move back to where they were (following later renames), the folders the drop created are removed if they are empty, and properties and rule lines are restored. If something has since taken an item's old place, or an item is gone, Undo moves nothing and says which items changed. Drags that start outside the two lists, such as search results or files from the system's file manager, are left to Obsidian.
 
 ## Hidden items
 
@@ -125,7 +129,7 @@ Obsidian leaves out files and folders whose names start with a dot, and agents k
 
 ## History, undo and restore
 
-With recording enabled, Split Explorer records changes it writes to the split: moves, whether by dragging, a menu or a command; items created in a section; rules saved in the settings; rules shared from a device; undos and restores. The records are in `.split-explorer-history/` at the vault root, in separate monthly JSON Lines journals named `YYYY-MM-<device-id>.jsonl`. Random per-device IDs reduce conflicts; copied device identities can still make two installations write the same journal. Each record holds its time, the device and, if you gave one, your name.
+With recording enabled, Split Explorer records changes it writes to the split: moves, whether by dragging, a menu or a command, including the files and folders a drop moved or created on disk; items created in a section; rules saved in the settings; rules shared from a device; undos and restores. The records are in `.split-explorer-history/` at the vault root, in separate monthly JSON Lines journals named `YYYY-MM-<device-id>.jsonl`. Random per-device IDs reduce conflicts; copied device identities can still make two installations write the same journal. Each record holds its time, the device and, if you gave one, your name.
 
 - **Undo** reverts one change. A note is reverted only if its current property exactly matches the recorded post-change key and value (or absence), not merely the same section. Rules use an ordered reverse patch that preserves later non-overlapping edits; ambiguous or overlapping edits are skipped and reported. **Redo**, on an undo, applies the change again. **Undo the last section change** undoes this device's latest change; run it again to go further back.
 - **Restore…** previews reversing a change and the later recorded changes. On a saved split, it restores the recorded vault rules and note properties, plus device rules only on the device that saved it. Unlike Undo, an explicit restore can replace later edits within that scope; it does not reset every note currently in the vault.
@@ -171,6 +175,7 @@ Settings:
 | **Classification** | The order that decides an item's section, as in [Which section an item is in](#which-section-an-item-is-in) | |
 | Property | The note property that names a section; its value is `agent` or `human`. Changing the name does not migrate notes; use the same name on every device | `workspace` |
 | Save moves in | Where moving a folder or a file that is not a note saves its rule line: **This vault (.split-explorer)** or **This device only** | This vault |
+| Archive folder | Drops into this folder from outside it keep their folder path; see [Usage](#usage). Empty turns archiving off | `Archive` |
 | Agent rules for this vault | Patterns kept in `.split-explorer` at the vault root, shared with everyone who has the vault; see [Rules for the whole vault](#rules-for-the-whole-vault). While the box is empty, no file is created | Empty |
 | Agent rules on this device | Patterns kept in this device's plugin settings, applied after the vault's; see [Agent rules](#agent-rules) | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` |
 | Share this device's rules | Moves this device's rule lines into `.split-explorer` | — |
@@ -179,14 +184,16 @@ Settings:
 | A hidden folder at the vault root | **Default**, **Show in Agent**, **Show in Human** or **Hidden**; see [Hidden items](#hidden-items) | Default |
 | Hidden item patterns | Names and paths, one per line: a line starting with `!` hides matches inside hidden items with their contents, other lines show matches even with **Show hidden items** off | Empty |
 | **History** | | |
-| Your name in the history | Shown next to this device's changes, for example a GitHub account; without it, the device's ID | Empty |
+| Your name in the history | Shown next to this device's changes, for example a GitHub account; without it, the device's ID. While Orbit Identity runs, its GitHub login is used instead | Empty |
 | Show the history | Opens the history window | — |
 | Save the current split | Saves a restore point | — |
 | Recent changes | The five latest changes, with **Undo** and **Restore…** | — |
 | **Git** | | |
 | Merge .split-explorer line by line | Adds `.split-explorer merge=union` to `.gitattributes`; see [Sharing through Git](#sharing-through-git) | — |
 | **At the end** | | |
-| Language | Simplified Chinese, English, or Follow Obsidian; saved on this device | Simplified Chinese |
+| Language | Simplified Chinese, English, or Follow Obsidian. While Orbit Identity runs, the language follows its setting | Simplified Chinese |
+
+**In the Orbit collaboration suite.** Split Explorer works on its own and adapts when the other Orbit plugins run: the language follows Orbit Identity's (and changes live), the history names changes by the member's GitHub login from Orbit Identity, and where Orbit Sync shares this plugin's settings with the team, every setting except **Your name in the history** and **Keep a change history** is a team setting. The settings page marks those with **Team** and says who manages them; on a member's device they cannot be changed there, and new team values apply at once, without reloading the plugin.
 
 Commands:
 
@@ -220,6 +227,7 @@ The tests cover rule parsing and matching, renames and moves of rule lines in th
 
 ## Limitations
 
+- Drops are made by the plugin: it finds the folder under the pointer through the explorer's rows (`fileItems`, checked against Obsidian 1.14.4) and moves items with Obsidian's file manager. Without those rows, drops are left to Obsidian, which then only moves items, without section changes or a history entry.
 - Obsidian has no public API for filtering its file explorer, so the plugin wraps five methods of the explorer that it checked against Obsidian 1.14.4. If an update removes them, the plugin stays off and says so; an update that changes what they do could still need a new version of the plugin.
 - Showing hidden items wraps one method of Obsidian's file system adapter, also checked against Obsidian 1.14.4. Without it, the hidden-item settings say so and nothing hidden is shown. Other plugins see shown items arrive as new files and leave as deleted ones; a plugin that acts on new files may act on them.
 - Hidden items are shown with everything inside them, and there is no size limit. A dependency or cache folder inside a dot folder, such as `.pi/node_modules`, can add tens of thousands of files to Obsidian's index, slowing startup, search and the file explorer, until a `!` line or **Hidden** excludes it. Finding hidden items also lists every folder of the vault on disk when the plugin starts and whenever hidden-item settings change.
