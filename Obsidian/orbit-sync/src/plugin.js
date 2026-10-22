@@ -1,5 +1,5 @@
 "use strict";
-const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, setIcon } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { createGit } = require("./git");
 const { SyncEngine, loginOf } = require("./engine");
@@ -82,7 +82,7 @@ class SyncPanel extends Modal {
     }
     if (plugin.layoutSync?.pendingTeam) {
       const line = node(root, "div", undefined, "orbit-sync-panel-notice");
-      node(line, "span", t("Team layout updated · applies at the next start"), "orbit-ui-meta");
+      node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
       button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
     }
     const config = info.config;
@@ -155,7 +155,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.addCommand({ id: "pause-sync", name: t("Pause sync"), callback: () => { void this.run(() => this.pause(0)); } });
     this.addCommand({ id: "resume-sync", name: t("Resume sync"), callback: () => { void this.run(() => this.resume()); } });
     this.addCommand({ id: "open-status", name: t("Show sync status"), callback: () => this.openPanel() });
-    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => { void this.run(() => this.layoutSync.applyTeamNow()); } });
+    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => {
+      void this.layoutSync.applyTeamNow().then(() => { new Notice(t("Team layout applied.")); }, error => { new Notice(t(error?.message || "Sync failed"), 8000); });
+    } });
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
       resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
@@ -391,7 +393,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
       // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
-      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam) };
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "" };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;

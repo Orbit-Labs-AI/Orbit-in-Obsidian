@@ -156,7 +156,10 @@ module.exports = {
   "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
   "Apply now": "立即应用",
   "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
-  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
-  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
   "There is no team layout yet.": "还没有团队布局。",
+  "Team layout applied.": "已应用团队布局。",
+  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
+  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
+  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
+  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
 };

@@ -9,6 +9,8 @@
 // Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
 // The helpers at the top have no Obsidian imports, so a Node script can check them.
 
+const { t } = require("../../orbit-collab-core/i18n");
+
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
 const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
@@ -91,7 +93,7 @@ function stripMain(main, exists = null) {
 class LayoutSync {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
-    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.stopped = false;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.blocked = ""; this.stopped = false;
   }
   get config() { return this.plugin.configSync; }
   get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
@@ -153,8 +155,13 @@ class LayoutSync {
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
     // Without any team layout yet, the first capture seeds it (there is nothing to revert).
     if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
-      const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-      if (!current || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
+      let exists = true, raw = null;
+      try { exists = await this.app.vault.adapter.exists(LAYOUT_FILE); raw = exists ? await this.config.trustedJson(LAYOUT_FILE) : null; } catch { raw = undefined; }
+      const current = validLayoutFile(raw);
+      // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
+      if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: LAYOUT_FILE })); return; }
+      this.config.problems?.delete?.("layout");
+      if (!exists || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
         await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
         this.plugin.engine?.touch();
       }
@@ -226,16 +233,27 @@ class LayoutSync {
     const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
     if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
   }
-  // On the person's request: no drag, draft or sync cycle may be running (their click is the input, so no idle wait).
+  // On the person's request (their click is the input, so no idle wait): a running sync cycle is waited for; a drag or
+  // unsaved text outside a note keeps it pending, with the reason in the status (`teamLayoutBlocked`). Resolves after
+  // the layout was applied; throws with the reason otherwise, never silently.
   async applyTeamNow() {
     if (this.stopped || !this.desktop) throw new Error("The team layout applies on desktop devices only.");
-    if (this.app.dragManager?.draggable || this.config?.hasDrafts?.()) throw new Error("Finish what you are editing, then apply the team layout.");
-    const status = this.plugin.api?.status?.();
-    if (status?.running || status?.state === "syncing") throw new Error("Wait for the sync to finish, then apply the team layout.");
+    const engine = this.plugin.engine;
+    for (let tries = 0; engine && tries < 120 && (engine.running || engine.busy?.()); tries++) {
+      try { await engine.running; } catch { /* The cycle reported its own error. */ }
+      await engine.idle?.();
+    }
+    const block = reason => { this.blocked = reason; this.plugin.render?.(); throw new Error(reason); };
+    if (this.app.dragManager?.draggable) block("A drag is in progress; apply the team layout when it ends.");
+    if (this.config?.hasDrafts?.()) block("Unsaved text is open outside a note; save or close it, then apply the team layout.");
     const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
-    if (!team) throw new Error("There is no team layout yet.");
+    if (!team) block("There is no team layout yet.");
     await this.apply(team, null);
-    this.pendingTeam = false; this.plugin.render?.();
+    this.blocked = "";
+    await this.teamChanged();
+    if (this.pendingTeam) block("The team layout could not be applied; Obsidian refused the layout change.");
+    this.plugin.render?.();
+    return true;
   }
   // One changeLayout with the given sidebars and main area; nothing happens when both already match.
   async apply(team, account) {
