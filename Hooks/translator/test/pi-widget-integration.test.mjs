@@ -20,9 +20,11 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
   timeout: 30000,
 }, async (t) => {
   const sdkUrl = pathToFileURL(sdkPath);
-  const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(sdkUrl.href);
+  const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, initTheme } = await import(sdkUrl.href);
   const { Container, Text, TuiAltScreen, CURSOR_MARKER, getKeybindings, stripTerminalSequences, visibleWidth } = await import(new URL("../../pi-tui/dist/index.js", sdkUrl).href);
   const { createChatViewport } = await import(new URL("./modes/interactive/chat-viewport.js", sdkUrl).href);
+  const { InteractiveMode } = await import(new URL("./modes/interactive/interactive-mode.js", sdkUrl).href);
+  initTheme("dark");
   const dir = mkdtempSync(join(tmpdir(), "translation-tui-integration-"));
   const previousConfig = process.env.TRANSLATOR_CONFIG;
   const previousDisable = process.env.TRANSLATOR_DISABLE;
@@ -38,7 +40,11 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
   const tui = new TuiAltScreen(terminal, false, undefined, { copyOnSelect: false });
   const below = new Container();
   const document = new Text("Fixture transcript\n".repeat(100), 0, 0);
-  const editor = new Text("Composer draft: 保留这个草稿", 0, 1);
+  let draft = "保留这个草稿";
+  const editor = new Text(`Composer draft: ${draft}`, 0, 1);
+  editor.getText = () => draft;
+  const setEditorText = editor.setText.bind(editor);
+  editor.setText = (text) => { draft = text; setEditorText(`Composer draft: ${text}`); };
   const typed = [];
   editor.handleInput = (text) => typed.push(text);
   const editorSlot = new Container();
@@ -52,6 +58,12 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
     fg: (_color, text) => `\x1b[32m${text}\x1b[39m`,
     bg: (_color, text) => `\x1b[48;5;235m${text}\x1b[49m`,
   };
+  // Run the host's actual custom-dialog mounting/restoration, not a replica.
+  // The surrounding terminal/editor and status sink remain synthetic.
+  const mode = Object.assign(Object.create(InteractiveMode.prototype), {
+    ui: tui, editor, editorContainer: editorSlot, keybindings: getKeybindings(),
+    extensionDialogs: [], programStatus: { setBlocked() {} },
+  });
   let widget, session, panel;
   const errors = [], notices = [];
   const uiContext = {
@@ -71,24 +83,14 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
       tui.requestRender();
     },
     setEditorText: () => assert.fail("No editor replacement"),
-    custom(factory) {
-      const result = Promise.withResolvers();
-      const component = panel = factory(tui, theme, getKeybindings(), () => {
-        component.dispose?.();
-        panel = undefined;
-        editorSlot.clear();
-        editorSlot.addChild(editor);
-        tui.setFocus(editor);
-        tui.requestRender();
-        result.resolve();
-      });
-      // Match ctx.ui.custom() without overlay options: replace the editor slot
-      // in the real chat dock, retaining the below-editor widget and footer.
-      editorSlot.clear();
-      editorSlot.addChild(component);
-      tui.setFocus(component);
-      tui.requestRender();
-      return result.promise;
+    custom(factory, options) {
+      return mode.showExtensionCustom((hostTui, hostTheme, keybindings, done) => {
+        const component = panel = factory(hostTui, hostTheme, keybindings, (value) => {
+          if (panel === component) panel = undefined;
+          done(value);
+        });
+        return component;
+      }, options);
     },
   };
   const screen = () => {
@@ -224,6 +226,7 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
     await t.test("native settings panel edits isolated translator settings with search, focus and thinking feedback", async () => {
       const mainModel = session.model, mainThinking = session.thinkingLevel;
       const open = session.prompt("/translator");
+      await new Promise(setImmediate); // The host mounts custom components asynchronously.
       assert.ok(panel);
       assert.equal(tui.getFocusedComponent(), panel);
       assert.match(screen().join("\n"), /Translator · this branch/);
@@ -296,6 +299,63 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
       for (const setting of ["input", "instruction", "output"]) await session.prompt(`/translator ${setting} on`);
     });
 
+    // Stacking is a Pi 1.4.0 feature; the same fixture still runs on Pi 1.3.0.
+    if (typeof mode.pushExtensionDialog === "function") {
+      await t.test("closing Translator restores the previous native dialog, not the editor", async () => {
+        const other = mode.showExtensionSelector("Other extension", ["Continue"]);
+        const selector = tui.getFocusedComponent();
+        const open = session.prompt("/translator");
+        await new Promise(setImmediate);
+        const mounted = panel;
+        assert.equal(tui.getFocusedComponent(), mounted);
+        assert.equal(mode.extensionDialogs.length, 2);
+        terminal.input("\x1b");
+        await open;
+        assert.equal(panel, undefined);
+        assert.deepEqual(mounted.render(100), []);
+        assert.equal(tui.getFocusedComponent(), selector);
+        assert.equal(mode.extensionDialogs.length, 1);
+        assert.equal(editor.getText(), "保留这个草稿");
+        terminal.input("\r");
+        assert.equal(await other, "Continue", "The hidden dialog remains answerable");
+        assert.equal(tui.getFocusedComponent(), editor);
+        assert.equal(mode.extensionDialogs.length, 0);
+      });
+
+      // SDK lifecycle invalidation with the UI retained. InteractiveMode's full
+      // /reload additionally resets all extension UI; it is not simulated here.
+      for (const boundary of ["tree navigation", "reload"]) {
+        await t.test(`SDK ${boundary} closes a hidden Translator panel without stealing another dialog's focus`, async () => {
+          const leaf = manager.getLeafId();
+          const open = session.prompt("/translator");
+          await new Promise(setImmediate);
+          const stale = panel;
+          assert.equal(tui.getFocusedComponent(), stale);
+          const other = mode.showExtensionSelector("Other extension", ["Continue"]);
+          const selector = tui.getFocusedComponent();
+          assert.notEqual(selector, stale);
+          assert.equal(mode.extensionDialogs.length, 2);
+          if (boundary === "reload") await session.reload();
+          else await session.navigateTree(rootId, { summarize: false });
+          await open;
+          assert.equal(panel, undefined);
+          assert.equal(tui.getFocusedComponent(), selector);
+          assert.deepEqual(mode.extensionDialogs.map(({ component }) => component), [selector]);
+          const count = manager.getEntries().length;
+          stale.handleInput("\r");
+          assert.equal(manager.getEntries().length, count, "Stale callbacks cannot change settings");
+          assert.deepEqual(stale.render(100), []);
+          assert.equal(editor.getText(), "保留这个草稿");
+          terminal.input("\r");
+          assert.equal(await other, "Continue");
+          assert.equal(tui.getFocusedComponent(), editor);
+          assert.equal(mode.extensionDialogs.length, 0);
+          if (boundary === "tree navigation") await session.navigateTree(leaf, { summarize: false });
+          assert.deepEqual(session.messages, messages);
+        });
+      }
+    }
+
     await t.test("real layout clips/wraps safely and routes clicks after resizing and scrolling", () => {
       terminal.columns = 27;
       terminal.resize();
@@ -320,6 +380,7 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
     await t.test("tree navigation, reload and disk resume restore the correct button states", async () => {
       const leaf = manager.getLeafId();
       const panelOpen = session.prompt("/translator");
+      await new Promise(setImmediate);
       const stale = panel;
       await session.navigateTree(rootId, { summarize: false });
       await panelOpen;
