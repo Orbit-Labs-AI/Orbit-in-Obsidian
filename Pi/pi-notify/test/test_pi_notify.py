@@ -1,72 +1,244 @@
-"""Offline tests for pi-notify. Run: python3 -m unittest discover -s test -v"""
+"""Offline CLI tests. Every system command and sound-file lookup is stubbed."""
 
 from __future__ import annotations
 
 import contextlib
 import io
-import unittest
-
+import subprocess
 import sys
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import pi_notify
 
 
-class AppleScriptQuoteTests(unittest.TestCase):
-    def test_plain_text(self):
-        self.assertEqual(pi_notify.applescript_quote("Ready for input"), '"Ready for input"')
+class CliTests(unittest.TestCase):
+    def start_patch(self, patcher):
+        result = patcher.start()
+        self.addCleanup(patcher.stop)
+        return result
 
-    def test_quotes_and_backslashes_are_escaped(self):
-        self.assertEqual(pi_notify.applescript_quote('say "hi" \\ now'), '"say \\"hi\\" \\\\ now"')
+    def setUp(self):
+        self.run = self.start_patch(patch.object(
+            pi_notify.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stderr=""),
+        ))
+        self.start_patch(patch.object(pi_notify.subprocess, "Popen", side_effect=AssertionError("real process forbidden")))
+        self.is_file = self.start_patch(patch.object(pi_notify.os.path, "isfile", return_value=True))
+        self.start_patch(patch.object(pi_notify.sys, "platform", "darwin"))
 
-
-class DryRunTests(unittest.TestCase):
-    def run_cli(self, *argv: str) -> tuple[int, str]:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = pi_notify.main(list(argv))
-        return code, out.getvalue()
+        return code, out.getvalue(), err.getvalue()
 
-    def test_default_mode_is_dialog(self):
-        code, out = self.run_cli("hello", "--dry-run")
+    def commands(self):
+        return [call.args[0] for call in self.run.call_args_list]
+
+    def test_default_dry_run_is_banner_only(self):
+        code, out, err = self.cli("hello", "--dry-run")
         self.assertEqual(code, 0)
-        self.assertIn("dialog(title='pi-notify', message='hello', timeout=15)", out)
-        self.assertNotIn("banner(", out)
+        self.assertEqual(err, "")
+        self.assertIn("banner(title='pi-notify', message='hello')", out)
+        self.assertNotIn("dialog(", out)
+        self.run.assert_not_called()
+        self.is_file.assert_not_called()
 
-    def test_all_options(self):
-        code, out = self.run_cli(
-            "done", "--title", "Pi", "--mode", "both",
-            "--timeout", "5", "--sound", "Ping", "--bell", "--dry-run",
+    def test_all_modes_dry_run(self):
+        for mode in ("banner", "dialog", "both", "silent"):
+            with self.subTest(mode=mode):
+                code, out, _ = self.cli("done", "--mode", mode, "--dry-run")
+                self.assertEqual(code, 0)
+                self.assertEqual("banner(" in out, mode in ("banner", "both"))
+                self.assertEqual("dialog(" in out, mode in ("dialog", "both"))
+        self.run.assert_not_called()
+
+    def test_dry_run_options_and_order(self):
+        code, out, _ = self.cli(
+            "done", "--title", "Pi", "--mode", "both", "--timeout", "5",
+            "--sound", "Ping", "--bell", "--dry-run",
         )
         self.assertEqual(code, 0)
-        self.assertIn("dialog(title='Pi', message='done', timeout=5)", out)
-        self.assertIn("banner(title='Pi', message='done')", out)
-        self.assertIn("sound(Ping)", out)
-        self.assertIn("bell()", out)
+        self.assertIn("banner(title='Pi', message='done'); sound(Ping); bell(); "
+                      "dialog(title='Pi', message='done', timeout=5)", out)
+        self.assertNotIn("\a", out)
+        self.run.assert_not_called()
+        self.is_file.assert_not_called()
 
-    def test_silent_mode_has_no_visual_action(self):
-        code, out = self.run_cli("quiet", "--mode", "silent", "--sound", "--dry-run")
-        self.assertEqual(code, 0)
-        self.assertNotIn("dialog(", out)
-        self.assertNotIn("banner(", out)
+    def test_default_sound(self):
+        _, out, _ = self.cli("quiet", "--mode", "silent", "--sound", "--dry-run")
         self.assertIn("sound(Glass)", out)
 
-    def test_timeout_is_clamped_to_one(self):
-        code, out = self.run_cli("zero", "--timeout", "0", "--dry-run")
+    def test_dialog_timeout_is_bounded_and_does_not_control_banner(self):
+        for value, expected in (("0", 1), ("-2", 1), ("99999999", 300)):
+            with self.subTest(value=value):
+                _, out, _ = self.cli("done", "--mode", "dialog", "--timeout", value, "--dry-run")
+                self.assertIn(f"timeout={expected}", out)
+        _, out, _ = self.cli("done", "--timeout", "1", "--dry-run")
+        self.assertNotIn("timeout=", out)
+
+    def test_silent_no_actions(self):
+        self.assertEqual(self.cli("quiet", "--mode", "silent"), (0, "", ""))
+        self.run.assert_not_called()
+        self.is_file.assert_not_called()
+
+    def test_default_execution_requests_only_banner(self):
+        self.assertEqual(self.cli("hello"), (0, "", ""))
+        self.assertEqual(self.commands(), [[
+            pi_notify.OSASCRIPT, "-e", pi_notify.BANNER_SCRIPT, "--", "pi-notify", "hello",
+        ]])
+        kwargs = self.run.call_args.kwargs
+        self.assertEqual(kwargs["timeout"], 10)
+        self.assertFalse(kwargs["shell"])
+        self.assertFalse(kwargs["check"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+        self.assertEqual(kwargs["errors"], "replace")
+
+    def test_user_text_is_only_data_not_applescript_or_shell_source(self):
+        title = '--mode=dialog; $(touch /tmp/never) \\ "title"'
+        message = '"\nend run\ndo shell script "false"\n-- Unicode: 完成 🦊'
+        code, _, _ = self.cli(f"--title={title}", "--", message)
         self.assertEqual(code, 0)
-        self.assertIn("timeout=1", out)
+        command = self.commands()[0]
+        self.assertEqual(command, [pi_notify.OSASCRIPT, "-e", pi_notify.BANNER_SCRIPT, "--", title, message])
+        self.assertNotIn(title, command[2])
+        self.assertNotIn(message, command[2])
 
+    def test_explicit_dialog_has_data_args_and_wait_bound(self):
+        self.assertEqual(self.cli("hello", "--mode", "dialog", "--timeout", "0"), (0, "", ""))
+        self.assertEqual(self.commands(), [[
+            pi_notify.OSASCRIPT, "-e", pi_notify.DIALOG_SCRIPT, "--", "pi-notify", "hello", "1",
+        ]])
+        self.assertEqual(self.run.call_args.kwargs["timeout"], 11)
 
-class DependencyCheckTests(unittest.TestCase):
-    def test_missing_sound_file_warns(self):
-        warnings = pi_notify.check_dependencies("NoSuchSoundName123")
-        self.assertTrue(any("sound file not found" in w for w in warnings))
+    def test_explicit_both_requests_banner_before_dialog(self):
+        code, _, _ = self.cli("hello", "--mode", "both")
+        self.assertEqual(code, 0)
+        self.assertEqual([command[2] for command in self.commands()], [pi_notify.BANNER_SCRIPT, pi_notify.DIALOG_SCRIPT])
 
-    def test_existing_sound_file_no_warning(self):
-        warnings = pi_notify.check_dependencies("Glass")
-        self.assertFalse(any("sound file not found" in w for w in warnings))
+    def test_sound_is_requested_once_not_also_in_applescript(self):
+        code, _, _ = self.cli("hello", "--sound")
+        self.assertEqual(code, 0)
+        commands = self.commands()
+        self.assertEqual(len(commands), 2)
+        self.assertNotIn("sound name", commands[0][2])
+        self.assertEqual(commands[1], [pi_notify.AFPLAY, f"{pi_notify.SOUNDS_DIR}/Glass.aiff"])
+
+    def test_bell_only_does_not_need_osascript_or_sound_file(self):
+        self.assertEqual(self.cli("done", "--mode", "silent", "--bell"), (0, "\a", ""))
+        self.run.assert_not_called()
+        self.is_file.assert_not_called()
+
+    def test_missing_sound_is_failure_but_bell_still_runs(self):
+        self.is_file.return_value = False
+        code, out, err = self.cli("hello", "--sound", "Missing", "--bell")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "\a")
+        self.assertIn("sound file not found:", err)
+        self.assertEqual(len(self.commands()), 1)
+        self.assertEqual(self.commands()[0][2], pi_notify.BANNER_SCRIPT)
+
+    def test_banner_failure_is_not_success_or_a_dialog_fallback(self):
+        self.run.return_value = subprocess.CompletedProcess([], 7, stderr="not permitted")
+        code, out, err = self.cli("hello")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("banner exited with status 7: not permitted", err)
+        self.assertIn("System Settings > Notifications", err)
+        self.assertIn("Focus", err)
+        self.assertIn("No dialog fallback", err)
+        self.assertEqual(len(self.commands()), 1)
+        self.assertEqual(self.commands()[0][2], pi_notify.BANNER_SCRIPT)
+
+    def test_failure_does_not_skip_explicit_independent_actions(self):
+        self.run.side_effect = [
+            subprocess.CompletedProcess([], 1, stderr="denied"),
+            subprocess.CompletedProcess([], 0, stderr=""),
+            subprocess.CompletedProcess([], 0, stderr=""),
+        ]
+        code, out, _ = self.cli("hello", "--mode", "both", "--sound", "--bell")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "\a")
+        self.assertEqual([command[0] for command in self.commands()], [pi_notify.OSASCRIPT, pi_notify.AFPLAY, pi_notify.OSASCRIPT])
+        self.assertEqual(self.commands()[-1][2], pi_notify.DIALOG_SCRIPT)
+
+    def test_launch_errors_are_reported(self):
+        for exc in (FileNotFoundError("missing executable"), PermissionError("not executable"), OSError("bad host")):
+            with self.subTest(error=exc):
+                self.run.reset_mock()
+                self.run.side_effect = exc
+                code, _, err = self.cli("hello")
+                self.assertEqual(code, 1)
+                self.assertIn("banner could not start:", err)
+                self.assertIn(str(exc), err)
+                self.run.assert_called_once()
+
+    def test_timeout_is_reported_and_not_retried(self):
+        self.run.side_effect = subprocess.TimeoutExpired("osascript", 10)
+        code, _, err = self.cli("hello")
+        self.assertEqual(code, 1)
+        self.assertIn("timed out after 10s", err)
+        self.assertIn("delivery is unknown (not retried)", err)
+        self.run.assert_called_once()
+
+    def test_sound_launch_failure_is_reported(self):
+        self.run.side_effect = FileNotFoundError("afplay missing")
+        code, _, err = self.cli("hello", "--mode", "silent", "--sound")
+        self.assertEqual(code, 1)
+        self.assertIn("sound could not start:", err)
+        self.assertEqual(self.commands()[0][0], pi_notify.AFPLAY)
+
+    def test_empty_stderr_failure_still_has_a_diagnostic(self):
+        self.run.return_value = subprocess.CompletedProcess([], 1, stderr="")
+        code, _, err = self.cli("hello")
+        self.assertEqual(code, 1)
+        self.assertIn("no diagnostic output", err)
+
+    def test_diagnostics_are_bounded_and_strip_terminal_controls(self):
+        self.run.return_value = subprocess.CompletedProcess([], 1, stderr="\x1b\x9b\a\n" + "x" * 2000)
+        _, _, err = self.cli("hello")
+        self.assertLess(len(err), 800)
+        for control in ("\x1b", "\x9b", "\a"):
+            self.assertNotIn(control, err)
+        self.assertEqual(err.count("\n"), 2)
+
+    def test_non_macos_fails_without_spawning(self):
+        with patch.object(pi_notify.sys, "platform", "linux"):
+            code, _, err = self.cli("hello")
+        self.assertEqual(code, 1)
+        self.assertIn("macOS is required", err)
+        self.run.assert_not_called()
+
+    def test_dry_run_is_host_independent_and_does_not_check_files(self):
+        with patch.object(pi_notify.sys, "platform", "win32"):
+            code, _, err = self.cli("hello", "--sound", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.run.assert_not_called()
+        self.is_file.assert_not_called()
+
+    def test_invalid_arguments_fail_before_spawning(self):
+        for args in (
+            [], ["hello", "--mode", "popup"], ["hello", "--timeout", "NaN"],
+            ["hello", "--sound", "../../tmp/file"], ["hello", "--sound", "/tmp/file"],
+            ["hello", "--sound", "bad\nname"], ["hello", "--sound", "x" * 65],
+            ["hello", "--title", "bad\0title"], ["bad\0message"],
+        ):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    pi_notify.main(args)
+                self.assertEqual(exc.exception.code, 2)
+        self.run.assert_not_called()
+
+    def test_help_describes_banner_default_without_delivery_guarantee(self):
+        help_text = pi_notify.build_parser().format_help()
+        self.assertIn("Notification Center banner (default)", help_text)
+        self.assertIn("macOS controls visibility and placement", help_text)
+        self.assertNotIn("always visible", help_text)
 
 
 if __name__ == "__main__":
