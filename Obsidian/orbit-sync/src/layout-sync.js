@@ -98,8 +98,12 @@ class LayoutSync {
 
   start() {
     this.startedAt = Date.now(); this.mainSavedAt = 0; this.mainDirty = false;
+    // What this device's sidebars looked like when it last applied or wrote the team layout: only a change of its own
+    // since then is captured, so a second maintainer device never writes its old sidebars back over a pulled layout.
+    this.lastSidebarKey = this.currentSidebarKey();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
-    this.onBlur = () => { if (this.mainDirty) this.saveMain(this.state); };
+    // Leaving the window saves pending tabs too, within the same 2-minute limit (only unloading skips it).
+    this.onBlur = () => { if (this.mainDirty) this.scheduleMain(); };
     window.addEventListener("blur", this.onBlur);
   }
   stop() {
@@ -133,10 +137,11 @@ class LayoutSync {
     try { return this.config ? this.config.idle(null) : false; } catch { return false; }
   }
 
+  currentSidebarKey() { try { return sidebarKey(sidebarsOf(this.app.workspace.getLayout())); } catch { return ""; } }
   onLayoutChange() {
     if (this.stopped || !this.desktop || !this.config?.ready) return;
     window.clearTimeout(this.captureTimer);
-    this.captureTimer = window.setTimeout(() => { void this.capture(); }, CAPTURE_MS);
+    this.captureTimer = window.setTimeout(() => { this.capture().catch(error => console.error("Orbit Sync: layout capture", error)); }, CAPTURE_MS);
   }
   // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
   // sidebars become the team layout, and every account's main area goes to its account state.
@@ -144,22 +149,26 @@ class LayoutSync {
     if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
-    if (this.config.role === "maintainer" && this.config.sync) {
-      const sidebars = sidebarsOf(layout);
-      if (sidebars) {
-        const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-        if (!current || sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebars)) {
-          await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
-          this.plugin.engine?.touch();
-        }
+    const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
+    // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && key !== this.lastSidebarKey) {
+      const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
+      if (!current || sidebarKey(sidebarsOf(current)) !== key) {
+        await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
+        this.plugin.engine?.touch();
       }
+      this.lastSidebarKey = key;
     }
-    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (and on blur and unload).
+    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
     const state = await this.accountState().catch(() => null);
     if (!state || this.stopped) return;
     this.mainDirty = true;
+    this.scheduleMain();
+  }
+  scheduleMain() {
+    if (this.stopped) return;
     const wait = this.mainSavedAt + MAIN_EVERY_MS - Date.now();
-    if (wait <= 0) this.saveMain(state);
+    if (wait <= 0) { window.clearTimeout(this.mainTimer); this.mainTimer = null; this.saveMain(this.state); }
     else if (!this.mainTimer) this.mainTimer = window.setTimeout(() => { this.mainTimer = null; if (this.mainDirty) this.saveMain(this.state); }, wait);
   }
   // Writes the current main area to account state when it differs from the saved one (synchronous: no await, so it
@@ -172,7 +181,8 @@ class LayoutSync {
     const main = stripMain(layout?.main);
     if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
     this.mainSavedAt = Date.now();
-    state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
+    try { state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" }); }
+    catch (error) { console.error("Orbit Sync: saving tabs", error); return false; }
     this.markApplied(state.stamp("main"));
     return true;
   }
@@ -239,7 +249,7 @@ class LayoutSync {
     this.ownApply = Date.now();
     try { await ws.changeLayout(next); return true; }
     catch (error) { console.error("Orbit Sync: applying the layout", error); return false; }
-    finally { this.ownApply = Date.now(); }
+    finally { this.ownApply = Date.now(); this.lastSidebarKey = this.currentSidebarKey(); }
   }
 }
 
