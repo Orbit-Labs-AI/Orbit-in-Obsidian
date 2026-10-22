@@ -11,7 +11,7 @@
 
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
-const CAPTURE_MS = 4000, INPUT_WINDOW_MS = 15000, OWN_APPLY_MS = 6000, RETRY_MS = 3000;
+const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000, RETRY_MS = 3000;
 const APPLIED_KEY = "orbit-sync-workspace-applied";
 // View state that follows the person's current note or a search, not the arrangement.
 const VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
@@ -94,6 +94,7 @@ class LayoutSync {
   get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
 
   start() {
+    this.startedAt = Date.now();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
   }
   stop() {
@@ -123,17 +124,16 @@ class LayoutSync {
     if (this.app.dragManager?.draggable) return false;
     try { return this.config ? this.config.idle(null) : false; } catch { return false; }
   }
-  recentInput() { return Date.now() - (this.config?.lastInput || 0) < INPUT_WINDOW_MS; }
 
   onLayoutChange() {
     if (this.stopped || !this.desktop || !this.config?.ready) return;
     window.clearTimeout(this.captureTimer);
     this.captureTimer = window.setTimeout(() => { void this.capture(); }, CAPTURE_MS);
   }
-  // After the person changed the layout (not after an apply): the maintainer's sidebars become the team layout, and
-  // every account's main area goes to its account state.
+  // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
+  // sidebars become the team layout, and every account's main area goes to its account state.
   async capture() {
-    if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || !this.recentInput()) return;
+    if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     if (this.config.role === "maintainer" && this.config.sync) {

@@ -297,9 +297,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return section;
   }
   registerEditing() {
+    // editor-change also fires when a pulled or merged file reaches an open editor; only a change right after the
+    // person's own input (typing, IME, paste, cut, drop, undo keys) counts as editing.
+    this.lastTyping = 0;
+    for (const name of ["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]) this.registerDomEvent(document, name, () => { this.lastTyping = Date.now(); }, { capture: true });
     this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
       const file = info?.file;
-      if (!file?.path || typeof editor?.getCursor !== "function") return;
+      if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
       try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
     }));
     // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
