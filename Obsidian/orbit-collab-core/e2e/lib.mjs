@@ -1,7 +1,7 @@
 // Shared steps for e2e scenarios. Page functions passed to host.eval are serialized: they use only their arguments
 // and page globals (window.app). Prefer public plugin APIs (api.version === 1); where a scenario must use a plugin's
 // internals, the helper says so and feature-detects, so a renamed method shows up as BLOCKED, not as a false pass.
-import { readFile, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import path from 'node:path';
 import { git as gitRaw } from './env.mjs';
 
@@ -11,7 +11,7 @@ export class Blocked extends Error {}
 export function diskPath(device, rel) { return path.join(device.vault, ...rel.split('/')); }
 export async function readDisk(device, rel) { try { return await readFile(diskPath(device, rel), 'utf8'); } catch { return null; } }
 export async function exists(device, rel) { try { await access(diskPath(device, rel)); return true; } catch { return false; } }
-export const git = (device, args) => gitRaw(device.vault, args, device.home);
+export const git = (device, args, extraEnv = {}) => gitRaw(device.vault, args, device.home, extraEnv);
 
 // The actor Identity resolved from the vault's Git user.email.
 export async function actor(host) {
@@ -92,3 +92,16 @@ export async function log(device, range = 'HEAD', max = 50) {
   return out.split('\x1e').map(s => s.trim()).filter(Boolean).map(s => { const [sha, author, email, subject, body] = s.split('\x1f'); return { sha, author, email, subject, body: body || '' }; });
 }
 export const hasMarkers = text => /^(<{7}|={7}|>{7})( |$)/m.test(text || '');
+
+// Writes files straight to a device's clone and commits them with Git while Orbit Sync is paused, dated `ageMs` in the
+// past (author and committer date), then resumes. A commit older than STALE_MS is a finished change on arrival, so
+// receivers notify at once instead of holding it (brief §2.2). Orbit Sync pushes it with its next cycle.
+export async function commitOld(host, device, files, message, ageMs) {
+  await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
+  for (const [rel, content] of Object.entries(files)) { const file = diskPath(device, rel); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, content); }
+  const date = new Date(Date.now() - ageMs).toISOString();
+  await git(device, ['add', '--', ...Object.keys(files)]);
+  await git(device, ['commit', '-q', '-m', message, '--', ...Object.keys(files)], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
+  return date;
+}

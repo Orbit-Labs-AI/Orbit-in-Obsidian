@@ -30,22 +30,32 @@ export default {
     ctx.check('bob1 has one update To-do', rows.todo.length === 1, rows.todo.map(r => ({ id: r.id, kind: r.kind, read: r.read })));
     const sent = (await banners(bob)).filter(b => `${b.title} ${b.body}`.includes(VERSION));
     ctx.check('at most one banner for the release', sent.length <= 1, sent);
-    const text = await openInbox(bob) || '';
-    ctx.check('the inbox says "maint 发布了 Orbit 协作套件 0.0.3"', /maint\s*发布了\s*Orbit 协作套件 0\.0\.3/.test(text), text.slice(0, 300));
-    ctx.check('the inbox shows the to-do "更新到 Orbit 协作套件 0.0.3"', text.includes(`更新到 Orbit 协作套件 ${VERSION}`));
-    await ctx.shot(bob, 'inbox-release');
-    // Copy the prompt through the to-do's action (the To-do tab may need opening; the overflow menu may hold it).
-    const copied = await bob.eval(async () => {
+    const activityText = await openInbox(bob) || '';
+    await ctx.shot(bob, 'activity-release');
+    ctx.check('the Activity tab says "maint 发布了 Orbit 协作套件 0.0.3"', /maint\s*发布了\s*Orbit 协作套件 0\.0\.3/.test(activityText), activityText.slice(0, 300));
+    // The to-do lives in the To-do tab: two buttons on the card, 重启 Obsidian in its overflow menu.
+    const card = await bob.eval(async version => {
       const root = document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]'); if (!root) return { error: 'no inbox' };
-      const click = re => { const el = [...root.querySelectorAll('button, [role="tab"], .clickable-icon, a')].find(b => re.test(b.innerText || b.getAttribute('aria-label') || '')); el?.click(); return Boolean(el); };
-      click(/待办|To-do/); await new Promise(r => setTimeout(r, 500));
-      const found = click(/复制更新提示词/);
-      if (!found) { click(/更多|More/); await new Promise(r => setTimeout(r, 300)); const item = [...document.querySelectorAll('.menu-item')].find(m => /复制更新提示词/.test(m.innerText)); item?.click(); }
-      await new Promise(r => setTimeout(r, 800));
-      return { clipboard: window.__e2eClipboard.slice(-1)[0] || null, actions: ['查看更新说明', '复制更新提示词', '重启 Obsidian'].filter(a => root.innerText.includes(a) || [...document.querySelectorAll('.menu-item')].some(m => m.innerText.includes(a))) };
-    });
-    ctx.check('the to-do offers 查看更新说明, 复制更新提示词 and 重启 Obsidian', copied.actions?.length === 3, copied.actions);
-    ctx.check('复制更新提示词 copies exactly the guide\'s text block', copied.clipboard?.trim() === PROMPT, copied.clipboard);
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      root.querySelector('button[data-tab="todo"]')?.click(); await wait(800);
+      const title = `更新到 Orbit 协作套件 ${version}`;
+      const candidates = [...root.querySelectorAll('*')].filter(el => el.innerText?.includes(title) && el.querySelector('.orbit-notify-overflow'));
+      const box = candidates.sort((x, y) => x.innerText.length - y.innerText.length)[0];
+      if (!box) return { tab: root.innerText.slice(0, 600), error: 'no to-do card' };
+      const buttons = [...box.querySelectorAll('button')].map(el => el.innerText.trim()).filter(Boolean);
+      const stubbed = String(navigator.clipboard?.writeText).includes('keep');
+      [...box.querySelectorAll('button')].find(el => /复制更新提示词/.test(el.innerText))?.click();
+      for (let i = 0; i < 15 && !window.__e2eClipboard.length; i++) await wait(200);
+      box.querySelector('.orbit-notify-overflow').click(); await wait(500);
+      const menu = [...document.querySelectorAll('.menu .menu-item')].map(el => el.innerText.trim());
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelector('.menu')?.remove();
+      return { title: box.innerText.includes(title), buttons, menu, stubbed, clipboard: window.__e2eClipboard.slice(-1)[0] || null, tab: root.innerText.slice(0, 600) };
+    }, VERSION);
+    ctx.check('the To-do tab shows "更新到 Orbit 协作套件 0.0.3"', card.title === true, card.error || card.tab?.slice(0, 300));
+    ctx.check('the card\'s buttons are 查看更新说明 and 复制更新提示词', ['查看更新说明', '复制更新提示词'].every(x => card.buttons?.includes(x)), card.buttons);
+    ctx.check('重启 Obsidian is in the card\'s overflow menu', Boolean(card.menu?.some(x => x.includes('重启 Obsidian'))), card.menu);
+    ctx.check('复制更新提示词 copies exactly the guide\'s text block (captured clipboard)', card.stubbed && card.clipboard?.trim() === PROMPT, { stubbed: card.stubbed, clipboard: card.clipboard });
+    await ctx.shot(bob, 'todo-release');
     await bob.eval(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     // A record that a non-maintainer commits (even with "by": "maint") is ignored.
     const forged = { ...record, version: '0.0.4', build: '0.0.4+2026.10.23', title: 'Orbit 协作套件 0.0.4' };

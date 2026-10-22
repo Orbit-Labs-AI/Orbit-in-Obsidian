@@ -5,7 +5,10 @@
 import { createRequire } from 'node:module';
 import { syncNow, readNote, notifyList, notifyRefresh, banners, openAndPlaceCursor, openInbox, log, sleep } from '../lib.mjs';
 
-const { HOLD_MS, parseTrailers } = createRequire(import.meta.url)('../../editing.js');
+const require = createRequire(import.meta.url);
+const { HOLD_MS, parseTrailers } = require('../../editing.js');
+// The inbox shows clusters (rows of one group close together fold into one entry with "另有 n 条"), not raw rows.
+const { cluster } = require('../../notifications.js');
 const REL = '项目/协作测试/编辑保持.md';
 const mine = row => JSON.stringify(row).includes(REL);
 
@@ -55,9 +58,12 @@ export default {
       await sleep(15000);
     }
     await sleep(20000); view = await bobView(bob);
-    ctx.check('exactly one row on bob1 for the finished change', view.shown.length === 1, view.shown.map(r => ({ id: r.id, kind: r.kind, reason: r.reason })));
+    const fold = await bob.eval(() => { const s = window.app.plugins.plugins['orbit-notify'].delivery?.state || {}; return { foldMinutes: s.foldMinutes || 30, threadMinutes: s.threadFoldMinutes || 5 }; });
+    const entries = cluster(view.shown, fold);
+    ctx.check('exactly one inbox entry (cluster) on bob1 for the finished change', entries.length === 1,
+      entries.map(e => ({ rows: e.rows.map(r => `${r.kind}/${r.reason}`), more: e.rows.length - 1 })));
     ctx.check('the row arrived only after the hold', arrived && arrived - lastCommit >= HOLD_MS - 30000, arrived ? `${Math.round((arrived - lastCommit) / 1000)} s after the last commit` : 'never');
-    ctx.check('at most one banner on bob1 for the change', view.sent.length <= 1, view.sent);
+    ctx.check('exactly one banner on bob1 for the whole change, sent after the session', view.sent.length === 1 && view.sent[0].at >= lastCommit, view.sent);
     ctx.check('the transient mention never notified', !JSON.stringify(view.sent).includes('临时提及') && !view.shown.some(r => JSON.stringify(r).includes('临时提及')));
     ctx.check('the final text has the persistent mention, not the transient one', view.text?.includes('@bob 请看') && !view.text?.includes('临时提及'));
     await openInbox(bob); await ctx.shot(bob, 'inbox-after-hold');
