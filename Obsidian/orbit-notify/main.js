@@ -79,7 +79,7 @@ const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", doc
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
 // Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
-const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version";
+const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
 // A release's notes or guide page: an existing Markdown file outside archives, hidden and private folders.
 function releasePage(app, path) {
   if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
@@ -88,7 +88,8 @@ function releasePage(app, path) {
 }
 const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
 // A release record is trusted when its `by` is a maintainer, every commit that added the file was authored by `by`, and
-// every other commit that changed it was authored by a maintainer. No history (not committed yet, Git unavailable) fails.
+// every other commit that changed it (merges that wrote their own content there included) was authored by a maintainer.
+// No history (not committed yet, Git unavailable) fails.
 function trustedRelease(record, history, maintainers) {
   if (!record || !maintainers.includes(record.by) || !Array.isArray(history) || !history.length) return false;
   const adds = history.filter(commit => commit.status === "A");
@@ -96,12 +97,14 @@ function trustedRelease(record, history, maintainers) {
 }
 function validRelease(value, name) {
   const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
-  if (!match || !value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).sort().join(",") !== RELEASE_KEYS || value.schema !== 1) return null;
+  // `prompt` (optional) is the agent prompt to copy: it lives in the record, whose Git history is what is verified.
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).filter(key => key !== "prompt").sort().join(",") : "";
+  if (!match || keys !== RELEASE_KEYS || value.schema !== 1 || (value.prompt !== undefined && !(typeof value.prompt === "string" && value.prompt.trim() && value.prompt.length <= PROMPT_MAX))) return null;
   if (value.tool !== match[1] || value.version !== match[2] || !text(value.build, 64) || !validLogin(value.by) || !text(value.title, 120) || !value.title.trim() || !text(value.summary, 200)) return null;
   if (!text(value.at, 40) || !Number.isFinite(Date.parse(value.at)) || !["notes", "guide"].every(key => text(value[key], 1024) && (!value[key] || (safePath(value[key]) && /\.md$/i.test(value[key]))))) return null;
   const plugins = value.plugins;
   if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
-  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide };
+  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide, ...(value.prompt ? { prompt: value.prompt } : {}) };
 }
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
@@ -739,7 +742,7 @@ class ReminderView extends ItemView {
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
     else if (category === "release-update") {
       // Copying the prompt is the step that leads to the update; the button confirms in place.
-      const copy = add("copy", "Copy update prompt", async control => {
+      const copy = !plugin.releaseOf(row.targetId)?.prompt ? null : add("copy", "Copy update prompt", async control => {
         const say = (label, title = "") => { if (!control) return; control.textContent = t(label); control.title = title; setTimeout(() => { if (control.isConnected) { control.textContent = t("Copy update prompt"); control.title = ""; } }, 3000); };
         try { await plugin.copyReleasePrompt(row.targetId); say("Copied"); }
         catch (failure) { say("Could not copy", t(failure?.message || "")); throw failure; }
@@ -747,7 +750,7 @@ class ReminderView extends ItemView {
       }, { primary: true });
       if (copy) copy.dataset.action = "copy";
       textButton(bar, "View release notes", this.rowAction(actor, api, error, () => plugin.openRelease(row.targetId, "notes")), "mod-quiet").dataset.action = "notes";
-      add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
+      if (plugin.releaseOf(row.targetId)?.guide) add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
       add("restart", "Restart Obsidian", async () => { await plugin.restartObsidian(); return false; }, { icon: "rotate-ccw" });
     }
     else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
@@ -1015,8 +1018,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         if (entry?.stamp !== stamp) {
           if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
           const record = validRelease(JSON.parse(await adapter.read(path)), path.slice(folder.length + 1));
-          // Unverified until Git answers: nothing is listed for a record whose history could not be read.
+          // Unverified until Git answers: nothing is listed for a record whose history could not be read, and that
+          // answer is not kept (Git may be missing for a moment or the read may meet a fast-forward); the next refresh asks again.
           entry = { stamp, record, history: record ? await this.releaseHistory(path) : null };
+          if (record && !entry.history) { cache.delete(path); continue; }
           cache.set(path, entry);
         }
         if (entry.record && trustedRelease(entry.record, entry.history, maintainers)) found.push({ ...entry.record, path });
@@ -1071,16 +1076,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!releasePage(this.app, target)) throw new Error("This page is no longer available.");
     return revealInNote(this.app, { path: target });
   }
-  // The agent prompt of a release: the one ```text block of its update guide.
+  // The agent prompt of a release: the record's own `prompt` (the guide page is for people and any member can edit it).
   async releasePrompt(path) {
     const record = this.releaseOf(path);
     if (!record) throw new Error("This release record is no longer available.");
-    // The guide is a team page (any folder outside archives and private ones), not necessarily in Identity's scope.
-    const file = record.guide ? releasePage(this.app, record.guide) : null;
-    if (!file) throw new Error("The update guide is not available yet.");
-    const blocks = [...(await this.app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").matchAll(/^```text[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm)];
-    if (blocks.length !== 1) throw new Error("The update guide must hold exactly one text block with the prompt.");
-    return blocks[0][1];
+    if (!record.prompt) throw new Error("This release has no update prompt.");
+    return record.prompt;
   }
   // Electron's clipboard first (it needs no focused document), else the web clipboard.
   async copyReleasePrompt(path) {
@@ -1158,7 +1159,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     device ||= deviceIdOf(this.app);
     let store = null;
     // Busy keys (activity read marks, delivered banners, snoozes) live 30 days; the rest 180, refreshed while needed.
-    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } },
+    // `feed:` keys (the account's feed start) are never trimmed away when the file must shrink.
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } }, keep: ["feed:"],
       onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() }); }
     catch (error) { console.error("Orbit Notify account state", error); store = null; }
     // Without a device ID (Identity not ready), marks live in memory for this session.
@@ -2551,9 +2553,12 @@ module.exports = {
   "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
   "Apply now": "立即应用",
   "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
-  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
-  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
   "There is no team layout yet.": "还没有团队布局。",
+  "Team layout applied.": "已应用团队布局。",
+  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
+  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
+  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
+  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
 };
 
 },
@@ -2850,8 +2855,6 @@ module.exports = {
   "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
   "Restart": "重启",
   "This release record is no longer available.": "这条发布记录已不可用。",
-  "The update guide is not available yet.": "更新指南暂不可用。",
-  "The update guide must hold exactly one text block with the prompt.": "更新指南中必须恰好有一个包含提示词的 text 代码块。",
   "The clipboard is unavailable.": "剪贴板不可用。",
   // The inbox: the item line names a note in book-title marks; history loads once per new device.
   "“{note}”": "《{note}》",
@@ -2862,6 +2865,7 @@ module.exports = {
   "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
+  "This release has no update prompt.": "这个版本没有更新提示词。",
 };
 
 },
@@ -5406,13 +5410,16 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 // or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
 // so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
 function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
-  const units = [], open = new Map(), byCommit = new Map();
+  const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
+  // Seeds are matched before ordinary grouping and never closed by other commits, so a commit dated earlier (from an
+  // offline device) cannot cut a late commit off its change.
   for (const seed of Array.isArray(seeds) ? seeds : []) {
     if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
     const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
       at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
-    for (const path of unit.paths) open.set(`${unit.sender}\0${path}`, unit);
+    for (const path of unit.paths) { const key = `${unit.sender}\0${path}`; if (!seeded.has(key)) seeded.set(key, []); seeded.get(key).push(unit); }
   }
+  const seedFor = (sender, path, session, at) => (seeded.get(`${sender}\0${path}`) || []).find(unit => (session ? unit.session === session : !unit.session && at >= unit.firstAt && at - unit.at < GROUP_GAP_MS));
   const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
   const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
   const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
@@ -5432,14 +5439,23 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
       if (!path || !relevant(path, previous)) continue;
       const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
       const key = `${sender}\0${previous || path}`;
+      const seed = seedFor(sender, previous || path, session, commit.at || 0);
+      if (seed) {
+        if (!seed.pushed) { seed.pushed = true; seed.first = commit.sha; seed.index = index; units.push(seed); }
+        if (!seed.paths.includes(path)) seed.paths.push(path);
+        seed.path = path; seed.last = commit.sha; seed.at = Math.max(seed.at, commit.at || 0); seed.shas.push(commit.sha);
+        // A rename carries the change to the new name.
+        if (previous) { const renamed = `${sender}\0${path}`; seeded.set(renamed, [...(seeded.get(renamed) || []), seed]); }
+        join(commit.sha, seed);
+        continue;
+      }
       let unit = open.get(key);
-      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS && (!unit.seeded || (commit.at || 0) >= unit.firstAt));
+      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
       if (!continues) {
         if (unit) close(sender, previous || path);
         unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
         units.push(unit);
       }
-      if (unit.seeded && !unit.pushed) { unit.pushed = true; unit.first = commit.sha; unit.index = index; units.push(unit); }
       if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
       if (!unit.paths.includes(path)) unit.paths.push(path);
       unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
@@ -9303,14 +9319,27 @@ class GitHistory {
       format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
   }
-  // Every non-merge commit reachable from HEAD that touched one path, oldest first, without following renames or
-  // simplifying history: { sha, email, login, at, status } (status of that path: A, M, D, R or T). Used to check who
-  // wrote a release record.
+  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
+  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
+  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
   async pathHistory(path) {
-    const file = repoPath(path);
-    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const [plain, merges] = await Promise.all([
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names the path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+    ]);
+    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const tokens = merges.stdout.toString("utf8").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      let changed = false;
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
+      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+    }
+    return list.sort((a, b) => a.at - b.at);
   }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
@@ -10089,7 +10118,9 @@ class NotificationDelivery {
         // An expired snooze is the member's own request, so it fires once per account: not when another device of the
         // account already delivered it after the snooze was set.
         const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
-        const announced = QUIET.has(row.category) && ((feedHealthy && (row.category === "comment-mention" || analyzed(row.sourcePath || ""))) || holding(row.sourcePath || ""));
+        // Only pages the feed reads for mentions can be announced (or held) by it; member task pages and boards keep banners.
+        const source = row.sourcePath || "";
+        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
         const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
         // Release to-dos stay quiet: their activity row carries the banner.
@@ -10676,9 +10707,10 @@ class AccountState {
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
   // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
-  // `lastError` keeps the latest until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
@@ -10687,6 +10719,7 @@ class AccountState {
     this.retention = Math.max(1, Number(days.default) || 180) * DAY;
     this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
       .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
     this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
@@ -10831,13 +10864,16 @@ class AccountState {
       this.dirty = false;
       const now = this.clock();
       for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
-      // per write through onError, and the newest marks always stay.
-      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
       const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
-      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
       }
       const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
@@ -11951,12 +11987,14 @@ class ActivityFeed {
     const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
     const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
       relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
-    // The memory after this window: every change analyzed here replaces its entry.
-    const remembered = new Map(recent.map(entry => [entry.key, entry]));
+    // The memory after this window: every change analyzed here replaces its entry. One commit without a trailer that
+    // touches several notes makes one change per note under the same key, so entries are told apart by author and note.
+    const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;
+    const remembered = new Map(recent.map(entry => [identity(entry), entry]));
     const remember = unit => {
       if (unit.type !== "change" || !unit.base) return;
-      remembered.delete(unit.key);
-      remembered.set(unit.key, { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
+      remembered.delete(identity(unit));
+      remembered.set(identity(unit), { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
     };
     const memoryList = () => [...remembered.values()].filter(entry => now - entry.at < RECENT_MS).slice(-RECENT_MAX);
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
@@ -11972,7 +12010,7 @@ class ActivityFeed {
       memory.eventsTo = head;
     }
     // Finished changes by other members, oldest first; this reader's own changes need no analysis.
-    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : unit.last}`;
+    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
     let rows = [], notices = [], next = 0, more = false;
@@ -12065,6 +12103,8 @@ class ActivityFeed {
     this.checked = "";
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
     this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
+    // A failed run vouches for nothing: no page counts as held until the feed answers again.
+    this.memory.held = new Set();
     this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }

@@ -26,7 +26,7 @@ SOFTWARE.
 const __orbitModules = {
 "orbit-sync/src/plugin.js": (module, exports) => {
 "use strict";
-const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, setIcon } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { createGit } = __orbitUse("orbit-sync/src/git.js");
 const { SyncEngine, loginOf } = __orbitUse("orbit-sync/src/engine.js");
@@ -109,7 +109,7 @@ class SyncPanel extends Modal {
     }
     if (plugin.layoutSync?.pendingTeam) {
       const line = node(root, "div", undefined, "orbit-sync-panel-notice");
-      node(line, "span", t("Team layout updated · applies at the next start"), "orbit-ui-meta");
+      node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
       button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
     }
     const config = info.config;
@@ -182,7 +182,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.addCommand({ id: "pause-sync", name: t("Pause sync"), callback: () => { void this.run(() => this.pause(0)); } });
     this.addCommand({ id: "resume-sync", name: t("Resume sync"), callback: () => { void this.run(() => this.resume()); } });
     this.addCommand({ id: "open-status", name: t("Show sync status"), callback: () => this.openPanel() });
-    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => { void this.run(() => this.layoutSync.applyTeamNow()); } });
+    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => {
+      void this.layoutSync.applyTeamNow().then(() => { new Notice(t("Team layout applied.")); }, error => { new Notice(t(error?.message || "Sync failed"), 8000); });
+    } });
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
       resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
@@ -418,7 +420,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
       // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
-      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam) };
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "" };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;
@@ -1036,9 +1038,12 @@ module.exports = {
   "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
   "Apply now": "立即应用",
   "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
-  "Finish what you are editing, then apply the team layout.": "请先完成正在编辑的内容，再应用团队布局。",
-  "Wait for the sync to finish, then apply the team layout.": "请等同步完成后再应用团队布局。",
   "There is no team layout yet.": "还没有团队布局。",
+  "Team layout applied.": "已应用团队布局。",
+  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
+  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
+  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
+  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
 };
 
 },
@@ -1335,8 +1340,6 @@ module.exports = {
   "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
   "Restart": "重启",
   "This release record is no longer available.": "这条发布记录已不可用。",
-  "The update guide is not available yet.": "更新指南暂不可用。",
-  "The update guide must hold exactly one text block with the prompt.": "更新指南中必须恰好有一个包含提示词的 text 代码块。",
   "The clipboard is unavailable.": "剪贴板不可用。",
   // The inbox: the item line names a note in book-title marks; history loads once per new device.
   "“{note}”": "《{note}》",
@@ -1347,6 +1350,7 @@ module.exports = {
   "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
   "This action is not available for that to-do.": "这条待办没有这个操作。",
   "read must be true or false.": "read 必须是 true 或 false。",
+  "This release has no update prompt.": "这个版本没有更新提示词。",
 };
 
 },
@@ -4730,14 +4734,16 @@ function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", sni
   const dir = configDir, lines = [GITIGNORE_BEGIN];
   for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
-  if (ids.length) lines.push(`!${dir}/plugins/`);
+  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
+  // hand-written `.obsidian/*` rules.
+  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
   for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
   if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
     const name = ignoreName(theme);
-    lines.push(`!${dir}/themes/`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
   }
   const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
-  if (names.length) lines.push(`!${dir}/snippets/`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
+  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
   lines.push(GITIGNORE_END);
   return lines.join("\n");
 }
@@ -8433,6 +8439,8 @@ module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS,
 // Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
 // The helpers at the top have no Obsidian imports, so a Node script can check them.
 
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
 const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
@@ -8515,7 +8523,7 @@ function stripMain(main, exists = null) {
 class LayoutSync {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
-    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.stopped = false;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.blocked = ""; this.stopped = false;
   }
   get config() { return this.plugin.configSync; }
   get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
@@ -8577,8 +8585,13 @@ class LayoutSync {
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
     // Without any team layout yet, the first capture seeds it (there is nothing to revert).
     if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
-      const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-      if (!current || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
+      let exists = true, raw = null;
+      try { exists = await this.app.vault.adapter.exists(LAYOUT_FILE); raw = exists ? await this.config.trustedJson(LAYOUT_FILE) : null; } catch { raw = undefined; }
+      const current = validLayoutFile(raw);
+      // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
+      if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: LAYOUT_FILE })); return; }
+      this.config.problems?.delete?.("layout");
+      if (!exists || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
         await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
         this.plugin.engine?.touch();
       }
@@ -8650,16 +8663,27 @@ class LayoutSync {
     const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
     if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
   }
-  // On the person's request: no drag, draft or sync cycle may be running (their click is the input, so no idle wait).
+  // On the person's request (their click is the input, so no idle wait): a running sync cycle is waited for; a drag or
+  // unsaved text outside a note keeps it pending, with the reason in the status (`teamLayoutBlocked`). Resolves after
+  // the layout was applied; throws with the reason otherwise, never silently.
   async applyTeamNow() {
     if (this.stopped || !this.desktop) throw new Error("The team layout applies on desktop devices only.");
-    if (this.app.dragManager?.draggable || this.config?.hasDrafts?.()) throw new Error("Finish what you are editing, then apply the team layout.");
-    const status = this.plugin.api?.status?.();
-    if (status?.running || status?.state === "syncing") throw new Error("Wait for the sync to finish, then apply the team layout.");
+    const engine = this.plugin.engine;
+    for (let tries = 0; engine && tries < 120 && (engine.running || engine.busy?.()); tries++) {
+      try { await engine.running; } catch { /* The cycle reported its own error. */ }
+      await engine.idle?.();
+    }
+    const block = reason => { this.blocked = reason; this.plugin.render?.(); throw new Error(reason); };
+    if (this.app.dragManager?.draggable) block("A drag is in progress; apply the team layout when it ends.");
+    if (this.config?.hasDrafts?.()) block("Unsaved text is open outside a note; save or close it, then apply the team layout.");
     const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
-    if (!team) throw new Error("There is no team layout yet.");
+    if (!team) block("There is no team layout yet.");
     await this.apply(team, null);
-    this.pendingTeam = false; this.plugin.render?.();
+    this.blocked = "";
+    await this.teamChanged();
+    if (this.pendingTeam) block("The team layout could not be applied; Obsidian refused the layout change.");
+    this.plugin.render?.();
+    return true;
   }
   // One changeLayout with the given sidebars and main area; nothing happens when both already match.
   async apply(team, account) {
@@ -8739,9 +8763,10 @@ class AccountState {
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
   // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
-  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
-  // `lastError` keeps the latest until a write succeeds.
-  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
@@ -8750,6 +8775,7 @@ class AccountState {
     this.retention = Math.max(1, Number(days.default) || 180) * DAY;
     this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
       .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
     this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
@@ -8894,13 +8920,16 @@ class AccountState {
       this.dirty = false;
       const now = this.clock();
       for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
-      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
-      // per write through onError, and the newest marks always stay.
-      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
       const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
-      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
-      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
-        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
       }
       const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
