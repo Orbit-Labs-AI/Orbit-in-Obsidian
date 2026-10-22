@@ -62,7 +62,7 @@ bash Obsidian/orbit-comments/install.sh /absolute/path/to/test-vault .custom-obs
 
 ### 设置
 
-在 **Settings → Orbit Comments**（设置 → Orbit Comments）中调整，仅保存在本机的 `<config>/plugins/orbit-comments/data.json`。请勿将该文件加入共享同步。修改立即生效。
+在 **Settings → Orbit Comments**（设置 → Orbit Comments）中调整，保存在 `<config>/plugins/orbit-comments/data.json`。修改立即生效。[Orbit Sync](../orbit-sync/README.zh-CN.md) 把本插件的设置作为团队设置共享时，维护者的设置值会同步给每位成员并即时生效，无需重新载入插件（`onExternalSettingsChange`）；在成员设备上，设置页显示**团队设置 · 由 @… 统一管理**（Team settings · managed by @…），相关控件不可修改（团队策略保留在本机的键仍可修改）。没有 Orbit Sync 时，设置只保存在本设备；不要通过其他方式共享该文件。
 
 | 设置 | 默认值 | 行为 |
 | --- | --- | --- |
@@ -128,6 +128,6 @@ Orbit Comments 0.0.1 随 Orbit 协作套件 0.0.2 发布（[发布流程（英�
 
 ## 卸载与许可证
 
-保存需要的草稿，禁用 Comments 并关闭 Obsidian，然后只移除 `<config>/plugins/orbit-comments/`；链接安装只移除链接。其中的 `data.json` 只保存本地页边设置。按需保留 Identity／其他使用方、全部源 Markdown、`Agent/collaboration/` 及旧事件。未启用 Comments 时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。移除插件不会擦除评论／历史或改变 Git 配置。清理共享历史须另行协调授权。
+保存需要的草稿，禁用 Comments 并关闭 Obsidian，然后只移除 `<config>/plugins/orbit-comments/`；链接安装只移除链接。其中的 `data.json` 只保存页边设置。按需保留 Identity／其他使用方、全部源 Markdown、`Agent/collaboration/` 及旧事件。未启用 Comments 时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。移除插件不会擦除评论／历史或改变 Git 配置。清理共享历史须另行协调授权。
 
 [MIT](../../LICENSE) © 2026 Orbit Labs contributors。参见[更新日志](CHANGELOG.zh-CN.md)。

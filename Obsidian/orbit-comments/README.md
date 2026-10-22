@@ -62,7 +62,7 @@ Board's **Posts** aggregates document, task, mention/request and decision discus
 
 ### Settings
 
-**Settings → Orbit Comments**, stored only in this device's `<config>/plugins/orbit-comments/data.json`. Keep that file out of shared sync. Changes apply at once.
+**Settings → Orbit Comments**, stored in `<config>/plugins/orbit-comments/data.json`. Changes apply at once. Where [Orbit Sync](../orbit-sync/README.md) shares this plugin's settings as team settings, the maintainers' values reach every member and apply live, without reloading the plugin (`onExternalSettingsChange`); on a member's device the settings tab says **Team settings · managed by @…** and the controls are disabled (keys the team policy keeps local stay editable). Without Orbit Sync the settings stay on this device; do not share the file any other way.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
@@ -128,6 +128,6 @@ Orbit Comments 0.0.1 is released with the Orbit collaboration suite 0.0.2 ([rele
 
 ## Uninstall and license
 
-Save needed drafts, disable Comments and close Obsidian, then remove only `<config>/plugins/orbit-comments/` (only the link for a linked installation); its `data.json` holds only the local margin settings. Keep Identity/other consumers if needed, all source Markdown, `Agent/collaboration/` and legacy events. Without Comments, Identity's `api.comments` is `null` and Board and Decisions show no comment controls. Removing the plugin does not erase comments/history or change Git configuration. Shared-history cleanup requires separate coordinated authorization.
+Save needed drafts, disable Comments and close Obsidian, then remove only `<config>/plugins/orbit-comments/` (only the link for a linked installation); its `data.json` holds only the margin settings. Keep Identity/other consumers if needed, all source Markdown, `Agent/collaboration/` and legacy events. Without Comments, Identity's `api.comments` is `null` and Board and Decisions show no comment controls. Removing the plugin does not erase comments/history or change Git configuration. Shared-history cleanup requires separate coordinated authorization.
 
 [MIT](../../LICENSE) © 2026 Orbit Labs contributors. See [CHANGELOG.md](CHANGELOG.md).
