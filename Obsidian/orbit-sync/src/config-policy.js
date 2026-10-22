@@ -245,14 +245,16 @@ function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", sni
   const dir = configDir, lines = [GITIGNORE_BEGIN];
   for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
-  if (ids.length) lines.push(`!${dir}/plugins/`);
+  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
+  // hand-written `.obsidian/*` rules.
+  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
   for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
   if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
     const name = ignoreName(theme);
-    lines.push(`!${dir}/themes/`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
   }
   const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
-  if (names.length) lines.push(`!${dir}/snippets/`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
+  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
   lines.push(GITIGNORE_END);
   return lines.join("\n");
 }
