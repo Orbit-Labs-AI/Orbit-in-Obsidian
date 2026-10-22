@@ -657,9 +657,19 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 // changes they touch. Returns { units, commits } where units are
 //   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
 //   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
-// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to.
-function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true } = {}) {
+// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to. Grouping uses
+// commit data only; arrival times only decide when a change is released. seeds are changes analyzed before (the feed's
+// memory: { key, sender, paths, base, at, firstAt, session }): a commit by that author to that note with the same session,
+// or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
+// so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
+function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
   const units = [], open = new Map(), byCommit = new Map();
+  for (const seed of Array.isArray(seeds) ? seeds : []) {
+    if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
+    const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
+      at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
+    for (const path of unit.paths) open.set(`${unit.sender}\0${path}`, unit);
+  }
   const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
   const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
   const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
@@ -680,12 +690,13 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
       const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
       const key = `${sender}\0${previous || path}`;
       let unit = open.get(key);
-      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
+      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS && (!unit.seeded || (commit.at || 0) >= unit.firstAt));
       if (!continues) {
         if (unit) close(sender, previous || path);
         unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
         units.push(unit);
       }
+      if (unit.seeded && !unit.pushed) { unit.pushed = true; unit.first = commit.sha; unit.index = index; units.push(unit); }
       if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
       if (!unit.paths.includes(path)) unit.paths.push(path);
       unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
@@ -696,7 +707,8 @@ function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = (
     if (unit.type !== "change") continue;
     const age = now - (Number(arrived(unit.last)) || now), hold = unit.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
     unit.finished = Boolean(unit.closed) || now - unit.at >= STALE_MS || age >= hold;
-    delete unit.closed;
+    if (!unit.firstAt) { const first = commits[unit.index]; unit.firstAt = first?.at || unit.at; }
+    delete unit.closed; delete unit.pushed;
   }
   return { units, commits: byCommit };
 }

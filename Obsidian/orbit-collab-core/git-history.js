@@ -175,6 +175,15 @@ class GitHistory {
       format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
   }
+  // Every non-merge commit reachable from HEAD that touched one path, oldest first, without following renames or
+  // simplifying history: { sha, email, login, at, status } (status of that path: A, M, D, R or T). Used to check who
+  // wrote a release record.
+  async pathHistory(path) {
+    const file = repoPath(path);
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+  }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
   async commitBefore(head, atMs) {

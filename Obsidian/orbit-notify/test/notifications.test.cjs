@@ -84,9 +84,11 @@ test("corrupt state, unsupported inputs and invalid snoozes fail closed", async 
   await f.delivery.refresh("bob", [row("a")]);
   await assert.rejects(f.delivery.snooze("bob", row("a").id, 0, [row("a")])); await assert.rejects(f.delivery.settings({ enabled: "yes" }));
 });
-test("receipt capacity stops writes instead of pruning deduplication history", async () => {
-  const state = initialState(); state.actors.bob = { receipts: Object.fromEntries(Array.from({ length: LIMIT }, (_, i) => [digest(String(i)), { status: "baseline", at: 1, until: 0 }])), folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2 };
-  const f = fixture({ state }); await assert.rejects(f.delivery.refresh("bob", [row("extra")]), /capacity/); assert.equal(f.notices.length, 0); assert.equal(f.saves, 0);
+test("receipt capacity prunes the oldest unneeded receipts instead of failing", async () => {
+  const state = initialState(); state.actors.bob = { receipts: Object.fromEntries(Array.from({ length: LIMIT }, (_, i) => [digest(String(i)), { status: "baseline", at: 1 + i, until: 0 }])), folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2 };
+  const listed = row("0"), f = fixture({ state, clock: () => 2 * 86400000 }); await f.delivery.refresh("bob", [listed, row("extra")]);
+  const receipts = f.disk.actors.bob.receipts;
+  assert(Object.keys(receipts).length <= 15001); assert(receipts[listed.id]); assert.equal(f.notices.length, 1);
 });
 test("concurrent refresh and disposal do not duplicate or deliver late callbacks", async () => {
   const f = fixture(); await f.delivery.refresh("bob", []);
