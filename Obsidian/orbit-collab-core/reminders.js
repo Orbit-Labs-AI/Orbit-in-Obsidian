@@ -10,6 +10,14 @@ const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require(
 const { revealInNote, lineKey, blockKey } = require("./reveal");
 const { decisionState } = require("./core");
 const { dateText } = require("./notifications");
+const { AccountState } = require("./account-state");
+// Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
+// one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
+const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
+// A receipt of a reminder that is still listed is refreshed when it is this old, so retention never drops it while the
+// reminder applies (an acknowledged reminder must not come back). Migration copies at most this many of each map.
+const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
+const PENDING = Symbol("pending");
 // Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
 // Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
@@ -173,17 +181,30 @@ class ReminderService {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
     this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
+    // The account store of the current actor (null while there is none or it cannot open), ready once loaded.
+    this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
-  async start() {
-    if (this.started || this.disposed) return;
+  // The receipts this device kept before they moved to the account (reminders.json) are read once: they seed the
+  // account state and still count as receipts. An unreadable or invalid file is left as it is (never rewritten) and
+  // reported; reminders keep working.
+  async readLegacy() {
     const adapter = this.app.vault.adapter;
-    if (await adapter.exists(this.path)) {
+    try {
+      if (!await adapter.exists(this.path)) return;
       const state = JSON.parse(await adapter.read(this.path));
       if (state.schema !== 1 || ![state.shown, state.acknowledged].every(map => map && typeof map === "object" && !Array.isArray(map)
-        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error(t("Invalid local reminder receipts; preserve the file and review it before restarting Identity."));
+        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error("invalid");
       this.state = state;
+      this.plugin.setIssue?.("reminder-receipts", null);
+    } catch {
+      this.legacyBlocked = true;
+      this.plugin.setIssue?.("reminder-receipts", new Error(t("Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.", { path: this.path })));
     }
+  }
+  async start() {
+    if (this.started || this.disposed) return;
+    await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
     for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
@@ -209,6 +230,7 @@ class ReminderService {
   }
   list() {
     this.assertAvailable();
+    this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
     const documentTopic = record => {
@@ -220,7 +242,7 @@ class ReminderService {
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
       team: api.team?.() || {} })
-      .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
+      .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
   // a reminder. Only cached front matter is consulted, never file contents.
@@ -244,7 +266,91 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
     }); }, 500);
   }
+  // The account store for the current actor: the store once loaded, PENDING while it loads, null when there is no actor
+  // or no device ID (receipts then stay in reminders.json, as before). A new actor gets a new store.
+  accountStore() {
+    if (this.disposed) return null;
+    let actor = null;
+    try { actor = this.plugin.getActor?.() || null; } catch { actor = null; }
+    if (this.storeActor !== actor) this.openStore(actor);
+    return this.store ? (this.storeReady ? this.store : PENDING) : null;
+  }
+  openStore(actor) {
+    const old = this.store;
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor });
+    if (old) void old.dispose();
+    let device = null;
+    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
+    if (!actor || !device || !this.app?.vault) return;
+    let store;
+    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, onChange: () => this.remoteChanged() }); }
+    catch (error) { console.error("Orbit reminders", error); return; }
+    this.store = store;
+    void store.load().then(() => {
+      if (this.store !== store || this.disposed) return;
+      this.migrate(store, device);
+      this.storeReady = true;
+      this.remoteChanged();
+    }).catch(error => console.error("Orbit reminders", error));
+  }
+  // Copies this device's earlier receipts into its own account file once (values keep their times; entries older than
+  // the old 90-day limit are dropped, so a later rerun never revives anything).
+  migrate(store, device) {
+    const marker = `reminders.migrated:${device}`;
+    if (this.legacyBlocked || store.has(marker)) return;
+    const values = {}, oldest = Date.now() - LEGACY_DAYS * DAY;
+    for (const kind of ["shown", "acknowledged"]) {
+      const entries = Object.entries(this.state[kind] || {}).filter(([, time]) => time > oldest).sort((a, b) => b[1] - a[1]).slice(0, MIGRATE_MAX);
+      for (const [id, time] of entries) if (!store.has(RECEIPT[kind] + id)) values[RECEIPT[kind] + id] = Math.floor(time);
+    }
+    values[marker] = Date.now();
+    try { store.setMany(values); } catch (error) { console.error("Orbit reminders", error); }
+  }
+  // Another device of the account changed receipts (or the store finished loading): show it everywhere at once.
+  remoteChanged() {
+    if (this.disposed) return;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.plugin.changed?.(true);
+  }
+  // When a receipt was written (ms), else 0: the account's, else this device's earlier file.
+  receipt(kind, id) {
+    const store = this.storeReady ? this.store : null, value = store ? store.get(RECEIPT[kind] + id) : undefined;
+    return Number.isFinite(value) ? value : this.state[kind]?.[id] || 0;
+  }
+  // Records receipts. While the store loads, shown receipts wait for the next refresh; an acknowledgement waits for it.
+  async record(kind, ids, { wait = false } = {}) {
+    let store = this.accountStore();
+    if (store === PENDING) {
+      if (!wait) return false;
+      const pending = this.store;
+      await pending.load();
+      store = this.store === pending && this.storeReady ? pending : this.accountStore();
+      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
+    }
+    const time = Date.now();
+    if (store) {
+      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
+      if (wait) await store.flush();
+      return true;
+    }
+    for (const id of ids) this.state[kind][id] = time;
+    await this.save();
+    return true;
+  }
+  // Keeps receipts of reminders that are still listed from expiring (at most one write per key in TOUCH_AFTER).
+  keepAlive(rows) {
+    const store = this.storeReady ? this.store : null, now = Date.now();
+    if (!store) return;
+    for (const row of rows) for (const prefix of Object.values(RECEIPT)) {
+      const key = prefix + row.id;
+      if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
+    }
+  }
+  // Fallback only (no actor store): this device's reminders.json, never rewritten when it was invalid.
   save() {
+    // An invalid earlier file is kept for review: receipts then stay in memory for this session.
+    if (this.legacyBlocked) return Promise.resolve();
     const operation = this.queue.then(async () => {
       for (const name of ["shown", "acknowledged"]) this.state[name] = Object.fromEntries(Object.entries(this.state[name])
         .filter(([, time]) => Date.now() - time < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
@@ -253,22 +359,23 @@ class ReminderService {
     this.queue = operation.catch(() => {}); return operation;
   }
   async refresh() {
-    const pending = this.list().filter(row => !row.acknowledged); this.lastError = "";
+    const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
+    this.keepAlive?.(rows);
     this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
-    const unseen = pending.filter(row => !this.state.shown[row.id]);
+    const unseen = pending.filter(row => !this.receipt("shown", row.id));
     if (!unseen.length) return;
     // Show a persistent local status, not a new popup on each synchronization cycle.
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    const time = Date.now(); for (const row of unseen) this.state.shown[row.id] = time;
-    await this.save();
+    await this.record("shown", unseen.map(row => row.id));
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    this.state.acknowledged[id] = Date.now(); await this.save(); this.schedule();
-    return { id, acknowledged: true, deviceLocal: true };
+    await this.record("acknowledged", [id], { wait: true }); this.schedule();
+    // deviceLocal: false once the receipt is the account's (every device of this login), true on the reminders.json fallback.
+    return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
     const current = this.list().find(item => item.id === row.id);
@@ -289,14 +396,18 @@ class ReminderService {
     if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); for (const modal of [...this.modals]) modal.close(); this.status?.remove(); }
+  dispose() {
+    this.disposed = true; clearTimeout(this.timer);
+    if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
+    for (const modal of [...this.modals]) modal.close(); this.status?.remove();
+  }
 }
 class ReminderModal extends Modal {
   constructor(service) { super(service.app); this.service = service; }
   onOpen() { this.render(); }
   render() {
     this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
-    this.contentEl.createEl("p", { text: t("Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.") });
+    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
     let rows;
     try { rows = this.service.list().filter(row => !row.acknowledged); }
     catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
@@ -308,7 +419,7 @@ class ReminderModal extends Modal {
       // A decision reason may name when voting now ends ({date}, the row's due time).
       item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
-      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
+      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge", () => this.service.acknowledge(row.id)]]) {
         const button = item.createEl("button", { text: t(label) });
         button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
       }
