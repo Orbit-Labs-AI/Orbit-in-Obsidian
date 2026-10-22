@@ -42,15 +42,18 @@ function gitFailure(command, error, stderr = "") {
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
 // -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
-function parseLog(text) {
+// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
+function parseLog(text, details = false) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i].replace(/^\n+/, "");
     if (!token) continue;
     if (token === MARK) {
-      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
       if (!SHA.test(sha || "")) throw unexpected("log");
-      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] }; commits.push(current); continue;
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
+      commits.push(current); continue;
     }
     const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
     const first = tokens[++i], second = two ? tokens[++i] : "";
@@ -165,10 +168,26 @@ class GitHistory {
     const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
     return SHA.test(sha) ? sha : null;
   }
-  async log(base, head) {
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
+  async log(base, head, { details = false } = {}) {
+    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"));
+      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
+  // 30-day activity backfill starts.
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The oldest first-parent ancestor of head (the root commit), or null.
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
   }
   // One page's history, newest first, following renames: author, time, subject, whether the message carries an
   // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
@@ -183,8 +202,10 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
-  async diff(base, head) {
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });
+  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
+  async diff(base, head, paths = []) {
+    const only = [...new Set(Array.from(paths || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
     return parseRaw(stdout.toString("utf8"));
   }
   // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
