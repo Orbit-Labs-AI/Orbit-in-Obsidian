@@ -12,9 +12,23 @@ How Tweet Card came about and how it changed, newest first: what was asked, what
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
+| 0.0.4 | 2026-10-22 | pending | `tweet-card-v0.0.4` | Skip archived notes; Simplified Chinese by default |
 | 0.0.3 | 2026-10-14 | [#33](https://github.com/Orbit-Labs-AI/orbit-tools/pull/33) | `tweet-card-v0.0.3` | Simpler code, the same cards; letter avatars get their accent background |
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |
 | 0.0.1 | 2026-10-09 | [#6](https://github.com/Orbit-Labs-AI/orbit-tools/pull/6) | `tweet-card-v0.0.1` | First version; first copied into `team-hub` (`collab` c38af17) under the provisional label 1.0.0 |
+
+## 0.0.4 — 2026-10-22
+
+**Request.** Keep cards, and their requests to X, out of notes that the team vault treats as history: its `Archive/` folders and Obsidian's excluded files. Use Simplified Chinese by default. The change was made in the Orbit-Tools checkout around 2026-10-19/20, run in the team vault from there, and saved to the `tweet-card` branch on 2026-10-22 (b931153).
+
+**Decisions.**
+
+- *A switch, on by default.* `skipArchive` joins the display switches. When it is on, a note is skipped if any folder in its path is named `Archive`, in any letter case, or if `metadataCache.isUserIgnored` reports it as excluded under **Files and links → Excluded files**. Live Preview checks the editor's file through `editorInfoField`; Reading view checks the post processor's `sourcePath`. A skipped note keeps its links as they are, and nothing is fetched for it.
+- *Chinese as the default, not a forced language.* `DEFAULTS.language` is now `zh`. `sanitizeSettings` keeps any saved valid choice, so installs whose `data.json` already holds a language, including `auto`, keep it; new installs and **Reset settings** get Chinese.
+
+**Verification.** `npm test`: 41 passed (the settings test now also checks the default language and that saved `en` and `auto` survive). The path check was exercised directly outside Obsidian; see the [test record](testing.md#skip-archived-notes-004).
+
+**Open.** 0.0.4 was not loaded in an isolated Obsidian for this release (the team vault already runs the build from the checkout); Obsidian mobile is still untested.
 
 ## 0.0.3 — 2026-10-14
 
