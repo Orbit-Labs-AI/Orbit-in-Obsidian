@@ -19,6 +19,8 @@ Split Explorer joins the Orbit collaboration suite: dragging works like normal d
 - **Dragging between the lists moves items into the folder under the pointer.** A drop on a folder row moves the items into that folder on disk (with links updated), a drop on a file row into its folder and a drop on the empty part of a list to the vault root; the items then belong to the section they were dropped in, writing a property or rule line only when their new folder would put them elsewhere. Dropping on a section label still changes only the section. Before, a drop anywhere in the other list only changed the section, so a note from `项目` dropped into the Agent list made `项目` appear in both lists.
 - **Native drag feedback.** Obsidian's own highlight on the folder under the pointer and its opening of a folder after a short hover now work in both lists; the highlight of the whole list is gone.
 - **No duplicate folders.** A dropped folder whose name is taken in the target folder stays where it is, with a notice.
+- **Drops keep the list's section, within a list too.** An item dropped into a folder of the other section stays in the list it was dropped in (a property or rule line is written only when needed). A folder dropped on its own row in the other list changes only its section.
+- **Rule lines follow moves.** Literal lines in this vault's and this device's rules that name a moved item, or a folder merged into the archive, move with it, and are removed when the new folder already gives the same section (for example inside `/Archive`), so no line names a path that is gone. Undo restores them exactly.
 
 ## 0.0.4 — 2026-10-22
 

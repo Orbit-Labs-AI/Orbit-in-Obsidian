@@ -1002,12 +1002,17 @@ function planDrop(items, target, { archive = null, kind, children = () => [], da
     const there = at(to);
     if (item.folder && there === 'folder') {
       for (const child of children(item.path)) toArchive(child);
-      ops.push({ kind: 'rmdir', path: item.path });
+      ops.push({ kind: 'rmdir', path: item.path, into: to });   // its rule lines follow to the archived folder
       return;
     }
     move(item, there ? available(to, item.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
   };
   const toFolder = (item) => {
+    // A folder dropped on itself (it is listed in both lists) stays: only its section can change.
+    if (item.folder && target.toLowerCase() === item.path.toLowerCase()) {
+      placed.push({ path: item.path, to: item.path, folder: true });
+      return;
+    }
     if (item.folder && inside(target, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
     if (parentOf(item.path).toLowerCase() === target.toLowerCase()) {
       placed.push({ path: item.path, to: item.path, folder: item.folder });
@@ -2138,7 +2143,8 @@ class SplitExplorerPlugin extends Plugin {
       const target = isRoot(folder) ? '' : folder.path;
       const archive = this.isArchiveDrop(items, target);
       this.endDrag();
-      this.dropItems(items, target, { section: cross || archive ? section : null, archive, notify: cross || archive });
+      // Items go exactly where they are dropped and stay in the list they were dropped in.
+      this.dropItems(items, target, { section, archive, notify: cross || archive });
     }, true);
   }
 
@@ -3152,6 +3158,8 @@ class SplitExplorerPlugin extends Plugin {
     const { kept } = await this.applyOps(plan.ops, change);
     const rules = this.followMoves(change.paths);
     this.classifier.invalidate();
+    this.pruneLines(change.paths, rules);
+    this.classifier.invalidate();
     const writes = [];
     const placed = plan.placed.map((item) => ({ ...item, file: this.vaultItem(item.to) }))
       .filter((item) => item.file && (item.to === item.path || change.paths.some((op) => op.kind === 'path' && op.to === item.to)));
@@ -3210,7 +3218,7 @@ class SplitExplorerPlugin extends Plugin {
           await this.app.vault.createFolder(op.path);
           change.paths.push({ kind: 'mkdir', path: op.path });
         } else if (op.kind === 'rmdir') {
-          if (await this.removeEmptyFolder(op.path)) change.paths.push({ kind: 'rmdir', path: op.path });
+          if (await this.removeEmptyFolder(op.path)) change.paths.push({ kind: 'rmdir', path: op.path, ...(op.into ? { into: op.into } : {}) });
           else if (this.kindAt(op.path) === 'folder') kept.push(op.path);
         } else if (op.kind === 'path') {
           await this.moveOnDisk(op);
@@ -3272,23 +3280,55 @@ class SplitExplorerPlugin extends Plugin {
     }
   }
 
-  // Rule lines follow the moves a change made, as they follow renames made in Obsidian.
+  // Rule lines follow the moves a change made, as they follow renames made in Obsidian, so that no line
+  // names a path that is gone: a moved item's lines go with it, and the lines of a folder merged into an
+  // archived one go to that folder.
   followMoves(paths = []) {
     const rules = { vault: false, device: false };
     for (const op of paths) {
-      if (op.kind !== 'path') continue;
-      const lines = renameInRules(this.settings.rules, op.from, op.to);
+      const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
+      const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
+      if (!from || !to) continue;
+      const lines = renameInRules(this.settings.rules, from, to);
       if (lines) {
         this.settings.rules = lines;
         rules.device = true;
       }
-      const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, op.from, op.to);
+      const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, from, to);
       if (text !== null) {
         this.vaultText = text;
         rules.vault = true;
       }
     }
     if (rules.vault || rules.device) this.classifier.setRules(this.allRules());
+    return rules;
+  }
+
+  // Removes the literal lines naming where moved items now are when they changed nothing: the folder an item
+  // landed in, such as /Archive, already gives it that section. Lines of other paths are left alone.
+  pruneLines(paths = [], rules = { vault: false, device: false }) {
+    const targets = paths.map((op) => (op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null)).filter(Boolean);
+    for (const path of targets) {
+      const item = this.vaultItem(path);
+      if (!item) continue;
+      const own = describe(item), fallback = this.classifier.fallbackSection(item);
+      const section = (lines) => ruleSection(parseRules(lines), own) ?? fallback;
+      const vault = splitText(this.vaultText), device = [...this.settings.rules];
+      const all = [...vault, ...device];
+      const named = (line) => isLiteralLineFor(line, path);
+      if (!all.some(named)) continue;
+      const without = [...vault.filter((line) => !named(line)), ...device.filter((line) => !named(line))];
+      if (section(without) !== section(all)) continue;
+      if (vault.some(named)) {
+        this.vaultText = joinText(vault.filter((line) => !named(line)), this.vaultText);
+        rules.vault = true;
+      }
+      if (device.some(named)) {
+        this.settings.rules = device.filter((line) => !named(line));
+        rules.device = true;
+      }
+      this.classifier.setRules(this.allRules());
+    }
     return rules;
   }
 
