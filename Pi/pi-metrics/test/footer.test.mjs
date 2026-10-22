@@ -37,8 +37,9 @@ test("footer keeps symbols, highlights the location, and caps expanded/collapsed
   assert.match(small, /Orbit-Tools/);
   const compact = layoutFooter({ ...base(), collapsed: true }, theme, 180);
   assert.match(plain(compact.lines), /\[▸ Expand\]/);
-  assert.match(plain(compact.lines), /CTX 24.0%/);
-  assert.doesNotMatch(plain(compact.lines), /TTFT|CACHE|LSP: idle/);
+  assert.match(plain(compact.lines), /CTX 24%/);
+  assert.match(plain(compact.lines), /TTFT —.*TPS —/);
+  assert.doesNotMatch(plain(compact.lines), /CACHE|LSP: idle/);
 });
 
 test("only exact known idle states are hidden; active/unknown/warning statuses survive collapse and details", { skip: hostSkip }, async t => {
@@ -90,7 +91,7 @@ test("collapsed high-context warnings outlive long model names and ordinary acti
       statuses: new Map(active ? [["lsp", "LSP: indexing"]] : []) };
     const result = layoutFooter(state, theme, width);
     assert.equal(result.lines.length, 1);
-    assert.match(plain(result.lines), new RegExp(`CTX ${percent}.0%`));
+    assert.match(plain(result.lines), new RegExp(`CTX ${percent}%`));
     assert.ok(result.lines[0].includes(`\x1b[${percent >= 90 ? 31 : 33}m◫ CTX`));
     if (active) assert.match(plain(result.lines), /LSP: indexing/);
   }
@@ -107,4 +108,23 @@ test("control sequences in path, model, branch, session and statuses never becom
     assert.ok(view.every(line => !line.includes("\x1b]") && !line.includes("\x1b[2J")));
   }
   assert.doesNotMatch(footerDetails(state, theme), /\x1b|hidden when idle/);
+});
+
+test("collapsed performance wins over long paths/models while qualifiers, context and active status fit progressively", { skip: hostSkip }, async t => {
+  const { layoutFooter, footerDetails, visibleWidth } = await harness(t);
+  const state = { ...base(), collapsed: true, cwd: "/tmp/" + "long-path/".repeat(30), model: "provider/" + "model-".repeat(30),
+    run: { runId: "r", state: "running", ttftMs: 840, elapsedMs: 30000, effectiveTps: null }, retainedEffectiveTps: 38.4,
+    context: { tokens: 190000, contextWindow: 200000, percent: 95 }, statuses: new Map([["worker", "2 tasks active"]]) };
+  for (const width of [40, 60, 80, 100, 180]) {
+    const result = layoutFooter(state, theme, width), text = plain(result.lines);
+    assert.equal(result.lines.length, 1); assert.ok(visibleWidth(result.lines[0]) <= width);
+    assert.match(text, /TTFT 840ms.*TPS 38.4 · last/);
+    if (width >= 60) assert.match(text, /CTX 95%/);
+    if (width >= 80) assert.match(text, /2 tasks active/);
+    assert.doesNotMatch(text, /EFF TPS —/);
+  }
+  const details = footerDetails(state, theme);
+  for (const value of [state.cwd, state.model, "2 tasks active", "EFF TPS 38.4 tok/s · last", "CACHE"]) assert.ok(details.includes(value));
+  const ordinary = { ...base(), collapsed: true, run: { state: "settled", ttftMs: 700, effectiveTps: 40 } };
+  assert.match(plain(layoutFooter(ordinary, theme, 100).lines), /TTFT 700ms.*TPS 40.0.*CTX 24%.*provider\/model/);
 });

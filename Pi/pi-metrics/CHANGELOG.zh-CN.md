@@ -4,6 +4,18 @@
 
 Pi Metrics 面向用户的变化。测量 schema 版本独立于包发布版本。
 
+## Unreleased
+
+### 新增
+
+- 为显式接入的子／其他 agent 提供独立、按分支显示的请求 TTFT／EFF TPS。新增仅数值的 `orbit.pi-metrics.agent.v1` 总线／工具 details 契约及子 Pi SDK 会话 `createAgentMetricsBridge`，使用本地单调时钟、最终用量、归属校验、持久去重、中断处理和明确覆盖率。不启动子进程、不包装 provider、不额外调用模型，也不自动注入 IPC。
+- 从随 Pi 1.3.0 附带的 `subagent` single／parallel／chain details 结构导入最终仅用量报告。该工具不提供请求／delta 时钟；没有接入时 TTFT／TPS 保持不可用，绝不从工具墙钟时长推算。Agent 记录及 details 用量不会抬高父会话性能指标或 Pi 原生 token／费用总量。
+- 按空间显示独立的 agent 性能／状态；`/metrics` 和详情保留全部 agent 标识、模型／计时／用量字段、覆盖率及被拒绝事件次数。新增确定性回归、真实 SDK 的 localhost 并行子会话／续接／恢复测试及无需安装的单次加载终端测试。
+
+### 变更
+
+- 折叠单行页脚优先显示父会话 TTFT／TPS，保留与展开视图一致的历史／待完成／临时标记。上下文警告、活跃状态及带归属的 agent 性能优先于可选模型／路径信息，隐藏值仍可在详情查看。展开行数上限、父请求／活动语义及版本不变。
+
 ## 0.0.5 — 2026-10-18
 
 ### 变更

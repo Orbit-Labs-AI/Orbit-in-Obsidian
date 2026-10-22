@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
+为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.5`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)）；测量 schema 为 **2**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.5`（[GitHub Release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)）；父会话测量 schema 为 **2**，agent 事件契约为 **1**。包保持 private，未发布到 npm。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -48,7 +48,7 @@ pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 
 | 命令或参数 | 行为 |
 |---|---|
-| `/metrics` | 当前分支的活动／请求延迟均值、有效吞吐量及请求覆盖率。 |
+| `/metrics` | 当前分支的活动／请求延迟均值、有效吞吐量、请求覆盖率，以及独立的其他 agent 测量／用量报告。 |
 | `/metrics details` | 在 Pi 原生编辑器中查看／复制所有当前页脚指标和扩展状态，包括隐藏的空闲状态。即使提交，编辑也会被丢弃，不发送任何内容；RPC 改用通知。 |
 | `/metrics footer on` | 在 TUI 中启用／重新取得 Metrics 页脚。 |
 | `/metrics footer off` | 关闭页脚，继续记录。 |
@@ -81,10 +81,10 @@ Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩�
 无活跃扩展状态时的折叠示意：
 
 ```text
-~/project · ⎇ feature/demo                  ◫ CTX 24.0%   provider/model · high  [▸ Expand]
+TTFT 840ms  TPS 38.4 · last   ◫ CTX 24%   provider/model · high   … +1  [▸ Expand]
 ```
 
-较窄终端以 `… +N` 标明省略的次要指标组数量，长值用省略号截断，可选标题信息直接隐藏，不换行。长目录的末尾仍保持可见。`/metrics details` 保留**所有**数值及完整状态文字；显示不全时可用它查看。折叠状态优先显示活跃／警告状态而非模型信息，并独立保留高上下文占用提示（70% 警告／90% 错误色），不会被长模型名称挤掉。极窄终端仍不可避免地截断文字。全部布局按 Unicode 终端列宽计算。
+较窄终端以 `… +N` 标明省略的次要指标组数量，长值用省略号截断，可选标题信息直接隐藏，不换行。长目录的末尾仍保持可见。`/metrics details` 保留**所有**数值及完整状态文字；显示不全时可用它查看。折叠状态**优先显示 TTFT 和 TPS**，与展开视图使用相同的父活动数值及 `last`／`pending`／`so far` 标记。简写 `TPS` 指以 token／秒为单位的 EFF TPS，不是实时 OBS TPS。高上下文占用（70% 警告／90% 错误色）、警告／活跃状态、父活动状态及带归属的 agent 性能优先于普通上下文、模型信息和目录；可选组按宽度显示，长路径／模型不再挤掉性能指标。极窄终端仍不可避免地截断文字。全部布局按 Unicode 终端列宽计算。
 
 无需 Nerd Font。字体家族和字号由终端而非 Pi 控制；可选带有真实粗体字重的等宽字体，如 **JetBrains Mono** 或 **SF Mono**。本扩展只调整主题颜色、字重和间距，不修改终端配置，也不安装字体。
 
@@ -95,6 +95,7 @@ Pi **只有一个自定义页脚槽位**。启用 Metrics 可以替换其他扩�
 | `EFF TPS` | 已报告输出量／从首次观测到 token 至响应完成的时间，按活动内的请求汇总。用于估计解码速度；包含已报告推理 token，但排除每个请求的 TTFT、工具执行及请求间空隙。 |
 | `last`／`pending`／`so far` | EFF TPS 保留上次估计，直到新的有效估计产生。当前活动覆盖不足时，保留值标为 `last`；只有尚无估计时才使用 `pending`。活动仍在进行时，已完成且符合条件的请求汇总标为 `so far`，而非最终值。 |
 | `OBS TPS ≈` | 仅在实时滚动速率为正时显示：已暴露文本、思考及工具参数字符的近似到达速率。不可用、归零或响应结束时隐藏，不是隐藏推理速率。 |
+| `AGENT …`／`Agents: … active requests` | 显式接入的子／其他 agent 请求观测，独立展示。空间允许时显示最近开始的已记录 agent 请求的 TTFT／EFF TPS／状态。活跃数量指已观测请求，不是全部进程或任务数。`/metrics details` 保留每个 source／agent／request、模型、覆盖率及仅用量工具报告。不会用 agent 的速率替代父会话速率。 |
 | `IN`／`OUT` | **整个会话文件**的 Pi 原生输入／输出用量，包括废弃分支。输出已包含标准化后的推理用量。 |
 | `CTX` | Pi 当前估计的上下文 token／容量及百分比；未知时用 `?`，包括压缩之后。 |
 | `CACHE` | 整个会话的读／写缓存 token。`HIT` 为最近已定稿请求的 `cacheRead / (input + cacheRead + cacheWrite)`。 |
@@ -153,17 +154,82 @@ activity effective TPS = sum(output tokens) / (sum(request streamMs) / 1000)
 
 采样／重绘间隔为 **250 ms**，受事件循环延迟影响。这不是真实 tokenization；语言、代码、emoji、JSON、摘要及批量到达都可能显著影响估算。`≈` 和独立的 `OBS` 标签是有意保留的，不据此外推隐藏 token 速率。
 
+## 子 agent 与其他 agent
+
+### 可用接入与边界
+
+Pi 父会话的 `message_update` 事件描述的是**父会话**，不是所有子进程。检查 Pi **1.3.0** 随包附带的 `examples/extensions/subagent/index.ts` 可知，它消费子进程 JSON `message_end`／工具结果消息，并提供 `details.results[].usage`，但**不转发**子请求开始或非空 delta 的时间戳。single／parallel／chain 模式的聚合用量不足以计算 TTFT 或解码 TPS。工具墙钟时长包含启动、排队、工具及多个请求，**绝不作为子请求流时长**。
+
+Metrics 在 `turn_end` 自动从该 `subagent` details 结构复制白名单中的最终用量：agent／model、结果位置、模式、退出码、轮次、输入／输出／缓存 token 及费用。不读取任务／消息／stderr 文本，不猜测计时，也不回填旧工具结果。只有顶层已定稿工具结果具有此仅用量适配所需的持久 entry ID；缺少该边界的原始嵌套 details 不导入。随包示例不返回顶层 `result.usage`，因此仅存在于 details 的用量单独显示，**不会暗中加到 Pi 原生总量**。修改版或第三方工具的结构可能不同。
+
+要获得真正的已观测计时，需要显式为子 agent 或调度器接入：
+
+- **Pi SDK 子会话：** 将导出的 [`createAgentMetricsBridge`](agent-bridge.ts) 内联扩展加入子会话的 `DefaultResourceLoader.extensionFactories`。它观测子会话的 `context_with_system`、首个非空标准化 thinking／text／tool-argument delta、`message_end` 及权威 `turn_end` 用量。响应计时在子工具执行前冻结，每个子请求使用独立 ID。发布开始、首次观测、最终快照；已知请求缺少完成边界时发布中断快照。不启动 agent、不包装 provider、不改提示词、不创建定时器，也不调用模型。
+- **其他 agent／子进程：** 使用生产者自身的单调请求／delta／完成边界实现下文数值契约，并显式转发至父会话事件总线或工具 details。总线**只在同一进程内有效**。不会安装 IPC 服务、stdout 解析器、文件监视器、私有配置发现机制或自动子进程注入。
+- 计时属于观测者本地。通过 IPC 测量到达事件的调度器须标注 `external_request_start`，其传输／缓冲开销包含在内。不可将不同进程的时钟相减。两种接入都不测量服务端生成时间或未暴露的推理。
+
+在现有可信调度器内部，为**每次子调用**在首个提示词前创建新的 bridge（调度器已提供 `pi`、`ctx`、`toolCallId`；非工具 agent 使用 `null`）：
+
+```ts
+import { randomUUID } from "node:crypto";
+import { createAgentMetricsBridge } from "/stable/pi-metrics/agent-bridge.ts";
+import { AGENT_EVENT } from "/stable/pi-metrics/agents.ts";
+
+const anchorId = ctx.sessionManager.getLeafId();
+if (!anchorId) throw new Error("A parent session entry is required for attribution");
+const childMetrics = createAgentMetricsBridge({
+  source: "my-dispatcher",
+  agentId: randomUUID(),
+  sessionId: ctx.sessionManager.getSessionId(),
+  anchorId,
+  toolCallId,
+  emit: observation => pi.events.emit(AGENT_EVENT, observation),
+});
+// Add childMetrics to the CHILD resource loader's extensionFactories.
+// The existing dispatcher still owns child creation, cancellation and disposal.
+```
+
+使用已审查的稳定源码路径，而非照抄占位路径。此片段本身既不启动进程，也不为已有进程自动接入。不要用 `pi -e` 加载 `agent-bridge.ts`：它是需要显式归属／传输参数的 factory，不是独立扩展。子会话单独加载 Metrics 时只记录自身会话，不会自动转发到父会话。取消时先等待子会话 abort，再 dispose。崩溃／直接 dispose 可能留下 running 快照；重载／导航后显示为 interrupted，不伪造最终用量。父会话被替换或导航时应停止转发，新工作须创建新的子调用 ID／anchor。没有实时子 agent 字符速率采样器：运行中可提供 TTFT，EFF TPS 要等用量定稿。
+
+### 数值型外部 agent 契约 v1
+
+在**父 runtime** 中执行 `pi.events.emit("orbit.pi-metrics.agent.v1", snapshot)`，或把相同快照组成的数组放在工具结果／更新的 **`details.piMetrics`**。Metrics 观测 `tool_execution_update`、`tool_execution_end` 和 `turn_end` 中已定稿的工具结果；details 快照的 `toolCallId` 必须等于该事件的工具 ID，包括嵌套 ID。总线不会推断工具归属：须传正确 ID 或 `null`。这是可信接入协议，不是带认证的遥测端点。
+
+以下字段全部必需，不可用时明确用 `null`。**仅数值测量**指不含提示词、回答、推理文本、参数、结果、任意标签或原始事件；仅允许这些白名单标识符／枚举及数值。出现未知字段会拒绝整条快照，而非将其保存。
+
+| 字段 | 契约 |
+|---|---|
+| `version` | 固定为 `1`。 |
+| `source`、`agentId`、`requestId` | 生产者命名空间、唯一子调用、唯一请求／尝试。跨传输和重放使用同一三元组。不要用可复用角色名充当调用 ID，也不要通过此通道再次报告父会话自己的请求。 |
+| `sessionId`、`anchorId`、`toolCallId` | 目标**父会话** ID、调度时捕获的现存父分支 entry；`toolCallId` 是已知父工具 ID 或 `null`。会话不匹配或 anchor 不在当前分支时拒绝。helper 固定这些 ID，不会重新指向新目标。 |
+| `provider`、`model` | 实际响应模型的标识符或 `null`；helper 从权威 assistant 消息定稿。 |
+| 标识符格式 | 1–256 个 Unicode 字母／数字或 `._:/@+-`，首字符必须是字母／数字。不含空格或控制序列。只有 `toolCallId`、`provider`、`model` 可以为 `null`。 |
+| `sequence` | 非负安全整数，同一请求的新快照严格递增。允许仅发送完成快照；流式发送快照时从 `0` 开始。 |
+| `state` | `running`、`complete` 或 `interrupted`。`complete` 包括具有最终用量的失败／中止响应，不仅是成功响应。终态快照不可修改。 |
+| `timingBasis` | `context_with_system`（子 Pi hook）、`external_request_start`（生产者注明的开始边界）或 `unavailable`。 |
+| `elapsedMs`、`ttftMs`、`responseMs` | 从**同一个本地单调请求开始时刻**计算的有限非负毫秒数，不超过 `Number.MAX_SAFE_INTEGER`；也可为 `null`。`ttftMs` 是首次非空已观测 delta，已知后不可改变。`responseMs` 在响应完成时冻结，排除工具。已知时间满足 `ttftMs ≤ responseMs ≤ elapsedMs`，允许 TTFT 缺失。`unavailable` 要求三项均为 `null`；其他口径要求 `elapsedMs`。有计时的 `complete` 要求 `responseMs`。 |
+| `outputTokens`、`reasoningTokens` | 非负安全整数或 `null`。输出**已包含推理**，推理是子集，不得超过输出。不重复相加，也不推测隐藏 token。零输出不能建立可用吞吐量。 |
+| `stopReason` | `stop`、`length`、`toolUse`、`error`、`aborted`、`deferred` 或 `null`。`complete` 必须非空；`running` 要求 `responseMs`、两个 token 数和 `stopReason` 全为 `null`。 |
+
+例如，完成快照的测量字段为 `elapsedMs: 30000`、`ttftMs: 20000`、`responseMs: 25000`、`outputTokens: 200`、`reasoningTokens: 150`、`stopReason: "stop"`，则 EFF TPS 为 **200 / 5 = 40**，不是 200 / 30，也不是 350 / 5。不接收速率字段，由 Metrics 计算。错误、中止、deferred／不完整请求、未知／零流时长和未知／零输出均不产生 EFF TPS。逐 agent 汇总按被覆盖输出／被覆盖流秒数计算，并列出**已覆盖／已记录请求数**，不累加并行速率或取简单均值。覆盖率不能说明生产者从未报告的请求。
+
+保存前先校验并复制标量字段。完全重复及较低序号的过期重放被忽略；冲突修订、归属／计时口径／首次观测改变、耗时倒退及终态后改变被拒绝。保存的 `(source, agentId, requestId)` 标识在整个父会话文件（含废弃分支）内，对总线／details／重载投递去重。显示和汇总只使用当前分支 entry。未完成历史恢复为 interrupted，恢复后的迟到回调不能继续推进它。即使 anchor 是共享祖先，之前出现过的子调用在恢复后也不能再附加新的请求 ID；新工作需要新的调用 ID。重放不会把定稿记录复制到缺少它的分支。生产者须协调身份：不同 ID 声称代表同一物理请求时，无法自动识别。
+
+只有成功保存的快照推进去重状态，保存失败可重试。有 UI 时通过警告／状态报告保存失败，不回显载荷。总线发送后不等待结果，不提供投递确认或自动重试；传输可靠性由调度器负责。拒绝次数显示在页脚／详情中，会话恢复／导航时清零；被拒绝的载荷不保存。runtime 结束时取消总线订阅。外部记录不计入父活动／请求覆盖或原生 `IN`／`OUT`／`CACHE`／`COST`，即使工具也原生报告了同一用量。仅 details 的聚合用量也绝不加入已接入请求的吞吐量分子。
+
 ## 会话记录与隐私
 
 所有数据以 Pi **custom entry** 保存，不进入模型上下文。默认位置为 `~/.pi/agent/sessions/` 或你配置的会话目录；`/session` 可定位当前文件。不创建额外数据库、指标文件、网络端点或遥测上传。使用 `--no-session` 或内存 SDK 会话时，数据仅留在内存中。
 
-Schema 2 使用三种 entry：
+父会话 schema 2 保持原有三种 entry，独立的 agent 契约 1 entry 不改写它们：
 
 | `customType` | 保存内容 |
 |---|---|
 | `orbit.pi-metrics.v2` | 权威定稿的请求，以 `messageEntryId`、`requestId`、`runId` 和请求序号关联。 |
 | `orbit.pi-metrics.run.v2` | 活动开始／进度／最终汇总，`state` 区分 `running`、`settled`、`interrupted`。 |
 | `orbit.pi-metrics.trace.v2` | `request_start`、`first_observation`、`samples`、临时 `response_checkpoint`、`request_interrupted` 及 `tool_start`／`tool_end` 事件。 |
+| `orbit.pi-metrics.agent.v1` | 经校验的其他 agent 请求标量快照，含 source／agent／request 和父分支／工具归属。每个标识使用最近接收的快照，不可把连续快照相加。 |
+| `orbit.pi-metrics.delegation.v1` | 最终 `subagent` details 用量，关联持久 `toolResultEntryId`，保留并行／chain 的独立结果位置，不伪造计时。 |
 
 新的请求／活动记录用 `throughputBasis: "reported_output_tokens/observed_stream_elapsed_seconds"` 标识 EFF TPS 公式。活动的 `coveredStreamMs` 是作为分母的流时长之和。`measuredRequestMs` 和 `coveredRequestMs` 仍保留完整请求时长用于分析，不用于吞吐量计算。采用完整请求时间口径的旧 schema 2 记录仍可读取。
 
@@ -185,7 +251,7 @@ Schema 2 使用三种 entry：
 
 ### 历史、分支与 schema 1
 
-最近性能及汇总跟随当前分支；token／费用按 Pi 的整个会话口径累计，包括废弃分支、压缩、分支摘要、缓存保温及已报告的嵌套工具用量。这些辅助工作不获得对话请求计时，也不混入 EFF TPS。
+最近性能及汇总跟随当前分支；token／费用按 Pi 的整个会话口径累计，包括废弃分支、压缩、分支摘要、缓存保温及已报告的嵌套工具用量。这些辅助工作不获得父会话对话请求计时，也不混入父会话 EFF TPS。显式接入的 agent 使用独立的分支内记录和覆盖率；仅用量的 subagent details 与两种计量路径均保持分离。
 
 现有 schema 1 和 schema 2 entry 原样保留。读取时使用保存的 **`streamMs`** 重算请求速率，不使用旧的缓存 `outputTps` 或完整 `responseMs`。旧 schema 2 活动速率从关联请求的流时长重建；若请求缺失或不符合条件，活动速率保持不可用，不沿用完整请求时间口径的旧速率。无法重建 schema 1 活动分组／TTFT，或被旧版降采样丢弃的点。不为安装前的请求回填时间。恢复／导航不会重复创建请求记录；选到 assistant 条目但不包含其后的指标 entry 时，不包含该定稿测量。
 
@@ -199,9 +265,20 @@ npm --prefix Pi/pi-metrics run typecheck
 npm --prefix Pi/pi-metrics run test:cli
 ```
 
-测试使用合成时钟、隔离的本地 HTTP provider、真实 Pi SDK 及已安装包声明的 `bin.pi` 可执行文件。终端检查使用独立的 tmux server，不加载用户配置，并使用临时 HOME／agent／workspace／session 目录、环境变量白名单及离线模式。不使用付费模型、个人提示词或个人配置。配置隔离不是操作系统沙箱。
+测试使用合成时钟、隔离的本地 HTTP provider、真实 Pi SDK 及已安装包声明的 `bin.pi` 可执行文件。完整测试包含**仅在临时配置目录中**的安装／移除。如果禁止执行安装命令，可运行不安装的子集；Node 参数必须位于文件列表**之前**（通过 `npm test --` 追加参数不会过滤此脚本）：
 
-覆盖跨工具／内容／新活动保留 EFF TPS、新估计替换、按分支恢复且不改变覆盖判定、静默窗口内 OBS TPS 隐藏及恢复、不受 TTFT 影响的 EFF TPS、缺失／零长度流、历史完整请求速率转换、隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。页脚回归还覆盖三行／单行高度上限、Unicode 与长路径、已知空闲过滤且不改变其他扩展状态、警告优先级、高上下文提示、折叠的所有权／释放及详情隔离。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、鼠标折叠／展开、regular 模式键盘切换、原生详情取消／提交且不发送编辑内容、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
+```sh
+cd Pi/pi-metrics
+node --test --test-skip-pattern='^real (CLI|fullscreen terminal|regular terminal)' test/*.test.mjs
+```
+
+这会排除四项原有的依赖安装操作的 CLI 测试，不代表完整套件通过。两项 `one-run` fullscreen／regular 测试仍通过 `-e` 验证加载、折叠 TTFT／TPS、鼠标／命令开关、缩放及正常退出，不执行安装。两种测试路径都不会安装依赖。
+
+终端检查使用独立的 tmux server，不加载用户配置，并使用临时 HOME／agent／workspace／session 目录、环境变量白名单及离线模式。不使用付费模型、个人提示词或个人配置。配置隔离不是操作系统沙箱。
+
+新增 agent 回归覆盖严格数值校验、并行／串行归属、未知／失败计时、推理子集、重复／冲突／过期快照、保存失败重试、按分支恢复／中断、没有计时的 details 用量、不重复计算原生用量及载荷隐私。真实 SDK 测试使用隔离的合成父会话／并行子会话和 localhost provider，包含子工具延迟、最终用量变换、数值总线投递及磁盘恢复。不运行随包附带的子进程 subagent 工具，也不对真实 provider 进行 benchmark。折叠页脚回归验证 TTFT／TPS 优先级、保留速率标记及按宽度显示上下文／模型／状态。
+
+既有覆盖还包括跨工具／内容／新活动保留 EFF TPS、新估计替换、按分支恢复且不改变覆盖判定、静默窗口内 OBS TPS 隐藏及恢复、不受 TTFT 影响的 EFF TPS、缺失／零长度流、历史完整请求速率转换、隐藏推理计算、UI 隐藏思考、跨工具／续接保持活动 TTFT、并行／嵌套工具、无损分块、临时／最终用量、旧版历史、错误、中止、SDK 释放和会话恢复。页脚回归还覆盖三行／单行高度上限、Unicode 与长路径、已知空闲过滤且不改变其他扩展状态、警告优先级、高上下文提示、折叠的所有权／释放及详情隔离。真实 CLI 检查覆盖稳定副本安装／移除、JSON、fullscreen／dark 与 regular／light 终端、鼠标折叠／展开、regular 模式键盘切换、原生详情取消／提交且不发送编辑内容、缩放、页脚共存／开关、禁用参数、嵌套源码重载及正常退出。
 
 Pi 不可用时，宿主测试明确跳过。终端测试还需要 **macOS／Linux 上的 tmux**。应报告跳过，不能宣称完整通过。SDK 查找支持托管安装、npm 嵌套依赖及 pnpm 风格的 SDK／依赖符号链接。这些布局使用合成文件系统 fixture 验证，不代表分别测试了不同安装发行形式。
 
@@ -215,7 +292,9 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
-**本机验证：** 0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
+**Unreleased 验证：** 不执行安装的子集在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **80 项测试**，包括真实 SDK 子会话接入／工具 details 计量及两种单次加载终端模式。最终这次运行明确排除了四项原有的依赖安装操作的 CLI 测试（不是因缺少宿主而跳过）。使用已存在的编译器及文档中的 `PI_TSC_PATH` 覆盖参数，通过严格 SDK 类型检查。LSP 仅提供语法诊断，不是额外的类型检查。双语本地链接和未改变的版本元数据已检查。这不代表最终修订的安装／卸载完整验证。
+
+**本机发布验证：** 0.0.5 在 macOS、Pi 1.3.0、Node.js 26.12.0 下通过 **69 项测试，无跳过**，严格 TypeScript 检查通过，包含隔离 tmux 的鼠标／键盘／详情检查。0.0.4 在 Pi 1.2.0、Node.js 26.8.2、tmux 3.7c 下通过 62 项测试，无跳过，严格 TypeScript 检查通过。0.0.3 及以前的版本在 Pi 1.1.0 上验证。
 
 **验证边界：** 本机检查不是 CI 或真实 provider benchmark。桌面字体／配色、任意第三方页脚组合及其他宿主版本／平台仍需单独验收。Fixture 验证的是计算和生命周期行为，不是 provider 报告的准确性或服务端解码速度。
 

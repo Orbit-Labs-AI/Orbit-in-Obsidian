@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { footerDetails, formatRate, formatTime, layoutFooter, type FooterState } from "./footer.ts";
+import { agentDetails, footerDetails, formatRate, formatTime, layoutFooter, type FooterState } from "./footer.ts";
+import { AGENT_EVENT, AgentLedger, branchDelegations, DELEGATION_ENTRY, subagentUsage, type AgentView } from "./agents.ts";
 import {
   branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
   RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
@@ -13,7 +14,7 @@ const SAVE_FAILED = "Pi Metrics could not save measurements.";
 type TraceKind = "samples" | "request_start" | "first_observation" | "response_checkpoint" | "request_interrupted" | "tool_start" | "tool_end";
 
 /** The `/metrics` summary of the active branch. */
-function branchSummary(ctx: ExtensionContext): string {
+function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
   const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
   const summary = summarize(records), runs = branchRuns(branch, records);
   return [
@@ -25,6 +26,7 @@ function branchSummary(ctx: ExtensionContext): string {
     "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.",
     "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.",
     "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.",
+    "", ...agentDetails(agents),
   ].join("\n");
 }
 
@@ -44,6 +46,11 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   let latestRun: RunRecord | undefined;
   let retainedEffectiveTps: number | null = null;
   let saved = new Set<string>();
+  const agents = new AgentLedger();
+  let delegations: AgentView["delegations"] = [];
+  let savedDelegations = new Set<string>();
+  let detachAgentBus: (() => void) | undefined;
+  const agentView = (): AgentView => ({ requests: agents.view(), delegations, rejected: agents.rejected });
   let timer: ReturnType<typeof setInterval> | undefined;
   let detachAbort: (() => void) | undefined;
   let redraw: (() => void) | undefined;
@@ -89,7 +96,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       cwd: ctx.cwd, branch: null, name: ctx.sessionManager.getSessionName(),
       model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model", thinking: ctx.thinkingLevel,
       active: meter?.view(), latest, run: run?.view() ?? latestRun, retainedEffectiveTps,
-      context: current.context, totals: current.totals, statuses: new Map(), recordingError, collapsed: footerCollapsed,
+      context: current.context, totals: current.totals, statuses: new Map(), recordingError, collapsed: footerCollapsed, agents: agentView(),
     };
   }
   function toggleFooter(): void {
@@ -152,6 +159,10 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     // A saved running checkpoint is history, not a clock that keeps ticking after resume.
     if (latestRun?.state === "running") latestRun = { ...latestRun, state: "interrupted", effectiveTps: null, recordingComplete: false };
     saved = new Set(records.map(record => record.messageEntryId));
+    const entries = ctx.sessionManager.getEntries();
+    agents.restore(entries, branch);
+    delegations = branchDelegations(branch);
+    savedDelegations = new Set(branchDelegations(entries).map(d => d.toolResultEntryId));
     redraw?.();
   }
   function endActivity(): void {
@@ -229,14 +240,34 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     if (record.messageEntryId) retainedEffectiveTps = record.run?.effectiveTps ?? retainedEffectiveTps;
   }
 
+  function ingestAgent(value: unknown, ctx: ExtensionContext): void {
+    agents.ingest(value, ctx.sessionManager.getSessionId(), new Set(ctx.sessionManager.getBranch().map(e => e.id)),
+      data => save(AGENT_EVENT, data, ctx));
+    redraw?.();
+  }
+  /** Explicit opt-in details field, not heuristic extraction of arbitrary tool text. */
+  function ingestToolMetrics(result: unknown, toolCallId: string, ctx: ExtensionContext): void {
+    const observations = (result as { details?: { piMetrics?: unknown } } | null)?.details?.piMetrics;
+    if (!Array.isArray(observations)) return;
+    for (const data of observations) {
+      if (data?.toolCallId === toolCallId) ingestAgent(data, ctx);
+      else agents.rejected++;
+    }
+    redraw?.();
+  }
+
   pi.on("session_start", (_event, ctx) => {
     restore(ctx);
+    detachAgentBus?.();
+    detachAgentBus = pi.events.on(AGENT_EVENT, data => ingestAgent(data, context));
     footerEnabled = !pi.getFlag("metrics-no-footer");
     footerCollapsed = false;
     installFooter(ctx);
   });
   pi.on("session_tree", (_event, ctx) => restore(ctx));
   pi.on("session_shutdown", (_event, ctx) => {
+    detachAgentBus?.();
+    detachAgentBus = undefined;
     stopTimer();
     try {
       checkpointInterrupted(ctx, "shutdown");
@@ -307,7 +338,9 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     run.startTool(event.toolCallId, event.toolName, event.parentToolCallId, identity?.requestId);
     trace("tool_start", { runId: run.id, tool: run.toolTiming(event.toolCallId, identity?.requestId) }, ctx);
   });
+  pi.on("tool_execution_update", (event, ctx) => ingestToolMetrics(event.partialResult, event.toolCallId, ctx));
   pi.on("tool_execution_end", (event, ctx) => {
+    ingestToolMetrics(event.result, event.toolCallId, ctx);
     if (!run) return;
     context = ctx;
     run.endTool(event.toolCallId, event.isError, identity?.requestId);
@@ -318,6 +351,17 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     trace("tool_end", { runId: run.id, toolCallId: event.toolCallId, tool }, ctx);
   });
   pi.on("turn_end", (event, ctx) => {
+    for (const [index, result] of (event.toolResults ?? []).entries()) {
+      ingestToolMetrics(result, result.toolCallId, ctx);
+      const id = event.toolResultEntryIds?.[index];
+      if (result.toolName !== "subagent" || !id || savedDelegations.has(id)) continue;
+      const data = subagentUsage(result.details, result.toolCallId, id);
+      if (data && save(DELEGATION_ENTRY, data, ctx)) {
+        savedDelegations.add(id);
+        delegations.push(data);
+        redraw?.();
+      }
+    }
     if (event.message.role !== "assistant" || !completed || saved.has(event.messageEntryId)) return;
     context = ctx;
     stats = undefined;
@@ -394,7 +438,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
         if (ctx.mode === "tui") await ctx.ui.editor("Pi Metrics · details · edits are discarded, nothing is sent", details);
         else ctx.ui.notify(details, "info");
       } else if (action) ctx.ui.notify("Usage: /metrics [details|footer on|off|collapse|expand|toggle]", "warning");
-      else ctx.ui.notify(branchSummary(ctx), "info");
+      else ctx.ui.notify(branchSummary(ctx, agentView()), "info");
     },
   });
 }

@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
+Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.5` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)); measurement schema **2**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.5` ([GitHub release](https://github.com/Orbit-Labs-AI/orbit-tools/releases/tag/pi-metrics-v0.0.5)); parent measurement schema **2**, agent event contract **1**. The package remains private and is not published to npm. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -48,7 +48,7 @@ Run this from the repository root. It deliberately fails if the destination exis
 
 | Command or flag | Behavior |
 |---|---|
-| `/metrics` | Active-branch activity/request latency means, effective throughput, and request coverage. |
+| `/metrics` | Active-branch activity/request latency means, effective throughput, request coverage, and separate other-agent measurements/usage reports. |
 | `/metrics details` | All current footer values and extension statuses, including hidden idle states, in Pi's native editor for inspection/copy. Edits are discarded even on submit; nothing is sent. RPC uses a notification instead. |
 | `/metrics footer on` | Enable/reclaim the Metrics footer in the TUI. |
 | `/metrics footer off` | Disable the footer; recording continues. |
@@ -81,10 +81,10 @@ The expanded footer is **at most three rows**, and collapsed is **one row**. Exi
 Collapsed, with no active extension status:
 
 ```text
-~/project · ⎇ feature/demo                  ◫ CTX 24.0%   provider/model · high  [▸ Expand]
+TTFT 840ms  TPS 38.4 · last   ◫ CTX 24%   provider/model · high   … +1  [▸ Expand]
 ```
 
-On narrower terminals, less-important groups are omitted with `… +N` (the number of omitted groups), long values are ellipsized, and optional header metadata is dropped instead of wrapping. The end of a long directory remains visible. `/metrics details` retains **all** values and full status text; use it whenever a group does not fit. Collapsed mode prioritizes active/warning statuses over model metadata and keeps a high-context indicator (70% warning / 90% error) independently of long model names. Extremely narrow terminals necessarily clip text. All layout uses Unicode terminal-column widths.
+On narrower terminals, less-important groups are omitted with `… +N` (the number of omitted groups), long values are ellipsized, and optional header metadata is dropped instead of wrapping. The end of a long directory remains visible. `/metrics details` retains **all** values and full status text; use it whenever a group does not fit. Collapsed mode puts **TTFT and TPS first**, using the same parent activity values and `last`/`pending`/`so far` qualifiers as the expanded view. Its short `TPS` label means EFF TPS in tokens/second, not live OBS TPS. High context (70% warning / 90% error), warning/active statuses, parent activity state and attributed agent performance take precedence over ordinary context, model metadata and the directory. Those optional groups appear as width allows; long paths/models can no longer displace performance. Extremely narrow terminals necessarily clip text. All layout uses Unicode terminal-column widths.
 
 No Nerd Font is required. Font family and size belong to the terminal, not Pi: a monospaced font such as **JetBrains Mono** or **SF Mono** with a real bold face is a suitable choice. This extension changes only theme colors, weight and spacing; it never changes terminal configuration or installs fonts.
 
@@ -95,6 +95,7 @@ No Nerd Font is required. Font family and size belong to the terminal, not Pi: a
 | `EFF TPS` | Reported output / time from the first observed token to response completion, aggregated across the activity's requests. Estimates decode speed; includes reported reasoning tokens but excludes every request's TTFT, tool execution and gaps between requests. |
 | `last` / `pending` / `so far` | EFF TPS retains the previous estimate until a new valid estimate arrives. `last` marks that retained value when current activity coverage is unavailable; `pending` is used only before any estimate exists. An eligible completed-request aggregate within a running activity is marked `so far`, not final. |
 | `OBS TPS ≈` | Shown only with a positive live rolling rate: approximate arrival rate of exposed text, thinking and tool-argument characters. Hidden while unavailable, at zero, or after the response ends. Not a rate for hidden reasoning. |
+| `AGENT …` / `Agents: … active requests` | Separate, opt-in child/other-agent request observations. Shows the most recently started recorded agent request's TTFT/EFF TPS/state as space allows. Active counts mean observed requests, not all processes or tasks. `/metrics details` retains each source/agent/request, model, coverage and usage-only tool reports. Never substitutes an agent's rate for the parent's. |
 | `IN` / `OUT` | Pi-native input/output totals for the **whole session file**, including abandoned branches. Output already includes normalized reasoning usage. |
 | `CTX` | Pi's current estimate of context tokens/window and percentage; `?` when unknown, including after compaction. |
 | `CACHE` | Whole-session read/write tokens. `HIT` is the latest finalized request's `cacheRead / (input + cacheRead + cacheWrite)`. |
@@ -153,17 +154,82 @@ Observed text, thinking and tool-argument **Unicode code points / 4**, including
 
 Sampling/redraw uses **250 ms** intervals, subject to event-loop delays. This is not tokenization; language, code, emoji, JSON, summaries and batching can substantially change the estimate. The `≈` and separate `OBS` label are intentional. No hidden-token rate is extrapolated from it.
 
+## Subagents and other agents
+
+### Available integration and limits
+
+Pi's parent `message_update` events describe the **parent**, not every child process. Inspection of Pi **1.3.0**'s shipped `examples/extensions/subagent/index.ts` shows that it consumes child JSON `message_end`/tool-result messages and exposes `details.results[].usage`; it does **not** forward child request-start or nonempty delta timestamps. Its single/parallel/chain aggregate usage is not enough to calculate TTFT or decode TPS. The tool's wall time includes startup, queues, tools and multiple requests and is **never used as child stream time**.
+
+Metrics automatically copies allowlisted final usage from that `subagent` details shape at `turn_end`: agent/model, result slot, mode, exit code, turns, input/output/cache tokens and cost. It does not read task/message/stderr text, guess timing, or backfill old tool results. Only top-level finalized tool results have the durable entry IDs needed for this usage-only adapter; raw nested details without that boundary are not imported. The shipped example does not return top-level `result.usage`, so its details-only accounting is shown separately, **not silently added to Pi's native totals**. Modified/third-party tools may use a different shape.
+
+For actual observed timing, explicitly instrument the child or dispatcher:
+
+- **Pi SDK child:** include the exported [`createAgentMetricsBridge`](agent-bridge.ts) inline extension in the child's `DefaultResourceLoader.extensionFactories`. It observes child `context_with_system`, first nonempty normalized thinking/text/tool-argument delta, `message_end`, and authoritative `turn_end` usage. Response time freezes before child tools; every child request gets its own ID. It publishes start, first observation and final snapshots, and an interrupted snapshot if a known request loses its boundary. It does not start agents, wrap providers, modify prompts, create timers, or make model calls.
+- **Other agents/subprocesses:** implement the same numeric contract below using the producer's own monotonic request/delta/completion boundaries. Forward it explicitly to the parent bus or tool details. The bus is **in-process only**. No IPC server, stdout parser, file watcher, discovery of private configurations, or automatic subprocess injection is installed.
+- Timing is observer-local. A dispatcher measuring arrivals over IPC must label `external_request_start`; its transport/buffering overhead is included. Never subtract clocks from different processes. Neither integration measures server generation time or unexposed reasoning.
+
+Inside an existing trusted dispatcher, create a fresh bridge for **each child invocation**, before its first prompt (the dispatcher already supplies `pi`, `ctx`, and `toolCallId`, or `null` for a non-tool agent):
+
+```ts
+import { randomUUID } from "node:crypto";
+import { createAgentMetricsBridge } from "/stable/pi-metrics/agent-bridge.ts";
+import { AGENT_EVENT } from "/stable/pi-metrics/agents.ts";
+
+const anchorId = ctx.sessionManager.getLeafId();
+if (!anchorId) throw new Error("A parent session entry is required for attribution");
+const childMetrics = createAgentMetricsBridge({
+  source: "my-dispatcher",
+  agentId: randomUUID(),
+  sessionId: ctx.sessionManager.getSessionId(),
+  anchorId,
+  toolCallId,
+  emit: observation => pi.events.emit(AGENT_EVENT, observation),
+});
+// Add childMetrics to the CHILD resource loader's extensionFactories.
+// The existing dispatcher still owns child creation, cancellation and disposal.
+```
+
+Use your reviewed stable source path, not the literal placeholder. This snippet alone neither starts nor instruments an existing process. Do not load `agent-bridge.ts` with `pi -e`; it is a factory requiring explicit attribution/transport, not a standalone extension. A child running Metrics independently records its own session; that does not automatically forward records to the parent. Await child abort before disposal when cancelling. A crash/direct disposal can leave a running snapshot; reload/navigation shows it as interrupted, without manufacturing final usage. Stop forwarding when the parent is replaced or navigates, and create fresh child IDs/anchors for new work. There is no live child character-rate sampler: TTFT can arrive while running, EFF TPS only after finalized usage.
+
+### Numeric external-agent contract v1
+
+Emit `pi.events.emit("orbit.pi-metrics.agent.v1", snapshot)` in the **parent runtime**, or put an array of identical snapshots at a tool result/update's **`details.piMetrics`**. Metrics observes `tool_execution_update`, `tool_execution_end`, and finalized `turn_end` tool results; details snapshots must have `toolCallId` equal to that event's tool ID, including nested IDs. Bus delivery has no inferred tool association: pass the correct ID or `null`. This is a trusted integration protocol, not an authenticated telemetry endpoint.
+
+All fields below are required; use explicit `null` for unavailable values. **Numeric-only measurements** means no prompts, answers, reasoning text, arguments, results, arbitrary tags or raw events; only these allowlisted identifiers/enums and numeric measurements are accepted. Unknown fields reject the entire snapshot, rather than persisting them.
+
+| Fields | Contract |
+|---|---|
+| `version` | Exactly `1`. |
+| `source`, `agentId`, `requestId` | Producer namespace, unique child invocation, unique request/attempt. Keep the same triple across transports and replays. Never reuse a role name as an invocation ID, or report the parent's own requests through this channel. |
+| `sessionId`, `anchorId`, `toolCallId` | Target **parent** session ID and existing parent branch entry captured at dispatch; `toolCallId` is a known parent tool ID or `null`. Reject mismatched sessions and anchors absent from the current branch. The helper snapshots these IDs, never retargets them. |
+| `provider`, `model` | Concrete responder identifiers, or `null`; the helper finalizes these from the authoritative assistant message. |
+| Identifier syntax | 1–256 Unicode letters/numbers or `._:/@+-`, starting with a letter/number. No spaces or control sequences. `null` is allowed only for `toolCallId`, `provider`, `model`. |
+| `sequence` | Nonnegative safe integer, strictly increasing for new snapshots of a request. Complete-only delivery is supported; start at `0` when streaming snapshots. |
+| `state` | `running`, `complete` or `interrupted`. `complete` includes failed/aborted responses with final accounting, not just success. Terminal snapshots are immutable. |
+| `timingBasis` | `context_with_system` (child Pi hook), `external_request_start` (producer's documented start), or `unavailable`. |
+| `elapsedMs`, `ttftMs`, `responseMs` | Finite, nonnegative milliseconds from the **same local monotonic request start**, at most `Number.MAX_SAFE_INTEGER`; or `null`. `ttftMs` is the first nonempty observed delta, immutable once known. `responseMs` freezes at response completion, excluding tools. Known times satisfy `ttftMs ≤ responseMs ≤ elapsedMs`; missing TTFT is allowed. `unavailable` requires all three `null`; other bases require `elapsedMs`. A timed `complete` requires `responseMs`. |
+| `outputTokens`, `reasoningTokens` | Nonnegative safe integer counts, or `null`. Output **already includes reasoning**; reasoning is a subset and cannot exceed output. No addition or inference of hidden tokens. Zero output does not establish usable throughput. |
+| `stopReason` | `stop`, `length`, `toolUse`, `error`, `aborted`, `deferred`, or `null`. Required non-null for `complete`. A `running` snapshot requires `responseMs`, both token counts and `stopReason` to be `null`. |
+
+For example, a complete snapshot's measurement fields can be `elapsedMs: 30000`, `ttftMs: 20000`, `responseMs: 25000`, `outputTokens: 200`, `reasoningTokens: 150`, `stopReason: "stop"`. Its EFF TPS is **200 / 5 = 40**, not 200 / 30 and not 350 / 5. No rate field is accepted; Metrics derives it. Errors, aborts, deferred/incomplete requests, unknown/zero stream duration and unknown/zero output do not produce EFF TPS. Per-agent summaries use covered output / covered stream seconds with **covered/recorded request counts**, not sums of parallel rates or unweighted means. Coverage says nothing about requests a producer never reported.
+
+Snapshots are validated and scalar-copied before saving. Exact duplicates and lower-sequence stale replays are ignored; conflicting revisions, changed attribution/basis/first observation, backwards elapsed time and post-terminal changes are rejected. The saved `(source, agentId, requestId)` identity deduplicates bus/details/reload delivery across the whole parent session file, including abandoned branches. Display and summaries use only active-branch entries. Pending history restores as interrupted and cannot be advanced by late callbacks after restore. Previously seen child invocations cannot attach new request IDs after restore either, even if their anchor is a shared ancestor; new work needs fresh invocation IDs. A replay does not copy a finalized record into a branch that lacks it. Producers must coordinate identities: two different IDs claiming the same physical request cannot be detected automatically.
+
+Only successfully saved snapshots advance dedup state; a failed save can be retried. A UI warning/status, when available, reports save failure without echoing the payload. The bus is fire-and-forget: it provides no delivery acknowledgment or automatic retry; the dispatcher owns transport reliability. Rejection counts appear in the footer/details and reset on session restore/navigation; rejected payloads are not saved. Ended runtimes unsubscribe from the bus. No external record contributes to parent activity/request coverage or native `IN`/`OUT`/`CACHE`/`COST`, even if a tool also reports the same usage natively. Details-only aggregate usage is never added to the instrumented request numerator either.
+
 ## Session records and privacy
 
 All data is stored as Pi **custom entries**, excluded from model context, normally in `~/.pi/agent/sessions/` or your configured session directory. `/session` locates the active file. No extra database, metrics file, network endpoint or telemetry upload is created. With `--no-session` or an in-memory SDK session, storage remains in memory.
 
-Schema 2 uses three entry types:
+Parent schema 2 keeps its three entry types; separate agent contract 1 entries do not rewrite them:
 
 | `customType` | Stored data |
 |---|---|
 | `orbit.pi-metrics.v2` | Authoritative finalized request, linked by `messageEntryId`, `requestId`, `runId` and request index. |
 | `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
 | `orbit.pi-metrics.trace.v2` | `request_start`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
+| `orbit.pi-metrics.agent.v1` | Validated scalar other-agent request snapshots, with source/agent/request and parent branch/tool attribution. Latest accepted snapshot per identity wins; do not sum successive snapshots. |
+| `orbit.pi-metrics.delegation.v1` | Final `subagent` details usage, linked to the durable `toolResultEntryId`, keeping separate parallel/chain result slots; no invented timing. |
 
 New request/activity records identify the EFF TPS formula with `throughputBasis: "reported_output_tokens/observed_stream_elapsed_seconds"`. Activity `coveredStreamMs` is the denominator's summed stream time. `measuredRequestMs` and `coveredRequestMs` retain full request durations for analysis, not throughput calculation. Older schema 2 records with the full-request basis are still readable.
 
@@ -185,7 +251,7 @@ No duplicate prompts, response/thinking text, tool arguments/results, credential
 
 ### History, branches and schema 1
 
-Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive conversational timing records and is not mixed into EFF TPS.
+Latest performance and summaries follow the active branch; token/cost totals follow Pi's whole-session convention, including abandoned branches, compaction, branch summaries, cache warming and reported nested tool usage. Such auxiliary work does not receive parent conversational timing records and is not mixed into parent EFF TPS. Explicitly instrumented agents have separate branch-local records and coverage; usage-only subagent details remain separate from both accounting paths.
 
 Existing schema 1 and schema 2 entries are retained unchanged. Request rates are recomputed from stored **`streamMs`**, never an old cached `outputTps` or full `responseMs`. Older schema 2 activity rates are rebuilt from their linked requests' stream durations; missing or ineligible requests leave the activity rate unavailable, not a reused full-request rate. Schema 1 activity grouping/TTFT and samples discarded by the old downsampling cannot be reconstructed. Records from before installation are not backfilled. Resume/navigation never creates duplicate requests; selecting an assistant entry without its later metric entry excludes that finalized measurement.
 
@@ -199,9 +265,20 @@ npm --prefix Pi/pi-metrics run typecheck
 npm --prefix Pi/pi-metrics run test:cli
 ```
 
-Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
+Tests use synthetic clocks, isolated local HTTP providers, the real Pi SDK and the installed package's declared `bin.pi` executable. The full suite includes installation/removal **only in temporary profiles**. If installation commands are prohibited, run the non-installation subset with the Node option **before** the file list (appending it through `npm test --` does not filter this script):
 
-Coverage includes retained EFF TPS across tools/content/new activities, replacement by new estimates, branch-correct restoration without changing coverage, OBS TPS hiding/reappearing across silent windows, TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Footer regressions also cover the three-/one-row height bounds, Unicode and long paths, known-idle filtering without altering other extensions' statuses, warning priority, high-context visibility, collapse ownership/disposal and details isolation. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, mouse collapse/expand, regular-mode keyboard toggles, native details cancel/submit without sending edits, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
+```sh
+cd Pi/pi-metrics
+node --test --test-skip-pattern='^real (CLI|fullscreen terminal|regular terminal)' test/*.test.mjs
+```
+
+This excludes four original install-dependent CLI cases, not a complete suite pass. The two `one-run` fullscreen/regular tests still exercise `-e` loading, collapsed TTFT/TPS, mouse/command toggles, resize and clean exit without installation. No dependencies are installed by either test path.
+
+Terminal checks use their own tmux servers without user configuration, temporary HOME/agent/workspace/session directories, an environment allowlist and offline mode. No paid completions or personal prompts/configuration are used. Configuration isolation is not an OS sandbox.
+
+New agent regressions cover strict numeric validation, parallel/sequential attribution, unknown/failed timing, reasoning subsets, duplicate/conflicting/stale snapshots, failed-save retry, branch-correct resume/interruption, details usage without timing, native accounting without double counting, and payload privacy. Real SDK tests run isolated synthetic parent/parallel child sessions against localhost, including a child tool delay, final usage transformations, numeric bus delivery and disk resume. They do not run the shipped subprocess subagent tool or benchmark a real provider. Collapsed-footer regressions verify TTFT/TPS precedence, retained-rate qualifiers and width-dependent context/model/status visibility.
+
+Coverage also includes retained EFF TPS across tools/content/new activities, replacement by new estimates, branch-correct restoration without changing coverage, OBS TPS hiding/reappearing across silent windows, TTFT-independent EFF TPS, missing/zero stream durations, historical full-request rate conversion, hidden-reasoning arithmetic, UI-hidden thinking, fixed activity TTFT across tools/continuations, parallel/nested tools, lossless chunking, provisional/final usage, legacy history, errors, cancellation, SDK disposal, and session resume. Footer regressions also cover the three-/one-row height bounds, Unicode and long paths, known-idle filtering without altering other extensions' statuses, warning priority, high-context visibility, collapse ownership/disposal and details isolation. Real CLI checks cover stable-copy installation/removal, JSON, fullscreen/dark and regular/light terminals, mouse collapse/expand, regular-mode keyboard toggles, native details cancel/submit without sending edits, resize, footer coexistence/toggles, opt-out, nested-source reload and clean shutdown.
 
 Host tests explicitly skip when Pi is unavailable. Terminal tests also require **tmux on macOS/Linux**. Report skips, not a complete pass. SDK lookup supports managed installs, nested npm dependencies and pnpm-style SDK/dependency symlinks. Synthetic filesystem fixtures cover those layouts; they are not separate installed distributions.
 
@@ -215,7 +292,9 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
-**Local verification:** version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
+**Unreleased verification:** the non-installation subset passed **80 tests**, including real-SDK child instrumentation/tool-details accounting and both one-run terminal modes, on macOS with Pi 1.3.0 and Node.js 26.12.0. Four original install-dependent CLI cases were explicitly excluded from this final run (not host skips). Strict SDK type checking passed using the documented `PI_TSC_PATH` override with an existing compiler. LSP diagnostics were syntax-only, not an additional type check. Bilingual local links and unchanged version metadata were checked. This is not a complete final-revision install/uninstall verification.
+
+**Local release verification:** version 0.0.5 passed **69 tests with zero skips** and strict TypeScript checking on macOS with Pi 1.3.0 and Node.js 26.12.0, including isolated tmux mouse/keyboard/details checks. Version 0.0.4 passed 62 tests with zero skips and strict TypeScript checking on Pi 1.2.0, Node.js 26.8.2 and tmux 3.7c. Releases up to 0.0.3 were checked on Pi 1.1.0.
 
 **Validation limits:** local checks are not CI or a live-provider benchmark. Desktop fonts/colors, arbitrary third-party footer combinations and other host versions/platforms require separate acceptance. Fixtures establish arithmetic/lifecycle behavior, not provider reporting accuracy or server decode speed.
 
