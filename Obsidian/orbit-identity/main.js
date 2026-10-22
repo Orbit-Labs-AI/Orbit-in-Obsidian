@@ -3135,7 +3135,8 @@ module.exports = {
   "{name} released {title}": "{name} 发布了 {title}",
   "{name} released an update: {item}": "{name} 发布了更新：{item}",
   "{name} released an update": "{name} 发布了更新",
-  "Update to {item}": "更新到{item}",
+  "Update to {item}": "更新到 {item}",
+  "Could not copy": "无法复制",
   "Update available": "有可用更新",
   "Update": "更新",
   "Copy update prompt": "复制更新提示词",
@@ -3155,6 +3156,7 @@ module.exports = {
   "the maintainers": "维护者",
   "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
   "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
 };
 
 },
@@ -3837,7 +3839,6 @@ module.exports = {
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
-  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -8763,6 +8764,15 @@ class GitHistory {
       format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
     return parseLog(stdout.toString("utf8"), details);
   }
+  // Every non-merge commit reachable from HEAD that touched one path, oldest first, without following renames or
+  // simplifying history: { sha, email, login, at, status } (status of that path: A, M, D, R or T). Used to check who
+  // wrote a release record.
+  async pathHistory(path) {
+    const file = repoPath(path);
+    const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature",
+      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+  }
   // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
   // 30-day activity backfill starts.
   async commitBefore(head, atMs) {
@@ -9433,7 +9443,9 @@ const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
 const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
 const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-const DAY = 864e5, MAX_BYTES = 1048576, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
 const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
@@ -9468,13 +9480,19 @@ class AccountState {
   // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key).
-  constructor(app, { login, namespace, device, onChange = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
+  // `lastError` keeps the latest until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, clock, debounce });
-    this.retention = Math.max(1, retentionDays) * DAY;
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
     this.merged = new Map();   // key -> { value, at, device }
@@ -9491,7 +9509,8 @@ class AccountState {
     const name = path.slice(prefix.length), match = FILE.exec(name);
     return match && match[1] === this.namespace ? name : "";
   }
-  expired(at) { return at < this.clock() - this.retention || at > this.clock() + FUTURE; }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
 
   // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
   // the folder through vault events. Safe to call again: it returns the same promise.
@@ -9533,7 +9552,7 @@ class AccountState {
     } catch { file = null; }
     if (this.disposed || this.generations.get(name) !== generation) return;
     const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(at)) entries.set(key, { value, at, device: file.device });
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
     if (name === this.fileName) {
       // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
       for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
@@ -9551,7 +9570,7 @@ class AccountState {
   // Recomputes the merged view; reports the keys whose value changed when other files caused it.
   fold(remote = false) {
     const next = new Map();
-    const offer = (key, entry) => { if (!this.expired(entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
     for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
     for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
     const changed = new Set();
@@ -9575,20 +9594,23 @@ class AccountState {
     return out;
   }
 
-  // Writes. `at` defaults to now; a write older than the merged value is ignored (the newer one stays). null deletes.
-  set(key, value, at = this.clock()) { return this.setMany({ [key]: value }, at); }
-  delete(key, at = this.clock()) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it.
-  touch(key, at = this.clock()) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }, at); }
-  setMany(values, at = this.clock()) {
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
     if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
     let changed = false;
     for (const [key, value] of Object.entries(values)) {
       if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
       if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const stamp = Math.max(Math.floor(at), (this.own.get(key)?.at || 0) + 1);
-      const current = this.merged.get(key);
-      if (current && current.at > stamp) continue;
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
       if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
         // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
         if (stamp - current.at < DAY) continue;
@@ -9613,23 +9635,33 @@ class AccountState {
       if (!this.dirty) return;
       this.dirty = false;
       const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(entry.at) && entry.at < now) this.own.delete(key);
-      let keys = [...this.own.keys()].sort();
-      if (keys.length > MAX_ENTRIES) {
-        const keep = new Set([...this.own].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_ENTRIES).map(([key]) => key));
-        for (const key of keys) if (!keep.has(key)) this.own.delete(key);
-        keys = keys.filter(key => keep.has(key));
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
+      // per write through onError, and the newest marks always stay.
+      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
+      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
       }
-      const entries = {};
+      const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
       const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
       // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => `    ${JSON.stringify(key)}: ${JSON.stringify(entries[key])}`);
+      const lines = keys.map(key => line([key, this.own.get(key)]));
       const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
       if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
       await this.writeText(text);
-    }).catch(error => { this.dirty = true; console.error("Orbit account state", error); });
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
     return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
   }
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
@@ -9683,7 +9715,10 @@ const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
-const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+// Receipts per identity stay below CAP: beyond it the oldest that no listed reminder or inbox row needs leave first.
+// RECENT: at most this many finished editing changes are remembered per identity (activity.groupChanges seeds).
+const CAP = 15000, RECENT = 300;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
 // (the titles that notifications name) are cut to about 40 characters.
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
@@ -9774,7 +9809,15 @@ const text = max => value => typeof value === "string" && value.length <= max;
 const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
 const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
 const receipt = (status, at, until = 0) => ({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
+// A finished editing change the feed already analyzed: later commits that belong to it (a late push, a window that starts
+// inside it) join it under the same key, so its row is updated in place instead of a second row appearing.
+const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
+function validRecent(entry) {
+  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
+    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
+    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
+}
 // The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
 const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const FIELDS = {
@@ -9808,17 +9851,15 @@ function validateState(value) {
   if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
     || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  let count = 0;
   for (const [actor, bucket] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
-      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
+      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
       || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
       || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
     const folds = Object.entries(bucket.folds);
     if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
     for (const [id, entry] of Object.entries(bucket.receipts)) {
       if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
-      if (++count > LIMIT) throw new Error("Notification receipt capacity reached. Review a local migration; no receipts were removed.");
     }
   }
   return clone(value);
@@ -9827,9 +9868,14 @@ function validateState(value) {
 // because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
 // rebuilds them once in the deterministic format (feed 2).
 function migrateState(value) {
-  if (object(value) && value.schema === 2 && object(value.actors)) {
+  // Schema 3 files of builds before the changes memory lack `recent`.
+  if (object(value) && [2, 3].includes(value.schema) && object(value.actors)) {
     const next = clone(value); next.schema = 3;
-    for (const bucket of Object.values(next.actors)) if (object(bucket) && !Object.hasOwn(bucket, "feed")) bucket.feed = 1;
+    for (const bucket of Object.values(next.actors)) {
+      if (!object(bucket)) continue;
+      if (!Object.hasOwn(bucket, "feed")) bucket.feed = 1;
+      if (!Object.hasOwn(bucket, "recent")) bucket.recent = [];
+    }
     return validateState(next);
   }
   if (!object(value) || value.schema !== 1) return validateState(value);
@@ -9892,11 +9938,19 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   });
 }
 // Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
-// expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
+// expire after 30 days (activity row IDs are stable, and a row older than the inbox keeps no banner anyway). Receipts of
+// listed reminders, of inbox rows (every pending activity row) and of running snoozes always stay. Beyond CAP receipts,
+// the oldest of the others leave first, so the file never stops accepting writes.
 function prune(bucket, rows, now) {
   let changed = false;
   const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
-  for (const [id, entry] of Object.entries(bucket.receipts)) if (!keep.has(id) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const all = Object.entries(bucket.receipts);
+  if (all.length > CAP) {
+    for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) delete bucket.receipts[id];
+    changed = true;
+  }
   for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
   return changed;
 }
@@ -10010,13 +10064,23 @@ class NotificationDelivery {
       const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
       // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
       if (batch.reset === true) bucket.inbox = [];
-      let added = 0, folded = 0, duplicates = 0;
+      let added = 0, folded = 0, duplicates = 0, updated = 0;
+      if (Array.isArray(batch.recent)) {
+        const recent = batch.recent.filter(validRecent).slice(-RECENT);
+        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
+      }
       for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
         const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
         if (!row) throw new Error("Activity rows need a SHA-256 id.");
-        if (bucket.receipts[row.id]) { duplicates++; continue; }
+        if (bucket.receipts[row.id] && !bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
+        // A row already in the inbox (a change that grew, a replayed batch) is updated in place: same ID, no banner.
+        const known = bucket.inbox.findIndex(item => item.id === row.id);
+        if (known >= 0) {
+          const before = JSON.stringify(bucket.inbox[known]), next = { ...row, read: bucket.inbox[known].read };
+          if (JSON.stringify(next) !== before) { bucket.inbox[known] = next; updated++; }
+          duplicates++; continue;
+        }
         if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        if (bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
         if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
         // A group that had a banner within its fold window (or earlier in this batch) adds its row without a banner.
         const recent = this.recent(next, bucket, row.group, now) || created.has(row.group);
@@ -10035,7 +10099,7 @@ class NotificationDelivery {
       if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
       if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
       // A batch that changed nothing (every row known, the same cursor) is not written again.
-      if (!fresh && !added && !folded && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
+      if (!fresh && !added && !folded && !updated && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
       await this.persist(next);
       return { status: "ingested", added, folded, duplicates };
     });
@@ -10044,7 +10108,8 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
-      const { reminders = [], feedHealthy = false, analyzed = () => true } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
+      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
       let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
       const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
@@ -10083,7 +10148,8 @@ class NotificationDelivery {
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
         // An expired snooze is the member's own request, so it fires once per account: not when another device of the
         // account already delivered it after the snooze was set.
-        const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
+        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
+        const announced = QUIET.has(row.category) && ((feedHealthy && (row.category === "comment-mention" || analyzed(row.sourcePath || ""))) || holding(row.sourcePath || ""));
         const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
         if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
         // Release to-dos stay quiet: their activity row carries the banner.
@@ -10175,7 +10241,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {

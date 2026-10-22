@@ -1321,7 +1321,8 @@ module.exports = {
   "{name} released {title}": "{name} 发布了 {title}",
   "{name} released an update: {item}": "{name} 发布了更新：{item}",
   "{name} released an update": "{name} 发布了更新",
-  "Update to {item}": "更新到{item}",
+  "Update to {item}": "更新到 {item}",
+  "Could not copy": "无法复制",
   "Update available": "有可用更新",
   "Update": "更新",
   "Copy update prompt": "复制更新提示词",
@@ -1341,6 +1342,7 @@ module.exports = {
   "the maintainers": "维护者",
   "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
   "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
 };
 
 },
@@ -2023,7 +2025,6 @@ module.exports = {
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
-  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -4136,8 +4137,8 @@ class ConfigSync {
 
   // ---- The managed .gitignore block (maintainer devices) ----
 
-  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the enabled plugins'
-  // builds, the theme, the enabled snippets and the config files that exist. Only on a maintainer's device with
+  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
+  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
   // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
   async updateGitignore(now = false) {
     if (!this.running || this.role !== "maintainer" || !this.sync) return false;
@@ -4147,9 +4148,7 @@ class ConfigSync {
       const dir = this.configDir, path = ".gitignore";
       const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
       const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
-      const configFiles = [...policy.blockConfigFiles(text, dir)];
-      for (const name of policy.CONFIG_FILES) if (await this.adapter.exists(`${dir}/${name}`)) configFiles.push(name);
-      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId], configFiles,
+      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
         theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
       const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
       this.problems.delete("gitignore");
@@ -4719,10 +4718,13 @@ function compareVersions(a, b) {
 // Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
 const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
 const GITIGNORE_END = "# END Orbit Sync";
+// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
+// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
+const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
 const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
-function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [], configFiles = [] }) {
+function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
   const dir = configDir, lines = [GITIGNORE_BEGIN];
-  for (const name of [...new Set(configFiles)].filter(name => CONFIG_FILES.includes(name)).sort()) lines.push(`!${dir}/${name}`);
+  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
   const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
   if (ids.length) lines.push(`!${dir}/plugins/`);
   for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
@@ -4734,11 +4736,6 @@ function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", sni
   if (names.length) lines.push(`!${dir}/snippets/`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
   lines.push(GITIGNORE_END);
   return lines.join("\n");
-}
-// The config files named in an existing block (they stay named: a file one device lacks must not flap the block).
-function blockConfigFiles(text, configDir = ".obsidian") {
-  const block = splitGitignore(text).block || "";
-  return block.split("\n").map(line => line.startsWith(`!${configDir}/`) ? line.slice(configDir.length + 2) : "").filter(name => CONFIG_FILES.includes(name));
 }
 // { before, block, after } of a .gitignore text; block is "" when it has none.
 function splitGitignore(text) {
@@ -4767,7 +4764,7 @@ function resolveStartup(steps, values) {
 
 module.exports = {
   SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
-  gitignoreBlock, blockConfigFiles, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
   compareVersions, resolveStartup, clone,
 };
@@ -8521,8 +8518,12 @@ class LayoutSync {
 
   start() {
     this.startedAt = Date.now(); this.mainSavedAt = 0; this.mainDirty = false;
+    // What this device's sidebars looked like when it last applied or wrote the team layout: only a change of its own
+    // since then is captured, so a second maintainer device never writes its old sidebars back over a pulled layout.
+    this.lastSidebarKey = this.currentSidebarKey();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
-    this.onBlur = () => { if (this.mainDirty) this.saveMain(this.state); };
+    // Leaving the window saves pending tabs too, within the same 2-minute limit (only unloading skips it).
+    this.onBlur = () => { if (this.mainDirty) this.scheduleMain(); };
     window.addEventListener("blur", this.onBlur);
   }
   stop() {
@@ -8556,10 +8557,11 @@ class LayoutSync {
     try { return this.config ? this.config.idle(null) : false; } catch { return false; }
   }
 
+  currentSidebarKey() { try { return sidebarKey(sidebarsOf(this.app.workspace.getLayout())); } catch { return ""; } }
   onLayoutChange() {
     if (this.stopped || !this.desktop || !this.config?.ready) return;
     window.clearTimeout(this.captureTimer);
-    this.captureTimer = window.setTimeout(() => { void this.capture(); }, CAPTURE_MS);
+    this.captureTimer = window.setTimeout(() => { this.capture().catch(error => console.error("Orbit Sync: layout capture", error)); }, CAPTURE_MS);
   }
   // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
   // sidebars become the team layout, and every account's main area goes to its account state.
@@ -8567,22 +8569,27 @@ class LayoutSync {
     if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
-    if (this.config.role === "maintainer" && this.config.sync) {
-      const sidebars = sidebarsOf(layout);
-      if (sidebars) {
-        const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-        if (!current || sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebars)) {
-          await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
-          this.plugin.engine?.touch();
-        }
+    const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
+    // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
+    // Without any team layout yet, the first capture seeds it (there is nothing to revert).
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
+      const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
+      if (!current || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
+        await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
+        this.plugin.engine?.touch();
       }
+      this.lastSidebarKey = key;
     }
-    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (and on blur and unload).
+    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
     const state = await this.accountState().catch(() => null);
     if (!state || this.stopped) return;
     this.mainDirty = true;
+    this.scheduleMain();
+  }
+  scheduleMain() {
+    if (this.stopped) return;
     const wait = this.mainSavedAt + MAIN_EVERY_MS - Date.now();
-    if (wait <= 0) this.saveMain(state);
+    if (wait <= 0) { window.clearTimeout(this.mainTimer); this.mainTimer = null; this.saveMain(this.state); }
     else if (!this.mainTimer) this.mainTimer = window.setTimeout(() => { this.mainTimer = null; if (this.mainDirty) this.saveMain(this.state); }, wait);
   }
   // Writes the current main area to account state when it differs from the saved one (synchronous: no await, so it
@@ -8595,7 +8602,8 @@ class LayoutSync {
     const main = stripMain(layout?.main);
     if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
     this.mainSavedAt = Date.now();
-    state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
+    try { state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" }); }
+    catch (error) { console.error("Orbit Sync: saving tabs", error); return false; }
     this.markApplied(state.stamp("main"));
     return true;
   }
@@ -8662,7 +8670,7 @@ class LayoutSync {
     this.ownApply = Date.now();
     try { await ws.changeLayout(next); return true; }
     catch (error) { console.error("Orbit Sync: applying the layout", error); return false; }
-    finally { this.ownApply = Date.now(); }
+    finally { this.ownApply = Date.now(); this.lastSidebarKey = this.currentSidebarKey(); }
   }
 }
 
@@ -8689,7 +8697,9 @@ const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
 const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
 const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
-const DAY = 864e5, MAX_BYTES = 1048576, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
 
 const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
@@ -8724,13 +8734,19 @@ class AccountState {
   // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
   // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
   // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
-  // ignored in other files (call `touch` to keep a long-lived key).
-  constructor(app, { login, namespace, device, onChange = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. onError(error) hears about a write that failed or a file that had to drop old entries;
+  // `lastError` keeps the latest until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
     if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
     if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
     if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
-    Object.assign(this, { app, login, namespace, device, onChange, clock, debounce });
-    this.retention = Math.max(1, retentionDays) * DAY;
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.lastError = null; this.trimmed = false;
     this.own = new Map();      // key -> { value, at } written by this device
     this.others = new Map();   // file name -> Map(key -> { value, at, device })
     this.merged = new Map();   // key -> { value, at, device }
@@ -8747,7 +8763,8 @@ class AccountState {
     const name = path.slice(prefix.length), match = FILE.exec(name);
     return match && match[1] === this.namespace ? name : "";
   }
-  expired(at) { return at < this.clock() - this.retention || at > this.clock() + FUTURE; }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
 
   // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
   // the folder through vault events. Safe to call again: it returns the same promise.
@@ -8789,7 +8806,7 @@ class AccountState {
     } catch { file = null; }
     if (this.disposed || this.generations.get(name) !== generation) return;
     const entries = new Map();
-    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(at)) entries.set(key, { value, at, device: file.device });
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
     if (name === this.fileName) {
       // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
       for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
@@ -8807,7 +8824,7 @@ class AccountState {
   // Recomputes the merged view; reports the keys whose value changed when other files caused it.
   fold(remote = false) {
     const next = new Map();
-    const offer = (key, entry) => { if (!this.expired(entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
     for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
     for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
     const changed = new Set();
@@ -8831,20 +8848,23 @@ class AccountState {
     return out;
   }
 
-  // Writes. `at` defaults to now; a write older than the merged value is ignored (the newer one stays). null deletes.
-  set(key, value, at = this.clock()) { return this.setMany({ [key]: value }, at); }
-  delete(key, at = this.clock()) { return this.setMany({ [key]: null }, at); }
-  // Refreshes the time of a live key so retention keeps it.
-  touch(key, at = this.clock()) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }, at); }
-  setMany(values, at = this.clock()) {
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
     if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
     let changed = false;
     for (const [key, value] of Object.entries(values)) {
       if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
       if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
-      const stamp = Math.max(Math.floor(at), (this.own.get(key)?.at || 0) + 1);
-      const current = this.merged.get(key);
-      if (current && current.at > stamp) continue;
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
       if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
         // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
         if (stamp - current.at < DAY) continue;
@@ -8869,23 +8889,33 @@ class AccountState {
       if (!this.dirty) return;
       this.dirty = false;
       const now = this.clock();
-      for (const [key, entry] of this.own) if (this.expired(entry.at) && entry.at < now) this.own.delete(key);
-      let keys = [...this.own.keys()].sort();
-      if (keys.length > MAX_ENTRIES) {
-        const keep = new Set([...this.own].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_ENTRIES).map(([key]) => key));
-        for (const key of keys) if (!keep.has(key)) this.own.delete(key);
-        keys = keys.filter(key => keep.has(key));
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // The oldest entries go first when the file would hold too many or grow too large; the member hears about it once
+      // per write through onError, and the newest marks always stay.
+      const byAge = [...this.own].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = byAge.reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0;
+      while (byAge.length && (byAge.length > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++;
       }
-      const entries = {};
+      const keys = [...this.own.keys()].sort(), entries = {};
       for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
       const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
       // One entry per line, keys sorted: a change touches only its own lines in Git.
-      const lines = keys.map(key => `    ${JSON.stringify(key)}: ${JSON.stringify(entries[key])}`);
+      const lines = keys.map(key => line([key, this.own.get(key)]));
       const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
       if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
       await this.writeText(text);
-    }).catch(error => { this.dirty = true; console.error("Orbit account state", error); });
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
     return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
   }
   async writeText(text) {
     const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
@@ -9181,7 +9211,7 @@ function decode(text) { try { return decodeURIComponent(text); } catch { return 
 // One trailer line, or "" when the session or path is unusable.
 function formatTrailer({ session, path, section = "" }) {
   if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
-  const heading = typeof section === "string" ? section.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
   return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
 }
 // The trailer paragraph for a commit message ("" when no session edited the commit's notes): sessions is an array of
@@ -9220,7 +9250,7 @@ module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PR
 // Sender: EditingTracker follows typing per note and heading and names the live sessions in each commit's trailers.
 // Receiver: PresenceBoard reads the commits a cycle brought in and knows who is editing which note right now, and which
 // notes other members changed in the last minutes (those notes fetch faster while they are in front).
-const { SESSION_IDLE_MS, STALE_MS, PRESENCE_MS, newSessionId, parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
+const { SESSION_IDLE_MS, PRESENCE_MS, newSessionId, parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
 
 // A note another member changed this recently stays "hot" while it is open in front.
 const HOT_WINDOW_MS = 5 * 60000;
@@ -9272,8 +9302,8 @@ class EditingTracker {
   ownSessions() { this.mine ||= new Set(); for (const item of [...this.live.values(), ...this.ended]) this.mine.add(item.session); return this.mine; }
 }
 
-// `git log` output for parseLog: one record per commit, then the paths it changed (core.quotepath=false).
-const LOG_ARGS = ["log", "--no-merges", "-n", "300", "--format=%x1e%H%x1f%ae%x1f%an%x1f%ct%x1f%B%x1f", "--name-only"];
+// `git log -z` output for parseLog: one record per commit, then the paths it changed, each ended by NUL (never quoted).
+const LOG_ARGS = ["log", "-z", "--no-merges", "-n", "300", "--format=%x1e%H%x1f%ae%x1f%an%x1f%ct%x1f%B%x1f", "--name-only"];
 function parseLog(text) {
   const commits = [];
   for (const record of String(text || "").split("\x1e")) {
@@ -9281,7 +9311,7 @@ function parseLog(text) {
     const fields = record.split("\x1f");
     if (fields.length < 6) continue;
     const [sha, email, name, time, body] = fields;
-    const paths = fields.slice(5).join("\x1f").split("\n").map(line => line.trim()).filter(line => line && !line.startsWith('"'));
+    const paths = fields.slice(5).join("\x1f").split("\0").map(item => item.replace(/^\n/, "")).filter(Boolean);
     commits.push({ sha, email, name, at: (Number(time) || 0) * 1000, sessions: parseTrailers(body), paths });
   }
   return commits.reverse(); // Oldest first.
@@ -9297,14 +9327,15 @@ class PresenceBoard {
     for (const commit of commits || []) {
       const who = login(commit);
       if (!who || commit.sessions.some(item => own?.has?.(item.session))) continue;
-      const fresh = commit.at >= now - STALE_MS, first = new Map();
+      // Presence and "hot" count from the commit's own time, so a commit pulled late (after sleep) is no news.
+      const fresh = now - commit.at <= PRESENCE_MS, first = new Map();
       for (const item of commit.sessions) if (!first.has(item.path)) first.set(item.path, item);
       for (const path of new Set([...commit.paths, ...first.keys()])) {
         const people = this.editing.get(path) || new Map(), item = first.get(path);
-        if (item && fresh) people.set(who, { login: who, self: String(who).toLowerCase() === me, section: item.section, session: item.session, at: now, commitAt: commit.at });
+        if (item && fresh) people.set(who, { login: who, self: String(who).toLowerCase() === me, section: item.section, session: item.session, at: commit.at });
         else people.delete(who); // A commit without a session for this note: that member's editing there ended.
         if (people.size) this.editing.set(path, people); else this.editing.delete(path);
-        if (commit.at >= now - HOT_WINDOW_MS) this.touched.set(path, { login: who, at: now });
+        if (now - commit.at <= HOT_WINDOW_MS) this.touched.set(path, { login: who, at: commit.at });
         changed = true;
       }
     }
@@ -9353,10 +9384,15 @@ const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
 // this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
 const HOT_MS = 3000;
 // Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
-const DERIVED = path => path.startsWith("Agent/collaboration/index/") || path === "Agent/collaboration/members.json";
+// Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
+// every device at startup) only when both sides created them independently (no common version), so a later edit by a
+// person still gets a record. `base` is the merge base's content, or null.
+const SEED = /^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/;
+const DERIVED = (path, base = undefined) => /^Agent\/collaboration\/index\/.+\.json$/.test(path) || path === "Agent/collaboration/members.json"
+  || (base === null && SEED.test(path));
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 // Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
-const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\//i;
+const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
 // A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
 // a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
 // one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
@@ -9443,11 +9479,11 @@ class SyncEngine {
   // Scheduling: one cycle at a time, a fetch timer, and debounced vault changes (3 s, at most 15 s while edits continue).
   start() { this.stopped = false; return this.sync("startup"); }
   stop() { this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.timer = this.touchTimer = null; }
-  schedule(delay) {
+  schedule(delay, reason = "timer") {
     if (this.stopped) return;
     this.clock.clearTimeout(this.timer);
     this.set({ next: this.clock.now() + delay });
-    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync("timer"); }, delay);
+    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync(reason); }, delay);
   }
   touch() {
     // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way.
@@ -9458,17 +9494,19 @@ class SyncEngine {
     const delay = Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
     this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; void this.sync("change"); }, delay);
   }
+  // reason "hot": a fast timer cycle while the note in front is busy; it only fetches and integrates (and pushes what is
+  // already committed). Commits keep the edit debounce, so typing in a hot note is not committed every 3 s.
   sync(reason = "manual") {
-    if (this.running) { this.again = true; return this.running; }
+    if (this.running) { this.again = true; if (reason !== "hot") this.againFull = true; return this.running; }
     this.running = (async () => {
-      let delay = this.settings.fetchMs;
+      let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       try {
-        do { this.again = false; delay = await this.cycle(reason); } while (this.again && !this.stopped);
+        do { this.again = false; this.againFull = false; delay = await this.cycle(next); if (this.againFull) next = "change"; } while (this.again && !this.stopped);
       } finally { this.running = null; }
       if (delay === this.settings.fetchMs && this.state.state === "synced" && delay > HOT_MS) {
-        try { if (this.hooks.hot?.()) delay = HOT_MS; } catch { /* The normal interval stays. */ }
+        try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch { /* The normal interval stays. */ }
       }
-      this.schedule(delay);
+      this.schedule(delay, nextReason);
       return this.status();
     })();
     return this.running;
@@ -9552,7 +9590,7 @@ class SyncEngine {
       this.set({ state: "syncing", reason });
       await this.hooks.saveEditors?.();
       await this.onBranch(repo);
-      await this.commitLocal(repo);
+      if (reason !== "hot") await this.commitLocal(repo);
       let pushes = 0, dirty = 0;
       for (;;) {
         await this.checkPause();
@@ -9863,11 +9901,11 @@ class SyncEngine {
       const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
       return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
     };
-    const derived = path => { try { return Boolean(this.settings.derived?.(path)); } catch { return false; } };
+    const derived = (path, base) => { try { return Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
-      if (derived(path) && (result.conflicts.length || result.copies.length)) {
+      if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
         // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
         const keep = (await newerSide(path)) === "theirs" ? other : mine;
         if (keep === null) await drop(path); else await put(path, keep, mode);
