@@ -114,17 +114,19 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 别名更新使用 **`app.fileManager.renameFile`**，而不是文件系统移动，让 Obsidian 更新内部链接。重命名要求启用 Obsidian 的**自动更新内部链接**选项、链接索引就绪、可证明受管理所有权、原路径／目标路径安全且允许访问、当前操作者正确，并检查同名冲突（含大小写／Unicode 等价）。打开的笔记不会阻止重命名：未保存的 Markdown 编辑器会先保存，随后自动继续重命名；私有或已排除笔记的打开编辑器绝不读取。隐藏（以点开头）的链接笔记会被跳过。位于私有、已归档或已排除路径中的链接笔记同样绝不读取，但会阻止重命名，直到相应规则改变；可读取的链接笔记只有在其显式 `orbit_permission` 不允许你编辑时才会阻止重命名。即使重命名需要等待，别名也会保存成功：**我的成员名片**显示“别名已保存。”及原因，状态栏显示**文件夹待重命名**，Orbit 自动重试（15 秒后开始，间隔逐渐拉长，最长每 5 分钟一次）。通过同步传来的别名变化也按同样方式处理。持久性障碍（如无法证明所有权、目标已存在或受保护路径）会拒绝修改别名并说明原因。不会只因名称匹配就接管或覆盖手写文件夹。只有成员本人可在修改自身别名后重命名受管理文件夹。请保留 `Agent/collaboration/member-folders/` 所有权映射及文件夹标记；部分完成的操作不是原子事务，重试前须审阅。
 
-## 本地偏好与共享范围
+## 偏好与共享范围
 
-套件默认使用**简体中文**，可在 Identity 本机的**语言**设置中选择 **English**；已保存内容、登录名、协议值和数据路径保持不变。如果已打开对话框仍显示旧语言，请重新打开。
+套件默认使用**简体中文**，可在 Identity 的**语言**设置中选择 **English**；已保存内容、登录名、协议值和数据路径保持不变。如果已打开对话框仍显示旧语言，请重新打开。
 
-**Settings → Orbit Identity** 顶部的横幅显示当前身份或问题，下面的设置分为**身份**、**新笔记**、**提醒**和**隐私**几组。**刷新身份**、**身份与成员**和**编辑我的别名**按钮立即生效。下表中保存的偏好只有在设置页末尾的**保存设置**（Save settings）一行点击**保存**后才生效；保存前该行显示“有未保存的更改。”，保存后显示“设置已保存到本机。”，出错时也在该行显示：
+**Settings → Orbit Identity** 顶部的横幅显示当前身份或问题，下面的设置分为**身份**、**新笔记**、**提醒**和**隐私**几组。**刷新身份**、**身份与成员**和**编辑我的别名**按钮立即生效。下表中保存的偏好只有在设置页末尾的**保存设置**（Save settings）一行点击**保存**后才生效；保存前该行显示“有未保存的更改。”，保存后显示“设置已保存。”，出错时也在该行显示。
+
+当 [Orbit Sync](../orbit-sync/README.zh-CN.md) 共享 Obsidian 配置（`tools/obsidian/sync.json`）时，这些偏好是**团队设置**：维护者的设置写入每位成员的 `data.json`，Identity 通过 `onExternalSettingsChange` 立即应用，无需重新加载（语言变化时重新注册命令，并触发 `orbit-language:changed` 和 `orbit-identity:preferences`；排除文件夹变化时重新扫描）。已打开且没有改动的设置页会显示新值；有未保存改动时保留草稿，并提示团队设置已变化。共享的值无效时继续使用当前设置，并显示为状态问题。没有 Orbit Sync 时，这些设置只保存在本机：
 
 | `data.json` 字段 | 默认值 | 含义 |
 | --- | --- | --- |
-| `language` | `"zh-CN"` | **语言**：本机的套件界面语言；`"en"` 表示英文。 |
+| `language` | `"zh-CN"` | **语言**：套件的界面语言（Split Explorer 通过 `api.preferences()` 跟随）；`"en"` 表示英文。 |
 | `autoAttributeNewNotes` | `true` | **自动为本机新建的笔记署名**：上述受来源条件限制的新笔记署名。 |
-| `remindersEnabled` | `true` | **启用本机提醒**：新条目状态提示及其本地 `shown` 回执记录，不是自动弹窗。关闭后收件箱及待处理计数仍可用，不禁用确认操作，也不改变共享状态。 |
+| `remindersEnabled` | `true` | **启用本机提醒**：新条目状态提示及其 `shown` 回执记录，不是自动弹窗。关闭后收件箱及待处理计数仍可用，不禁用确认操作，也不改变共享状态。 |
 | `enableFolderAttribution` | `false` | **从文件夹菜单创建带署名的笔记**：在允许的文件夹菜单中添加**新建带署名的 Markdown 笔记**，它会为该文件夹打开**新建带署名的笔记**。 |
 | `defaultFolder` | `""` | **新笔记的默认文件夹**：**创建带署名的 Markdown 笔记**起始所用的现有文件夹；空值表示仓库根目录。 |
 | `excludedFolders` | `[]` | **额外排除的文件夹**：每行一个仓库相对文件夹前缀，不区分大小写地阻止访问，最多 100 个。 |
@@ -154,7 +156,7 @@ Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规
 
 可启用 [Orbit Notify](../orbit-notify/README.zh-CN.md) 适配器，以同一提醒服务提供 macOS／Windows 原生横幅、右侧栏通知页和**稍后提醒**；其待办列表在本机记录已读状态，并为每条提醒提供完成它的操作。Notify 还以只读方式读取仓库的 Git 历史，连同发送者通知其他成员所做的与你有关的事；这项功能正常时，对应的提及提醒不会再弹出第二个横幅。同步记录在本地评估，可见性由系统权限／专注设置控制。Notify 对每个身份首次静默建立历史基线，之后持久保存本机去重回执。其横幅偏好与 Identity 状态提示偏好分开。启用 Notify 后，**查看我的提醒**和状态计数会打开 Notify 的通知页。`reminders.open` 接受当前提醒 ID，重新检查有效性后打开评论讨论串、主题或页面；评论提及行额外提供已知 `sender` 与 `commentId`。不会将观察者当作未知 Markdown 编辑者。
 
-Identity 管理套件共用的 **ReminderService**。运行 **Orbit Identity: 查看我的提醒**（Show my reminders），或激活常驻的 **Orbit 提醒：…**（Orbit reminders: …）状态计数，打开本地收件箱**我的提醒**。每项提供**打开条目**（Open item）和**在本机标为已读**（Acknowledge on this device）。任务和决策提醒（包括任务或决策上的评论提及）分别通过看板和 Decisions 打开，Agent 页面提醒直接打开该页面。文档／选区评论提醒需要 [Orbit Comments](../orbit-comments/README.zh-CN.md) 才能导航。`reminders.open` 请求则在启用 Orbit Comments 时直接展开评论提及所在的讨论串，否则打开其任务或决策。**不自动弹出提醒 Notice**。`remindersEnabled` 偏好默认为 `true`，控制新条目状态提示及其本地 `shown` 回执记录，不影响收件箱可用性、待处理计数或共享任务／决策状态。明确操作的错误／验证 Notice 仍作为独立反馈保留。
+Identity 管理套件共用的 **ReminderService**。运行 **Orbit Identity: 查看我的提醒**（Show my reminders），或激活常驻的 **Orbit 提醒：…**（Orbit reminders: …）状态计数，打开本地收件箱**我的提醒**。每项提供**打开条目**（Open item）和**标为已读**（Acknowledge）。回执（已显示和已读）属于你的账号而不是设备：它们保存在[账号状态（英文）](../orbit-collab-core/CONTRACT.md) `Agent/collaboration/accounts/<login>/identity--<device>.json` 中（键为 `reminder.shown:<id>` 和 `reminder.ack:<id>`，不含内容），所以在一台设备上标为已读后，Git 同步到该文件时，同一登录名的每台设备都会归档这条提醒。仍然有效的提醒，其回执会在过期前自动续期。本版本首次启动时，每台设备把旧的 `reminders.json` 回执（不超过 90 天）一次性复制到自己的账号文件，旧文件保持原样；旧文件无法读取时会报告并保留，提醒照常工作。没有设备 ID（本地存储不可用）时，回执仍像以前一样保存在 `reminders.json`。任务和决策提醒（包括任务或决策上的评论提及）分别通过看板和 Decisions 打开，Agent 页面提醒直接打开该页面。文档／选区评论提醒需要 [Orbit Comments](../orbit-comments/README.zh-CN.md) 才能导航。`reminders.open` 请求则在启用 Orbit Comments 时直接展开评论提及所在的讨论串，否则打开其任务或决策。**不自动弹出提醒 Notice**。`remindersEnabled` 偏好默认为 `true`，控制新条目状态提示及其本地 `shown` 回执记录，不影响收件箱可用性、待处理计数或共享任务／决策状态。明确操作的错误／验证 Notice 仍作为独立反馈保留。
 
 | 本地已有且面向当前操作者的项目 | 提醒行为 |
 | --- | --- |
@@ -213,7 +215,7 @@ Comments 现提供 `react(id,value,options)` 和 `reactions(id)`，以及 JSON `
 
 ## 服务、存储与隐私
 
-使用方每次操作都应重新获取 `app.plugins.plugins["orbit-identity"]?.api` 并要求 `version === 1`，不能跨重载缓存。它提供操作者／成员访问、协作日志操作、人员控件、工作区操作、审阅服务（`api.reviews`）、评论服务槽位及 JSON 请求。`purge(kind, id, {expectedHeads})` 用不含内容的回执让你自己的评论讨论串或决策从所有视图中隐藏，并返回被隐藏的 `kind/id` 键；`hidden(kind, id)` 指出隐藏某条记录的回执，`receipts()` 列出删除记录，`restore(receiptId)` 撤销你本人的删除。`archive(kind, id, {expectedHeads})` 和 `unarchive(kind, id)` 归档和恢复你自己的决策。没有任何 JSON 请求会删除内容：`journal.receipts` 列出删除记录（先载入已打包的删除记录，以便显示标签），`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。已完结的历史记录存放在[历史记录包（英文）](../orbit-collab-core/CONTRACT.md#storage-tiers-and-capacity)中，需要时才载入：`isCold(kind, id)` 指出已打包、尚未载入的记录（此时 `get` 返回 `null`，并在后台载入），`coldTopics(spec)` 列出已打包的主题，只含索引信息、不含内容，`thaw(spec)` 在本次会话中载入它们，`capacity()` 报告活跃条目数及上限，`packedEvent(id, key, batch)` 返回某个事件在历史记录包中的副本，Git 动态据此跳过从历史记录包写回的文件。JSON 请求 `journal.capacity`、`journal.cold`、`journal.thaw` 和 `journal.compact`（立即执行一次打包）为 Agent 提供同样的功能。`team()`、`setTeam(patch)`、`readiness()` 和 `tiebreak(id, choice)` 用于[团队设置与决策格式 2](#团队设置与决策格式-2)，对应的 JSON 请求为 `team.get` 和 `team.set`。[CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md) 是协议参考；本地 Agent CLI 见[核心指南](../orbit-collab-core/README.zh-CN.md)。
+使用方每次操作都应重新获取 `app.plugins.plugins["orbit-identity"]?.api` 并要求 `version === 1`，不能跨重载缓存。它提供操作者／成员访问、协作日志操作、人员控件、工作区操作、审阅服务（`api.reviews`）、评论服务槽位及 JSON 请求。`purge(kind, id, {expectedHeads})` 用不含内容的回执让你自己的评论讨论串或决策从所有视图中隐藏，并返回被隐藏的 `kind/id` 键；`hidden(kind, id)` 指出隐藏某条记录的回执，`receipts()` 列出删除记录，`restore(receiptId)` 撤销你本人的删除。`archive(kind, id, {expectedHeads})` 和 `unarchive(kind, id)` 归档和恢复你自己的决策。没有任何 JSON 请求会删除内容：`journal.receipts` 列出删除记录（先载入已打包的删除记录，以便显示标签），`journal.restore` 撤销操作者本人的删除，只能应用户要求使用。已完结的历史记录存放在[历史记录包（英文）](../orbit-collab-core/CONTRACT.md#storage-tiers-and-capacity)中，需要时才载入：`isCold(kind, id)` 指出已打包、尚未载入的记录（此时 `get` 返回 `null`，并在后台载入），`coldTopics(spec)` 列出已打包的主题，只含索引信息、不含内容，`thaw(spec)` 在本次会话中载入它们，`capacity()` 报告活跃条目数及上限，`packedEvent(id, key, batch)` 返回某个事件在历史记录包中的副本，Git 动态据此跳过从历史记录包写回的文件。JSON 请求 `journal.capacity`、`journal.cold`、`journal.thaw` 和 `journal.compact`（立即执行一次打包）为 Agent 提供同样的功能。`deviceId()` 返回本设备的随机 ID（其就绪记录和账号状态文件使用的同一个 ID）；Identity 在 `onload` 一开始、任何等待之前就读取或创建它，所以只要 API 存在它就可用，并在本次会话中保持不变（只有本地存储无法保存时为 `null`）。`preferences()` 返回 `{language}`（`"zh-CN"` 或 `"en"`），其变化时在 `app.workspace` 上触发带同一对象的 `orbit-identity:preferences`。`team()`、`setTeam(patch)`、`readiness()` 和 `tiebreak(id, choice)` 用于[团队设置与决策格式 2](#团队设置与决策格式-2)，对应的 JSON 请求为 `team.get` 和 `team.set`。[CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md) 是协议参考；本地 Agent CLI 见[核心指南](../orbit-collab-core/README.zh-CN.md)。
 
 公开的 `api.refresh({ identity: true })` 会转发选项，因此调用方可明确要求在刷新协作日志之外重新读取 Git 身份。
 

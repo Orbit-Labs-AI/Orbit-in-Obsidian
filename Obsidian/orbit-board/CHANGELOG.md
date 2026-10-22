@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- **View options** can be team settings: where Orbit Sync shares them, a change applies to open boards at once, without a reload. No stored option names a member, so one shared setting still shows every member their own panels.
+
 ## 0.0.2 — 2026-10-22
 
 First release of Orbit Board: personal tasks, mentions, reviews, decisions and discussions in one theme-native workspace.

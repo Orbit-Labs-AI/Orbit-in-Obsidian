@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## Unreleased
+
+### 变更
+
+- 提醒回执属于你的账号：在一台设备上标为已读后，同一登录名的每台设备都会归档这条提醒（账号状态 `Agent/collaboration/accounts/<login>/identity--<device>.json`）。每台设备会把旧的 `reminders.json` 回执复制一次并保留旧文件；仍然有效的提醒，其回执不再过期。收件箱按钮改为**标为已读**。
+- 在 Orbit Sync 共享设置时，Identity 的设置成为团队设置，同步来的变化立即生效，无需重新加载插件；已打开的设置页会显示新值。
+- `reminders.json` 无法读取时不再阻止提醒启动；会报告该问题并保留文件原样。
+
+### 新增
+
+- `api.preferences()` 返回 `{language}`，其变化时触发 `orbit-identity:preferences`，Split Explorer 据此跟随套件语言。
+- `api.deviceId()` 在 API 存在时即可用，并在本次会话中保持不变。
+
 ## 0.0.2 — 2026-10-22
 
 Orbit Identity 首个发布：Git 署名、成员名册、提及、提醒，以及其他 Orbit 插件所用的协作日志服务。
