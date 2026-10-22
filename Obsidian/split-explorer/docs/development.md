@@ -12,7 +12,7 @@ How Split Explorer came about and how it changed, newest first: what was asked, 
 
 | Version | Date | Pull request | Tag | Summary |
 |---|---|---|---|---|
-| 0.0.4 | 2026-10-22 | release PR pending | `split-explorer-v0.0.4` | Hidden items shown in Agent by default, a clearer settings page, Simplified Chinese by default |
+| 0.0.4 | 2026-10-22 | [#63](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/63) | `split-explorer-v0.0.4` | Hidden items shown in Agent by default, a clearer settings page, Simplified Chinese by default |
 | 0.0.3 | 2026-10-19 | [#59](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/59) | `split-explorer-v0.0.3` | Opt-in hidden folders, Git-syncable history and guarded undo/restore, explicit settings drafts |
 | 0.0.2 | 2026-10-17 | [#41](https://github.com/Orbit-Labs-AI/orbit-tools/pull/41) | `split-explorer-v0.0.2` | Agent rules for the whole vault in `.split-explorer` |
 | 0.0.1 | 2026-10-17 | [#40](https://github.com/Orbit-Labs-AI/orbit-tools/pull/40) | `split-explorer-v0.0.1` | First version: Human and Agent sections, sorted by property or rule, with items dragged between them |
