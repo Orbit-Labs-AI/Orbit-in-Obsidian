@@ -151,9 +151,10 @@ class LayoutSync {
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
     // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
-    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && key !== this.lastSidebarKey) {
+    // Without any team layout yet, the first capture seeds it (there is nothing to revert).
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
       const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
-      if (!current || sidebarKey(sidebarsOf(current)) !== key) {
+      if (!current || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
         await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
         this.plugin.engine?.touch();
       }

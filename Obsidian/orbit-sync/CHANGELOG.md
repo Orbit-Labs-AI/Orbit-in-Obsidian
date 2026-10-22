@@ -10,6 +10,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 - **Team settings apply live:** `onExternalSettingsChange()` is called directly after a shared-settings write; `api.teamSettings(id)` and the `orbit-sync:team-settings` event let plugins keep a member's view-option clicks in memory and mark shared controls.
 - **Team layout:** the maintainer's sidebars become `tools/obsidian/layout.json` and apply on every desktop device at startup (a change during a session waits, with **立即应用** in the status panel and the command **Apply team layout**); your open tabs follow your account across devices, saved at most every 2 minutes. Presence also shows your own edits on another device.
 - **Managed `.gitignore` block** on maintainer devices, so newly enabled plugins, themes and snippets are shared without wildcards.
+- **Fix:** store seed files (README pages, `tasks.base`) created on two devices no longer produce conflict records (they inflated the conflict count and Notify's to-dos).
 - **Fix:** new files in a new hidden top-level folder (such as an agent's `.local/` scratch folder) and new executables (`.exe`, `.dll`, `.msi`, `.dmg`, `.pkg`, `.so`, `.dylib`, `.app`) are no longer committed; they are listed under **Not synced** and left in place.
 
 ## 0.0.1 — 2026-10-22
