@@ -1,6 +1,7 @@
 "use strict";
 const { t } = require("../../orbit-collab-core/i18n");
-// Device-local preferences in this plugin's data.json; never shared and never written to the journal.
+// Preferences in this plugin's data.json, never written to the journal. Orbit Sync can share them as team settings
+// (tools/obsidian/sync.json); a change it writes applies live through the plugin's onExternalSettingsChange.
 // The margin's 未解决/全部 toggle is showResolved. listFilter/listSort belonged to the retired comments sidebar: still read
 // and kept so data.json stays as it was, but nothing uses them.
 // marginAutoFold folds the margin to markers at the right edge while it is not in use (off: always open, as before).
@@ -39,7 +40,7 @@ function addSettingsTab(plugin) {
       new Setting(el).setName(t("Show resolved threads"))
         .setDesc(t("Keep resolved threads as notes in the margin. Board's Posts lists them either way."))
         .addToggle(toggle => toggle.setValue(settings.showResolved).onChange(value => save({ showResolved: value })));
-      el.createEl?.("p", { cls: "setting-item-description", text: t("Stored only on this device, in this plugin's data.json. Keep it out of shared sync.") });
+      el.createEl?.("p", { cls: "setting-item-description", text: t("Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.") });
     }
   }
   const tab = new CommentsSettingsTab(plugin.app, plugin);
