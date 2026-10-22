@@ -2,7 +2,11 @@
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, setIcon } = require("obsidian");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { createGit } = require("./git");
-const { SyncEngine } = require("./engine");
+const { SyncEngine, loginOf } = require("./engine");
+const { EditingTracker, PresenceBoard, parseLog, LOG_ARGS } = require("./presence");
+const { trailerBlock } = require("../../orbit-collab-core/editing");
+const { renderConflictCard } = require("./conflict-card");
+const { LayoutSync } = require("./layout-sync");
 const { ConflictStore, ConflictModal } = require("./conflicts");
 const { takeOver, restoreObsidianGit, restoreValues, fileStore } = require("./takeover");
 const configSyncModule = require("./config-sync");
@@ -29,62 +33,62 @@ function button(parent, label, onClick, className = "") {
   element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
 }
 
-// Status details: what happened last, the error text, unsynced files, settings sync, the open conflicts, and the two actions.
+// Status details, calm and short: one headline with the state, one line of facts, the open conflicts as compact cards,
+// then only the sections that have something to say (files not synced, copies, team settings, the last error).
 class SyncPanel extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
   onOpen() {
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-panel");
     this.render();
-    this.off = this.app.workspace.on("orbit-sync:changed", () => this.render());
+    this.off = this.app.workspace.on("orbit-sync:changed", () => { if (!this.contentEl.contains(this.contentEl.ownerDocument.activeElement)) this.render(); });
   }
   onClose() { if (this.off) this.app.workspace.offref(this.off); this.contentEl.replaceChildren(); }
   render() {
     const plugin = this.plugin, info = plugin.statusInfo(), root = this.contentEl;
     root.replaceChildren();
-    const hero = node(root, "header", undefined, "orbit-ui-modal-hero"), title = node(hero, "h2", t("Orbit Sync"));
+    const hero = node(root, "header", undefined, "orbit-sync-panel-head");
+    const icon = node(hero, "span", undefined, "orbit-sync-panel-icon"); icon.setAttribute("aria-hidden", "true");
+    try { setIcon(icon, (STATE[info.state] || STATE.idle)[0]); } catch { /* Decoration. */ }
+    const titles = node(hero, "div", undefined, "orbit-sync-panel-titles");
+    const title = node(titles, "h2", plugin.statusText(info), "orbit-sync-panel-title");
     title.id = "orbit-sync-panel-title"; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    node(hero, "p", plugin.statusText(info), "orbit-sync-panel-state");
-    const facts = node(root, "dl", undefined, "orbit-sync-facts");
-    const fact = (label, value) => { if (!value && value !== 0) return; node(facts, "dt", t(label)); node(facts, "dd", String(value)); };
-    fact("Branch", info.branch && info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
-    fact("Last synced", info.at ? new Date(info.at).toLocaleString(language()) : t("Not yet"));
-    if (info.ahead) fact("Unpushed commits", info.ahead);
-    if (info.paused) fact("Paused until", info.paused.until ? new Date(info.paused.until).toLocaleString(language()) : t("Resumed by hand"));
-    if (info.detail) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Last error"), "orbit-ui-section-title");
-      node(box, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
+    hero.dataset.state = info.state;
+    const facts = node(titles, "div", undefined, "orbit-ui-meta orbit-sync-panel-facts");
+    if (info.branch) node(facts, "span", info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
+    node(facts, "span", info.at ? t("Last synced {time}", { time: new Date(info.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : t("Not yet"));
+    if (info.ahead) node(facts, "span", t("{count} commits to push", { count: info.ahead }));
+    if (info.paused) node(facts, "span", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
+    const section = (label, count) => {
+      const box = node(root, "section", undefined, "orbit-sync-panel-section");
+      const head = node(box, "h3", label, "orbit-sync-panel-section-title");
+      if (count) node(head, "span", String(count), "orbit-ui-count");
+      return box;
+    };
+    const conflicts = plugin.store.list();
+    if (conflicts.length) {
+      const box = section(t("Conflicts to resolve"), conflicts.length), list = node(box, "div", undefined, "orbit-sync-panel-cards");
+      for (const record of conflicts) plugin.renderConflictInto(list, record, { compact: true, onOpen: async () => { this.close(); await plugin.openConflict(record.id); } });
     }
     if (info.skipped.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Not synced"), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.skipped) node(list, "li", `${item.path}: ${t(item.reason)}`);
+      const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
+      if (info.skipped.length > 50) node(box, "p", t("and {count} more", { count: info.skipped.length - 50 }), "orbit-ui-meta");
     }
     if (info.setAside?.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Set aside as copies"), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.setAside) node(list, "li", `${item.path} → ${item.copy}`);
+      const box = section(t("Set aside as copies"), info.setAside.length), list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const item of info.setAside) { const row = node(list, "li"); node(row, "span", item.copy.split("/").pop(), "orbit-sync-list-path"); node(row, "span", item.path, "orbit-sync-list-reason"); }
     }
     const config = info.config;
-    if (config && (config.message || config.problems?.length || config.pending?.length)) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Team settings"), "orbit-ui-section-title");
+    if (config && (config.problems?.length || config.pending?.length)) {
+      const box = section(t("Team settings"));
       if (config.message) node(box, "p", t(config.message), "orbit-ui-meta");
       const list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of [...(config.problems || []), ...(config.pending || [])]) node(list, "li", typeof item === "string" ? t(item) : t(item?.message || String(item)));
     }
-    const conflicts = plugin.store.list();
-    if (conflicts.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Conflicts kept ({count})", { count: conflicts.length }), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list orbit-sync-conflicts");
-      for (const record of conflicts) {
-        const item = node(list, "li"), link = button(item, record.path, () => { this.close(); void plugin.run(() => plugin.openConflict(record.id)); }, "mod-quiet mod-small");
-        link.setAttribute("aria-label", t("Resolve the conflict in {path}", { path: record.path }));
-        node(item, "span", ` · ${clock(record.at)}`, "orbit-ui-meta");
-      }
+    if (info.detail) {
+      const details = node(root, "details", undefined, "orbit-sync-panel-detail");
+      node(details, "summary", t("Last error"));
+      node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
     this.errorEl = node(root, "p", "", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
@@ -92,7 +96,7 @@ class SyncPanel extends Modal {
     const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
     if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
     if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
-    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)));
+    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
     const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
@@ -134,6 +138,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.statusEl.setAttribute("role", "button"); this.statusEl.setAttribute("tabindex", "0"); this.statusEl.setAttribute("data-tooltip-position", "top");
     this.statusIcon = node(this.statusEl, "span", undefined, "orbit-sync-status-icon"); this.statusIcon.setAttribute("aria-hidden", "true");
     this.statusLabel = node(this.statusEl, "span", "", "orbit-sync-status-text");
+    this.presenceEl = node(this.statusEl, "span", "", "orbit-sync-status-presence"); this.presenceEl.hidden = true;
+    this.tracker = new EditingTracker(); this.presence = new PresenceBoard();
+    this.layoutSync = new LayoutSync(this);
+    this.registerEditing();
     this.registerDomEvent(this.statusEl, "click", () => this.openPanel());
     this.registerDomEvent(this.statusEl, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.openPanel(); } });
     this.addSettingTab(new SyncSettings(this.app, this));
@@ -143,7 +151,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.addCommand({ id: "open-status", name: t("Show sync status"), callback: () => this.openPanel() });
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
-      resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input) });
+      resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
+      // Members editing `path` now (from other devices' session trailers): [{ login, section, at }].
+      presence: path => this.presence.list(String(path || ""), Date.now()),
+      // The shared conflict card for Notify and others; returns the card element, or null when the record is unknown.
+      renderConflict: (container, id, options = {}) => { const record = this.store.get(id); return record && container ? this.renderConflictInto(container, record, options) : null; },
+      // Whether a plugin's settings are managed by the team and may be changed on this device.
+      teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }) });
     const touch = file => { if (typeof file?.path === "string" && file.path.startsWith(`${CONFLICTS}/`)) this.queueConflicts(); this.engine?.touch(); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { if (String(old).startsWith(`${CONFLICTS}/`)) this.queueConflicts(); touch(file); }));
@@ -157,6 +171,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.engine?.stop();
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
     this.api = undefined;
+    try { this.layoutSync?.stop(); } catch { /* Best effort. */ }
+    for (const view of this.markdownViews()) view.containerEl?.querySelector?.(".orbit-sync-presence")?.remove();
     // Turned off or uninstalled (not a planned reload, not Obsidian quitting): Obsidian Git gets its timers back, so the
     // device never silently stops syncing. The saved values are copied now: uninstalling deletes device.json right after
     // this unload. The check runs from a timer that holds only `app` and this copy.
@@ -216,6 +232,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async startConfig() {
     if (!this.configSync || this.configStarted) return;
     this.configStarted = true;
+    try { this.layoutSync?.start(); } catch { /* The layout stays as it is. */ }
     try { await this.configSync.start(); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
   // Stops the timers and waits for a cycle in progress, so a new engine never starts beside a running one.
@@ -248,6 +265,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         members: () => this.identity()?.getMembers?.() || [],
         onConflicts: () => this.queueConflicts(0),
+        commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
+        afterCommit: staged => this.tracker.committed(staged),
+        hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
   }
 
@@ -256,8 +276,78 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // unsaved text and reloads a clean one (verified in an isolated host), so no editor text is replaced here.
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => view instanceof MarkdownView && view.file && view.editor); }
   async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch { /* A view that cannot save keeps its text; the next cycle retries. */ } } }
-  async afterIntegrate({ changed }) {
+  async afterIntegrate({ changed, before, git }) {
+    try { await this.readPresence(git, before); } catch { /* Presence is a hint; a failed read changes nothing. */ }
     try { await this.configSync?.afterIntegrate?.(changed); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
+  }
+  // The commits a cycle brought in: who is editing which note (session trailers), and which notes others changed.
+  async readPresence(git, before) {
+    if (!git || !before) return;
+    const text = await git.text([...LOG_ARGS, `${before}..HEAD`], { ok: [0, 128] });
+    const members = this.identity()?.getMembers?.() || [], self = this.identity()?.getActor?.() || this.configSync?.login || "";
+    if (this.presence.ingest(parseLog(text), { login: commit => loginOf(commit.email, commit.name, members), self, now: Date.now() })) this.renderPresence();
+  }
+
+  // ---- Editing sessions (sender) and presence (receiver) ----
+
+  // The heading the cursor is under ("" above the first heading).
+  sectionAt(file, line) {
+    let section = "";
+    for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
+    return section;
+  }
+  registerEditing() {
+    this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
+      const file = info?.file;
+      if (!file?.path || typeof editor?.getCursor !== "function") return;
+      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
+    }));
+    // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
+    this.registerInterval(window.setInterval(() => {
+      const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
+      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line), now); } catch { /* Next tick. */ }
+      this.tracker.expire(now);
+    }, 1500));
+    this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
+    this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
+  }
+  presenceText(list) {
+    if (!list.length) return "";
+    if (list.length > 1) return t("{count} people are editing", { count: list.length });
+    const [item] = list;
+    return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
+  }
+  // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
+  renderPresence() {
+    if (!this.presenceEl) return;
+    const now = Date.now(), active = this.app.workspace.getActiveFile?.()?.path || "";
+    const text = this.presenceText(this.presence.list(active, now));
+    this.presenceEl.hidden = !text; this.presenceEl.textContent = text;
+    for (const view of this.markdownViews()) {
+      const header = view.containerEl?.querySelector?.(".view-header");
+      if (!header) continue;
+      const list = this.presence.list(view.file.path, now);
+      let pill = header.querySelector(".orbit-sync-presence");
+      if (!list.length) { pill?.remove(); continue; }
+      if (!pill) {
+        pill = header.ownerDocument.createElement("span"); pill.className = "orbit-sync-presence";
+        header.insertBefore(pill, header.querySelector(".view-actions"));
+      }
+      pill.replaceChildren();
+      node(pill, "span", undefined, "orbit-sync-presence-dot");
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : t("@{login} is editing", { login: list[0].login }));
+      pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
+      pill.setAttribute("data-tooltip-position", "bottom");
+    }
+  }
+
+  // The shared conflict card wired to this plugin (resolve, open the note, the viewer's login).
+  renderConflictInto(container, record, { compact = false, onDone, onOpen } = {}) {
+    return renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
+      onResolve: choice => this.resolveConflict(record.id, choice), onDone,
+      onOpen: onOpen || (() => this.revealConflict(record)) });
   }
 
   // Obsidian Git takeover (takeover.js), with device.json as loaded by this instance.

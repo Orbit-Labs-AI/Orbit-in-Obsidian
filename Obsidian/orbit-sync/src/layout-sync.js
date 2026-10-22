@@ -1,0 +1,215 @@
+"use strict";
+
+// Team layout and per-account tabs (CONTRACT "Team configuration and layout").
+// - The maintainer's sidebars (`left`, `right`, `left-ribbon` of workspace.getLayout(), volatile view state such as search
+//   queries stripped) are the team layout in tools/obsidian/layout.json. Maintainer devices write it after the person
+//   changed the sidebars; every desktop device applies it at startup and when it changes, only while idle.
+// - The main area (open tabs) is per account: saved in account state (namespace "workspace", key "main") and applied at
+//   startup when another device of the same account saved a newer one.
+// Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
+// The helpers at the top have no Obsidian imports, so a Node script can check them.
+
+const LAYOUT_FILE = "tools/obsidian/layout.json";
+const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
+const CAPTURE_MS = 4000, INPUT_WINDOW_MS = 15000, OWN_APPLY_MS = 6000, RETRY_MS = 3000;
+const APPLIED_KEY = "orbit-sync-workspace-applied";
+// View state that follows the person's current note or a search, not the arrangement.
+const VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const clone = value => JSON.parse(JSON.stringify(value));
+
+// A sidebar tree without volatile view state.
+function stripNode(node) {
+  if (!isObject(node)) return null;
+  const out = {};
+  for (const key of ["id", "type", "direction", "width", "dimension", "collapsed", "currentTab", "pinned", "group"]) if (node[key] !== undefined) out[key] = node[key];
+  if (Array.isArray(node.children)) out.children = node.children.map(stripNode).filter(Boolean);
+  if (isObject(node.state)) {
+    const state = { ...node.state };
+    if (isObject(state.state)) state.state = Object.fromEntries(Object.entries(state.state).filter(([key]) => !VOLATILE.has(key)));
+    out.state = state;
+  }
+  return out;
+}
+// { left, right, "left-ribbon" } of a layout, stripped; null when the layout has no sidebars.
+function sidebarsOf(layout) {
+  if (!isObject(layout) || !isObject(layout.left) || !isObject(layout.right)) return null;
+  const out = { left: stripNode(layout.left), right: stripNode(layout.right) };
+  if (isObject(layout["left-ribbon"])) out["left-ribbon"] = clone(layout["left-ribbon"]);
+  return out;
+}
+// Comparable text: no IDs, sizes rounded, so a re-created leaf or a pixel of difference is not a change.
+function sidebarKey(sidebars) {
+  const walk = node => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (!isObject(node)) return node;
+    const out = {};
+    for (const key of Object.keys(node).sort()) {
+      if (key === "id" || key === "active") continue;
+      out[key] = ["width", "dimension"].includes(key) && typeof node[key] === "number" ? Math.round(node[key] / 4) * 4 : walk(node[key]);
+    }
+    return out;
+  };
+  return JSON.stringify(walk(sidebars || null));
+}
+function validLayoutFile(value) {
+  if (!isObject(value) || value.schema !== SCHEMA) return null;
+  const tree = node => isObject(node) && typeof node.type === "string" && (node.children === undefined || (Array.isArray(node.children) && node.children.every(tree)));
+  if (!tree(value.left) || !tree(value.right)) return null;
+  if (JSON.stringify(value).length > MAX_TEXT) return null;
+  return { left: value.left, right: value.right, ...(isObject(value["left-ribbon"]) ? { "left-ribbon": value["left-ribbon"] } : {}) };
+}
+// The main area reduced to tabs and the notes they show, small enough for account state; exists(path) drops tabs of
+// notes this device does not have (when given).
+function stripMain(main, exists = null) {
+  let leaves = 0;
+  const walk = node => {
+    if (!isObject(node)) return null;
+    if (node.type === "leaf") {
+      const state = isObject(node.state) ? node.state : {}, inner = isObject(state.state) ? state.state : {};
+      if (typeof state.type !== "string" || ++leaves > MAX_TABS) return null;
+      if (inner.file !== undefined && (typeof inner.file !== "string" || (exists && !exists(inner.file)))) return null;
+      const kept = Object.fromEntries(["file", "mode", "source"].filter(key => inner[key] !== undefined).map(key => [key, inner[key]]));
+      return { id: node.id, type: "leaf", ...(node.pinned ? { pinned: true } : {}), state: { type: state.type, state: kept } };
+    }
+    const children = (Array.isArray(node.children) ? node.children : []).map(walk).filter(Boolean);
+    if (!children.length) return null;
+    const out = { id: node.id, type: node.type, children };
+    for (const key of ["direction", "dimension", "currentTab", "stacked"]) if (node[key] !== undefined) out[key] = node[key];
+    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = 0;
+    return out;
+  };
+  const value = walk(main);
+  if (!value || JSON.stringify(value).length > MAX_MAIN) return null;
+  return value;
+}
+
+class LayoutSync {
+  constructor(plugin) {
+    this.plugin = plugin; this.app = plugin.app;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.retryTimer = null; this.pendingTeam = false; this.stopped = false;
+  }
+  get config() { return this.plugin.configSync; }
+  get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
+
+  start() {
+    this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
+  }
+  stop() {
+    this.stopped = true;
+    if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
+    window.clearTimeout(this.captureTimer); window.clearTimeout(this.retryTimer);
+    const state = this.state; this.state = null;
+    if (state) void state.dispose();
+  }
+
+  // Account state of the current actor ("workspace" namespace), recreated when the actor changes.
+  async accountState() {
+    const login = this.config?.login, { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
+    const device = deviceIdOf(this.app);
+    if (!login || !device) return null;
+    const key = `${login}\0${device}`;
+    if (this.state && this.stateKey === key) { await this.state.load(); return this.state; }
+    if (this.state) void this.state.dispose();
+    try { this.state = new AccountState(this.app, { login: String(login).toLowerCase(), namespace: "workspace", device }); } catch { this.state = null; return null; }
+    this.stateKey = key;
+    await this.state.load();
+    return this.state;
+  }
+
+  // Idle enough to rebuild the layout: no input for 5 s, no modal, menu or drag, no draft, no sync cycle.
+  idle() {
+    if (this.app.dragManager?.draggable) return false;
+    try { return this.config ? this.config.idle(null) : false; } catch { return false; }
+  }
+  recentInput() { return Date.now() - (this.config?.lastInput || 0) < INPUT_WINDOW_MS; }
+
+  onLayoutChange() {
+    if (this.stopped || !this.desktop || !this.config?.ready) return;
+    window.clearTimeout(this.captureTimer);
+    this.captureTimer = window.setTimeout(() => { void this.capture(); }, CAPTURE_MS);
+  }
+  // After the person changed the layout (not after an apply): the maintainer's sidebars become the team layout, and
+  // every account's main area goes to its account state.
+  async capture() {
+    if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || !this.recentInput()) return;
+    let layout;
+    try { layout = this.app.workspace.getLayout(); } catch { return; }
+    if (this.config.role === "maintainer" && this.config.sync) {
+      const sidebars = sidebarsOf(layout);
+      if (sidebars) {
+        const current = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
+        if (!current || sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebars)) {
+          await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
+          this.plugin.engine?.touch();
+        }
+      }
+    }
+    const main = stripMain(layout?.main);
+    const state = main ? await this.accountState().catch(() => null) : null;
+    if (state && JSON.stringify(state.get("main")?.main ?? null) !== JSON.stringify(main)) {
+      state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" });
+      this.markApplied(state.stamp("main"));
+    }
+  }
+  appliedAt() { try { return Number(this.app.loadLocalStorage?.(APPLIED_KEY)) || 0; } catch { return 0; } }
+  markApplied(at) { try { this.app.saveLocalStorage?.(APPLIED_KEY, String(at || 0)); } catch { /* A convenience only. */ } }
+
+  // Once per Obsidian session, before the startup views: the team sidebars and, when another device of this account
+  // saved newer tabs, those tabs.
+  async startup() {
+    if (this.stopped || !this.desktop) return;
+    const team = this.config?.sync ? validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null)) : null;
+    let main = null;
+    const state = await this.accountState().catch(() => null);
+    const entry = state?.entries("main").get("main");
+    if (entry && entry.device !== state.device && entry.at > this.appliedAt() && isObject(entry.value?.main)) {
+      const exists = path => Boolean(this.app.vault.getAbstractFileByPath(path));
+      main = stripMain(entry.value.main, exists);
+      if (main) this.markApplied(entry.at);
+    }
+    for (let tries = 0; tries < 20 && !this.stopped; tries++) {
+      if (this.idleAtStart()) { await this.apply(team, main ? { main, active: entry.value.active } : null); return; }
+      await new Promise(resolve => window.setTimeout(resolve, 500));
+    }
+    // The person started working: the tabs stay as they are; the team sidebars wait for an idle moment.
+    if (team) this.teamChanged();
+  }
+  // At startup the person has not typed yet: only modals, drags and drafts count.
+  idleAtStart() {
+    if (this.app.dragManager?.draggable || document.querySelector(".modal-container")) return false;
+    return Date.now() - (this.config?.lastInput || 0) > 1500;
+  }
+  // tools/obsidian/layout.json changed (pulled, or restored): applied at the next idle moment.
+  teamChanged() {
+    if (this.stopped || !this.desktop) return;
+    this.pendingTeam = true;
+    window.clearTimeout(this.retryTimer);
+    this.retryTimer = window.setTimeout(() => { void this.applyTeamWhenIdle(); }, RETRY_MS);
+  }
+  async applyTeamWhenIdle() {
+    if (this.stopped || !this.pendingTeam) return;
+    if (!this.idle()) { this.teamChanged(); return; }
+    this.pendingTeam = false;
+    const team = validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null));
+    if (team) await this.apply(team, null);
+  }
+  // One changeLayout with the given sidebars and main area; nothing happens when both already match.
+  async apply(team, account) {
+    const ws = this.app.workspace;
+    if (typeof ws.changeLayout !== "function" || typeof ws.getLayout !== "function") return false;
+    const current = ws.getLayout();
+    const sidebars = team && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team)) ? team : null;
+    if (!sidebars && !account) return false;
+    try { await this.plugin.saveEditors?.(); } catch { /* Views that cannot save keep their text; nothing is lost on disk. */ }
+    const next = { ...current, ...(sidebars ? clone(sidebars) : {}) };
+    if (account) { next.main = clone(account.main); if (account.active) next.active = account.active; }
+    this.ownApply = Date.now();
+    try { await ws.changeLayout(next); return true; }
+    catch (error) { console.error("Orbit Sync: applying the layout", error); return false; }
+    finally { this.ownApply = Date.now(); }
+  }
+}
+
+module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode };

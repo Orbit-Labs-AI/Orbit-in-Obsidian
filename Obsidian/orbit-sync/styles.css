@@ -8,26 +8,67 @@
 @keyframes orbit-sync-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .orbit-sync-status.is-syncing .orbit-sync-status-icon svg { animation: none; } }
 
-.orbit-sync-panel .orbit-sync-panel-state { margin: 4px 0 0; color: var(--text-muted); }
-.orbit-sync-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 0; }
-.orbit-sync-facts dt { color: var(--text-muted); }
-.orbit-sync-facts dd { margin: 0; overflow-wrap: anywhere; }
-.orbit-sync-error-text { margin: 0; padding: 8px 10px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+/* Presence: who else is editing the note in front (status bar) and each open note's header (pill). */
+.orbit-sync-status-presence { margin-inline-start: 6px; color: var(--text-accent); }
+.orbit-sync-status-presence[hidden] { display: none; }
+.orbit-sync-presence { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 20px; margin-inline-end: 6px; padding: 0 8px;
+  border-radius: 999px; background: hsla(var(--interactive-accent-hsl), .12); color: var(--text-accent); font-size: var(--font-ui-smaller); white-space: nowrap; }
+.orbit-sync-presence-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); animation: orbit-sync-pulse 2s ease-in-out infinite; }
+@keyframes orbit-sync-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .orbit-sync-presence-dot { animation: none; } }
+
+/* Status panel: a headline, one line of facts, then only the sections with content. */
+.modal.orbit-ui-modal.orbit-sync-panel { --orbit-ui-modal-width: 620px; }
+.orbit-sync-panel-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
+.orbit-sync-panel-icon { display: inline-flex; padding: 7px; border-radius: 50%; background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-muted); }
+.orbit-sync-panel-icon svg { width: 18px; height: 18px; }
+.orbit-sync-panel-head[data-state="synced"] .orbit-sync-panel-icon { color: var(--color-green); background: rgba(var(--color-green-rgb), .12); }
+.orbit-sync-panel-head:is([data-state="error"], [data-state="blocked"], [data-state="auth"], [data-state="unavailable"], [data-state="unsupported"]) .orbit-sync-panel-icon { color: var(--text-error); background: rgba(var(--color-red-rgb), .1); }
+.orbit-sync-panel-titles { min-width: 0; }
+.orbit-sync-panel-title { margin: 2px 0 4px; font-size: var(--font-ui-large); line-height: 1.3; }
+.orbit-sync-panel-facts { margin: 0; }
+.orbit-sync-panel-section { margin-top: 20px; }
+.orbit-sync-panel-section-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
+.orbit-sync-panel-cards { display: flex; flex-direction: column; gap: 10px; }
+.orbit-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.orbit-sync-list li { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; font-size: var(--font-ui-small); }
+.orbit-sync-list-reason { color: var(--text-muted); }
+.orbit-sync-panel-detail { margin-top: 20px; }
+.orbit-sync-panel-detail > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-sync-error-text { margin: 8px 0 0; padding: 8px 10px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
   font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: var(--radius-s); }
-.orbit-sync-list { margin: 0; padding-inline-start: 18px; }
-.orbit-sync-list li { overflow-wrap: anywhere; }
-.orbit-sync-conflicts { list-style: none; padding: 0; }
 .orbit-sync-error { margin: 8px 0 0; color: var(--text-error); }
 .orbit-sync-error:empty { display: none; }
+.orbit-sync-panel .orbit-ui-modal-footer, .orbit-sync-resolver .orbit-ui-modal-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
+.orbit-sync-panel .orbit-ui-spacer { flex: 1 1 auto; }
 
-.orbit-sync-resolver.mod-wide { width: min(960px, 92vw); }
-.orbit-sync-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-@media (max-width: 700px) { .orbit-sync-compare { grid-template-columns: 1fr; } }
-.orbit-sync-side { padding: 10px 12px; min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
-.orbit-sync-side-title { margin: 0 0 6px; font-size: var(--font-ui-small); color: var(--text-muted); font-weight: var(--font-semibold); }
-.orbit-sync-side-body { max-height: 50vh; overflow: auto; user-select: text; }
-.orbit-sync-side-body > :first-child { margin-top: 0; }
-.orbit-sync-side-body > :last-child { margin-bottom: 0; }
-mark.orbit-sync-diff { background: rgba(var(--color-yellow-rgb), 0.4); color: inherit; border-radius: 2px; }
-.orbit-sync-resolver .orbit-ui-modal-footer, .orbit-sync-panel .orbit-ui-modal-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
-.orbit-sync-resolver .orbit-ui-spacer, .orbit-sync-panel .orbit-ui-spacer { flex: 1 1 auto; }
+/* The conflict card (shared with Orbit Notify through api.renderConflict). Calm: one accent, few borders. */
+.modal.orbit-ui-modal.orbit-sync-resolver { --orbit-ui-modal-width: 760px; }
+.orbit-sync-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border-radius: var(--orbit-ui-radius-m, 10px);
+  background: var(--orbit-ui-surface-alt, var(--background-secondary)); }
+.orbit-sync-resolver .orbit-sync-card { padding: 0; background: transparent; gap: 12px; }
+.orbit-sync-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.orbit-sync-card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--font-semibold); }
+.orbit-sync-resolver .orbit-sync-card-title { font-size: var(--font-ui-large); white-space: normal; }
+.orbit-sync-card-head .orbit-ui-chip { flex: 0 0 auto; }
+.orbit-sync-card-meta { margin: 0; }
+.orbit-sync-card-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 640px) { .orbit-sync-card-compare { grid-template-columns: 1fr; } }
+.orbit-sync-card.is-compact .orbit-sync-card-compare { grid-template-columns: 1fr; gap: 6px; }
+.orbit-sync-pane { min-width: 0; padding: 8px 10px; border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); }
+.orbit-sync-pane.is-mine { box-shadow: inset 2px 0 0 hsla(var(--interactive-accent-hsl), .6); }
+.orbit-sync-pane-label { margin-bottom: 4px; color: var(--text-muted); font-size: var(--orbit-ui-meta-size, 12px); font-weight: var(--font-semibold); }
+.orbit-sync-pane-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--orbit-ui-body-size, 14px); line-height: 1.55; max-height: 40vh; overflow: auto; }
+.orbit-sync-card-compare.is-collapsed .orbit-sync-pane-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.orbit-sync-pane-context { color: var(--text-faint); }
+.orbit-sync-pane-empty { color: var(--text-faint); font-style: italic; }
+mark.orbit-sync-diff { padding: 0 1px; border-radius: 3px; background: rgba(var(--color-yellow-rgb), .35); color: inherit; }
+.orbit-sync-pane:not(.is-mine) mark.orbit-sync-diff { background: rgba(var(--color-blue-rgb), .22); }
+.orbit-sync-card-note { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-sync-card-more { align-self: flex-start; }
+.orbit-sync-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-sync-card-actions .orbit-ui-spacer { flex: 1 1 auto; }
+.orbit-sync-card-error { margin: 0; color: var(--text-error); font-size: var(--font-ui-small); }
+.orbit-sync-card-error:empty { display: none; }
+.orbit-sync-card.is-resolved { opacity: .7; }
+.orbit-sync-card-done { margin: 0; }

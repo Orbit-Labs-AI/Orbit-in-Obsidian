@@ -11,8 +11,9 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
-    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
   "Share this device's plugin settings now": "立即共享本设备的插件设置",

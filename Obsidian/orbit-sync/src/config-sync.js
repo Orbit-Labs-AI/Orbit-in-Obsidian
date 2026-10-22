@@ -18,7 +18,7 @@ const policy = require("./config-policy");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = require("./config-apply");
 
 const STATE_FILE = "config-state.json";
-const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000;
+const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
 // Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
 // undo, is left alone after this many attempts until the shared state changes.
 const MAX_ATTEMPTS = 3;
@@ -120,6 +120,7 @@ class ConfigSync {
     await this.checkBuilds();
     this.scheduleReloads();
     await this.saveState();
+    await this.updateGitignore(true);
     this.startup();
   }
 
@@ -130,6 +131,7 @@ class ConfigSync {
     if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
     if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
     if (this.rawRef) this.app.vault.offref(this.rawRef);
+    window.clearTimeout(this.teamTimer);
     for (const id of this.timers) window.clearTimeout(id);
     for (const id of this.captureTimers.values()) window.clearTimeout(id);
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
@@ -227,6 +229,7 @@ class ConfigSync {
       if (parsed.error === "invalid") this.problems.set("sync", t("{path} is invalid ({detail}); team settings are not applied until it is fixed.", { path, detail: parsed.detail }));
       return;
     }
+    if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
     // A maintainer-written description names the maintainers that later changes are checked against.
     if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
@@ -237,9 +240,25 @@ class ConfigSync {
     // While Orbit Identity reloads its API is gone for a moment: keep the login already known.
     const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
     this.login = login || null;
-    const maintainers = this.sync?.maintainers || this.trustedMaintainers();
+    const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
     if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
     else if (this.role !== "member") this.role = "unknown";
+    if (before !== this.role) this.teamSettingsChanged();
+  }
+
+  // ---- What the team manages (api.teamSettings) ----
+
+  // { managed, editable, maintainers, local } for one plugin: managed = sync.json gives it a shared policy; editable =
+  // this device may change those settings (a maintainer, or the plugin is not managed); local = the key paths that stay
+  // on each device. Plugins keep a member's view-option clicks in memory instead of saving them.
+  teamSettings(id) {
+    const entry = policy.policyOf(this.sync, id), managed = Boolean(this.sync) && entry.policy !== "local";
+    return { managed, editable: !managed || this.role === "maintainer", maintainers: [...(this.sync?.maintainers || this.trustedMaintainers())],
+      local: [...(entry.local || [])], policy: entry.policy, ...(entry.policy === "keys" ? { keys: [...(entry.keys || [])] } : {}) };
+  }
+  teamSettingsChanged() {
+    window.clearTimeout(this.teamTimer);
+    this.teamTimer = window.setTimeout(() => { try { this.app.workspace.trigger("orbit-sync:team-settings"); } catch { /* Nobody listens. */ } }, 50);
   }
 
   // Orbit Identity names the actor after its first Git check. Until then nothing under the shared patterns is committed
@@ -294,6 +313,12 @@ class ConfigSync {
     }
     const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
     const result = policy.filterPaths(list, { ...base, maintainer });
+    // A plugin, theme or snippet turned on here: the managed .gitignore block names it before the next cycle.
+    if (maintainer && this.ready) {
+      const lists = [`${this.configDir}/community-plugins.json`, `${this.configDir}/appearance.json`];
+      const now = list.some(entry => lists.includes(typeof entry === "string" ? entry : entry?.path));
+      void this.serial(() => this.updateGitignore(now));
+    }
     if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
     // A maintainer's own change to the description takes effect on this device too.
     if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
@@ -399,6 +424,7 @@ class ConfigSync {
       this.attempts.clear();
       if (this.sync) await this.applyAll({ startup: false });
     }
+    if (has(kind => kind.kind === "managed" && kind.file === "layout")) this.plugin.layoutSync?.teamChanged?.();
     if (this.sync) {
       const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
       if (names.has("community-plugins.json")) await this.applyCommunity();
@@ -538,7 +564,11 @@ class ConfigSync {
     const drifted = this.role === "member" && base && !policy.same(result.localView, base) && !policy.same(result.localView, result.agreed);
     const plugin = this.app.plugins?.plugins?.[id];
     if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
-    else await this.writeJson(result.localPath, result.merged);
+    else {
+      await this.writeJson(result.localPath, result.merged);
+      // Told directly: whether Obsidian reports a write made by this same app is not relied on. Plugins reload idempotently.
+      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
+    }
     if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
       this.told.add(`settings:${id}`);
       new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
@@ -670,7 +700,7 @@ class ConfigSync {
   // ---- Identity-based startup ----
 
   startup() {
-    if (globalThis[STARTUP_DONE] || !this.running || !this.sync?.startup?.length) return;
+    if (globalThis[STARTUP_DONE] || !this.running) return;
     globalThis[STARTUP_DONE] = true;
     const values = {};
     if (this.login) {
@@ -679,7 +709,43 @@ class ConfigSync {
       if (label) values.alias = label;
     }
     // Plugins that load after this one register their views a moment later.
-    this.later(() => { if (this.running) void runStartup(this.app, policy.resolveStartup(this.sync?.startup || [], values)); }, 1500);
+    // The team layout and this account's tabs first (layout-sync.js), so the startup views see the final layout.
+    this.later(() => {
+      if (!this.running) return;
+      void (async () => {
+        try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
+        if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
+      })();
+    }, 1500);
+  }
+
+  // ---- The managed .gitignore block (maintainer devices) ----
+
+  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the enabled plugins'
+  // builds, the theme, the enabled snippets and the config files that exist. Only on a maintainer's device with
+  // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
+  async updateGitignore(now = false) {
+    if (!this.running || this.role !== "maintainer" || !this.sync) return false;
+    if (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS) return false;
+    this.gitignoreAt = Date.now();
+    try {
+      const dir = this.configDir, path = ".gitignore";
+      const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
+      const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
+      const configFiles = [...policy.blockConfigFiles(text, dir)];
+      for (const name of policy.CONFIG_FILES) if (await this.adapter.exists(`${dir}/${name}`)) configFiles.push(name);
+      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId], configFiles,
+        theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
+      const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
+      this.problems.delete("gitignore");
+      if (next === text.replace(/\r\n/g, "\n")) return false;
+      await this.adapter.write(path, next);
+      this.plugin.engine?.touch();
+      return true;
+    } catch (error) {
+      this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: messageOf(error) }));
+      return false;
+    }
   }
 
   // ---- State and status ----
@@ -722,7 +788,7 @@ class ConfigSync {
       new Setting(section).setName(t("Team settings")).setHeading();
       const status = this.status();
       new Setting(section).setName(status.message)
-        .setDesc(t("Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device."));
+        .setDesc(t("Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account."));
       for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
       if (!this.sync) return;
       new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
