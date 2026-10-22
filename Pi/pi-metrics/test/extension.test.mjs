@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { hostImports, hostSkip } from "./host.mjs";
-import { ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, SAMPLE_CHUNK_SIZE } from "../metrics.ts";
+import { ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, SAMPLE_CHUNK_SIZE, sessionTotals } from "../metrics.ts";
+import { AGENT_EVENT, DELEGATION_ENTRY } from "../agents.ts";
+import { observation, subagentDetails } from "./agent-fixture.mjs";
 
 const usage = { input: 120, output: 40, cacheRead: 80, cacheWrite: 5, totalTokens: 245,
   cost: { input: .001, output: .002, cacheRead: .001, cacheWrite: .001, total: .005 } };
@@ -23,13 +25,15 @@ async function harness(t, options = {}) {
     const timer = { callback, unref() {} }; intervals.add(timer); return timer;
   });
   t.mock.method(globalThis, "clearInterval", timer => { intervals.delete(timer); });
+  const bus = new Map();
   const pi = {
+    events: { on(name, fn) { bus.set(name, fn); return () => bus.delete(name); } },
     on(name, fn) { assert.ok(!handlers.has(name)); handlers.set(name, fn); },
     registerFlag() {}, getFlag() { return options.noFooter ?? false; },
     registerCommand(name, command) { commands.set(name, command); },
     registerShortcut(key, shortcut) { shortcuts.set(key, shortcut); },
     appendEntry(customType, data) {
-      if (failSaving) throw new Error("synthetic storage failure");
+      if (typeof failSaving === "function" ? failSaving(customType) : failSaving) throw new Error("synthetic storage failure");
       entries.push({ type: "custom", customType, data, id: `custom-${++nextId}` });
     },
   };
@@ -70,6 +74,7 @@ async function harness(t, options = {}) {
   t.after(async () => { failSaving = false; await emit("session_shutdown"); footer?.dispose?.(); });
   const records = () => entries.filter(e => e.customType === ENTRY_TYPE);
   return { ctx, entries, notifications, editors, statuses, intervals, listeners, visibleWidth, handlers, emit, tick,
+    agent(data) { bus.get(AGENT_EVENT)?.(data); }, get busListeners() { return bus.size; },
     shortcut(key = "alt+m") { return shortcuts.get(key).handler(ctx); },
     get records() { return records(); }, get lastRecord() { return records().at(-1)?.data; },
     get footer() { return footer; }, get renders() { return renders; },
@@ -590,4 +595,75 @@ test("recording failure is visible instead of pretending the measurement was sav
   assert.ok(h.notifications.at(-1).text.includes("could not save"));
   assert.ok(h.footer.render(180).join("\n").includes("could not be saved"));
   assert.equal(h.entries.filter(e => e.customType === ENTRY_TYPE).length, 0);
+});
+
+test("agent bus and tool-details ingestion deduplicate without changing parent measurements or native usage", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.response("anchor");
+  const parent = JSON.stringify(h.lastRecord), totals = sessionTotals(h.entries);
+  const d = observation();
+  h.agent(d);
+  await h.emit("tool_execution_update", { toolCallId: d.toolCallId, partialResult: { details: { piMetrics: [d] } } });
+  await h.emit("tool_execution_end", { toolCallId: d.toolCallId, result: { details: { piMetrics: [d] } } });
+  assert.equal(h.entries.filter(e => e.customType === AGENT_EVENT).length, 1);
+  assert.equal(JSON.stringify(h.lastRecord), parent); assert.deepEqual(sessionTotals(h.entries), totals);
+  assert.match(h.view, /AGENT fixture\/worker-1.*TTFT 20.00s.*TPS 40.0/);
+  await h.command("details"); assert.match(h.editors.at(-1).text, /fixture\/worker-1:.*coverage 1\/1/);
+  const branch = [...h.entries];
+  await h.emit("session_start"); h.agent(d);
+  assert.equal(h.busListeners, 1); assert.equal(h.entries.filter(e => e.customType === AGENT_EVENT).length, 1);
+  h.branch(branch.filter(e => e.customType !== AGENT_EVENT)); await h.emit("session_tree");
+  h.agent(d); assert.doesNotMatch(h.view, /AGENT fixture\/worker-1/);
+  h.branch(branch); await h.emit("session_tree"); assert.match(h.view, /AGENT fixture\/worker-1/);
+  h.agent({ ...d, sessionId: "wrong", requestId: "new" });
+  h.agent({ ...d, requestId: "new", content: "PRIVATE" });
+  await h.emit("tool_execution_update", { toolCallId: "wrong", partialResult: { details: { piMetrics: [d] } } });
+  assert.match(h.view, /3 agent events rejected/);
+  assert.doesNotMatch(JSON.stringify(h.entries), /PRIVATE/);
+  await h.emit("session_shutdown"); assert.equal(h.busListeners, 0);
+});
+
+test("subagent final details store usage only and stay branch-local; updates and native usage cannot double count", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.response("anchor");
+  const details = subagentDetails("parallel"); details.results.push({ ...details.results[0], agent: "worker-2" });
+  const result = { role: "toolResult", toolCallId: "call-1", toolName: "subagent", content: [], details, usage };
+  await h.emit("tool_execution_update", { toolCallId: "call-1", toolName: "subagent", partialResult: result });
+  assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 0, "partial aggregate usage is not additive");
+  h.entries.push({ type: "message", id: "child-result", message: result });
+  const final = { message: message(), messageEntryId: "anchor", toolResults: [result], toolResultEntryIds: ["child-result"] };
+  await h.emit("turn_end", final); await h.emit("turn_end", final);
+  const records = h.entries.filter(e => e.customType === DELEGATION_ENTRY);
+  assert.equal(records.length, 1); assert.equal(records[0].data.results.length, 2);
+  assert.equal(sessionTotals(h.entries).output, 80, "only native parent and tool usage contribute");
+  assert.doesNotMatch(JSON.stringify(records), /PRIVATE|ttftMs|responseMs/);
+  await h.command("details"); assert.match(h.editors.at(-1).text, /usage only, no observed TTFT\/TPS/);
+  assert.match(h.editors.at(-1).text, /call-1\[2\].*worker-2.*OUT 200/);
+  await h.emit("session_start"); await h.emit("turn_end", final);
+  assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 1);
+  h.branch([]); await h.emit("session_tree"); await h.command("details");
+  assert.doesNotMatch(h.editors.at(-1).text, /worker-2/);
+});
+
+test("agent ingestion works without a footer, reports save failure and retries without losing the record", { skip: hostSkip }, async t => {
+  const h = await harness(t, { mode: "json" }); await h.emit("session_start"); await h.response("anchor");
+  h.failSaving(true); h.agent(observation());
+  assert.equal(h.entries.filter(e => e.customType === AGENT_EVENT).length, 0);
+  h.failSaving(false); h.agent(observation());
+  assert.equal(h.entries.filter(e => e.customType === AGENT_EVENT).length, 1);
+  assert.equal(h.footer, undefined);
+});
+
+test("failure to save subagent details does not prevent finalizing the parent's own request", { skip: hostSkip }, async t => {
+  const h = await harness(t); await h.emit("session_start"); await h.emit("agent_start"); await h.emit("context_with_system");
+  h.tick(100); await h.emit("message_update", { assistantMessageEvent: { type: "text_delta", delta: "fixture" } });
+  h.tick(1100); const final = message("toolUse"); await h.emit("message_end", { message: final });
+  h.entries.push({ type: "message", id: "parent-final", message: final });
+  const result = { role: "toolResult", toolCallId: "child", toolName: "subagent", content: [], details: subagentDetails() };
+  h.entries.push({ type: "message", id: "child-final", message: result });
+  const event = { message: final, messageEntryId: "parent-final", toolResults: [result], toolResultEntryIds: ["child-final"] };
+  h.failSaving(type => type === DELEGATION_ENTRY);
+  await h.emit("turn_end", event);
+  assert.equal(h.records.length, 1); assert.equal(h.lastRecord.outputTps, 40); assert.equal(h.lastRecord.ttftMs, 100);
+  assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 0);
+  h.failSaving(false); await h.emit("turn_end", event);
+  assert.equal(h.records.length, 1); assert.equal(h.entries.filter(e => e.customType === DELEGATION_ENTRY).length, 1);
 });

@@ -37,7 +37,7 @@ async function fixture(t) {
   const home = join(root, "home"), agent = join(root, "agent"), workspace = join(root, "workspace");
   const snapshot = join(root, "stable package with spaces");
   for (const dir of [home, agent, workspace, snapshot]) mkdirSync(dir);
-  for (const name of ["index.ts", "metrics.ts", "footer.ts", "package.json"]) copyFileSync(join(source, name), join(snapshot, name));
+  for (const name of ["index.ts", "metrics.ts", "footer.ts", "agents.ts", "agent-bridge.ts", "package.json"]) copyFileSync(join(source, name), join(snapshot, name));
   const license = existsSync(join(source, "LICENSE")) ? join(source, "LICENSE") : join(source, "../../LICENSE");
   copyFileSync(license, join(snapshot, "LICENSE"));
   let slow = false, pause = false;
@@ -98,7 +98,7 @@ async function fixture(t) {
     slow: value => { slow = value; }, pause: value => { pause = value; } };
 }
 
-function terminal(f, mode, sessionFile, noFooter = false) {
+function terminal(f, mode, sessionFile, noFooter = false, oneRun = false) {
   const socket = `pi-metrics-${process.pid}-${randomUUID().slice(0, 8)}`;
   const tmux = (...args) => execFileSync("tmux", ["-L", socket, "-f", "/dev/null", ...args], {
     cwd: f.workspace, env: f.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
@@ -106,7 +106,7 @@ function terminal(f, mode, sessionFile, noFooter = false) {
   const args = [...f.common, "--tui-mode", mode, "--session", sessionFile, "--use-theme", mode === "regular" ? "light" : "dark", "-e", f.statusPath];
   if (noFooter) args.push("--metrics-no-footer");
   // Test the documented one-run entry as well as installed package discovery.
-  if (mode === "regular") args.push("--no-extensions", "-e", join(f.snapshot, "index.ts"));
+  if (mode === "regular" || oneRun) args.push("--no-extensions", "-e", join(f.snapshot, "index.ts"));
   const launch = ["exec", "/usr/bin/env", "-i", ...Object.entries(f.env).map(([key, value]) => quote(`${key}=${value}`)),
     quote(process.execPath), quote(f.cliPath), ...args.map(quote)].join(" ");
   const close = () => {
@@ -155,6 +155,24 @@ function terminal(f, mode, sessionFile, noFooter = false) {
     },
   };
 }
+
+for (const mode of ["fullscreen", "regular"]) test(`one-run ${mode} footer: collapsed performance without installation`, { skip: tuiSkip, timeout: 30000 }, async t => {
+  const f = await fixture(t), sessionFile = join(f.root, "one-run.jsonl");
+  const ui = terminal(f, mode, sessionFile, false, true);
+  await ui.wait(ui.hasFooter, "one-run extension loaded");
+  ui.send("Run the synthetic performance fixture.");
+  await ui.wait(() => records(sessionFile).length === 1, "finalized performance");
+  const rate = records(sessionFile)[0].data.run.effectiveTps.toFixed(1);
+  if (mode === "fullscreen") ui.clickToggle("[▾ Collapse]");
+  else ui.send("/metrics footer collapse");
+  const collapsed = await ui.wait(view => view.split("\n").some(line => line.includes("[▸ Expand]") && line.includes(`TPS ${rate}`) && /TTFT \d+ms/.test(line)), "collapsed footer has both observed TTFT and effective TPS");
+  assert.ok(collapsed.split("\n").some(line => line.includes("[▸ Expand]") && line.includes("Other extension active")));
+  ui.tmux("resize-window", "-t", "fixture:0", "-x", "60", "-y", "32");
+  await ui.wait(view => view.split("\n").some(line => line.includes("[▸]") && /TTFT \d+ms/.test(line) && line.includes(`TPS ${rate}`)), "narrow collapsed performance");
+  assert.equal(f.requests.length, 1); assert.equal(records(sessionFile).length, 1);
+  assert.equal(JSON.parse(readFileSync(f.settingsPath, "utf8")).packages, undefined, "no installation or package registration");
+  await ui.exit();
+});
 
 test("real CLI: stable-copy install, manifest discovery, JSON output, session data and uninstall", { skip: hostSkip, timeout: 30000 }, async t => {
   const f = await fixture(t);
