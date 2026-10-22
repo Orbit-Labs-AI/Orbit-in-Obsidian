@@ -6,6 +6,9 @@ const { sanitizeSettings, DEFAULTS, matchLinkLine } = loadPlugin(["sanitizeSetti
 
 test("missing or unknown settings fall back to the defaults", () => {
   assert.deepEqual({ ...sanitizeSettings(undefined) }, { ...DEFAULTS });
+  assert.equal(DEFAULTS.language, "zh");
+  assert.equal(sanitizeSettings({ language: "en" }).language, "en");
+  assert.equal(sanitizeSettings({ language: "auto" }).language, "auto");
   const settings = sanitizeSettings({ unknown: 1, livePreview: "yes", align: "right" });
   assert.equal("unknown" in settings, false);
   assert.equal(settings.livePreview, true);

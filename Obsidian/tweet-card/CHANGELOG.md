@@ -4,6 +4,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Tweet Card, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
+## Unreleased
+
+- Skip archived notes, on by default: no cards and no network requests in a folder named `Archive` or in Obsidian's excluded files.
+- Default new/reset card and settings interfaces to Simplified Chinese. English and Follow Obsidian remain available, and existing explicit language choices and cached posts are preserved.
+
 ## 0.0.3 — 2026-10-14
 
 A cleanup release: the same cards from simpler code, and letter avatars get the accent background they were designed with.
