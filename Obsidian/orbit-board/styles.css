@@ -512,6 +512,22 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
   .orbit-board-post-header { grid-template-columns: auto minmax(0, 1fr) auto; }
   .orbit-board-post-meta { grid-column: 2 / -1; grid-row: 2; }
 }
+/* Groups by document (like Mentions): headers stick below the filter bar; cards follow document order. */
+.orbit-board-posts-bar { flex-wrap: wrap; row-gap: 6px; }
+.orbit-board button.orbit-board-posts-here { display: inline-flex; align-items: center; gap: 6px; }
+.orbit-board-posts-here .orbit-board-glyph svg { width: 13px; height: 13px; }
+.orbit-board-posts > .orbit-board-post-group { min-width: 0; }
+.orbit-board-post-group > .orbit-board-group-header.orbit-board-sticky { top: calc(var(--orbit-board-posts-bar, 44px) - 2px); z-index: 2; }
+.orbit-board-posts-group-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px; }
+.orbit-board-posts-group-body > .orbit-board-post.orbit-ui-card { width: auto; padding-bottom: 7px; border: 1px solid var(--orbit-ui-border); }
+.orbit-board-posts-group-body > .orbit-board-post.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
+.orbit-board-post.is-link { cursor: pointer; }
+.orbit-board-post.is-resolved .orbit-board-post-passage { opacity: .7; }
+/* The passage reads like the note: a quote bar, the note's own Markdown rendering (math, code, lists), clamped. */
+.orbit-board-post-passage { max-height: 9.5em; margin: 6px 0 2px; padding: 2px 0 2px 10px; overflow: hidden; border-inline-start: 3px solid hsla(var(--interactive-accent-hsl), .45);
+  color: var(--text-normal); font-size: 13.5px; line-height: 1.55; }
+.orbit-board-post-passage .orbit-board-rich > :first-child { margin-top: 0; }
+.orbit-board-post-passage .orbit-board-rich > :last-child { margin-bottom: 0; }
 /* End Discussions tab */
 
 /* --- styles/40-dialogs.css --- */
@@ -611,6 +627,9 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
 }
 .orbit-board-modal button.orbit-board-relation:hover:not(:disabled) { background: var(--orbit-ui-hover); }
 .orbit-board-modal button.orbit-board-relation:disabled { color: var(--text-faint); cursor: default; }
+/* Several linked decisions: one per line, each with its own remove button where the task holds the link. */
+.orbit-board-prop-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.orbit-board-prop-line { display: flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
 
 /* Subtasks: checkbox, title (opens its details), status, people. */
 .orbit-board-subtask-list { display: flex; flex-direction: column; margin: 0 -6px; }
@@ -678,7 +697,6 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
 .orbit-board-more { margin: 0; }
 .orbit-board-more[open] > .orbit-ui-form-grid { margin-top: 8px; }
 .orbit-board-more-hint { min-width: 0; overflow: hidden; color: var(--text-faint); font: 400 12px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
-.orbit-board-modal select[multiple] { height: auto; min-height: 96px; padding: 4px; }
 .orbit-board-check-row { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--text-normal); font-size: 13px; line-height: 1.45; cursor: pointer; }
 .orbit-board-check-row > input[type="checkbox"] { flex: none; margin: 2px 0 0; }
 .orbit-board-check-text { display: flex; flex-direction: column; gap: 2px; }
@@ -732,6 +750,35 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
 .orbit-board-summary-options { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .orbit-board-summary-options > li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; padding: 6px calc(var(--orbit-ui-inset) - 1px); border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); font-size: 14px; }
 .orbit-board-summary-option { min-width: 0; overflow-wrap: anywhere; }
+
+/* Field controls (2026-10-22): the description is a Live Preview editor inside the title box; related documents,
+   parent task and linked decision are chips with one quiet button; prerequisites are rows like subtasks. */
+.orbit-board-editor-main .orbit-live-editor { border: 0; border-radius: 0 0 var(--orbit-ui-radius-m) var(--orbit-ui-radius-m); background: transparent; box-shadow: none; }
+.orbit-board-editor-main .orbit-live-editor:focus-within { box-shadow: none; }
+.orbit-board-editor-main .orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 4px calc(var(--orbit-ui-inset) - 1px) 12px; }
+.orbit-board-editor-main .orbit-live-editor-input { padding: 4px calc(var(--orbit-ui-inset) - 1px) 12px; }
+.orbit-board-editor-docs, .orbit-board-editor-more > .orbit-ui-field:not(.is-wide):has(.orbit-picker-chips) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-board-editor-more > .orbit-ui-field[role="group"] { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.orbit-board-editor-more > .orbit-ui-field[role="group"] > :is(.orbit-picker-tokens, .orbit-picker-combo, .orbit-picker-relations, .orbit-picker-frequency) { align-self: stretch; }
+.orbit-board-task-editor .orbit-ui-field[role="group"] > .orbit-picker-chips { min-height: 0; }
+.orbit-board-subheading { margin: 12px 0 4px; color: var(--text-muted); font: 600 12px / 1.4 var(--font-interface); }
+.orbit-board-detail-prerequisites .orbit-picker-relations { margin-inline-start: -6px; }
+.orbit-board-detail-prerequisites .orbit-picker-relation { padding-inline-start: 6px; }
+.orbit-board-detail-documents .orbit-picker-chips { margin-top: 4px; }
+/* Property values that are field controls stay quiet until hovered or focused, like the selects. */
+.orbit-board-props > dd:has(> :is(.orbit-picker-tokens, .orbit-picker-combo)) { min-width: 0; }
+.orbit-board-props .orbit-picker-tokens, .orbit-board-props .orbit-picker-combo { min-height: 28px; margin-inline-start: -7px; padding: 1px 6px; border-color: transparent; background: transparent; }
+.orbit-board-props .orbit-picker-tokens:hover, .orbit-board-props .orbit-picker-combo:hover { background: var(--orbit-ui-hover); }
+.orbit-board-props .orbit-picker-tokens:focus-within, .orbit-board-props .orbit-picker-combo:focus-within { background: var(--background-primary); }
+.orbit-board-props .orbit-picker-tokens input.orbit-picker-token-input, .orbit-board-props .orbit-picker-combo input.orbit-picker-combo-input { height: 24px; font-size: 13px; }
+.orbit-board-props .orbit-picker-tokens input.orbit-picker-token-input { flex-basis: 40px; min-width: 40px; }
+.orbit-board-props .orbit-picker-frequency select.dropdown { height: 28px; margin-inline-start: -9px; border-color: transparent; background-color: transparent; box-shadow: none; font: 500 13px / 1 var(--font-interface); }
+.orbit-board-props .orbit-picker-frequency select.dropdown:hover { background-color: var(--orbit-ui-hover); }
+.orbit-board-props .orbit-picker-frequency select.dropdown:not(:hover):not(:focus-visible) { background-image: none; }
+.orbit-board-props > dd:has(> .orbit-board-prop-remove) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.orbit-board-modal button.orbit-board-prop-remove { opacity: 0; }
+.orbit-board-props > dd:is(:hover, :focus-within) > button.orbit-board-prop-remove { opacity: 1; }
+@media (hover: none) { .orbit-board-modal button.orbit-board-prop-remove { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   .orbit-board-editor-main { transition: none; }

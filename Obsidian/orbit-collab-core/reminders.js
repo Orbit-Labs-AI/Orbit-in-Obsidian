@@ -6,12 +6,26 @@ const { t } = require("./i18n");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-const { reviewState, OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
+const { revealInNote, lineKey, blockKey } = require("./reveal");
+const { decisionState } = require("./core");
+const { dateText } = require("./notifications");
+// Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
+// Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
+// of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
+// them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
+// few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
+const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
+const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
+const ENDED = "Voting has ended: open it to see the result";
+const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
-// due-date or co-assignee change never repeats a banner. Deadline and expiry keys renew daily on purpose.
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], now = new Date() }) {
+// due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
+// unanswered deadline and deadline step are keyed by the deadline they concern.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
@@ -52,14 +66,30 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
-    const deadlinePassed = value.closesAt && Date.parse(value.closesAt) <= now.getTime();
-    if (deadlinePassed) {
-      if (value.owner === actor) add("decision", record, "Decision deadline reached; owner review required", [record.id, "expired", today], "expired");
-      continue; // Never close, conclude or apply an outcome automatically.
+    // The tie-breaker is team.json's, else the owner; `due` is when voting ends (the effective deadline).
+    const state = decisionState(record, ballots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    const eligible = !value.eligible?.length || value.eligible.includes(actor);
+    if (state.phase === "ended") {
+      // One reminder per member and end (a new end after an edit is announced again).
+      if (state.waiting && breaker === actor) {
+        const tie = state.waiting === "tiebreak";
+        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
+          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
+      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
+        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
+      }
+      continue;
     }
-    if (value.eligible?.length && !value.eligible.includes(actor)) continue;
+    // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
+    if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
-    if (!clean(ballot) || ballot.values.withdrawn) add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due: value.closesAt || "" });
+    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
+    // A ballot that an edit of the definition made void, or that predates the latest edit, asks for a new look and vote:
+    // one reminder per edit.
+    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
+    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
+      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
     if (!clean(record) || record.values.deleted || record.values.owner === actor || !mentions(record.values.text || "", members).includes(actor)) continue;
@@ -78,6 +108,65 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
+}
+
+// One click, one place (the suite's navigation matrix): a page opens at its review banner, else its top; a mention at its
+// block; a document thread at its passage with the margin card; a task or decision in its details, scrolled to the comment
+// that the reminder is about. Every path resolves after the target is on screen, or throws a short user-facing message.
+const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
+const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
+const OPEN = { "orbit-board": ["openTask", "Enable Orbit Board to open this task."], "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."] };
+async function openDetails(app, id, targetId, options) {
+  const [method, missing] = OPEN[id], api = pluginApi(app, id);
+  if (typeof api?.[method] !== "function") throw new Error(t(missing));
+  return api[method](targetId, options);
+}
+// A page at its agent review banner (a callout on its first body line), else at its first line.
+async function revealPage(app, path, options) {
+  const file = app.vault.getAbstractFileByPath(path);
+  let line;
+  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => text.startsWith(REVIEW_MARKER)); if (index >= 0) line = index; }
+  catch { line = undefined; }
+  return revealInNote(app, { path, line }, options);
+}
+// A scanned block (a mention or request candidate's source): its block ID, else its content, else its recorded line.
+function revealSource(app, source, options) {
+  const text = typeof source.text === "string" ? source.text : "", first = text.split("\n").find(line => line.trim()) || "";
+  return revealInNote(app, { path: source.path, line: source.line, endLine: source.endLine, blockId: source.blockId || "", lineKey: first ? lineKey(first) : "", blockKey: text ? blockKey(text) : "" }, options);
+}
+// A document thread: Orbit Comments reveals the passage and opens its margin card; without that API the thread's proven
+// location (Identity's CommentsService) or, failing that, the recorded page still opens.
+async function revealThread(app, { topicId, commentId = "", comments = null, path = "", line } = {}, options) {
+  const api = pluginApi(app, "orbit-comments");
+  let failure = null;
+  if (typeof api?.reveal === "function") {
+    try { const result = await api.reveal({ topicId, commentId }); if (result?.ok !== false) return result; }
+    catch (error) { failure = error; }
+  }
+  let location = null;
+  try { location = comments?.location?.(topicId) || null; } catch { location = null; }
+  const at = location?.path || path;
+  if (!at) throw failure || new Error(t("Enable Orbit Comments to open this comment."));
+  if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
+  return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
+}
+// A reminder row (collectReminders, or Notify's own rows of the same shape) opened by the matrix. get(kind, id) reads the
+// journal; comments is Identity's CommentsService for the thread fallback.
+async function openReminderTarget(app, row, { get = () => null, comments = null } = {}) {
+  const extra = row.commentId ? { commentId: row.commentId } : undefined;
+  if (row.kind === "page") return revealPage(app, row.targetId);
+  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" });
+  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
+  if (row.kind === "task") {
+    let record = null; try { record = get("task", row.targetId); } catch { record = null; }
+    if (CANDIDATE_CATEGORIES.has(row.category)) {
+      if (!record?.source?.path) throw new Error(t("This mention is no longer available."));
+      return revealSource(app, record.source);
+    }
+    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path);
+    return openDetails(app, "orbit-board", row.targetId, extra);
+  }
+  throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
 }
 
 class ReminderService {
@@ -129,7 +218,8 @@ class ReminderService {
       if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
-    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages() })
+    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
+      team: api.team?.() || {} })
       .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
@@ -187,13 +277,9 @@ class ReminderService {
       // list() just rechecked the scope, the archive and the review front matter for this path.
       const file = this.app.vault.getAbstractFileByPath(current.targetId);
       if (!file || file.extension !== "md" || file.path !== current.targetId) throw new Error(t("This page is no longer available."));
-      const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file === file) || this.app.workspace.getLeaf(false);
-      return leaf.openFile(file);
     }
-    const api = this.app.plugins.plugins[current.kind === "decision" ? "orbit-decisions" : current.kind === "document" ? "orbit-comments" : "orbit-board"]?.api;
-    const method = current.kind === "decision" ? "openDecision" : current.kind === "document" ? "open" : "openTask";
-    if (typeof api?.[method] !== "function") throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
-    await api[method](current.kind === "document" ? { topicId: current.targetId } : current.targetId);
+    // The matrix never opens a sidebar: a thread opens at its passage, a task or decision in its details.
+    await openReminderTarget(this.app, current, { get: (kind, id) => this.plugin.api.get(kind, id), comments: this.plugin.commentsService });
   }
   async show() {
     // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.
@@ -219,7 +305,8 @@ class ReminderModal extends Modal {
     for (const row of rows.slice(0, 200)) {
       const item = this.contentEl.createDiv({ cls: "orbit-reminder" });
       item.createEl("h3", { text: row.title });
-      item.createEl("p", { text: `${t(row.reason)}${row.due ? ` · ${row.due}` : ""}` });
+      // A decision reason may name when voting now ends ({date}, the row's due time).
+      item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
       for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
         const button = item.createEl("button", { text: t(label) });
@@ -230,4 +317,4 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };

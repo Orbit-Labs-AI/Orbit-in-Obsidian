@@ -1,0 +1,33 @@
+/* Orbit Sync: one quiet status bar item, the status panel and the conflict resolver. Kit classes come from Orbit Identity. */
+.orbit-sync-status { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.orbit-sync-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }
+.orbit-sync-status-icon { display: inline-flex; }
+.orbit-sync-status-icon svg { width: var(--icon-xs, 14px); height: var(--icon-xs, 14px); }
+.orbit-sync-status.mod-warning { color: var(--text-warning); }
+.orbit-sync-status.is-syncing .orbit-sync-status-icon svg { animation: orbit-sync-spin 1.2s linear infinite; }
+@keyframes orbit-sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .orbit-sync-status.is-syncing .orbit-sync-status-icon svg { animation: none; } }
+
+.orbit-sync-panel .orbit-sync-panel-state { margin: 4px 0 0; color: var(--text-muted); }
+.orbit-sync-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 0; }
+.orbit-sync-facts dt { color: var(--text-muted); }
+.orbit-sync-facts dd { margin: 0; overflow-wrap: anywhere; }
+.orbit-sync-error-text { margin: 0; padding: 8px 10px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: var(--radius-s); }
+.orbit-sync-list { margin: 0; padding-inline-start: 18px; }
+.orbit-sync-list li { overflow-wrap: anywhere; }
+.orbit-sync-conflicts { list-style: none; padding: 0; }
+.orbit-sync-error { margin: 8px 0 0; color: var(--text-error); }
+.orbit-sync-error:empty { display: none; }
+
+.orbit-sync-resolver.mod-wide { width: min(960px, 92vw); }
+.orbit-sync-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+@media (max-width: 700px) { .orbit-sync-compare { grid-template-columns: 1fr; } }
+.orbit-sync-side { padding: 10px 12px; min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
+.orbit-sync-side-title { margin: 0 0 6px; font-size: var(--font-ui-small); color: var(--text-muted); font-weight: var(--font-semibold); }
+.orbit-sync-side-body { max-height: 50vh; overflow: auto; user-select: text; }
+.orbit-sync-side-body > :first-child { margin-top: 0; }
+.orbit-sync-side-body > :last-child { margin-bottom: 0; }
+mark.orbit-sync-diff { background: rgba(var(--color-yellow-rgb), 0.4); color: inherit; border-radius: 2px; }
+.orbit-sync-resolver .orbit-ui-modal-footer, .orbit-sync-panel .orbit-ui-modal-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.orbit-sync-resolver .orbit-ui-spacer, .orbit-sync-panel .orbit-ui-spacer { flex: 1 1 auto; }

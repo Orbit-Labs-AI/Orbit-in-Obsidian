@@ -17,7 +17,7 @@ test("Comments has consistent initial metadata, a self-contained bundle and a sy
   assert.equal(typeof module.exports, "function"); assert.match(source, /Permission is hereby granted/);
   execFileSync("bash", ["-n", path.join(plugin, "install.sh")]); // Syntax only: no installation is performed.
   const css = fs.readFileSync(path.join(plugin, "styles.css"), "utf8");
-  for (const required of ["orbit-comments-bubble", "orbit-comments-sticky", "focus-visible"]) assert.ok(css.includes(required));
+  for (const required of ["orbit-comments-bubble", "orbit-comments-popover", "focus-visible"]) assert.ok(css.includes(required));
   // Thread/composer CSS is consolidated in Comments, which renders every discussion.
   assert.ok(css.includes("--discussion-depth"));
 });

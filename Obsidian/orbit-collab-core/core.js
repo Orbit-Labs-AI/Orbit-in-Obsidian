@@ -14,9 +14,19 @@ const LEGACY_ROOT = ".orbit-collab/events";
 const PURGED_ROOT = "Agent/collaboration/purged";
 const PURGEABLE = ["comment", "decision"];
 // Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
-// predate flags never read this folder and show the record as before.
+// predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
+// carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
 const FLAGS_ROOT = "Agent/collaboration/flags";
-const FLAGGABLE = Object.freeze({ archived: ["decision"] });
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+// Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
+const TEAM_PATH = "Agent/collaboration/team.json";
+const DEVICES_ROOT = "Agent/collaboration/devices";
+// The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
+// every build of this core accepts them, and writes them only once team.json switches the team to format 2.
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -49,7 +59,7 @@ const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const FIELDS = {
   member: ["label", "aliases"],
   task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
   ballot: ["decisionId", "choices", "otherText", "withdrawn"],
   reaction: ["commentId", "value"],
   comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
@@ -58,10 +68,27 @@ const FIELDS = {
 // Optional additive fields keep every pre-upgrade event valid and byte-exact.
 const OPTIONAL = {
   member: { aliases: [] }, task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+  decision: { priority: "none", permission: "team", editors: [], links: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
 };
-const DEFINITION = ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"];
-const frozenFields = kind => kind === "decision" ? DEFINITION : kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+// A decision's definition: its owner may change it in place under decision format 2 (later events may set these fields;
+// kept option IDs never change). Older builds treat these fields as immutable and reject such events.
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// The fields whose change marks earlier ballots pre-edit and asks the voters to look again and vote (the tally, the
+// decision-edited reminder and feed row): what was voted on. A new deadline, quorum or voter list asks nobody to vote
+// again; a ballot that an eligibility or deadline change rejects is void instead.
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+// The definition fields that decide which ballots count and when voting ends (all but the question): a vote changed in
+// them after a deadline step ends at that change at the earliest (voteDeadline).
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
+// steps of 3 days. Every device computes the steps; nothing is written for them.
+const EXTENSION_DAYS = 3;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+// Option IDs, ballot choices and outcomes share one shape.
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Decision links: tasks and pages are plain links; another decision is superseded, followed or related.
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
 const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -107,6 +134,17 @@ function array(value, max, check, name) {
 function iso(value) {
   try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
   catch { return false; }
+}
+// Now, or 1 ms after the latest of `times` (ISO times or epoch milliseconds) when that is later. A time more than a day
+// ahead (a device whose clock is far off) is ignored rather than followed.
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
 }
 function date(value) {
   try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
@@ -161,6 +199,12 @@ function validateFields(kind, values, full = false) {
     else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
     else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
     else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      // Task and decision targets are UUIDs (the scanner's candidate IDs share the shape); pages are note paths.
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
     else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
     else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
     else if (key === "filters") {
@@ -174,6 +218,10 @@ function validateFields(kind, values, full = false) {
     ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
     ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
   }
+}
+// Rules of a complete record that need its ID.
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
 function envelope(event) {
   ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
@@ -191,11 +239,46 @@ function receiptEnvelope(receipt) {
   array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
   ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
 }
+// A tiebreak flag alone carries `choice` (an option ID or "other").
 function flagEnvelope(flag) {
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
   ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
     && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+// Team settings (`team.json`): validated and normalized, or an error that names the problem. Unknown keys are refused.
+// `changedBy` and `changedAt` name who wrote the file last and when (both or neither).
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+// The settings the journal applies (from Identity's `team()`): an invalid value means no tie-breaker and format 1.
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+// A device's readiness record (`devices/<login>--<device>.json`), written by builds that read decision format 2.
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
 }
 function project(kind, id, events) {
   ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
@@ -264,14 +347,15 @@ function project(kind, id, events) {
   for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
   // Fieldwise convergence may create combinations that never existed in one edit.
   // Leave them visible but block appending/tallying until an explicit full repair.
-  if (!Object.keys(conflicts).length) validateFields(kind, values, true);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
   return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
 }
-function validateBallot(decision, ballot, actor, at) {
+// `deadline` is when voting ends (voteDeadline: the stored one, or under decision format 2 a later step).
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
   const values = decision.values;
   ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
   ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!values.closesAt || Date.parse(at) <= Date.parse(values.closesAt), "The decision deadline has passed.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
   ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
   if (ballot.withdrawn) {
     ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
@@ -282,33 +366,197 @@ function validateBallot(decision, ballot, actor, at) {
   ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
-function tallyDecision(decision, ballots, now = Date.now()) {
+// The time of the latest change of `fields` (by default what a decision asks), or "" when they never changed: the
+// latest event (in causal order) that set one of them to a value its parents did not hold. A patch that repeats a value
+// changes nothing.
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
+// Why the current definition rejects a well-formed ballot ("" when it does not). The ballot stays in the journal; it is
+// left out of the counts with this reason until its voter casts it again. A ballot later than `deadline` (when voting
+// ended) is void.
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+// Counts the valid ballots under the current definition. `ballots` lists the counted ones with their latest time and
+// whether they predate the latest definition change (`preEdit`); `void` lists ballots the definition now rejects, with
+// the reason; `excluded` counts everything not counted (void, withdrawn, conflicted or invalid). `result` is what ending
+// the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
+// voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
+// when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
   const values = decision.values;
-  const result = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true };
-  if (Object.keys(decision.conflicts).length) return result;
-  for (const item of values.options) result.counts[item.id] = 0;
-  if (values.allowOther) result.counts.other = 0;
-  result.closed = values.status !== "open" || Boolean(values.closesAt && now >= Date.parse(values.closesAt));
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
   const seen = new Set();
   for (const ballot of ballots) {
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
     try {
       ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      const actor = ballot.values.owner;
+      actor = ballot.values.owner;
       ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
       validateFields("ballot", ballot.values, true);
-      const latestTime = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      validateBallot(decision, ballot.values, actor, latestTime);
-      seen.add(actor);
-      if (ballot.values.withdrawn) { result.excluded++; continue; }
-      result.voters++;
-      for (const choice of ballot.values.choices) result.counts[choice]++;
-      result.ballots.push({ actor, choices: [...ballot.values.choices], otherText: ballot.values.otherText });
-    } catch { result.excluded++; }
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    // Withdrawn and malformed ballots count nothing, whatever the definition says.
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
   }
-  result.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  result.quorumMet = result.voters >= values.quorum;
-  return result;
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    // Explicit order (options, then Other): object keys would put numeric option IDs first.
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+  }
+  return tally;
+}
+// When voting ends, as every device computes it from the records it has: the stored deadline; under decision format 2,
+// while nobody or fewer voters than the quorum had voted by a deadline step (each valid ballot counted at its latest
+// change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
+// (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
+// `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
+// "empty", "quorum" or "").
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
+  while (at <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    // After the last ballot nothing changes any more: straight on to the first step after now.
+    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+// A decision's vote as every device computes it from the records it has (`ballots`: any list that holds its ballots);
+// nothing in it is ever written by itself. `phase` is "draft", "voting" (before `deadline`, or without one until the owner
+// ends it), "ended" (from `deadline` on) or "closed" (ended by its owner). `deadline` and `extensions` come from
+// voteDeadline, for a closed vote as it stood when its owner ended it. `tally` counts the ballots up to the deadline, and
+// `result` is its result. `outcome` is the owner's for a closed vote; for an ended one the top option of a single-choice
+// vote, or for a tie the choice of the tie-break that counts (`record.tiebreak`); a multiple-choice vote's result is its
+// counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
+// `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
+// a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
+// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
+// in milliseconds or a Date.
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
+  }
+  // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
+}
+// The options tied when voting ended, if it had ended by `time` (voteDeadline at that time); none otherwise.
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+}
+// When the current round of voting started: the latest event that set the status to open ("" when none did).
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+// A tie-break answers the vote as it stood after its last opening and its last definition change (any definition field:
+// a new deadline, quorum or voter list can change the tie too); a tiebreak flag counts only when written after both.
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+// The latest event of a history that wrote `field`, in causal order (an event after its parents; equal depths by
+// time), so events written in the same millisecond or by devices with different clocks never swap; null when none did.
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+// The tie-break that counts for a decision: the latest tiebreak flag by its tie-breaker (team.json's, else the
+// decision's owner) written after `tiebreakSince`, once voting had ended by the flag's own time, with one of the options
+// tied then. Each flag is checked at its own time, so the answer never depends on when a device loads. A flag that no
+// longer counts lets the tie-breaker record a new one. While the vote is open, a flag by anyone else is ignored with a
+// notice.
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    // Flags arrive earliest first, so the last valid one wins.
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
 }
 function parseDecisionBlock(source) {
   ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
@@ -443,9 +691,12 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
     this.adapter = adapter;
     this.actor = actor;
+    // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
+    // format 1, so format-2 data is read but never written.
+    this.team = typeof team === "function" ? team : () => null;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
@@ -489,6 +740,7 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
@@ -537,6 +789,8 @@ class Journal {
   async loadOnce() {
     const errors = [], load = ++this.loads;
     const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    // The team settings decide which tie-break flags count, so a change of them projects the flags again.
+    const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
     try {
       await this.readReceipts(errors, load, receipts, purged, hiddenBy);
@@ -545,23 +799,24 @@ class Journal {
       this.sweep(this.metaFiles, load, "meta");
       loose = await this.readLoose(errors, load);
       const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+        && snapshot.team === teamKey) {
         // Nothing changed on disk or in this session: the last complete projection stands.
         this.diagnostics = [];
         this.notes = [...notes, ...snapshot.notes];
         if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
         return;
       }
-      next = await this.assemble({ purged, flagged, packs, loose }, errors);
+      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
     // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
-    // warm topics, and a counter for an event file whose content changed in place.
+    // warm topics, the team settings, and a counter for an event file whose content changed in place.
     const ids = next?.events || new Map();
     let same = ids.size === this.lastIds.size;
     if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
     if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
     const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey])}`;
     this.diagnostics = errors;
     this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
@@ -571,7 +826,7 @@ class Journal {
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
@@ -769,7 +1024,7 @@ class Journal {
   }
   // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
   // are the same objects).
-  async assemble({ purged, flagged, packs, loose }, errors) {
+  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
     const cold = this.coldMaps(packs), warm = new Set();
     for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
     if (cold.byRecord.size) {
@@ -845,10 +1100,18 @@ class Journal {
       else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
+    let ballots = null;
+    const ballotsOf = (id) => {
+      if (!ballots) { ballots = new Map(); for (const [ballotKey, ballot] of records) if (ballot.kind === "ballot") { const owner = ballotKey.slice(7, 43); if (!ballots.has(owner)) ballots.set(owner, []); ballots.get(owner).push(ballot); } }
+      return ballots.get(id) || [];
+    };
     for (const [key, flags] of flagged) {
       const record = records.get(key);
+      if (!record) continue;
+      const archived = flags.find((flag) => flag.flag === "archived"), tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(record, flags, team, notes, ballotsOf(record.id)) : null;
       // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
+      if (archived || tiebreak) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}) });
     }
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
@@ -1014,7 +1277,48 @@ class Journal {
     return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
       warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
   }
-  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
+  // A decision patch as the team's decision format allows it. Under format 1 a definition change or a nonempty link list
+  // is refused, and an empty `links` that changes nothing is left out of the event, so builds that predate format 2
+  // keep loading it. A new option never reuses the ID of an option the decision had before, so a ballot for a removed
+  // option stays void instead of counting for a different answer.
+  decisionPatch(patch, previous) {
+    const format = this.teamSettings().decisionFormat, current = previous?.values || {};
+    let result = patch;
+    if (has(patch, "links") && format < DECISION_FORMAT) {
+      ensure(!patch.links.length && !fieldValue("decision", current, "links").length, EDITING_OFF);
+      result = { ...patch };
+      delete result.links;
+    }
+    if (!previous) return result;
+    // Resolving a conflict with one of its versions (for example two owner devices that ended a vote differently)
+    // writes no new definition, so it needs no format 2.
+    const versions = (field) => has(previous.conflicts, field) ? previous.conflicts[field].map((entry) => stable(entry.value)) : [stable(fieldValue("decision", current, field))];
+    const edits = DEFINITION.filter((field) => has(patch, field) && !versions(field).includes(stable(patch[field])));
+    if (edits.length) ensure(format >= DECISION_FORMAT, EDITING_OFF);
+    if (edits.includes("options")) {
+      const versions = has(previous.conflicts, "options") ? previous.conflicts.options.map((entry) => entry.value) : [current.options || []];
+      const kept = new Set(versions.flat().map((item) => item.id)), used = new Set(previous.history.flatMap((event) => Array.isArray(event.patch.options) ? event.patch.options.map((item) => item.id) : []));
+      ensure(patch.options.every((item) => kept.has(item.id) || !used.has(item.id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
+    }
+    return result;
+  }
+  // The time of the latest tiebreak flag that could count for a decision ("" when none): one by its tie-breaker, written
+  // after `tiebreakSince`. A flag by anyone else never moves the time of the owner's next event.
+  latestTiebreakAt(id) {
+    const record = this.records.get(`decision/${id}`);
+    if (!record) return "";
+    const breaker = this.teamSettings().tieBreaker || record.values.owner, since = tiebreakSince(record);
+    let latest = "";
+    for (const flag of this.flagged.get(`decision/${id}`) || []) if (flag.flag === "tiebreak" && flag.actor === breaker && flag.at > since && flag.at > latest) latest = flag.at;
+    return latest;
+  }
+  // The loaded ballots of a decision, not copied, for the tallies inside the journal.
+  decisionBallots(id) {
+    const ballots = [];
+    for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
+    return ballots;
+  }
+  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
     return this.serialize(async () => {
       await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
@@ -1024,6 +1328,8 @@ class Journal {
       ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       const previous = this.get(kind, id);
       ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
+      if (kind === "decision") patch = this.decisionPatch(patch, previous);
+      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
       if (expectedHeads !== undefined) {
         ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
@@ -1034,9 +1340,9 @@ class Journal {
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
+      validateRecord(kind, id, values);
       // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
-        "This decision is archived. Restore it before changing it, voting or commenting.");
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
         if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
@@ -1054,12 +1360,22 @@ class Journal {
         : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
       ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
       ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      const at = new Date().toISOString();
+      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
+      // The event's time comes after the newest event it answers, also when this device's clock is behind (and after
+      // `notBefore`): a reopening or a definition change after every tie-break of the vote that could count, so those
+      // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
+      // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
+      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
+      const ends = (time) => decision && !Object.keys(decision.conflicts).length ? voteDeadline(decision, this.decisionBallots(decision.id), format, time).deadline : undefined;
+      let ballotFloor = decision ? definitionChangedAt(decision) : "";
+      const deadline = ballotFloor ? ends(Date.now()) : "";
+      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
+      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        const decision = this.get("decision", values.decisionId);
         ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        validateBallot(decision, values, actor, at);
+        // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
+        validateBallot(decision, values, actor, at, ends(Date.parse(at)));
       }
       const requireRecord = (type, target) => {
         const record = this.get(type, target);
@@ -1288,6 +1604,43 @@ class Journal {
       return this.get(kind, id);
     });
   }
+  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2): a content-free flag
+  // naming the decision and one of the tied options, since only the owner writes the decision itself. Every device then
+  // computes the outcome from it (`record.tiebreak`, decisionState); nothing else is written. A recorded one that no
+  // longer counts (its choice is no longer tied, or the vote opened again or changed after it) leaves room for a new one.
+  // Its time follows the end of voting, the vote's last opening and definition change and every earlier tie-break that
+  // could count, also when this device's clock is behind.
+  tiebreak(id, choice, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
+      const team = this.teamSettings();
+      ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
+      const record = this.get("decision", id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(!record.archived, ARCHIVED);
+      ensure(!Object.keys(record.conflicts).length, "Decision has unresolved conflicts.");
+      ensure(actor === (team.tieBreaker || record.values.owner), "Only the tie-breaker can break this tie.");
+      const state = decisionState(record, this.decisionBallots(id), { team });
+      ensure(state.phase !== "closed", "Its owner has already ended this vote.");
+      ensure(state.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
+      ensure(state.result.kind === "single" && (state.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
+      ensure(state.waiting === "tiebreak", "This tie is already broken.");
+      const flag = { schema: VERSION, id: newId(), actor, at: stampAfter(tiebreakSince(record), this.latestTiebreakAt(id), Date.parse(state.deadline) - 1), flag: "tiebreak", entities: [["decision", id]], choice };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the tie-break.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get("decision", id);
+    });
+  }
   // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
   // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
@@ -1365,19 +1718,29 @@ class Journal {
     }
     return topics;
   }
-  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
-  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
-  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
+  // Loaded topics that may leave the loose files now, with their pack entry: a settled decision (a draft, one its owner
+  // ended, or one whose voting ended with a result or with counts, by decisionState), a thread whose root is resolved or
+  // soft-deleted (both without conflicts and untouched for the settle time) and a deletion older than its settle time that
+  // hides no unsettled decision. A decision whose voting ended by its deadline settles then (or when the tie-break that
+  // decided it was written), unless its last event is later. A topic with an event under the legacy root never qualifies.
   settledTopics(now, settle) {
-    const result = [];
+    const result = [], team = this.teamSettings();
     for (const [name, topic] of this.topicMap()) {
       const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
       if (events.some((event) => this.legacyIds.has(event.id))) continue;
       const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      // When a decision of the topic settled: "" for a draft or a closed vote (its last event counts), null while it is
+      // still voting or waits for someone.
+      const settled = (decision) => {
+        const state = decisionState(decision, records.filter((record) => record.kind === "ballot"), { team, now });
+        if (state.phase === "draft" || state.phase === "closed") return "";
+        if (state.phase !== "ended" || state.waiting) return null;
+        return state.decidedBy === "tiebreak" && decision.tiebreak.at > state.deadline ? decision.tiebreak.at : state.deadline;
+      };
       let owner, since = last, threshold = settle.topics, entry;
       if (topic.kind === "hidden") {
         const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
+        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
         owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
         entry = { kind: "hidden", id: topic.id, last, records: [] };
       } else {
@@ -1385,7 +1748,9 @@ class Journal {
         const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
         // A task's threads never leave the loose files: every device projects them into member task documents.
         if (topic.kind === "thread" && head.taskId) continue;
-        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
+        const ended = topic.kind === "decision" ? settled(this.records.get(`decision/${topic.id}`)) : "";
+        if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
+        if (ended > since) since = ended;
         owner = head.owner;
         entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
           : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
@@ -1598,6 +1963,7 @@ class Journal {
   }
 }
 
-module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
+module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
   STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };

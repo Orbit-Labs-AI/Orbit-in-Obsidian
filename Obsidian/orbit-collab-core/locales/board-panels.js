@@ -30,5 +30,8 @@ module.exports = {
   "Show older discussions": "显示更早的讨论",
   "Loading…": "正在加载…",
   "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
-  "Could not load this decision": "无法加载这项决策"
+  "Could not load this decision": "无法加载这项决策",
+  // Every decision linked to a task (task details and the card menu; decision format 2 links)
+  "Linked decisions": "关联决策",
+  "Decision: {title}": "决策：{title}"
 };

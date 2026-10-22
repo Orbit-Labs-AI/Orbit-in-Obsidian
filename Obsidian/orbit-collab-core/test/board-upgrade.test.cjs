@@ -337,10 +337,10 @@ test("permissions disable individual writes; task relations keep real IDs behind
   assert.equal(entry("pencil").disabled, true); assert.equal(entry("list-plus").disabled, true); assert.equal(card.draggable, false);
   assert.equal(card.querySelectorAll("input")[0].disabled, true);
   const editor = new Board.test.TaskEditorModal(f.plugin, null, { parentId: parent.id }); editor.onOpen();
-  assert.equal(editor.controls.parentId.value, parent.id); assert.equal(editor.controls.priority.parentNode.parentNode.parentNode.tagName, "FORM");
-  assert.deepEqual(editor.controls.permission.options.map(option => option.value), ["team", "participants", "owner"]);
+  assert.equal(editor.rawField("parentId"), parent.id); assert.equal(editor.fields.priority.el.parentNode.parentNode.parentNode.tagName, "FORM");
+  assert.deepEqual(editor.fields.permission.el.options.map(option => option.value), ["team", "participants", "owner"]);
   assert.equal(allText(editor.contentEl).includes(parent.id), false);
-  editor.controls.title.value = "New child";
+  editor.setField("title", "New child");
   assert.equal(editor.draft().parentId, parent.id);
   editor.onClose(); f.cleanup();
 });
@@ -394,38 +394,21 @@ test("Posts includes document and orphan topics, source/comment navigation, and 
   const root = comment("", "Ask @bob for a review", { documentId: id, anchor }); root.id = id;
   const f = await fixture({ tasks: [], comments: [root, comment(newId(), "Orphan discussion")] });
   const opened = [];
-  f.api.comments = { location: () => ({ status: "attached", path: anchor.path }), revision: () => ({ expectedTopicHeads: root.heads, expectedSourceHash: "a".repeat(64) }), canWrite: () => true, open: async (...args) => opened.push(args) };
+  f.api.comments = { location: () => ({ status: "attached", path: anchor.path }), revision: () => ({ expectedTopicHeads: root.heads, expectedSourceHash: "a".repeat(64) }), canWrite: () => true };
+  // A card and its title go to the thread's passage through Orbit Comments (no sidebar, no details page).
+  f.app.plugins.plugins["orbit-comments"].api.reveal = async (...args) => opened.push(args);
   f.view.mode = "posts"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 2);
   f.view.state.filters.assignee = "bob"; f.view.renderData();
   const row = f.view.board.querySelectorAll(".orbit-board-thread")[0]; assert.ok(row.textContent.includes("Document")); assert.ok(row.textContent.includes("Selected prose"));
-  icon(row, "panel-right-open").emit("click"); await tick(); row.querySelectorAll(".orbit-board-post-header")[0].emit("click"); await tick();
-  assert.deepEqual(opened.map(([topic, options]) => [topic, options?.source]), [[id, undefined], [id, true]]);
-  assert.equal(opened[0][1].anchor, row);
+  row.querySelectorAll(".orbit-board-post-open")[0].emit("click"); await tick(); row.emit("click"); await tick();
+  assert.deepEqual(opened, [[id], [id]]);
   f.view.state.filters.query = "not present"; f.view.renderData(); assert.equal(f.view.board.querySelectorAll(".orbit-board-thread").length, 0); f.cleanup();
 });
 
 const Comments = loadLocal(path.join(__dirname, "../../orbit-comments/src/plugin.js"), {
   ...host, MarkdownRenderChild: class extends Component { constructor(container) { super(); this.containerEl = container; } },
   ItemView: class extends Component { registerEvent(ref) { this.register(() => this.app.workspace.offref(ref)); } },
-}, { overrides: require("./comment-dom.cjs").cm, append: "\nmodule.exports.test = { CommentsView };" });
-
-test("Comments sidebar keeps drafts across refresh/filter/provider reload and discards them only on close", async () => {
-  const id = newId(), root = comment("", "Saved document comment", { documentId: id, anchor: { path: "Notes/Prose.md", quote: "Selected" } }); root.id = id;
-  const f = await fixture({ tasks: [], comments: [root] });
-  const anchor = { path: "Notes/Prose.md", quote: "Selected", documentHash: "a".repeat(64) }, posts = [];
-  f.api.comments = { version: 1, revision: () => ({ expectedTopicHeads: root.heads, expectedSourceHash: anchor.documentHash }), canWrite: () => true,
-    query: ({ path }) => !path || path === anchor.path ? [{ kind: "document", id, record: root, source: { path: anchor.path, status: "attached" }, originalPath: anchor.path }] : [],
-    add: async args => { posts.push(args); return root; } };
-  const plugin = new Comments(); plugin.app = f.app; plugin.active = true;
-  const view = new Comments.test.CommentsView({}, plugin); view.app = f.app; view.contentEl = f.app.document.createElement("div"); view.load(); await view.onOpen();
-  view.stage(anchor, f.api, "alice"); view.editor.input.value = "Unsent new comment";
-  const input = view.list.querySelectorAll("textarea")[0]; input.value = "Unsent reply"; input.emit("input"); input.focus();
-  view.refresh(); assert.equal(view.list.querySelectorAll("textarea")[0], input); assert.equal(input.value, "Unsent reply");
-  f.app.plugins.plugins["orbit-identity"].api = { ...f.api }; await view.submit(); assert.equal(posts.length, 0); assert.equal(view.editor.input.value, "Unsent new comment");
-  view.path = "Another.md"; view.refresh(); view.path = anchor.path; view.refresh(); assert.equal(view.list.querySelectorAll("textarea")[0].value, "Unsent reply");
-  view.stage(anchor, f.app.plugins.plugins["orbit-identity"].api, "alice"); await view.submit(); assert.equal(posts.length, 1); assert.equal(posts[0].expectedSourceHash, anchor.documentHash);
-  assert.equal(view.editor.input.value, ""); await view.onClose(); view.unload(); assert.equal(view.drafts.size, 0); assert.equal(view.contentEl.children.length, 0); f.cleanup();
-});
+}, { overrides: require("./comment-dom.cjs").cm });
 
 test("shared document discussion uses explicit topic/parent/source revisions and keeps a failed draft", async () => {
   const id = newId(), root = comment("", "Saved", { documentId: id, anchor: { path: "Notes/Prose.md", quote: "Selected" } }); root.id = id;
@@ -465,9 +448,9 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
   await plugin.onload();
-  assert.deepEqual(commands.map(command => command.id), ["open-comments", "comment-document", "comment-selection", "toggle-margin"]);
+  assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
-  assert.ok(plugin.editorExtension); assert.deepEqual(commands[2].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
+  assert.ok(plugin.editorExtension); assert.deepEqual(commands[1].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
   plugin.updateBubbles(); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   const section = f.app.document.createElement("div"); let child;
   plugin.processor(section, { sourcePath: markdownView.file.path, getSectionInfo: () => ({ text: "Source", lineStart: 0, lineEnd: 0 }), addChild(value) { child = value; value.onload(); } });

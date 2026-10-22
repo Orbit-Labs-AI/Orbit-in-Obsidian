@@ -47,10 +47,50 @@ function keyScope(app, el) {
   return pop;
 }
 
+// Base look, injected once per document so every host (Board and Decisions dialogs, comment threads) gets the same
+// editor even when the plugin that styles comments is disabled. The editor grows with its text up to
+// --orbit-live-editor-max (options.maxHeight), then scrolls.
+const CSS = `
+.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
+.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
+.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
+.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }
+.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
+.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
+.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
+.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
+`;
+const styled = new WeakSet();
+function ensureStyles(doc) {
+  if (!doc?.head || styled.has(doc)) return;
+  styled.add(doc);
+  if (doc.getElementById("orbit-live-editor-style")) return;
+  const style = doc.createElement("style");
+  style.id = "orbit-live-editor-style"; style.textContent = CSS;
+  // First in <head>, so plugin stylesheets that style the editor further still win.
+  doc.head.insertBefore(style, doc.head.firstChild);
+}
+
 function container(parent, options, kind) {
+  ensureStyles(parent.ownerDocument);
   const el = parent.ownerDocument.createElement("div");
   el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
+  if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);
+  if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
   parent.appendChild(el); return el;
+}
+// Escape that a popup inside the editor already used (the link or @ suggestion, which Obsidian handles on window
+// capture and prevents) must not also close the surrounding form or dialog.
+function watchEscape(el) {
+  let used = false;
+  el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
+  return () => { const value = used; used = false; return value; };
 }
 
 function nativeEditor(app, parent, options, Base) {
@@ -69,7 +109,8 @@ function nativeEditor(app, parent, options, Base) {
     try { editor?.destroy(); } catch { /* Partially constructed editor. */ }
     el.remove();
   };
-  const key = callback => view => { if (!callback || view?.composing) return false; callback(); return true; };
+  const escapeUsed = watchEscape(el);
+  const key = (callback, escape = false) => view => { if (!callback || view?.composing || (escape && escapeUsed())) return false; callback(); return true; };
   class OrbitLiveEditor extends Base {
     onUpdate(update, changed) {
       super.onUpdate(update, changed);
@@ -81,7 +122,7 @@ function nativeEditor(app, parent, options, Base) {
       if (options.placeholder && placeholder) extensions.push(placeholder(options.placeholder));
       extensions.push(Prec.highest(keymap.of([
         { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
-        { key: "Escape", run: key(options.onEscape), preventDefault: true, stopPropagation: true },
+        { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
       ])));
       return extensions;
     }
@@ -153,7 +194,7 @@ function fallbackEditor(app, parent, options) {
   input.addEventListener("keydown", event => {
     if (composing || event.isComposing || event.keyCode === 229) return;
     const submit = event.key === "Enter" && (event.metaKey || event.ctrlKey) && options.onSubmit;
-    const escape = event.key === "Escape" && options.onEscape;
+    const escape = event.key === "Escape" && options.onEscape && !event.defaultPrevented;
     if (!submit && !escape) return;
     event.preventDefault(); event.stopPropagation?.();
     (submit ? options.onSubmit : options.onEscape)();
@@ -174,14 +215,28 @@ function fallbackEditor(app, parent, options) {
 }
 
 // options: { value, placeholder, sourcePath (string | () => string), owner (loaded Component),
-// onChange(text), onSubmit(), onEscape(), className, inputClass, previewClass, rows, native }.
+// onChange(text), onSubmit() (Mod+Enter), onEscape() (Escape, unless a popup inside the editor took it), className,
+// inputClass, previewClass, rows, native, maxHeight / minHeight (CSS lengths; the editor grows up to maxHeight, then
+// scrolls), autofocus }. The editor is disposed with `owner` (a dialog's render owner disposes it on close).
+// Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
+// composing, disabled (get/set), destroy() }.
 function createLiveEditor(app, parent, options = {}) {
   if (!options.owner || typeof options.owner.addChild !== "function") throw new Error("Invalid discussion context.");
   const Base = options.native === false ? null : markdownEditorClass(app);
   let editor = null;
   if (Base) { try { editor = nativeEditor(app, parent, options, Base); } catch { editor = null; } }
   editor ||= fallbackEditor(app, parent, options);
+  // A disabled editor keeps its text visible but takes no input (read-only dialogs, a save in progress).
+  let disabled = false;
+  Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
+    disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
+    if (!editor.native) editor.input.disabled = disabled;
+  } });
   options.owner.register?.(() => editor.destroy());
+  if (options.autofocus) {
+    const win = parent.ownerDocument.defaultView || globalThis;
+    (win.requestAnimationFrame || (callback => setTimeout(callback, 0)))(() => { if (editor.el.isConnected && !disabled) editor.focus(); });
+  }
   return editor;
 }
 module.exports = { createLiveEditor, markdownEditorClass, SUBMIT_SHORTCUT, PREVIEW_DELAY };

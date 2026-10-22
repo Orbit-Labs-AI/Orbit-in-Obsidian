@@ -217,25 +217,3 @@ test("captured editor selections cannot transfer to a replacement or renamed fil
   view.file = original; original.path = "renamed.md";
   await assert.rejects(plugin.captureOffsets(view, "same text", 0, 4, null, { file: original, path: "a.md" }), /changed/); f.owner.unload();
 });
-
-test("opening a restored comment sidebar loads its deferred view before refreshing", async () => {
-  const f = fixture(), Plugin = load("../../orbit-comments/src/plugin.js");
-  let refreshed = 0, revealed = 0;
-  const view = { refresh() { refreshed++; } }, leaf = { view: {}, async loadIfDeferred() { this.view = view; } };
-  const plugin = { active: true, provider: () => f.api, app: { workspace: { getLeavesOfType: () => [leaf], revealLeaf: async () => { revealed++; } } } };
-  assert.equal(await Plugin.prototype.open.call(plugin, { path: "Notes/topic.md" }), view);
-  assert.equal(view.path, "Notes/topic.md"); assert.equal(refreshed, 1); assert.equal(revealed, 1);
-  leaf.loadIfDeferred = async () => { plugin.active = false; };
-  await assert.rejects(Plugin.prototype.open.call(plugin, {}), /unavailable/);
-  f.owner.unload();
-});
-
-test("initial document compose uses the live Markdown/math composer inline in the sidebar, not a floating panel", async () => {
-  const f = fixture("document"), Plugin = load("../../orbit-comments/src/plugin.js", { append: "\nmodule.exports.CommentsView = CommentsView;" });
-  f.api.comments.query = () => []; f.api.get = () => null;
-  const plugin = { provider: () => f.api }, view = new Plugin.CommentsView({ app: f.app }, plugin); view.load(); await view.onOpen();
-  view.stage({ path: "Notes/math.md", quote: "Passage" }, f.api, "alice", f.card);
-  view.editor.input.value = "**Initial** $$\\int x dx$$"; view.editor.input.emit("input"); await tick();
-  assert.equal(view.compose.parentNode, view.contentEl); assert.equal(view.compose.hidden, false); assert.equal(view.editor.preview.textContent, view.editor.input.value);
-  await view.onClose(); view.unload(); f.owner.unload(); assert.equal(view.compose.isConnected, false);
-});

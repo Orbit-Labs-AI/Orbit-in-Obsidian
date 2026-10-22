@@ -46,18 +46,20 @@ test("anchors retain UTF-16 offsets, normalized line endings, context and exact 
   const text = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""), from = text.indexOf("😀"), to = from + "😀 target".length;
   const anchor = captureAnchor("Notes/a.md", raw, { from, to });
   assert.equal(anchor.quote, "😀 target"); assert.equal(anchor.documentHash, md.digest(raw));
-  assert.deepEqual(resolveAnchor(anchor, raw), { status: "attached", from, to, line: 1 });
+  assert.deepEqual(resolveAnchor(anchor, raw), { status: "attached", from, to, line: 1, exact: true, quote: "😀 target" });
   assert.throws(() => captureAnchor("private/a.md", raw), /Invalid/);
   assert.throws(() => captureAnchor("Notes/a.md", "x".repeat(5000), { from: 0, to: 5000 }), /Invalid/);
 });
 
-test("drift is detached on missing/changed context and ambiguous on duplicate quote, never nearest-match", () => {
+test("drift follows the passage through edits around and inside it, is ambiguous on identical copies and detached when gone", () => {
   const raw = `${"a".repeat(80)}target${"b".repeat(80)}`;
-  const anchor = captureAnchor("Notes/a.md", raw, { from: 80, to: 86 });
-  assert.equal(resolveAnchor(anchor, `New heading\n${raw}`).status, "attached");
-  assert.equal(resolveAnchor(anchor, raw.replace("target", "gone")).status, "detached");
-  assert.equal(resolveAnchor(anchor, raw.replace("atarget", "xtarget")).status, "detached");
-  assert.equal(resolveAnchor(anchor, `${raw}\ntarget`).status, "ambiguous");
+  const anchor = captureAnchor("Notes/a.md", raw, { from: 80, to: 86 }), quoted = text => { const r = resolveAnchor(anchor, text); return r.status === "attached" ? text.slice(r.from, r.to) : r.status; };
+  assert.equal(quoted(`New heading\n${raw}`), "target");
+  assert.equal(quoted(raw.replace("target", "gone")), "gone");
+  assert.equal(quoted(raw.replace("atarget", "xtarget")), "target");
+  assert.equal(quoted(`${raw}\ntarget`), "target");
+  assert.equal(quoted(`${raw}\n${raw}`), "ambiguous");
+  assert.equal(quoted("Something else entirely."), "detached");
 });
 
 test("plain safe-vault Markdown is indexed automatically without task syntax or source writes", async () => {
@@ -156,12 +158,12 @@ test("journal remains backward compatible but rejects cross-topic document repli
   const record = project("comment", legacy.entityId, [legacy]); assert.equal(record.values.documentId, ""); assert.equal(record.values.resolved, false); f.comments.dispose();
 });
 
-test("source navigation keeps the sidebar and never jumps to duplicate or unsafe passages", async () => {
+test("source navigation opens duplicates at the last known line and never opens unsafe passages", async () => {
   const f = fixture(), first = await root(f), opened = [];
   f.app.workspace.getLeaf = mode => { assert.equal(mode, "tab"); return { openFile: async (file, options) => opened.push({ path: file.path, ...options }) }; };
   await f.comments.open(first.id, { source: true }); assert.equal(opened[0].eState.line, 1);
-  f.put("Notes/a.md", f.files.get("Notes/a.md") + "\nA selected passage"); await f.workspace.scan();
-  await f.comments.open(first.id, { source: true }); assert.equal(f.comments.location(first.id).status, "ambiguous"); assert.equal(opened[1].eState.line, 0);
+  f.put("Notes/a.md", f.files.get("Notes/a.md").repeat(2)); await f.workspace.scan();
+  await f.comments.open(first.id, { source: true }); assert.equal(f.comments.location(first.id).status, "ambiguous"); assert.equal(opened[1].eState.line, 1);
   f.rename("Notes/a.md", "private/a.md"); await f.workspace.scan();
   await assert.rejects(f.comments.open(first.id, { source: true }), /unavailable/); assert.equal(opened.length, 2); f.comments.dispose();
 });

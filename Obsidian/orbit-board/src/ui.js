@@ -2,6 +2,7 @@
 
 // Shared Board constants and DOM/format helpers used by several panels and modals.
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
+const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t } = require("../../orbit-collab-core/i18n");
 const { PRIORITIES } = require("./core");
@@ -18,7 +19,7 @@ const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "
 const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
 const STATUS_LABELS = {
   backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review",
-  done: "Done", canceled: "Canceled",
+  done: "Done", canceled: "Canceled", archived: "Archived",
 };
 const DEFAULT_TASK = {
   title: "", description: "", status: "todo", assignee: "", priority: "none",
@@ -144,6 +145,15 @@ function richText(record, full = false) {
   const text = full ? record.source?.text || record.values.description || record.values.title : record.values.title;
   return String(text || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "");
 }
+// A source block (a mention, an inline todo line) rendered on its own as it reads in its note (R7): the indentation a
+// nested item or continuation has in the note is removed, so it never turns into a code block, and code fences and $$
+// math keep both delimiters. Orbit markers stay out.
+function sourceMarkdown(record) {
+  const text = record?.source?.text;
+  if (typeof text !== "string" || !text.trim()) return richText(record, true);
+  const source = normalize(text);
+  return displayLines(source.split("\n"), [...new Set(blocks(source).map(block => block.type))]) || richText(record, true);
+}
 function renderMarkdown(app, parent, text, sourcePath, owner) {
   const target = element(parent, "div", "orbit-board-rich markdown-rendered");
   void Promise.resolve(MarkdownRenderer.render(app, text || "", target, sourcePath || "", owner)).then(() => tidyMentions(target), () => {
@@ -243,13 +253,17 @@ function hasOnlyUnregisteredAssignees(task, members) {
 function matches(task, state, actor) {
   const value = task.values;
   const f = state.filters;
-  if (conflicted(task) || (!state.includeArchived && value.archived)) return false;
+  // Archived is a status: the status filter's Archived lists only archived tasks; other views hide them unless
+  // Include archived (a device-local choice) is on.
+  if (conflicted(task)) return false;
+  if (f.status === "archived") { if (!value.archived) return false; }
+  else if (!state.includeArchived && value.archived) return false;
   const assigned = task.assignees || (value.assignee ? [value.assignee] : []);
   if (f.assignee === "@me" && (!actor || (!assigned.includes(actor) && (assigned.length || value.owner !== actor)))) return false;
   if (f.assignee === "@unassigned" && assigned.length) return false;
   if (f.assignee && !f.assignee.startsWith("@") && !assigned.includes(f.assignee)) return false;
   for (const key of ["status", "priority", "project", "cycle"]) {
-    if (f[key] && value[key] !== f[key]) return false;
+    if (f[key] && !(key === "status" && f.status === "archived") && value[key] !== f[key]) return false;
   }
   if (f.label && !(value.labels || []).includes(f.label)) return false;
   const query = f.query.trim().toLocaleLowerCase();
@@ -320,7 +334,7 @@ function renderConflicts(parent, record, snapshot) {
 module.exports = {
   VIEW_TYPE, DRAG_TYPE, OTHER_ASSIGNEES, TASK_FIELDS, CORE_STATUSES, PERMISSION_LABELS, FILTER_FIELDS, STATUS_LABELS, DEFAULT_TASK,
   element, button, asyncButton, iconButton, input, options, select, property, titleCase, conflicted, same, copy, display, short, dateTime,
-  taskTitle, friendly, sourceLabel, richText, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
+  taskTitle, friendly, sourceLabel, richText, sourceMarkdown, renderMarkdown, recordEntries, fieldLabel, fieldValue, canWriteTask, hierarchy, emptyFilters,
   memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, rank, compareTasks, between, nextRank, changedFields, assertUnchanged,
   renderConflicts,
 };

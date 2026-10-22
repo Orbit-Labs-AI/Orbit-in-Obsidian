@@ -41,4 +41,20 @@ body .orbit-board-post .orbit-discussion button.orbit-ui-btn.orbit-discussion-st
   .orbit-board-post-header { grid-template-columns: auto minmax(0, 1fr) auto; }
   .orbit-board-post-meta { grid-column: 2 / -1; grid-row: 2; }
 }
+/* Groups by document (like Mentions): headers stick below the filter bar; cards follow document order. */
+.orbit-board-posts-bar { flex-wrap: wrap; row-gap: 6px; }
+.orbit-board button.orbit-board-posts-here { display: inline-flex; align-items: center; gap: 6px; }
+.orbit-board-posts-here .orbit-board-glyph svg { width: 13px; height: 13px; }
+.orbit-board-posts > .orbit-board-post-group { min-width: 0; }
+.orbit-board-post-group > .orbit-board-group-header.orbit-board-sticky { top: calc(var(--orbit-board-posts-bar, 44px) - 2px); z-index: 2; }
+.orbit-board-posts-group-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px; }
+.orbit-board-posts-group-body > .orbit-board-post.orbit-ui-card { width: auto; padding-bottom: 7px; border: 1px solid var(--orbit-ui-border); }
+.orbit-board-posts-group-body > .orbit-board-post.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
+.orbit-board-post.is-link { cursor: pointer; }
+.orbit-board-post.is-resolved .orbit-board-post-passage { opacity: .7; }
+/* The passage reads like the note: a quote bar, the note's own Markdown rendering (math, code, lists), clamped. */
+.orbit-board-post-passage { max-height: 9.5em; margin: 6px 0 2px; padding: 2px 0 2px 10px; overflow: hidden; border-inline-start: 3px solid hsla(var(--interactive-accent-hsl), .45);
+  color: var(--text-normal); font-size: 13.5px; line-height: 1.55; }
+.orbit-board-post-passage .orbit-board-rich > :first-child { margin-top: 0; }
+.orbit-board-post-passage .orbit-board-rich > :last-child { margin-bottom: 0; }
 /* End Discussions tab */

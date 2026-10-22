@@ -32,19 +32,25 @@ function threadOwners(api) {
   for (const record of comments) { const entry = result.get(record.values.documentId); if (entry && !entry.resolved && !record.values.deleted && !conflicted(record)) entry.owners.add(record.values.owner); }
   return new Map([...result].map(([id, entry]) => [id, { resolved: entry.resolved, owners: [...entry.owners] }]));
 }
-// Display anchors of the threads on `path` at `rawHash`: proven `attached` offsets (BOM-stripped, LF), or
-// `pending` while the service rechecks a changed source. Pending entries carry no offsets; a caller may keep
-// its previously proven range for display only. Capture and writes never use these values.
+// Display anchors of the threads on `path` at `rawHash` (offsets BOM-stripped, LF): `attached` with offsets (`exact`
+// when a stored basis matched this very text; `deleted` for the place of a deleted passage, from === to), `ambiguous`
+// or `detached` without offsets, or `pending` while the service rechecks a changed source. An editor that followed the
+// text keeps its own mapped range for anything not exact (editor-extension.js). Capture and writes never use these.
 function documentAnchors(api, path, rawHash) {
   if (!api?.comments?.documents().some(doc => doc.path === path && doc.documentHash === rawHash)) return [];
   return [...threadOwners(api)].flatMap(([topicId, { resolved, owners }]) => {
     const location = api.comments.location(topicId);
-    if (location.status === "attached" && location.path === path && location.documentHash === rawHash && location.to > location.from) return [{ topicId, status: "attached", from: location.from, to: location.to, resolved, owners }];
-    return location.status === "pending" && location.path === path ? [{ topicId, status: "pending", from: null, to: null, resolved, owners }] : [];
+    if (location.path !== path) return [];
+    if (location.status === "pending") return [{ topicId, status: "pending", from: null, to: null, exact: false, deleted: false, resolved, owners }];
+    if (location.documentHash !== rawHash) return [];
+    if (location.status === "attached" && Number.isInteger(location.from) && (location.to > location.from || location.deleted)) {
+      return [{ topicId, status: "attached", from: location.from, to: location.to, exact: location.exact !== false, deleted: Boolean(location.deleted), resolved, owners }];
+    }
+    return ["ambiguous", "detached"].includes(location.status) ? [{ topicId, status: location.status, from: null, to: null, exact: false, deleted: false, resolved, owners }] : [];
   });
 }
 function attachedRanges(api, path, rawHash) {
-  return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved)
+  return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.to > anchor.from)
     .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
 }
 // Strict mapping: a rendered section's complete text must equal its source.

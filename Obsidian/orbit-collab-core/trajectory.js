@@ -1,12 +1,16 @@
 "use strict";
 // Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
-// of a decision, and the review trajectory, a Git-graph-like history of one reviewed page built from Identity's
-// api.reviews.timeline(). Contract (kept stable): openTrajectory(app, path) opens the view and resolves once it is shown;
-// renderTrajectory(parent, timeline, options) draws it inline and returns a cleanup function.
-// Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin runs. Only obsidian
-// and i18n are imported, so any plugin can bundle this module without the comment editor.
+// of a decision, and the Git-graph-like history that reviews and decisions share. A review trajectory is one reviewed
+// page's history from Identity's api.reviews.timeline(); a decision history is one decision's from decisionTimeline().
+// Contract (kept stable): openTrajectory(app, path) opens a page's review trajectory and resolves once it is shown;
+// renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
+// returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
+// opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
+// runs (Decisions adds the decision node variants). Only obsidian, i18n and core (the computed vote state) are
+// imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("./i18n");
+const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = require("./core");
 
 // Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -151,8 +155,10 @@ function svg(parent, tag, attributes = {}, className = "") {
 
 // Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
 // commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
+// A decision's timeline is already in order.
 function historyOf(timeline) {
   const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
+  if (timeline?.kind === "decision") return events;
   const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [];
   for (const event of events) {
     if (event.type === "state" && commits.has(event.sha)) continue;
@@ -167,11 +173,12 @@ function historyOf(timeline) {
   return ordered;
 }
 // Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
-// reopened review) starts the next one. Numbers end at the page's current round when history was cut short.
-function roundsOf(events, current = 0) {
+// reopened review) starts the next one; in a decision, reopened voting does. Numbers end at the page's current round
+// when history was cut short.
+function roundsOf(events, current = 0, kind = "review") {
   let round = 1;
   const rounds = events.map(event => {
-    if (event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
+    if (kind === "decision" ? event.type === "reopened" : event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
     return round;
   });
   // The commit that recorded such a change opens the round with it.
@@ -186,25 +193,36 @@ function edgePath(x1, y1, x2, y2) {
   const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
   return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
 }
+// Decision history events (decisionTimeline): steps draw as squares (like the review decision's), edits as dots (like
+// commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
+const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
+  tiebreak: "tiebreak" });
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links"]);
+
 // Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
-// speech glyph and decision square.
+// speech glyph, computed clock and decision square.
 function drawNode(group, event) {
   const mark = svg(group, "g", {}, "orbit-trajectory-mark");
   if (event.type === "commit" && event.assisted) {
     svg(mark, "circle", { r: 7.5 }, "orbit-trajectory-ring");
     svg(mark, "path", { d: "M0 -4.6C.5 -1.4 1.4 -.5 4.6 0C1.4 .5 .5 1.4 0 4.6C-.5 1.4 -1.4 .5 -4.6 0C-1.4 -.5 -.5 -1.4 0 -4.6Z" }, "orbit-trajectory-spark");
-  } else if (event.type === "commit") svg(mark, "circle", { r: 5 }, "orbit-trajectory-dot");
+  } else if (event.type === "commit" || DECISION_EDITS.has(event.type)) svg(mark, "circle", { r: 5 }, "orbit-trajectory-dot").dataset.change = DECISION_EDITS.has(event.type) ? event.type : "";
   else if (event.type === "state") {
     svg(mark, "circle", { r: 8 }, `orbit-trajectory-state${event.unsynced ? " is-unsynced" : ""}`).dataset.state = event.to || "";
     if (!event.unsynced) svg(mark, "circle", { r: 2.6 }, "orbit-trajectory-core");
-  } else if (event.type === "verdict") {
-    svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 1.6, transform: "rotate(45)" }, "orbit-trajectory-diamond").dataset.choice = event.choice || "withdrawn";
+  } else if (event.type === "verdict" || event.type === "ballot") {
+    const choice = event.type === "ballot" ? event.change === "withdrawn" ? "withdrawn" : "ballot" : event.choice || "withdrawn";
+    svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 1.6, transform: "rotate(45)" }, "orbit-trajectory-diamond").dataset.choice = choice;
   } else if (event.type === "comment") {
     svg(mark, "circle", { r: 7 }, "orbit-trajectory-bubble");
     for (const x of [-2.6, 0, 2.6]) svg(mark, "circle", { cx: x, cy: 0, r: 1 }, "orbit-trajectory-speech");
+  } else if (event.computed) {
+    svg(mark, "circle", { r: 6.5 }, "orbit-trajectory-clock");
+    svg(mark, "path", { d: "M0 -3.6V0H2.8" }, "orbit-trajectory-hand");
   } else {
     const square = svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.2 }, "orbit-trajectory-square");
-    square.dataset.step = event.step || ""; square.dataset.outcome = event.outcome || "";
+    square.dataset.step = DECISION_STEPS[event.type] || event.step || ""; square.dataset.outcome = event.type === "decision" ? event.outcome || "" : "";
+    if (event.result) square.dataset.result = event.result;
   }
   return mark;
 }
@@ -213,6 +231,61 @@ function outcomeChip(parent, choice) {
   const node = el(parent, "span", "orbit-ui-chip", t(VERDICT_LABELS[choice] || choice));
   node.dataset.tone = VERDICT_TONES[choice] || "gray";
   return node;
+}
+function toneChip(parent, text, tone) {
+  const node = el(parent, "span", "orbit-ui-chip", text);
+  node.dataset.tone = tone;
+  return node;
+}
+
+// Decision history rows: what changed, field by field ("Question: A → B", "Options: +C −B", "Deadline: … → …").
+const DECISION_VERBS = Object.freeze({ created: "Created the decision", started: "Started voting", ended: "Ended voting", outcome: "Recorded the outcome",
+  reopened: "Reopened voting", archived: "Archived the decision", context: "Changed the context", definition: "Changed the vote", settings: "Changed the settings", links: "Changed the links" });
+const FIELD_LABELS = Object.freeze({ title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters",
+  quorum: "Quorum", closesAt: "Deadline", priority: "Priority", taskId: "Linked task", permission: "Permission", editors: "Editors", links: "Links" });
+const PRIORITY_NAMES = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
+const PERMISSION_NAMES = Object.freeze({ team: "Team", participants: "Participants and editors", owner: "Owner only" });
+function shortText(value, limit = 40) {
+  const text = plain(value, limit + 1);
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+function peopleChange(api, from = [], to = [], everyone = false) {
+  const name = login => `@${memberName(api, login)}`;
+  if (everyone && (!from.length || !to.length)) return `${from.length ? from.map(name).join(" ") : t("All identified members")} → ${to.length ? to.map(name).join(" ") : t("All identified members")}`;
+  return [...to.filter(login => !from.includes(login)).map(login => `+${name(login)}`), ...from.filter(login => !to.includes(login)).map(login => `−${name(login)}`)].join(" ");
+}
+// Options by ID: a new ID is added, a missing one removed, a kept one with new wording reworded.
+function optionsChange(from = [], to = []) {
+  const before = new Map(from.map(item => [item.id, item.label])), after = new Map(to.map(item => [item.id, item.label])), parts = [];
+  for (const [id, label] of after) {
+    if (!before.has(id)) parts.push(`+${shortText(label, 24)}`);
+    else if (before.get(id) !== label) parts.push(`${shortText(before.get(id), 20)} → ${shortText(label, 20)}`);
+  }
+  for (const [id, label] of before) if (!after.has(id)) parts.push(`−${shortText(label, 24)}`);
+  return parts.join(" ");
+}
+function fieldValue(field, value, api) {
+  if (field === "title") return shortText(value) || "…";
+  if (field === "mode") return t(value === "multiple" ? "Multiple choices" : "Single choice");
+  if (field === "allowOther") return t(value ? "Yes" : "No");
+  if (field === "quorum") return value ? String(value) : t("No minimum");
+  if (field === "closesAt") return value ? exactTime(Date.parse(value)) : t("No deadline");
+  if (field === "priority") return t(PRIORITY_NAMES[value || "none"] || String(value));
+  if (field === "permission") return t(PERMISSION_NAMES[value || "team"] || String(value));
+  if (field === "taskId") {
+    if (!value) return t("None");
+    let title = "";
+    try { title = api?.get?.("task", value)?.values?.title || ""; } catch { title = ""; }
+    return shortText(title || t("Linked task unavailable"), 30);
+  }
+  return String(value ?? "");
+}
+function changeText(change, api) {
+  const field = t(FIELD_LABELS[change.field] || change.field);
+  if (change.field === "options") return t("{field}: {changes}", { field, changes: optionsChange(change.from, change.to) });
+  if (change.field === "eligible" || change.field === "editors") return t("{field}: {changes}", { field, changes: peopleChange(api, change.from, change.to, change.field === "eligible") });
+  if (change.field === "links") return t("{field}: {from} → {to}", { field, from: String(change.from?.length || 0), to: String(change.to?.length || 0) });
+  return t("{field}: {from} → {to}", { field, from: fieldValue(change.field, change.from, api), to: fieldValue(change.field, change.to, api) });
 }
 // Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
 // resolve to a short confirmation shown in place of the time.
@@ -256,6 +329,47 @@ function describe(row, event, context) {
     else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
     return { hint: "Open decision", icon: "chevron-right", action: decision() };
   }
+  // The tie-breaker's record. Computed steps: a deadline that nobody (or too few) had answered moving 3 days, and the
+  // end at the effective deadline with what it left (the result, a tie, or no result).
+  if (event.type === "tiebreak") { verb(t("Broke the tie: {option}", { option: shortText(event.label, 30) })); return {}; }
+  if (event.type === "extended") {
+    const steps = event.steps || [], date = exactTime(Date.parse(event.until)), quorum = event.reason === "quorum";
+    if (steps.length > 1) {
+      verb(t(quorum ? "Too few voters by the deadline: extended {count} times, to {date}" : "No votes by the deadline: extended {count} times, to {date}", { count: steps.length, date }));
+      // Each step's deadline and the one it moved to.
+      row.title = steps.map(item => `${exactTime(item.at)} → ${exactTime(Date.parse(item.until))}`).join("\n");
+    } else verb(t(quorum ? "Too few voters by the deadline: extended to {date}" : "No votes by the deadline: extended to {date}", { date }));
+    return {};
+  }
+  if (event.type === "deadline") {
+    verb(t("Voting ended at the deadline"));
+    if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    else if (event.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: event.name }), "orange");
+    else if (event.tied) toneChip(what, t("Tied"), "gray");
+    else if (event.waiting === "owner") toneChip(what, t(event.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
+    return {};
+  }
+  if (Object.hasOwn(DECISION_STEPS, event.type)) {
+    verb(t(event.type === "created" && event.open ? "Created and started voting" : DECISION_VERBS[event.type]));
+    // The result: a single choice's outcome, or a multiple choice's final counts.
+    if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
+    return {};
+  }
+  if (DECISION_EDITS.has(event.type)) {
+    verb(t(DECISION_VERBS[event.type]));
+    el(what, "span", "orbit-trajectory-subject", event.type === "context" ? event.text || "…" : (event.changes || []).map(change => changeText(change, api)).join(" · "));
+    return {};
+  }
+  if (event.type === "ballot") {
+    verb(t(event.change === "withdrawn" ? "Withdrew the vote" : event.change === "changed" ? "Changed their vote" : "Vote"));
+    const labels = event.change === "withdrawn" ? [] : event.labels || [];
+    for (const label of labels.slice(0, 3)) toneChip(what, shortText(label, 24), "gray");
+    if (labels.length > 3) el(what, "span", "orbit-trajectory-note", `+${labels.length - 3}`);
+    return {};
+  }
   verb(t(event.reply ? "Reply" : "Comment"));
   el(what, "span", "orbit-trajectory-subject", plain(event.text) || "…");
   if (event.resolved) el(what, "span", "orbit-ui-chip", t("Resolved")).dataset.tone = "green";
@@ -263,11 +377,14 @@ function describe(row, event, context) {
   return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
 }
 
-// Legend glyphs reuse the node shapes in a neutral color.
-function legend(parent) {
+// Legend glyphs reuse the node shapes in a neutral color; the computed clock only when a row shows it.
+function legend(parent, kind = "review", computed = false) {
   const list = el(parent, "div", "orbit-trajectory-legend");
-  for (const [label, event] of [["Commit", { type: "commit" }], ["Agent commit", { type: "commit", assisted: true }], ["Status change", { type: "state", to: "pending" }],
-    ["Vote", { type: "verdict", choice: "approve" }], ["Comment", { type: "comment" }], ["Decision", { type: "decision", step: "created" }]]) {
+  const items = kind === "decision" ? [["Status change", { type: "created" }], ["Edit", { type: "context" }], ["Vote", { type: "ballot" }], ["Comment", { type: "comment" }],
+    ...(computed ? [["Computed", { type: "extended", computed: true }]] : [])]
+    : [["Commit", { type: "commit" }], ["Agent commit", { type: "commit", assisted: true }], ["Status change", { type: "state", to: "pending" }],
+      ["Vote", { type: "verdict", choice: "approve" }], ["Comment", { type: "comment" }], ["Decision", { type: "decision", step: "created" }]];
+  for (const [label, event] of items) {
     const item = el(list, "span", "orbit-trajectory-legend-item");
     const icon = svg(item, "svg", { width: 18, height: 18, viewBox: "-9 -9 18 18", "aria-hidden": "true" }, "orbit-trajectory-legend-glyph");
     drawNode(svg(icon, "g", {}, "orbit-trajectory-node is-legend"), event);
@@ -276,18 +393,22 @@ function legend(parent) {
   return list;
 }
 
+// timeline: a review's (api.reviews.timeline) or a decision's (decisionTimeline, kind "decision").
 // options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
 function renderTrajectory(parent, timeline, options = {}) {
   const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
+  const kind = timeline?.kind === "decision" ? "decision" : "review";
   const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
+  root.dataset.kind = kind;
   const notes = (timeline?.notes || []).filter(Boolean);
   if (notes.length) el(root, "div", "orbit-ui-banner orbit-trajectory-notes", notes.map(note => t(note)).join(" ")).dataset.tone = "info";
   const events = historyOf(timeline);
   if (!events.length) {
-    el(root, "p", "orbit-ui-empty orbit-trajectory-empty", t("No review history yet. Commits, votes and comments on this page appear here."));
+    el(root, "p", "orbit-ui-empty orbit-trajectory-empty", t(kind === "decision" ? "No history yet. Votes, comments and changes to this decision appear here."
+      : "No review history yet. Commits, votes and comments on this page appear here."));
     return () => root.remove();
   }
-  const { rounds, total, first } = roundsOf(events, timeline?.review?.round);
+  const { rounds, total, first } = roundsOf(events, timeline?.review?.round, kind);
   // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
   const laneOf = event => event.lane ?? event.actor ?? "";
   const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
@@ -310,7 +431,7 @@ function renderTrajectory(parent, timeline, options = {}) {
     head.style.left = `${x(login)}px`;
     if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
   }
-  legend(heads);
+  legend(heads, kind, events.some(event => event.computed));
   // Faint lane lines span each person's first to last event; the history line joins consecutive events.
   const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
   for (const login of lanes) {
@@ -323,7 +444,7 @@ function renderTrajectory(parent, timeline, options = {}) {
   }
   const nodes = new Map();
   events.forEach((event, index) => {
-    const group = tint(svg(graph, "g", { transform: `translate(${x(laneOf(event))} ${y.get(index)})` }, "orbit-trajectory-node"), laneOf(event));
+    const group = tint(svg(graph, "g", { transform: `translate(${x(laneOf(event))} ${y.get(index)})` }, `orbit-trajectory-node${event.computed ? " is-computed" : ""}`), laneOf(event));
     group.dataset.type = event.type; drawNode(group, event); nodes.set(index, group);
   });
   const context = { app, api, timeline, close: options.close }, rows = [];
@@ -337,8 +458,10 @@ function renderTrajectory(parent, timeline, options = {}) {
     const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
     row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
     row.dataset.type = event.type;
+    // A computed row (written by nobody) names no one.
+    if (event.computed) row.classList.add("is-computed");
     const who = el(row, "span", "orbit-trajectory-who");
-    if (event.unsynced) who.classList.add("is-empty");
+    if (event.unsynced || event.computed) who.classList.add("is-empty");
     else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
     else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
     const { action, hint, icon } = describe(row, event, context);
@@ -502,5 +625,299 @@ async function openTrajectory(app, path) {
   return modal;
 }
 
-module.exports = { openTrajectory, renderTrajectory, reviewsApi, reviewRows, reviewsByDecision, reviewSteps, performStep, stateChip, roundChip,
-  stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
+// ----- Decision history: one decision's journal history as a timeline for renderTrajectory. -----
+const DEFINITION_FIELDS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const SETTING_FIELDS = Object.freeze(["priority", "taskId", "permission", "editors"]);
+// Values that an optional field reads as when an event never wrote it.
+const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+const atOf = value => Date.parse(value || "") || 0;
+// A record's events in causal order (an event after its parents; equal depths by time), so events written in the same
+// millisecond keep their order.
+function inOrder(history) {
+  const events = [...(history || [])], byId = new Map(events.map(event => [event.id, event])), depth = new Map();
+  const depthOf = event => {
+    if (depth.has(event.id)) return depth.get(event.id);
+    let value = 0;
+    for (const parent of event.parents || []) if (byId.has(parent)) value = Math.max(value, depthOf(byId.get(parent)) + 1);
+    depth.set(event.id, value);
+    return value;
+  };
+  return events.sort((a, b) => depthOf(a) - depthOf(b) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+}
+const optionLabel = (definition, choice) => choice === "other" ? t("Other") : definition?.options?.find(item => item.id === choice)?.label || t("Unavailable option");
+
+// { kind: "decision", id, title, decision, events, lanes, notes, state, status }. Events, oldest first: created {open},
+// started, ended {result: "outcome" | "counts", label | counts, text}, outcome (an outcome recorded or changed after
+// closing), reopened, definition {changes: [{field, from, to}]} (format 2 edits), context {text}, settings {changes},
+// links {changes}, ballot {change: cast | changed | withdrawn, choices, labels}, comment {id, text, reply, resolved},
+// tiebreak {choice, label} (the tie-breaker's record) and archived; each with `at` (ms) and `actor`. Computed steps
+// (`computed`, no actor, on the lane of the event before them) come from the vote's computed state (`state`, core
+// decisionState), which nothing writes: extended {until, reason: "empty" | "quorum", steps: [{at, until}]} for the
+// deadline steps nobody or too few had answered by (consecutive steps for the same reason fold into one row at the
+// first, `until` the last step's), and deadline {label | counts | tied, waiting, empty, name} where a vote still open
+// at its effective deadline ended. `status` is the dialog's chip (decisionStatus). Lanes: the owner first, then voters
+// and commenters as they appear. A packed decision is loaded first. Labels follow the definition each event saw.
+async function decisionTimeline(api, id) {
+  if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
+  const notes = [];
+  try { if (typeof api.isCold === "function" && api.isCold("decision", id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
+  catch (error) { notes.push(error instanceof Error ? error.message : String(error || "")); }
+  const decision = api.get("decision", id);
+  if (!decision) throw new Error("Decision unavailable.");
+  const ballots = (api.list?.("ballot") || []).filter(record => record.values?.decisionId === id || String(record.id).startsWith(`${id}--`));
+  // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
+  const ballotAt = (record, at) => {
+    let state = null;
+    for (const event of inOrder(record.history)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    return state;
+  };
+  const resultOf = (definition, at) => {
+    if (definition.outcome) return { result: "outcome", label: optionLabel(definition, definition.outcome) };
+    if (definition.mode !== "multiple") return {};
+    const counts = new Map((definition.options || []).map(item => [item.id, 0]));
+    if (definition.allowOther) counts.set("other", 0);
+    for (const record of ballots) {
+      const state = ballotAt(record, at);
+      if (state && !state.withdrawn) for (const choice of state.choices || []) if (counts.has(choice)) counts.set(choice, counts.get(choice) + 1);
+    }
+    return { result: "counts", counts: [...counts].map(([choice, count]) => ({ label: optionLabel(definition, choice), count })).sort((a, b) => b.count - a.count) };
+  };
+  const events = [], snapshots = [];
+  let values = null;
+  for (const event of inOrder(decision.history)) {
+    const patch = event.patch || {}, at = atOf(event.at), actor = event.actor || "";
+    if (!values) {
+      values = { ...patch }; snapshots.push([at, values]);
+      events.push({ type: "created", at, actor, open: patch.status === "open" });
+      continue;
+    }
+    const before = values, prior = field => before[field] ?? FIELD_DEFAULTS[field];
+    const changed = field => Object.hasOwn(patch, field) && stable(patch[field]) !== stable(prior(field));
+    values = { ...before, ...patch }; snapshots.push([at, values]);
+    const closing =changed("status") && values.status === "closed", recorded = changed("outcome") && values.status === "closed" && Boolean(values.outcome);
+    if (changed("status")) {
+      if (values.status === "open") events.push({ type: before.status === "closed" ? "reopened" : "started", at, actor });
+      else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, at) });
+    } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, at) });
+    // A rationale written with the closing step explains the outcome; any other is the vote's context.
+    if (changed("rationale")) {
+      if ((closing || recorded) && values.rationale) events.at(-1).text = shortText(values.rationale, 60);
+      else if (!closing && !recorded) events.push({ type: "context", at, actor, text: shortText(values.rationale, 80) || t("Cleared") });
+    }
+    const definition = DEFINITION_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
+    if (definition.length) events.push({ type: "definition", at, actor, changes: definition });
+    const settings = SETTING_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
+    if (settings.length) events.push({ type: "settings", at, actor, changes: settings });
+    if (changed("links")) events.push({ type: "links", at, actor, changes: [{ field: "links", from: prior("links"), to: values.links || [] }] });
+  }
+  const definitionAt = at => { let found = snapshots[0]?.[1] || decision.values; for (const [when, snapshot] of snapshots) { if (when > at) break; found = snapshot; } return found; };
+  for (const record of ballots) {
+    let previous = null;
+    for (const event of inOrder(record.history)) {
+      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
+      if (!same) {
+        const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);
+        events.push({ type: "ballot", at, actor: event.actor || record.values?.owner || "", change, choices: state.withdrawn ? [] : [...(state.choices || [])],
+          labels: state.withdrawn ? [] : (state.choices || []).map(choice => optionLabel(definition, choice)) });
+      }
+      previous = state;
+    }
+  }
+  const comments = (api.list?.("comment") || []).filter(record => record.values?.decisionId === id), byId = new Map(comments.map(record => [record.id, record]));
+  for (const record of comments) {
+    if (record.values.deleted) continue;
+    let root = record;
+    for (let depth = 0; root.values.parentId && byId.has(root.values.parentId) && depth < 50; depth++) root = byId.get(root.values.parentId);
+    const first = inOrder(record.history)[0];
+    events.push({ type: "comment", at: atOf(first?.at), actor: record.values.owner || first?.actor || "", id: record.id, reply: Boolean(record.values.parentId),
+      text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
+  }
+  if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
+  // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
+  const tiebreak = decision.tiebreak;
+  if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
+  // The computed vote: under decision format 2 each deadline step that nobody or too few had answered by moves the
+  // deadline 3 days (its reason as voteDeadline gives it at that step), and a vote still open at its effective deadline
+  // ends there. A conflicted record has no computed result.
+  let team = null, state = null;
+  try { team = typeof api.team === "function" ? api.team() || null : null; } catch { team = null; }
+  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
+  if (state && !state.conflicted) {
+    const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
+    for (let index = 0; index < state.extensions && Number.isFinite(first); index++) {
+      const at = first + index * step, until = new Date(at + step).toISOString();
+      events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
+        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at).unanswered || state.unanswered });
+    }
+    if (state.phase === "ended") {
+      const result = state.result || {}, end = { type: "deadline", computed: true, at: Date.parse(state.deadline), actor: "", waiting: state.waiting, empty: Boolean(result.empty) };
+      if (state.decidedBy === "votes" && result.kind === "multiple") {
+        const order = [...(current.options || []).map(item => item.id), ...(current.allowOther ? ["other"] : [])];
+        end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
+      } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
+      else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
+      events.push(end);
+    }
+  }
+  events.sort((a, b) => a.at - b.at);
+  // Consecutive steps for the same reason (no other row between them) fold into one row at the first step.
+  for (let index = events.length - 1; index > 0; index--) {
+    const before = events[index - 1], event = events[index];
+    if (event.type !== "extended" || before.type !== "extended" || before.reason !== event.reason) continue;
+    before.steps.push(...event.steps); before.until = event.until; events.splice(index, 1);
+  }
+  // A computed step stays on the lane of the event before it, so it adds no lane of its own.
+  events.forEach((event, index) => { if (event.computed) event.lane = index ? events[index - 1].lane ?? events[index - 1].actor ?? "" : decision.values?.owner || ""; });
+  const lanes = [...new Set([decision.values?.owner, ...events.map(event => event.actor)].filter(Boolean))];
+  return { kind: "decision", id, title: decision.values?.title || "", decision, events, lanes, notes, state,
+    status: decisionStatus(decision, state, team, login => memberName(api, login)) };
+}
+
+// The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
+// Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
+// deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
+function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
+  const values = decision?.values || {};
+  if (decision?.archived) return { label: t("Archived"), tone: "gray" };
+  if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
+  const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
+  if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  if (phase === "voting") return { label: t("Voting"), tone: "accent" };
+  if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || values.owner) }), tone: "orange" };
+  return { label: t("Closed"), tone: "green" };
+}
+
+// ----- Decision history dialog: the question with its status, result and owner, the graph, links to the decision. -----
+class DecisionHistoryModal extends Modal {
+  // fromDialog: opened from the decision's own dialog, which stays open underneath (no second copy of it).
+  constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.serial = 0; this.closed = false; }
+
+  onOpen() {
+    this.closed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal", "orbit-decision-history-modal");
+    this.titleEl?.setText?.(t("Change history"));
+    this.modalEl.setAttribute("aria-label", t("Change history"));
+    this.contentEl.classList.add("orbit-trajectory-dialog");
+    this.hero = el(this.contentEl, "header", "orbit-ui-modal-hero orbit-trajectory-hero");
+    this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
+    this.status.setAttribute("role", "status"); this.status.hidden = true;
+    this.body = el(this.contentEl, "section", "orbit-trajectory-section");
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading history…"));
+    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
+    const links = el(footer, "div", "orbit-review-steps");
+    el(footer, "span", "orbit-ui-spacer");
+    this.openSource = kitButton(links, "Open source", "file-text", ["quiet"]);
+    this.openSource.hidden = true;
+    this.openSource.addEventListener("click", () => { void this.attempt(() => this.revealSource()); });
+    this.openDecision = kitButton(links, "Open decision", "vote", ["quiet"]);
+    this.openDecision.hidden = this.fromDialog;
+    this.openDecision.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
+    // Live: new ballots, comments and steps refresh it in place.
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const workspace = this.app.workspace;
+    this.refs = ["orbit-collab:changed", "orbit-language:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    void this.findSource();
+    void this.load();
+  }
+
+  decisions() { const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api; return api?.version === 1 ? api : null; }
+  async findSource() {
+    try { this.found = (await this.decisions()?.locate?.(this.id)) || null; } catch { this.found = null; }
+    if (!this.closed) this.openSource.hidden = !this.found;
+  }
+  async revealSource() {
+    const file = this.found && this.app.vault.getAbstractFileByPath(this.found.path);
+    if (!file) throw new Error("This decision is not in any note yet.");
+    this.close();
+    await this.app.workspace.getLeaf(false).openFile(file, this.found.line > 0 ? { eState: { line: this.found.line } } : {});
+  }
+  async showDecision() {
+    // From the decision's dialog, closing returns to it.
+    if (this.fromDialog) { this.close(); return; }
+    const decisions = this.decisions(), board = this.app.plugins?.plugins?.["orbit-board"];
+    if (typeof decisions?.openDecision === "function") { this.close(); await decisions.openDecision(this.id); return; }
+    if (typeof board?.openDecision === "function") { this.close(); await board.openDecision(this.id); return; }
+    throw new Error("Enable Orbit Decisions to open this decision.");
+  }
+  async attempt(action) {
+    this.report("", "");
+    try { await action(); } catch (error) { this.report(message(error), "error"); }
+  }
+  report(text, tone) {
+    clearTimeout(this.statusTimer);
+    this.status.textContent = text || ""; this.status.hidden = !text; this.status.dataset.tone = tone || "info";
+    if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
+  }
+
+  async load() {
+    const serial = ++this.serial, api = identity(this.app);
+    if (!api) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
+    let timeline;
+    try { timeline = await decisionTimeline(api, this.id); }
+    catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
+    if (this.closed || serial !== this.serial) return;
+    // The computed vote changes at its effective deadline without any write: load again then.
+    clearTimeout(this.deadlineTimer);
+    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;
+    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
+    const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
+    if (key === this.key) return;
+    this.key = key;
+    this.renderHero(timeline);
+    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
+    const scroller = this.contentEl, scroll = scroller.scrollTop;
+    this.cleanup?.(); this.body.replaceChildren();
+    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    scroller.scrollTop = scroll;
+  }
+
+  renderHero(timeline) {
+    const api = identity(this.app), decision = timeline.decision, values = decision.values || {};
+    this.hero.replaceChildren();
+    const question = el(this.hero, "button", "orbit-trajectory-page");
+    question.type = "button";
+    setIcon(el(question, "span", "orbit-review-glyph"), "vote");
+    el(question, "span", "orbit-trajectory-page-title", plain(values.title, 300) || t("Decision"));
+    question.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
+    const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta"), status = timeline.status || decisionStatus(decision);
+    toneChip(meta, status.label, status.tone);
+    // The result: the owner's outcome, or the computed one of a vote that ended at its deadline.
+    const outcome = timeline.state ? timeline.state.outcome : values.status === "closed" ? values.outcome : "";
+    if (outcome) toneChip(meta, t("Outcome: {label}", { label: shortText(optionLabel(values, outcome), 30) }), "green");
+    if (values.owner) {
+      const group = el(meta, "span", "orbit-review-people");
+      el(group, "span", "orbit-review-people-label", t("Owner"));
+      api?.renderPerson?.(group, values.owner);
+    }
+    // The last recorded change (computed steps are nobody's).
+    const last = timeline.events.findLast(event => !event.computed)?.at;
+    if (last) { const time = el(meta, "time", "", relativeTime(last)); time.title = exactTime(last); }
+  }
+
+  onClose() {
+    this.closed = true;
+    clearTimeout(this.timer); clearTimeout(this.statusTimer); clearTimeout(this.deadlineTimer);
+    for (const [source, ref] of this.refs || []) source?.offref?.(ref);
+    this.refs = [];
+    this.cleanup?.(); this.cleanup = null;
+    this.contentEl.replaceChildren();
+  }
+}
+
+// Opens a decision's change history and resolves with the dialog. A review decision's history is its page's review
+// trajectory (openTrajectory); callers choose.
+async function openDecisionHistory(app, id, options = {}) {
+  if (typeof id !== "string" || !id) throw new Error("Decision unavailable.");
+  const modal = new DecisionHistoryModal(app, id, options);
+  modal.open();
+  return modal;
+}
+
+module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows, reviewsByDecision, reviewSteps,
+  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };

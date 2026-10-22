@@ -11,10 +11,10 @@ const { STATUSES } = require("./core");
 const {
   DRAG_TYPE, OTHER_ASSIGNEES, CORE_STATUSES, element, button, input, titleCase, conflicted, same, copy, taskTitle, richText,
   renderMarkdown, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, between, isOverdue, dueLabel, hierarchy,
-  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin,
+  subtaskProgress, taskLocation, openTaskLocation, pickAssignees, iconLabel, chip, openMenu, selectionWithin, fieldValue,
 } = require("./ui");
 const { TaskEditorModal, documentLinks, noteName } = require("./task-modals");
-const { warmRecord } = require("./decisions-panel");
+const { warmRecord, linkedDecisions } = require("./decisions-panel");
 
 // Status lanes sit side by side from about 880px of leaf width; the lower bound avoids flipping at the scrollbar edge.
 const WIDE = 880, NARROW = 840, MAX_DEPTH = 3;
@@ -169,7 +169,8 @@ const tasksPanel = {
     card.tabIndex = 0;
     card.dataset.focusKey = `${task.id}-card`;
     card.setAttribute("role", "listitem");
-    card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status));
+    card.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
+    card.classList.toggle("is-archived", Boolean(value.archived));
     card.draggable = writable;
     card.addEventListener("dragstart", (event) => {
       if (!writable || !event.dataTransfer || event.target.closest?.("button, input, select, textarea, a, .orbit-discussion")) { event.preventDefault(); return; }
@@ -219,7 +220,12 @@ const tasksPanel = {
     // One meta line: people, status (member grouping), priority, due date, subtasks, then the comment toggle with its count.
     const meta = element(main, "div", "orbit-board-card-meta");
     const people = this.renderPeople(meta, assigneesOf(task), snapshot, writable ? () => pickAssignees(this.plugin, task, action => this.runTask("Assign members", action)) : null, { limit: 3, placeholder: writable });
-    if (this.state.groupBy !== "status") {
+    // Archived is a status: it shows on every archived card, in status lanes too.
+    if (value.archived) {
+      const status = element(meta, "span", "orbit-ui-chip orbit-board-card-status"); status.dataset.tone = "gray";
+      element(status, "span", "orbit-board-status-dot").dataset.status = "archived";
+      element(status, "span", "", "Archived");
+    } else if (this.state.groupBy !== "status") {
       const status = element(meta, "span", "orbit-ui-chip orbit-board-card-status"); status.dataset.tone = STATUS_TONES[value.status] || "gray";
       element(status, "span", "orbit-board-status-dot").dataset.status = value.status;
       element(status, "span", "", titleCase(value.status));
@@ -277,14 +283,18 @@ const tasksPanel = {
   // The card's ⋯ menu (also its context menu). Entries stay listed when disabled, so permissions are visible.
   taskMenu(task, snapshot) {
     const value = task.values, writable = snapshot.canWrite && canEdit(task, snapshot.actor);
+    // Every decision linked to the task (its own, and those that link it): one entry, or one per decision by name.
+    const linked = linkedDecisions(snapshot, task);
+    const decisions = linked.length === 1 ? [{ title: "View linked decision", icon: "vote", action: () => this.openLinkedDecision(linked[0].id) }]
+      : linked.map(entry => ({ title: "View linked decision", label: t("Decision: {title}", { title: fieldValue("decisionId", entry.id, snapshot) }), icon: "vote", action: () => this.openLinkedDecision(entry.id) }));
     return [
       { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(task.id) },
       taskLocation(task) && { title: "Open source", icon: "file-text", action: () => openTaskLocation(this.plugin, task) },
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
-      { title: value.decisionId ? "View linked decision" : "Propose decision", icon: "vote", disabled: !value.decisionId && !writable,
-        action: () => value.decisionId ? this.openLinkedDecision(value.decisionId) : this.plugin.propose(task.id) },
+      ...decisions,
+      !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
       // Inline todos live in their source line, which has no archive flag.
       (!task.source || task.source.managed) && "separator",

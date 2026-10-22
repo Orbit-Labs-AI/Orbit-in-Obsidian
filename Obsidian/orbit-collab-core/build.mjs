@@ -23,7 +23,7 @@ if (out) {
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   await writeFile(nativeTarget, nativeSource);
 }
-for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify']) {
+for (const name of ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync']) {
   const modules = new Map();
   async function collect(file) {
     const key = path.relative(root, file).split(path.sep).join('/');

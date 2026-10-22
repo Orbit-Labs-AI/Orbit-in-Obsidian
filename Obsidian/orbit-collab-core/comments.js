@@ -1,9 +1,11 @@
 "use strict";
 
-const { newId, validateFields } = require("./core");
+const { newId, validateFields, validLogin } = require("./core");
 const { digest, mentions, archivedPath } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt } = require("./comment-anchor");
+const { AnchorHints, HINTS_ROOT, makeHint } = require("./anchor-hints");
+const { quoteMarkdown } = require("./excerpt");
 const clone = value => JSON.parse(JSON.stringify(value));
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -12,6 +14,11 @@ const heads = (actual, expected) => Array.isArray(expected) && equal([...(actual
 const reviewedOptions = options => ({ ...options, ...Object.fromEntries(["expectedHeads", "expectedTopicHeads", "expectedParentHeads"].filter(key => Array.isArray(options[key])).map(key => [key, [...options[key]]])) });
 // How long a deletion stays undoable in place ("Deleted · Undo") before the row settles.
 const UNDO_MS = 8000;
+// Position hints: an editor's mapped range is written ~2 s after it settles, at most once per thread every 10 s; a fuzzy
+// result the owner's device saw on two refreshes is written too, re-checked after CONFIRM_MS.
+const HINT_DELAY = 2000, HINT_INTERVAL = 10000, CONFIRM_MS = 5000;
+// When the thread's anchor was last set (capture or reattach): hints written before it describe an older passage.
+const anchorSetAt = root => [...(root?.history || [])].reverse().find(event => Object.hasOwn(event?.patch || {}, "anchor"))?.at || "";
 // The actor's own deletion of one comment that is still undoable in place: a soft delete the actor wrote (the record
 // keeps `deleted: true`; its text stays in the journal) or a deletion receipt hiding it (`hidden` from
 // journal.hidden). Times come from the actor's own events or receipt. Returns { mode, until, receipt? } or null.
@@ -33,6 +40,10 @@ class CommentsService {
   constructor(plugin) {
     this.version = 1; this.plugin = plugin; this.app = plugin.app;
     this.bindings = new Map(); this.locations = new Map(); this.disposed = false;
+    // Shared position hints (anchor-hints.js), queued hint writes, the owner's fuzzy results awaiting confirmation,
+    // and the last line where each thread was attached (a detached thread opens there).
+    this.hints = new AnchorHints(this.app, { onChange: () => this.schedule() });
+    this.hintQueue = new Map(); this.hintWritten = new Map(); this.confirmations = new Map(); this.lastLines = new Map();
   }
   get workspace() { return this.plugin.workspaceService; }
   get journal() { return this.plugin.journal; }
@@ -42,7 +53,18 @@ class CommentsService {
     if (this.started || this.disposed) return;
     this.started = true;
     this.refs = ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed"].map(event => this.app.workspace.on(event, () => this.schedule()));
+    // Hints arrive from other members through Git as file changes in their own folder.
+    const vault = this.app.vault;
+    if (typeof vault?.on === "function") {
+      this.fileRefs = [
+        vault.on("create", file => this.hints.changed(file?.path)), vault.on("modify", file => this.hints.changed(file?.path)),
+        vault.on("delete", file => this.hints.changed(file?.path, true)),
+        vault.on("rename", (file, oldPath) => { this.hints.changed(oldPath, true); this.hints.changed(file?.path); }),
+      ];
+      for (const ref of this.fileRefs) this.plugin.registerEvent(ref);
+    }
     for (const ref of this.refs) this.plugin.registerEvent(ref);
+    void this.hints.load();
     this.schedule();
   }
   schedule() {
@@ -93,6 +115,13 @@ class CommentsService {
     if (!cached || cached.documentHash !== found.doc.source.documentHash || cached.path !== found.doc.source.path || cached.anchor !== JSON.stringify(root.values.anchor)) return { status: "pending", path: found.doc.source.path };
     const { anchor, ...result } = cached; return clone(result);
   }
+  // Valid hints for a thread on its located document: newer than the thread's anchor, for the same document identity,
+  // written by a member who may edit the document.
+  hintsFor(root, doc) {
+    const since = anchorSetAt(root), key = root.values.anchor?.documentKey || "", members = this.plugin.getMembers?.() || [];
+    return this.hints.get(root.id).filter(hint => hint.at >= since && (!key || !hint.documentKey || hint.documentKey === key)
+      && (!members.length || members.some(member => member?.id === hint.writer)) && canEdit(doc, hint.writer));
+  }
   async refresh({ scan = false } = {}) {
     if (scan) await this.workspace.scan();
     if (this.running) { this.pending = true; return this.running; }
@@ -105,15 +134,75 @@ class CommentsService {
           const found = this.locate(root.id, root.values.anchor);
           if (!found.doc) continue;
           const doc = found.doc;
-          const raw = await this.app.vault.read(doc.file);
-          if (!this.healthy() || !this.validDocument(doc) || digest(raw) !== doc.source.documentHash) continue;
-          next.set(root.id, { ...resolveAnchor(root.values.anchor, raw), path: doc.source.path, documentHash: digest(raw), anchor: JSON.stringify(root.values.anchor) });
+          const raw = await this.app.vault.read(doc.file), hash = digest(raw);
+          if (!this.healthy() || !this.validDocument(doc) || hash !== doc.source.documentHash) continue;
+          const anchor = root.values.anchor, result = resolveAnchor(anchor, raw, this.hintsFor(root, doc));
+          if (result.status === "attached") this.lastLines.set(root.id, result.line);
+          // A thread that lost its passage opens where it was last seen, else where its anchor once started.
+          else result.lastLine = this.lastLines.get(root.id) ?? lineAt(normalized(raw), anchor.from);
+          this.confirm(root, result, doc, hash);
+          next.set(root.id, { ...result, path: doc.source.path, documentHash: hash, anchor: JSON.stringify(anchor) });
         }
         const changed = !equal([...next], [...this.locations]); this.locations = next;
         if (changed && !this.disposed) this.app.workspace.trigger("orbit-comments:changed");
       } while (this.pending && !this.disposed);
     })().finally(() => { this.running = null; });
     return this.running;
+  }
+  // The owner's device persists a passage that was found again by content once two refreshes agree on it, so drift
+  // never accumulates on top of an old anchor.
+  confirm(root, result, doc, hash) {
+    if (result.status !== "attached" || result.exact || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()) { this.confirmations.delete(root.id); return; }
+    const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
+    if (seen?.key !== key) {
+      this.confirmations.set(root.id, { key, count: 1 });
+      setTimeout(() => this.schedule(), CONFIRM_MS);
+    } else if (++seen.count === 2) this.queueHint(root.id, { path: doc.source.path, documentHash: hash, from: result.from, to: result.to }, 0);
+  }
+  // An editor followed a thread's passage through edits: `from`..`to` are offsets in the LF-normalized, BOM-free text
+  // whose raw hash is `documentHash` (the saved file). Writes a hint unless the stored bases resolve there exactly.
+  noteMapped(topicId, { path, documentHash, from, to } = {}) {
+    if (this.disposed || typeof path !== "string" || typeof documentHash !== "string" || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return;
+    const known = this.locations.get(topicId);
+    if (known?.status === "attached" && known.exact && known.documentHash === documentHash && known.from === from && known.to === to) return;
+    this.queueHint(topicId, { path, documentHash, from, to }, HINT_DELAY);
+  }
+  queueHint(topicId, target, delay) {
+    clearTimeout(this.hintQueue.get(topicId)?.timer);
+    const wait = Math.max(delay, (this.hintWritten.get(topicId) || 0) + HINT_INTERVAL - Date.now());
+    const timer = setTimeout(() => { this.hintQueue.delete(topicId); void this.persistHint(topicId, target).catch(() => {}); }, wait);
+    this.hintQueue.set(topicId, { target, timer });
+  }
+  async persistHint(topicId, target) {
+    const actor = this.plugin.getActor?.();
+    if (this.disposed || !this.healthy() || !validLogin(actor)) return false;
+    const root = this.journal.get("comment", topicId);
+    if (!root || conflict(root) || root.values.parentId || root.values.documentId !== topicId || root.values.anchor?.kind !== "range") return false;
+    const doc = this.locate(topicId, root.values.anchor).doc;
+    if (!doc || !this.validDocument(doc) || doc.source.path !== target.path || !canEdit(doc, actor)) return false;
+    const raw = await this.app.vault.read(doc.file);
+    // The text moved on since: a newer mapping follows.
+    if (this.disposed || digest(raw) !== target.documentHash) return false;
+    const current = resolveAnchor(root.values.anchor, raw, this.hintsFor(root, doc));
+    if (current.status === "attached" && current.exact && current.from === target.from && current.to === target.to) return false;
+    const hint = makeHint({ topicId, writer: actor, path: doc.source.path, documentKey: doc.documentKey || "", raw, from: target.from, to: target.to });
+    if (!hint) return false;
+    await this.hints.write(hint);
+    this.hintWritten.set(topicId, Date.now()); this.schedule();
+    return true;
+  }
+  // Display Markdown of a document thread's current passage (excerpt.quoteMarkdown: inline code, math and links are
+  // never cut, later lines dedented); the stored quote when the passage is not attached.
+  async displayQuote(topicId) {
+    const root = this.journal.get("comment", topicId), anchor = root?.values.anchor;
+    if (!anchor || anchor.kind !== "range") return "";
+    const fallback = quoteMarkdown(anchor.quote, 0, anchor.quote.length) || anchor.quote;
+    try {
+      const location = this.location(topicId), doc = this.locate(topicId, anchor).doc;
+      if (location.status !== "attached" || !doc || location.to <= location.from) return fallback;
+      const raw = await this.app.vault.read(doc.file);
+      return digest(raw) === location.documentHash ? quoteMarkdown(raw, location.from, location.to) || fallback : fallback;
+    } catch { return fallback; }
   }
   documents() {
     if (!this.healthy()) return [];
@@ -349,6 +438,9 @@ class CommentsService {
       expectedHeads: options.expectedHeads, resolve: options.resolve === true, beforeWrite: check,
     }));
   }
+  // Opens comment `id` where it lives (the suite's navigation matrix): a document thread's passage with its margin card
+  // (Orbit Comments reveal), a task's details dialog (Board) or a decision's details (Decisions), with that comment
+  // scrolled into view. `source: true` opens only the document at the thread's line (or a task's source line).
   async open(id, { source = false, anchor = null } = {}) {
     const record = this.journal.get("comment", id);
     if (!record) throw new Error("Comment is unavailable.");
@@ -357,26 +449,32 @@ class CommentsService {
       if (source && topic.kind === "task") return this.workspace.openSource(topic.id);
       const consumer = this.app.plugins.plugins[topic.kind === "task" ? "orbit-board" : "orbit-decisions"]?.api;
       if (consumer?.version !== 1) throw new Error("Enable the topic plugin before opening this discussion.");
+      const details = topic.kind === "task" ? consumer.openTask : consumer.openDecision;
+      if (typeof details === "function") return details.call(consumer, topic.id, { commentId: id });
       if (typeof consumer.openDiscussion !== "function") throw new Error("Update the topic plugin to open adjacent discussions.");
       return consumer.openDiscussion(topic.id, { anchor });
     }
     if (!source) {
       const api = this.app.plugins.plugins["orbit-comments"]?.api;
-      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open the comment sidebar.");
+      if (api?.version !== 1) throw new Error("Enable Orbit Comments to open document comments.");
+      if (typeof api.reveal === "function") return api.reveal({ topicId: topic.id, commentId: id });
       return api.open({ topicId: topic.id, anchor });
     }
     await this.refresh(); const location = this.location(topic.id), root = this.journal.get("comment", topic.id);
     const doc = this.sourceFor(root?.values || {}, topic.id);
     if (!doc || !["attached", "detached", "ambiguous"].includes(location.status)) throw new Error("Source identity is unavailable. No other file was opened.");
     if (digest(await this.app.vault.read(doc.file)) !== location.documentHash || !this.validDocument(doc)) throw new Error("Source changed. Refresh before opening.");
-    // Detached/ambiguous ranges open only the proven document, never a guessed range.
+    // Detached/ambiguous ranges open only the proven document, at the line where the passage was last seen.
     const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view.file === doc.file) || this.app.workspace.getLeaf("tab");
-    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : 0 } });
+    return leaf.openFile(doc.file, { eState: { line: location.status === "attached" ? location.line : location.lastLine || 0 } });
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true; clearTimeout(this.timer);
     for (const ref of this.refs || []) this.app.workspace.offref?.(ref);
+    for (const ref of this.fileRefs || []) this.app.vault.offref?.(ref);
+    for (const { timer } of this.hintQueue.values()) clearTimeout(timer);
+    this.hintQueue.clear(); this.confirmations.clear(); this.hints.dispose();
     this.bindings.clear(); this.locations.clear();
   }
 }
@@ -429,4 +527,4 @@ function discussionTopics({ tasks = [], decisions = [], comments = [], actor, me
     && (!member || (who && (member === "@unassigned" ? !group.participants.length : group.people.includes(who))))
     && (!query || [group.title, group.source.path, group.originalPath, ...group.comments.filter(r => !r.values.deleted && !conflict(r)).map(r => r.values.text)].some(value => (value || "").toLocaleLowerCase().includes(query))));
 }
-module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS };
+module.exports = { CommentsService, discussionTopics, recentDeletion, UNDO_MS, HINTS_ROOT };

@@ -4,7 +4,7 @@
 // inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
 const { validLogin } = require("./core");
 const { digest } = require("./markdown");
-const { t } = require("./i18n");
+const { t, language } = require("./i18n");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
 const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
@@ -13,8 +13,13 @@ const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
 const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+// `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+// Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
+const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 // Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
@@ -41,6 +46,7 @@ const REASONS = [
   ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
   ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
   ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
+  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
 ];
@@ -60,11 +66,16 @@ const REMINDERS = {
   "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
   vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
   draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
-  expired: [null, ["Decision {item} reached its deadline: close the vote", "Your decision reached its deadline: close the vote"]],
   "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
+  // The member whose change met yours; Orbit Sync names the other side of the conflict.
+  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
+  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
+  // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
+  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
-const HEADLINE = ["kind", "reason", "line", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
+const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
 const NOTICES = {
   "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
   "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
@@ -92,6 +103,10 @@ const FIELDS = {
   paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
   // Edit sizes: lines another member added and removed on the page (numbers, never text).
   added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
+  // Where a row's lines are at head and the content keys that find them again after later edits (reveal.js digests,
+  // never text); rows stored before these fields existed load as they are.
+  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
 };
 const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
@@ -136,7 +151,7 @@ function migrateState(value) {
   return validateState(next);
 }
 function validRows(rows) {
-  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !["task", "decision", "document", "page"].includes(row.kind) || typeof row.targetId !== "string"
+  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
     || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
     || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
   return [...new Map(rows.map(row => [row.id, row])).values()];
@@ -209,6 +224,11 @@ function displayName(login, roster = [], agent = false) {
 }
 // The item a notification names: a title quoted and cut to about 40 characters ("「…」" in Chinese).
 const quote = title => t("“{title}”", { title: plainTitle(title, ITEM_CHARS) });
+// A time in the reader's language, as plain text (when a vote that ran past its deadline now ends).
+function dateText(iso) {
+  try { return new Intl.DateTimeFormat(language() === "en" ? "en" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
+  catch { return String(iso || "").slice(0, 10); }
+}
 // The sentence of an activity row: with item (the quoted title, or a marker the inbox replaces) it is the inbox headline;
 // without it, the banner body under a banner title that names the item. facts.outcome names a decision's result.
 function activityText(row, name, item = "", facts = {}) {
@@ -223,8 +243,12 @@ function reminderText(row, name, item = "", facts = {}) {
   const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
   // Older Identity builds sent comment mentions without a category; only those carry a sender.
   const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
-  if (!pair) return t(row.reason);
-  const [inline, body] = (row.sender || facts.sender) && pair[0] ? pair[0] : pair[1];
+  const personal = (row.sender || facts.sender) && pair?.[0];
+  // A decision reason may name when voting now ends: {date}, the row's due time.
+  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
+  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
+  if (!pair) return reason;
+  const [inline, body] = personal ? pair[0] : pair[1];
   return t(item ? inline : body, { name, item });
 }
 // One line of context after the action: due date, priority, review round, section, size or state, as plain text.
@@ -414,4 +438,4 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };

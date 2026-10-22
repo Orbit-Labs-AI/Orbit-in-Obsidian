@@ -1,7 +1,7 @@
 "use strict";
 
 const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
-const { Journal, readIdentity, validLogin, safeNotePath } = require("./core");
+const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, DECISION_FORMAT } = require("./core");
 const { WorkspaceService, localDate } = require("../../orbit-collab-core/workspace");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
 const { ReminderService } = require("../../orbit-collab-core/reminders");
@@ -24,6 +24,16 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
+// This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
+// so each device announces a new build once.
+const BUILD = "2026.10.22";
+// The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
+// settings), Git or sync, so two devices never share it.
+const DEVICE_KEY = "orbit-identity-device";
+// The last valid tie-breaker this device read from team.json, kept (device-local) while the file is invalid or mid-merge.
+const TEAM_KEY = "orbit-identity-team";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const TEAM_BYTES = 16384, DEVICE_BYTES = 4096;
 // Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
 function topicSpec(args) {
   const spec = {};
@@ -185,8 +195,13 @@ class OrbitIdentityPlugin extends Plugin {
     this.workspaceService = new WorkspaceService(this);
     this.commentsService = null;
     this.extension = new IdentityExtension(this);
+    // Team settings (team.json, defaults while it is missing or invalid) and the devices' readiness records, each cached
+    // by the file's stat in Obsidian's index.
+    this.teamState = { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" };
+    this.devices = new Map();
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      team: () => this.team(),
       // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
@@ -239,6 +254,15 @@ class OrbitIdentityPlugin extends Plugin {
       capacity: () => { this.assertActive(); return this.journal.capacity(); },
       // The packed copy of an event (or null): the Git activity feed skips event files written back from a pack.
       packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
+      // Team settings ({tieBreaker, decisionFormat, decisionFormatBy, decisionFormatAt}; defaults while team.json is
+      // missing or invalid), their writer, which members run a build that reads decision format 2, and the tie-breaker's
+      // choice for a tied vote (format 2).
+      team: () => this.team(),
+      setTeam: patch => this.setTeam(patch),
+      readiness: () => { this.assertActive(); return this.readiness(); },
+      // This device's ID as written in its readiness record (null when local storage cannot keep one).
+      deviceId: () => { this.assertActive(); return this.deviceId(); },
+      tiebreak: (id, choice) => this.tiebreak(id, choice),
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
@@ -286,6 +310,9 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
       this.startDocumentUi();
+      this.watchTeamFiles();
+      void this.bootstrapSync();
+      void this.announceDevice();
       // Startup failures stay in the status bar and overview; background work never pops up.
       void this.extension.start().then(async () => {
         if (this.disposed) return;
@@ -438,6 +465,11 @@ class OrbitIdentityPlugin extends Plugin {
           }
         }
         this.assertActive();
+        // Team settings first: the journal applies them (the decision format, the tie-breaker) as it loads. Neither
+        // read throws; problems become status issues.
+        await this.readTeam();
+        await this.readDevices();
+        this.assertActive();
         try {
           await this.withJournal(() => this.journal.refresh());
           this.assertActive();
@@ -452,6 +484,7 @@ class OrbitIdentityPlugin extends Plugin {
           failure = failure || error;
         }
         this.changed(readGit);
+        if (this.layoutStarted && this.actor) void this.announceDevice();
         if (failure) throw failure;
       } while (this.identityRequested && !this.disposed);
     }).finally(() => {
@@ -535,6 +568,259 @@ class OrbitIdentityPlugin extends Plugin {
 
   // Loads packed topics for this session; resolves with how many became warm.
   thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
+
+  // Team settings as the journal and the plugins apply them.
+  team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
+
+  teamChanged() {
+    if (this.disposed) return;
+    this.app.workspace.trigger("orbit-team:changed");
+    this.app.workspace.trigger("orbit-collab:changed");
+  }
+
+  // Reads team.json when its stat in Obsidian's index changed. An invalid file (also one that resolves outside the vault,
+  // or a Git conflict mid-merge) is a status issue and never blocks the journal: decision format 1 applies, and the last
+  // valid tie-breaker this device read stays, so nobody else ends a tie meanwhile. A missing file means the defaults; on a
+  // device that read a valid file with a tie-breaker before, it means format 1 with that tie-breaker and a status issue
+  // until the file is back. A failed read keeps the last settings and is tried again on the next refresh.
+  async readTeam() {
+    if (this.disposed) return;
+    const file = this.app.vault.getAbstractFileByPath?.(TEAM_PATH) || null, stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
+    if (stat !== null && stat === this.teamState.stat) return;
+    let settings = { ...TEAM_DEFAULTS }, problem = "";
+    if (file) {
+      try {
+        if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) throw new Error(t("Team settings must be one small JSON file."));
+        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), TEAM_PATH);
+        let text;
+        try { text = await this.app.vault.adapter.read(TEAM_PATH); } catch { return; }
+        settings = validateTeam(JSON.parse(text));
+      } catch (error) { problem = messageOf(error); }
+    }
+    if (this.disposed) return;
+    const kept = this.keptTieBreaker();
+    // `problem` names an invalid file only; a missing one is not invalid, so the tie-breaker can still restore it.
+    if (problem || !file) settings = { ...TEAM_DEFAULTS, tieBreaker: kept };
+    else if (this.localValue(TEAM_KEY)?.tieBreaker !== settings.tieBreaker) this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
+    const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
+    this.teamState = { settings, stat, problem };
+    this.setIssue("team", problem ? new Error(settings.tieBreaker
+      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: settings.tieBreaker, error: problem })
+      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }))
+      : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: TEAM_PATH, login: kept }))
+        : null);
+    if (JSON.stringify([settings, problem]) !== before) this.teamChanged();
+  }
+  // The last valid tie-breaker this device read from team.json ("" for none), kept in Obsidian's local storage.
+  keptTieBreaker() {
+    const kept = this.localValue(TEAM_KEY)?.tieBreaker;
+    return typeof kept === "string" && validLogin(kept) ? kept : "";
+  }
+
+  // Reads the devices' readiness records whose stat changed; an invalid one is ignored and becomes a status issue.
+  async readDevices() {
+    if (this.disposed) return;
+    const folder = this.app.vault.getAbstractFileByPath?.(DEVICES_ROOT), seen = new Set(), problems = [];
+    let changed = false;
+    for (const child of Array.isArray(folder?.children) ? folder.children : []) {
+      const path = child.path, name = path.slice(DEVICES_ROOT.length + 1);
+      if (name === "README.md" || name === ".DS_Store") continue;
+      seen.add(path);
+      const stat = child.stat ? `${child.stat.size}:${child.stat.mtime}` : null, cached = this.devices.get(path);
+      if (cached && stat !== null && cached.stat === stat) { if (cached.problem) problems.push(cached.problem); continue; }
+      let record = null, problem = "";
+      try {
+        if (Array.isArray(child.children) || child.stat?.size > DEVICE_BYTES) throw new Error(t("A device readiness record must be one small JSON file."));
+        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+        let text;
+        try { text = await this.app.vault.adapter.read(path); } catch { continue; }
+        record = validateDevice(JSON.parse(text), name);
+      } catch (error) { problem = `${messageOf(error)} (${path})`; }
+      this.devices.set(path, { stat, record, problem });
+      changed = true;
+      if (problem) problems.push(problem);
+    }
+    for (const path of [...this.devices.keys()]) if (!seen.has(path)) { this.devices.delete(path); changed = true; }
+    if (this.disposed) return;
+    this.setIssue("devices", problems.length ? new Error(t("{count} device readiness record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).join(" ") })) : null);
+    if (changed) this.app.workspace.trigger("orbit-team:changed");
+  }
+
+  // The members (roster and member cards) with a device whose build reads decision format 2, those still waiting, every
+  // valid readiness record (by member, newest first), and per member their recorded devices with `recordedAt`, when the
+  // device first recorded itself with that build. Devices on builds before decision format 2 never record themselves, so
+  // a ready member may still have another device that would reject format-2 data.
+  readiness() {
+    const devices = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
+      .map(({ login, device, build, decisionFormat, at }) => ({ login, device, build, decisionFormat, at }))
+      .sort((a, b) => a.login.localeCompare(b.login) || b.at.localeCompare(a.at));
+    const members = this.getMembers().map(member => member.id), ready = new Set(devices.filter(item => item.decisionFormat >= DECISION_FORMAT).map(item => item.login));
+    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
+      members: members.map(login => ({ login, ready: ready.has(login), devices: devices.filter(item => item.login === login)
+        .map(({ device, build, decisionFormat, at }) => ({ device, build, decisionFormat, recordedAt: at })) })) };
+  }
+
+  // Writes team.json whole: the tie-breaker, or switching the team to decision format 2 (recorded with the current actor
+  // and time), and who changed the file last (changedBy, changedAt). When the file names a tie-breaker, only that member
+  // changes it; without one anyone may, and the first tie-breaker named then guards it. A missing file is guarded by the
+  // last valid tie-breaker this device read (keptTieBreaker), who stays the tie-breaker when restoring it. The format
+  // never goes back, and switching waits until every member has a device whose build reads format 2, unless `force:
+  // true`; it never happens while Orbit knows no members or the journal has diagnostics. A collaboration guard, not access
+  // control: anyone who can write to the vault can still edit the file.
+  async setTeam(patch) {
+    this.assertActive();
+    if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["tieBreaker", "decisionFormat", "force"].includes(key))
+      || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
+      || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2) || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
+      throw new Error(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."));
+    }
+    if (this.teamSaving) throw new Error(t("Team settings are already being saved. Please wait."));
+    this.teamSaving = true;
+    try {
+      const actor = this.getActor(), adapter = this.app.vault.adapter, at = new Date().toISOString();
+      if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
+      const exists = await adapter.exists(TEAM_PATH);
+      let current = { ...TEAM_DEFAULTS, tieBreaker: exists ? "" : this.keptTieBreaker() };
+      if (exists) {
+        try { current = validateTeam(JSON.parse(await adapter.read(TEAM_PATH))); }
+        catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: TEAM_PATH, error: messageOf(error) })); }
+      }
+      if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
+      const next = { ...current };
+      if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
+      if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
+        if (patch.decisionFormat < current.decisionFormat) throw new Error(t("Decision editing stays on once the team uses decision format 2."));
+        // Not even `force` switches blind: without members nobody is known to be ready, and diagnostics hide records.
+        if (!this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off."));
+        if (this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before switching the decision format."));
+        await this.readDevices();
+        const { waiting } = this.readiness();
+        if (waiting.length && patch.force !== true) throw new Error(t("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
+        Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
+      }
+      if (exists && JSON.stringify(next) === JSON.stringify(current)) return this.team();
+      const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
+        ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}), changedBy: actor, changedAt: at };
+      const settings = validateTeam(value);
+      await this.ensureFolders(["Agent", "Agent/collaboration"]);
+      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
+      if (this.disposed || this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
+      await adapter.write(TEAM_PATH, `${JSON.stringify(value, null, 2)}\n`);
+      const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
+      this.teamState = { settings, stat: null, problem: "" };
+      this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
+      this.setIssue("team", null);
+      if (JSON.stringify([settings, ""]) !== before) this.teamChanged();
+      // The journal applies the new settings at once: the format gate and which tie-break flags count.
+      try { await this.withJournal(() => this.journal.refresh()); } catch { /* Diagnostics stay visible as before. */ }
+      return this.team();
+    } finally {
+      this.teamSaving = false;
+      if (!this.disposed) this.changed();
+    }
+  }
+
+  async ensureFolders(folders) {
+    const adapter = this.app.vault.adapter;
+    for (const folder of folders) {
+      if (await adapter.exists(folder)) continue;
+      try { await adapter.mkdir(folder); } catch (error) { if (!await adapter.exists(folder)) throw error; }
+    }
+  }
+
+  // A value in Obsidian's local storage for this vault (never data.json, Git or sync); null when it is missing or unreadable.
+  localValue(name) {
+    const app = this.app;
+    try { return typeof app.loadLocalStorage === "function" ? app.loadLocalStorage(name) : JSON.parse(globalThis.localStorage?.getItem(`${app.appId}-${name}`) || "null"); }
+    catch { return null; }
+  }
+  saveLocalValue(name, value) {
+    const app = this.app;
+    try {
+      if (typeof app.saveLocalStorage === "function") app.saveLocalStorage(name, value);
+      else globalThis.localStorage?.setItem(`${app.appId}-${name}`, JSON.stringify(value));
+    } catch { /* Local storage is a convenience; nothing shared depends on it. */ }
+  }
+
+  // This device's random ID, created once; null when local storage cannot keep it, so no record is written that the next
+  // session would repeat under another ID.
+  deviceId() {
+    const stored = this.localValue(DEVICE_KEY);
+    if (typeof stored === "string" && UUID.test(stored)) return stored;
+    const id = newId();
+    this.saveLocalValue(DEVICE_KEY, id);
+    return this.localValue(DEVICE_KEY) === id ? id : null;
+  }
+
+  // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
+  // most once per session, login and build. The maintainer reads these records before switching on decision format 2.
+  async announceDevice() {
+    const actor = this.getActor();
+    if (this.disposed || !actor || !this.layoutStarted) return;
+    const device = this.deviceId(), build = `${this.manifest?.version || "0.0.0"}+${BUILD}`;
+    if (!device || this.deviceAnnounced === `${actor}:${device}:${build}`) return;
+    this.deviceAnnounced = `${actor}:${device}:${build}`;
+    const file = `${actor}--${device}.json`, path = `${DEVICES_ROOT}/${file}`, adapter = this.app.vault.adapter;
+    try {
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (await adapter.exists(path)) {
+        let current = null;
+        try { current = validateDevice(JSON.parse(await adapter.read(path)), file); } catch { /* An unreadable record of this device is replaced. */ }
+        if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.setIssue("device", null); return; }
+      }
+      const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
+      await this.ensureFolders(["Agent", "Agent/collaboration", DEVICES_ROOT]);
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (this.disposed || this.getActor() !== actor) { this.deviceAnnounced = null; return; }
+      await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
+      this.setIssue("device", null);
+    } catch (error) {
+      this.setIssue("device", new Error(t("Orbit could not record which build this device runs: {error}", { error: messageOf(error) })));
+    }
+  }
+
+  // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
+  watchTeamFiles() {
+    const relevant = path => typeof path === "string" && (path === TEAM_PATH || path === DEVICES_ROOT || path.startsWith(`${DEVICES_ROOT}/`));
+    const changed = (file, oldPath) => {
+      if (!relevant(file?.path) && !relevant(oldPath)) return;
+      window.clearTimeout(this.teamTimer);
+      this.teamTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, 300);
+    };
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+  }
+
+  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2); every device then
+  // computes the outcome from it (decisionState).
+  async tiebreak(id, choice) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try { return await this.withJournal(() => this.journal.tiebreak(id, choice)); }
+    finally { if (!this.disposed) this.changed(); }
+  }
+
+  // Orbit Sync arrives through Git like every plugin build, but Obsidian turns on only the plugins it read at startup.
+  // Once per session, turn it on when its files are here and it is off; from then on the shared plugin list does it.
+  // Only a vault that shares its Obsidian settings (tools/obsidian/sync.json, Orbit Sync's team file) opts in, so other
+  // vaults and test vaults that merely contain the build never get it.
+  async bootstrapSync() {
+    const plugins = this.app.plugins;
+    if (this.syncBootstrapped || typeof plugins?.enablePluginAndSave !== "function") return;
+    this.syncBootstrapped = true;
+    try {
+      const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
+      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists("tools/obsidian/sync.json"))) return;
+      await plugins.loadManifests();
+      if (this.disposed || !plugins.manifests?.["orbit-sync"]) return;
+      if (!(await plugins.enablePluginAndSave("orbit-sync"))) throw new Error(t("Obsidian did not load it."));
+      this.setIssue("sync-bootstrap", null);
+    } catch (error) {
+      this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Orbit Sync: {error}", { error: messageOf(error) })));
+    }
+  }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
   setIssue(key, error) {
@@ -723,6 +1009,12 @@ class OrbitIdentityPlugin extends Plugin {
       case "journal.cold": return this.journal.coldTopics(topicSpec(args));
       case "journal.thaw": return this.thaw(topicSpec(args));
       case "journal.compact": return this.compact();
+      // Team settings with readiness (which members run a build that reads decision format 2); team.set writes them, and
+      // switching to format 2 waits for every member unless force: true.
+      case "team.get":
+        await this.readTeam(); await this.readDevices();
+        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness() };
+      case "team.set": return this.setTeam(args);
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
         const row = this.reminderService.list().find(item => item.id === args.id);
@@ -908,6 +1200,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.api = undefined;
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
+    if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
     for (const dialog of [...(this.dialogs || [])]) dialog.close();
     this.listeners?.clear();
     this.statusEl?.remove();
@@ -1593,7 +1886,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     container.addClass("orbit-identity-settings");
     this.stateEl = container.createDiv({ cls: "orbit-identity-settings-state", attr: { "aria-live": "polite" } });
     this.stateRevision = null;
-    this.unsubscribe = this.plugin.subscribe(() => this.renderState());
+    this.unsubscribe = this.plugin.subscribe(() => { this.renderState(); this.renderTeam(); });
     this.renderState();
     const draft = { ...this.plugin.settings, excludedFolders: [...this.plugin.settings.excludedFolders] };
     let exclusions = draft.excludedFolders.join("\n");
@@ -1651,7 +1944,153 @@ class IdentitySettingsTab extends PluginSettingTab {
     // Inline confirmation survives the re-render after saving; no toast.
     statusEl = save.infoEl.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
     if (this.saved) { statusEl.setText(t("Settings saved on this device.")); statusEl.dataset.state = "saved"; this.saved = false; }
+
+    // The team's decision settings are shared by every member (Agent/collaboration/team.json), not this device's: they
+    // save at once. ("Team settings" is Orbit Sync's shared Obsidian configuration.)
+    heading(t("Team decisions")).setDesc(t(this.plugin.getActor() ? "Shared with every member through {path}, and saved at once."
+      : "Shared with every member through {path}. Refresh your GitHub identity to change them.", { path: TEAM_PATH }));
+    this.teamEl = container.createDiv({ cls: "orbit-identity-team" });
+    this.teamRevision = null;
+    this.teamConfirm = 0;
+    this.teamRef = this.app.workspace.on("orbit-team:changed", () => this.renderTeam());
+    this.renderTeam();
     container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+  }
+
+  // The team's tie-breaker, and decision format 2 (editing and links) with each member's recorded devices. Once a
+  // tie-breaker is named only they change these settings (setTeam refuses anyone else), so for everyone else the section
+  // says so and stays read-only. Turning format 2 on asks once; when a member still waits for an update it names them
+  // and asks a second time before going ahead without them (setTeam's force). The last step says what happens to devices
+  // still on an older build and asks the maintainer to confirm that members who use several devices updated each of them
+  // (devices on older builds never record themselves). Once on it only says who switched it on and when.
+  renderTeam() {
+    const plugin = this.plugin, box = this.teamEl;
+    if (!box || plugin.disposed) return;
+    let readiness = { ready: [], waiting: [], devices: [], members: [] };
+    try { readiness = plugin.readiness(); } catch { /* Identity is unloading. */ }
+    const team = plugin.team(), problem = plugin.teamState?.problem || "", actor = plugin.getActor(), members = plugin.getMembers(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
+    if (team.decisionFormat >= 2 || !this.teamConfirm) { this.teamConfirm = 0; this.teamChecked = false; }
+    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale]);
+    if (this.teamRevision === revision) return;
+    this.teamRevision = revision;
+    box.empty();
+    const label = login => members.find(member => member.id === login)?.label || login;
+    // "Bob and Carol" / "Bob 和 Carol": the locale's list, with a space between Chinese and Latin words as the catalogs write.
+    const people = logins => {
+      let list = logins.map(label).join(", ");
+      try { list = new Intl.ListFormat(locale, { type: "conjunction" }).format(logins.map(label)); } catch { /* Keep the plain list. */ }
+      return list.replace(/([一-鿿])([A-Za-z0-9@])/g, "$1 $2").replace(/([A-Za-z0-9])([一-鿿])/g, "$1 $2");
+    };
+    const when = iso => { const date = new Date(iso || ""); return Number.isFinite(date.getTime()) ? date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
+    // Once team.json names a tie-breaker, only they change it.
+    const guard = !problem && team.tieBreaker && actor && actor !== team.tieBreaker ? team.tieBreaker : "";
+    const locked = !actor || Boolean(problem) || Boolean(this.teamBusy) || Boolean(guard);
+    if (problem) {
+      banner(box, "warning", team.tieBreaker
+        ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: team.tieBreaker, error: problem })
+        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }), t("Repair or remove the file, then change the settings here."));
+    } else if (guard) box.createDiv({ cls: "orbit-identity-team-guard", text: t("Only the tie-breaker @{login} can change the team settings.", { login: guard }) });
+    // Each member with their recorded devices (Identity's readiness records), ready members first.
+    const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(login => ({ login, ready: readiness.ready.includes(login),
+      devices: readiness.devices.filter(device => device.login === login).map(device => ({ ...device, recordedAt: device.at })) }));
+    const readyDevices = member => (member.devices || []).filter(device => device.decisionFormat >= 2);
+
+    // Only the current tie-breaker's choices count (Identity reads tie-breaks by team.json's tie-breaker), so changing it
+    // says what happens to the ties already broken.
+    const breaker = new Setting(box).setName(t("Tie-breaker"))
+      .setDesc(t("Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties."));
+    breaker.settingEl.addClass("orbit-identity-team-breaker");
+    breaker.descEl.createDiv({ cls: "orbit-identity-team-warning", text: t("When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again.") });
+    const current = breaker.controlEl.createDiv({ cls: "orbit-identity-team-current" });
+    if (team.tieBreaker) personTag(current, team.tieBreaker, members, { remove: locked ? null : () => { void this.saveTeam({ tieBreaker: "" }).catch(() => {}); } });
+    else current.createSpan({ cls: "orbit-identity-team-none", text: t("Not chosen") });
+    breaker.addButton(control => control.setButtonText(t(team.tieBreaker ? "Change tie-breaker" : "Choose tie-breaker")).setDisabled(locked)
+      .onClick(() => pickMember(this.app, login => this.saveTeam({ tieBreaker: login }))));
+
+    const format = new Setting(box).setName(t("Decision format 2 (editing and links)"));
+    format.settingEl.addClass("orbit-identity-team-format");
+    if (team.decisionFormat >= 2) {
+      format.setDesc(t("On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.",
+        { date: when(team.decisionFormatAt), name: label(team.decisionFormatBy) }));
+      chip(format.controlEl, t("On"), "green", "check");
+    } else {
+      format.setDesc(t("Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on."));
+      format.addButton(control => {
+        // Switching needs known members: without them nobody is known to be ready (setTeam refuses it too).
+        control.setButtonText(t("Turn on")).setDisabled(locked || !roster.length || this.teamConfirm > 0).onClick(() => {
+          Object.assign(this, { teamConfirm: 1, teamChecked: false, teamError: "", teamNotice: "", teamFocus: true }); this.renderTeam();
+        });
+        control.buttonEl.setAttribute("aria-expanded", String(this.teamConfirm > 0));
+      });
+    }
+
+    // Before switching: each member's devices that record a build reading format 2 (when each recorded itself with that
+    // build), and who still waits for an update.
+    const list = box.createDiv({ cls: "orbit-identity-readiness" });
+    list.createDiv({ cls: "orbit-identity-readiness-title", text: t("Members' Orbit builds") });
+    for (const member of [...roster.filter(item => item.ready), ...roster.filter(item => !item.ready)]) {
+      const row = list.createDiv({ cls: "orbit-identity-readiness-row", attr: { "data-ready": String(Boolean(member.ready)) } });
+      const head = row.createDiv({ cls: "orbit-identity-readiness-head" });
+      personTag(head, member.login, members);
+      chip(head, t(member.ready ? "Ready" : "Needs an update"), member.ready ? "green" : "orange");
+      const devices = readyDevices(member);
+      if (!devices.length) row.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No device runs a build that reads format 2 yet.") });
+      for (const device of devices) row.createDiv({ cls: "orbit-identity-readiness-meta", text: `${device.build} · ${t("Recorded with this build")} ${when(device.recordedAt)}`.trim() });
+    }
+    if (!roster.length) list.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No members yet. Teammates appear here after they join and sync.") });
+
+    if (this.teamConfirm && team.decisionFormat < 2) {
+      const panel = box.createDiv({ cls: "orbit-identity-team-confirm" }), waiting = people(readiness.waiting);
+      // Step 1 names who still waits; step 2 confirms going ahead without them. The last step says what happens to
+      // devices on older builds and needs the maintainer's check, with every member, of all their devices.
+      let label = "Turn on", run = () => { void this.saveTeam({ decisionFormat: 2 }).catch(() => {}); }, tone = "primary", last = true;
+      if (this.teamConfirm === 1 && readiness.waiting.length) {
+        banner(panel, "warning", t("{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.", { members: waiting }),
+          t("Ask them to update Orbit first; each name leaves this list once its device runs the new build."));
+        label = "Turn on anyway"; tone = ""; last = false;
+        run = () => { this.teamConfirm = 2; this.teamFocus = true; this.renderTeam(); };
+      } else if (this.teamConfirm === 1) {
+        banner(panel, "info", t("Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off."));
+      } else {
+        banner(panel, "error", t("Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.", { members: waiting }));
+        label = "Turn on now"; tone = "danger";
+        run = () => { void this.saveTeam({ decisionFormat: 2, force: true }).catch(() => {}); };
+      }
+      let go = null, tick = null;
+      if (last) {
+        // Orbit sees only devices that recorded a new build (older builds never record themselves): the maintainer checks
+        // every member's devices.
+        panel.createDiv({ cls: "orbit-identity-team-several", text: t("Check with every member that each device they use Orbit on runs the new build: {members}.", { members: people(roster.map(member => member.login)) }) });
+        const check = panel.createEl("label", { cls: "orbit-identity-team-check" });
+        tick = check.createEl("input", { type: "checkbox" });
+        tick.checked = Boolean(this.teamChecked);
+        tick.disabled = locked;
+        check.createSpan({ text: t("I checked with every member that each of their devices runs the new build.") });
+        tick.addEventListener("change", () => { this.teamChecked = tick.checked; if (go) go.disabled = locked || !tick.checked; });
+      }
+      const actions = panel.createDiv({ cls: "orbit-identity-team-actions" });
+      button(actions, t("Cancel"), () => { this.teamConfirm = 0; this.renderTeam(); }, { quiet: true }).disabled = Boolean(this.teamBusy);
+      go = button(actions, t(label), run, { primary: tone === "primary" });
+      if (tone === "danger") go.addClass("mod-danger");
+      go.disabled = locked || (last && !this.teamChecked);
+      (tick || go).dataset.teamFocus = "true";
+    }
+    const status = box.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
+    if (this.teamError) { status.setText(this.teamError); status.dataset.state = "error"; }
+    else if (this.teamNotice) { status.setText(this.teamNotice); status.dataset.state = "saved"; }
+    if (this.teamFocus) { this.teamFocus = false; box.querySelector("[data-team-focus]")?.focus(); }
+  }
+
+  // Writes the team settings; the outcome shows under the section (and a refusal also in the member picker).
+  async saveTeam(patch) {
+    this.teamBusy = true; this.teamError = ""; this.teamNotice = "";
+    this.renderTeam();
+    try {
+      await this.plugin.setTeam(patch);
+      this.teamConfirm = 0;
+      this.teamNotice = t(Object.hasOwn(patch, "decisionFormat") ? "Decision format 2 is on for the team." : "Saved for the team.");
+    } catch (error) { this.teamError = messageOf(error); throw error; }
+    finally { this.teamBusy = false; this.renderTeam(); }
   }
 
   renderState() {
@@ -1669,6 +2108,8 @@ class IdentitySettingsTab extends PluginSettingTab {
   hide() {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    if (this.teamRef) this.app.workspace.offref(this.teamRef);
+    this.teamRef = null;
   }
 }
 

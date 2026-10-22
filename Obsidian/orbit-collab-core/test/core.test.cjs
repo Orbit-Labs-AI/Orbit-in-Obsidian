@@ -122,7 +122,7 @@ test("same actor offline ballot conflicts are excluded then resolved", async () 
 test("deadline stops writes; close/outcome restricted to owner; definitions immutable", async () => {
   const a = setup(); const id = newId(); await a.journal.mutate("decision", id, decision());
   a.as("bob"); await assert.rejects(a.journal.mutate("decision", id, { status: "closed" }), /own record/);
-  a.as("alice"); await assert.rejects(a.journal.mutate("decision", id, { title: "New question" }), /immutable/);
+  a.as("alice"); await assert.rejects(a.journal.mutate("decision", id, { title: "New question" }), /not switched on/);
   await a.journal.mutate("ballot", `${id}--alice`, ballot(id));
   await a.journal.mutate("decision", id, { status: "closed", outcome: "b", rationale: "Owner decision, not automatic majority" });
   await assert.rejects(a.journal.mutate("ballot", `${id}--alice`, ballot(id, { choices: ["b"] })), /closed/);

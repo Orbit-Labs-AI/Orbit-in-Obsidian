@@ -4,6 +4,7 @@ const { Component, setIcon, Menu, Scope } = require("obsidian");
 const { liveMarkdown } = require("./comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
 const { moveNode, reveal } = require("./comment-panel");
+const { flashElement } = require("./reveal");
 const { recentDeletion } = require("./comments");
 const { newId } = require("./core");
 const { canEdit } = require("./permissions");
@@ -134,6 +135,9 @@ const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || nul
 // kept in the journal): for about 8 s its row offers Deleted · Undo; afterwards it stays as a muted placeholder
 // while replies remain, else it disappears. Delete permanently (inline confirmation) hides the comment with its
 // replies behind a deletion receipt; its undo removes the receipt. An archived decision's thread is read-only.
+// `focusCommentId` (navigation from Notify, Board or Decisions) opens the thread, unfolds what hides that comment,
+// scrolls to it and flashes it; the returned handle's `focus(commentId)` does the same later (without an ID it
+// focuses the composer, as before).
 function renderDiscussion(parent, options = {}) {
   const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onOpen = null, onToggle = null, initiallyOpen = false, showComposer = false, maxVisible = 0, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
@@ -151,7 +155,7 @@ function renderDiscussion(parent, options = {}) {
   let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null;
   // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
-  const rows = new Map(), undoButtons = new Map(), moreButtons = new Map();
+  const rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
   const provider = () => {
     const api = app.plugins?.plugins?.["orbit-identity"]?.api;
     return api?.version === 1 ? api : null;
@@ -564,7 +568,7 @@ function renderDiscussion(parent, options = {}) {
     releaseConfirm(); releaseConfirm = () => {}; confirmBox = null;
     commentsOwner = new Component(); component.addChild(commentsOwner);
     resizes?.disconnect();
-    thread.replaceChildren(); rows.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
+    thread.replaceChildren(); rows.clear(); articles.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
     // A reply whose parent a deletion receipt hides (it synced after the deletion) keeps a placeholder parent.
     const all = [...list, ...ghosts], byId = new Map(all.map(record => [record.id, record]));
     for (const record of [...all]) {
@@ -658,6 +662,7 @@ function renderDiscussion(parent, options = {}) {
       if (!record.receiptHidden) shown.set(record.id, record);
       const login = record.values.owner, own = Boolean(login) && login === actor, placeholderRow = kind !== "live";
       const row = node(thread, "article", "orbit-discussion-comment");
+      if (!record.receiptHidden) articles.set(record.id, row);
       row.classList.toggle("is-reply", depth > 0); row.classList.toggle("is-deep", depth > MAX_DEPTH);
       row.classList.toggle("is-placeholder", placeholderRow); row.classList.toggle("is-undo", kind === "undo");
       row.classList.toggle("is-resolved", !placeholderRow && !record.values.parentId && Boolean(record.values.resolved));
@@ -871,6 +876,27 @@ function renderDiscussion(parent, options = {}) {
     reveal(root); setOpen(true, { focus });
     if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
   }
+  // Shows one comment: the thread opens, a fold or a folded reply group that hides it opens, and the row scrolls into
+  // view and flashes. A comment that is gone (deleted, hidden or not synced yet) flashes the thread instead; returns
+  // whether the comment itself was found.
+  function focusComment(id) {
+    if (!alive) return false;
+    if (onOpen) { onOpen(); return false; }
+    let list = [];
+    try { list = records(provider()); } catch { list = []; }
+    const byId = new Map(list.map(record => [record.id, record])), target = byId.get(id);
+    if (target) {
+      let origin = target;
+      for (const seen = new Set(); origin.values.parentId && byId.has(origin.values.parentId) && !seen.has(origin.id);) { seen.add(origin.id); origin = byId.get(origin.values.parentId); }
+      draft.folded = false; draft.replies = [...new Set([...(draft.replies || []), origin.id])];
+    }
+    commentsSignature = "";
+    reveal(root); setOpen(true);
+    const row = articles.get(id);
+    // Rendered Markdown settles the heights first, so the scroll lands on the row.
+    setTimeout(() => { if (alive) flashElement(row?.isConnected ? row : root, { block: row ? "center" : "nearest" }); }, 60);
+    return Boolean(row);
+  }
   toggle.addEventListener("click", () => {
     if (onOpen) { onOpen(); return; }
     draft.toggled = true;
@@ -916,7 +942,7 @@ function renderDiscussion(parent, options = {}) {
   // Board may move `toggle` into its icon rail; this component still owns its handler and body.
   Object.assign(cleanup, {
     refresh, toggle, root, panel: PANEL, open: openInline, close: () => setOpen(false),
-    reply: id => openInline({ reply: id }), focus: () => composer.focus(), compose: () => openComposer(),
+    reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : composer.focus(), compose: () => openComposer(),
     fold: folded => { draft.folded = Boolean(folded); commentsSignature = ""; refresh(); },
   });
   Object.defineProperties(cleanup, {
@@ -927,6 +953,7 @@ function renderDiscussion(parent, options = {}) {
     composing: { get: () => Boolean(composer.composing || editEditor?.composing) },
   });
   refresh();
+  if (options.focusCommentId) setTimeout(() => focusComment(options.focusCommentId), 0);
   return cleanup;
 }
 

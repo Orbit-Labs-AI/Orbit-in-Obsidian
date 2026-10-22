@@ -48,7 +48,7 @@ test("decision priority and discussion permissions are mutable only by owner, no
   f.as("bob"); await assert.rejects(f.journal.mutate("decision", id, { priority: "low" }), /own record/);
   await f.journal.mutate("comment", newId(), comment("", { decisionId: id, parentId: "" }));
   f.as("charlie"); await assert.rejects(f.journal.mutate("comment", newId(), comment("", { decisionId: id })), /permission/);
-  f.as("alice"); await assert.rejects(f.journal.mutate("decision", id, { title: "Changed question" }), /immutable/);
+  f.as("alice"); await assert.rejects(f.journal.mutate("decision", id, { title: "Changed question" }), /not switched on/);
 });
 
 test("nested replies keep one immutable topic and parent, with owner-only comment edits", async () => {

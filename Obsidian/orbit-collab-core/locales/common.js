@@ -30,6 +30,15 @@ module.exports = {
   "Post comment": "发表评论", "Apply": "应用", "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "New task": "新建任务",
   "Open details": "打开详情", "Open source": "打开原文", "Open linked task": "打开关联任务", "Show more": "展开", "Show less": "收起", "Copied": "已复制",
   "Click again to delete": "再次点击确认删除", "{count} comments": "{count} 条评论",
+  // Field pickers (pickers.js): searchable lists, chips, labels, projects, recurrence and date-time fields
+  "Choose": "选择", "Search…": "搜索…", "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
+  "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。", "Nothing to choose yet.": "暂时没有可选内容。", "Untitled decision": "未命名决策",
+  "Choose tasks": "选择任务", "Choose a task": "选择任务", "Find a task…": "查找任务…", "No other tasks yet.": "还没有其他任务。",
+  "Choose a decision": "选择决策", "Find a decision…": "查找决策…", "No decisions yet.": "还没有决策。",
+  "Link documents": "关联文档", "Link": "关联", "No notes to link.": "没有可关联的笔记。", "Create “{name}”": "新建“{name}”", "New “{name}”": "新建“{name}”",
+  "Does not repeat": "不重复", "Every day": "每天", "Every weekday": "每个工作日", "Every week": "每周", "Every two weeks": "每两周", "Every month": "每月",
+  "Every {count} days": "每 {count} 天", "Every {count} weeks": "每 {count} 周", "Every {count} months": "每 {count} 个月", "Custom interval…": "自定义间隔…",
+  "{count} chosen": "已选 {count} 项", "Interval": "间隔", "Unit": "单位", "days": "天", "weeks": "周", "months": "个月", "Time": "时间",
   // Messages
   "Enter a title.": "请输入标题。",
   "You do not have permission to edit this item.": "你没有此条目的编辑权限。",

@@ -121,9 +121,9 @@ Comments 只在本机保存页边设置及评论页的筛选和排序（`data.js
 
 Decisions 提供 `/decision`、`/vote` 建议，也接受 `/决策`、`/投票`，并注册可由 Obsidian 核心 Slash commands 功能调用的命令。Markdown 围栏只含决策 ID。看板任务／候选项操作会打开 Decisions 预填好的**发起决策**对话框，看板的**新建决策**和 Decisions 的 `api.create` 打开同一个创建对话框，Agent `decision.propose` 则直接保存草稿；这样创建的决策会在 `Agent/collaboration/decisions/` 中获得引用笔记。所有者可以连同选票和讨论删除决策：它会从所有视图中消失，未被改动的引用笔记移到回收站，**撤销**（或之后的恢复）会把这些全部带回。所有者也可以归档决策：归档后结果和讨论仍可查看，但不再接受投票、评论或所有者修改，并单独列出，直到取消归档。Agent 页面的审阅决策会推动该页面的审阅：选择其**通过**或**需修改**选项会改变页面的状态和横幅。
 
-**已保存定义即使处于草稿状态也不可变。** 修改问题／选项／资格／模式／“其他”设置／法定人数／截止时间须新建提案。草稿表示尚未开始投票，不表示已保存定义可以编辑。只有所有者显式开始投票、结束／重新开始投票或记录结论。把已结束且已记录的结果应用到关联任务，是独立的经审阅／确认的所有者操作；多数票、法定人数、截止时间、链接或扫描器绝不自动执行。
+**团队切换到决策格式 2 之前，已保存的定义即使处于草稿状态也不可变。** 在此之前，修改问题／选项／资格／模式／“其他”设置／法定人数／截止时间须新建提案。每位成员的设备都运行能读取[决策格式 2](CONTRACT.md#team-settings-and-decision-format-2)的版本后，维护者在 `Agent/collaboration/team.json` 中开启它，此后所有者可以直接修改定义。已投的票都会保留：在问题、选项、模式或“其他”设置修改前投出的票会被标记，相应投票人会被提醒重新查看并投票（修改截止时间、最少人数或投票人名单不会提醒任何人）；新定义不再接受的票（选项已删除、已关闭“其他”、单选投票中选了多项、投票人已不在资格名单中）在重新投票前不计入结果。格式 2 还能把决策关联到任务、页面和其他决策，并记录平票时拍板成员的选择。只有所有者开始、结束或重新开始投票；结束投票时按投票结果确定结论（见 [Orbit Decisions](../orbit-decisions/README.zh-CN.md)）。截止时间到达时不会写入任何内容：每台设备都根据自己已有的记录计算投票何时截止及其结果（`decisionState`，见[计算出的投票状态（英文）](CONTRACT.md#computed-vote-state)），平票由拍板成员的选择决定；在决策格式 2 下，截止时无人投票或投票人数不足的投票每次顺延 3 天。把已结束的结果应用到关联任务，是独立的经审阅／确认的所有者操作；多数票、法定人数、截止时间、链接或扫描器绝不自动执行。
 
-决策 `priority` 可选 `none`、`low`、`medium`、`high`、`urgent`，既有记录缺省时为 `none`，之后**只有所有者**可以更新，不属于不可变投票定义。卡片显示优先级标签，不展示原始哈希／UUID；复制引用仍是明确操作。任务／决策的 `permission` 缺省为 `team`，另支持 `participants`／`owner` 及明确 `editors`，作为本地编辑保护。文档在 frontmatter 中使用相同取值的 `orbit_priority`、`orbit_permission`（缺省为 `team`）和 `orbit_editors`，通过 Identity 的**设置文档优先级与权限**或看板的**文档属性**设置：有编辑权限的人都可修改优先级，只有所有者可修改权限或编辑者；提及继承所在文档的优先级。这些控件**不是 ACL**，绝不放宽决策所有权、定义不可变及本人选票规则。
+决策 `priority` 可选 `none`、`low`、`medium`、`high`、`urgent`，既有记录缺省时为 `none`，之后**只有所有者**可以更新，不属于不可变投票定义。卡片显示优先级标签，不展示原始哈希／UUID；复制引用仍是明确操作。任务／决策的 `permission` 缺省为 `team`，另支持 `participants`／`owner` 及明确 `editors`，作为本地编辑保护。文档在 frontmatter 中使用相同取值的 `orbit_priority`、`orbit_permission`（缺省为 `team`）和 `orbit_editors`，通过 Identity 的**设置文档优先级与权限**或看板的**文档属性**设置：有编辑权限的人都可修改优先级，只有所有者可修改权限或编辑者；提及继承所在文档的优先级。这些控件**不是 ACL**，绝不放宽决策所有权、定义规则及本人选票规则。
 
 在**最终任务写入**时，决策应用重新检查实时提供者、捕获的操作者／所有者及已审阅的决策头事件。提供者重载、所有者变化或更新的决策版本都会停止应用，而不是仅依赖先前审阅。这些是本地写入保护，**不保证分布式事务**；任务编辑与意图／完成历史分别写入。
 
@@ -141,13 +141,13 @@ Identity 管理 **ReminderService**：本机的应用内收件箱、常驻 **Orb
 - 没有截止日期的已指派任务：**截止日期待确认**（Deadline needs confirmation），不编造或写入日期。
 - **三天内**（包括今天）到期或已逾期的已指派任务：**即将到期**／**已逾期**（Due soon／Overdue），条件仍满足时使用每日本地日历提醒键。
 - 带 **`status: review`**、已指派且未归档的整篇文档记录：待编辑审阅，**即使执行状态已完成／已取消仍提醒**。编辑审阅与执行状态分开；归档记录被排除。
-- 投票中的决策里有资格、尚无有效未撤回本人选票的参与者；草稿或已到截止时间的投票中决策的所有者也收到处理／审阅提醒。Agent 页面的审阅决策不产生这些提醒，下方页面的审阅提醒就是这次审阅唯一的待办；处于审阅中的页面通过 `orbit_review_decision` 关联的决策，以及标题以 `审阅：` 开头、选项恰好为 `approve` 和 `revise` 的决策，都算作审阅决策。不自动投票、结束投票、记录结论或应用结果。
+- 投票尚未截止时，有资格、尚无有效未撤回本人选票的参与者，以及选票受修改影响的投票人（`decision-edited`：在问题、选项、模式或“其他”设置最近一次修改前投出，或新定义不再接受）；草稿的所有者收到处理提醒。这些提醒都依据[计算出的投票状态（英文）](CONTRACT.md#computed-vote-state)。在决策格式 2 下，截止时无人投票或投票人数不足的投票每顺延一次 3 天，都会把新的截止时间告诉拍板成员（`team.json` 中的 `tieBreaker`，未指定时为所有者；`decision-unanswered`）。投票截止后，平票等待拍板时提醒拍板成员（`decision-tie`）；格式 2 开启之前，无人投票或投票人数不足的投票保持等待，也会提醒拍板成员；所有者和有资格的成员收到 `decision-ended`（“投票已截止，点击查看结果”），提醒中从不写出结果。Agent 页面的审阅决策不产生这些提醒，下方页面的审阅提醒就是这次审阅唯一的待办；处于审阅中的页面通过 `orbit_review_decision` 关联的决策，以及标题以 `审阅：` 开头、选项恰好为 `approve` 和 `revise` 的决策，都算作审阅决策。提醒从不投票、结束投票、记录结论或应用结果。
 - 他人在未删除、无冲突的任务／决策／文档评论中通过显式登录名／无歧义别名或 `@all` 进行的提及，也包括选区主题。文档／选区提醒要求 Orbit Comments 的评论服务提供已验证、当前允许的原文绑定，且根评论未解决、无冲突。缺少服务／绑定时不生成这些提醒；不推断原文重新关联或编辑。
 - 允许访问、未归档的待审阅 Agent 页面（`origin: agent`、`status: review`、`orbit_reviewers`）：页面待审阅时，每位审阅人收到 **Agent 页面等你审阅**（Agent page waits for your review）；每轮修改完成后，每位审阅人收到一次 **页面已修改，等你复审**（Revised page waits for your re-review）；要求修改期间，每位作者收到 **审阅人要求修改你的页面**（Changes were requested on your page）。审阅进入下一步时，对应提醒消失。这类页面只显示这一条审阅提醒，不再另显示文档审阅提醒。
 
 冲突记录被排除；阻止操作的设置／工作区／协作日志诊断会使收件箱不可用。操作者／扫描范围失效及诊断错误会立即清空并重新渲染已打开的收件箱，避免保留旧操作者内容。其他成员只有在共享数据通过外部同步到达其设备、且运行 Obsidian／Identity 后，才会收到自己的提醒。**不实现推送、邮件或离线远程投递。多设备投递／验收仍未经验证。** 本地轮询不是同步或投递证明。
 
-Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱。列表 `kind` 为 `task`、`decision`、`document` 或 `page`；文档／选区评论提及使用 `document`，Agent 页面审阅使用 `page`，整篇文档任务／审阅提醒仍使用 `task`。每行都带有 `category`，审阅行还带有 `review`（状态）和 `round`（轮次）。提醒 ID 按对象保持稳定（每项任务指派、文档审阅、投票、草稿和评论提及各一个，审阅页面按页面、状态和轮次各一个）；只有即将到期、已逾期和到期决策提醒每日更新。已转为任务或已被决策关联的提及／请求、已归档的决策和审阅决策，不再单独产生提醒。本次升级一次性改变了 ID，因此升级前已确认的提醒可能再出现一次。已展示／已确认回执保存在 **`<config>/plugins/orbit-identity/reminders.json`**，不进入协作日志或共享状态，须排除在 Git／同步之外。`shown` 记录新条目状态提示，不证明收件箱条目已读。确认不完成工作、不清除审阅、不投票，也不证明其他成员收到提醒；记录变化和每日截止键可产生新提醒。重置本地回执可能让旧提醒重新出现。请求／结果及回执限制见 [CONTRACT.md（英文）](CONTRACT.md#local-reminder-service)。
+Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱。列表 `kind` 为 `task`、`decision`、`document` 或 `page`；文档／选区评论提及使用 `document`，Agent 页面审阅使用 `page`，整篇文档任务／审阅提醒仍使用 `task`。每行都带有 `category`，审阅行还带有 `review`（状态）和 `round`（轮次）。提醒 ID 按对象保持稳定（每项任务指派、文档审阅、投票、草稿和评论提及各一个，审阅页面按页面、状态和轮次各一个，平票或无人回应的投票按决策和截止时间各一个，受修改影响的选票按决策和修改各一个）；只有即将到期、已逾期和到期决策提醒每日更新。已转为任务或已被决策关联的提及／请求、已归档的决策和审阅决策，不再单独产生提醒。本次升级一次性改变了 ID，因此升级前已确认的提醒可能再出现一次。已展示／已确认回执保存在 **`<config>/plugins/orbit-identity/reminders.json`**，不进入协作日志或共享状态，须排除在 Git／同步之外。`shown` 记录新条目状态提示，不证明收件箱条目已读。确认不完成工作、不清除审阅、不投票，也不证明其他成员收到提醒；记录变化和每日截止键可产生新提醒。重置本地回执可能让旧提醒重新出现。请求／结果及回执限制见 [CONTRACT.md（英文）](CONTRACT.md#local-reminder-service)。
 
 ## 存储、历史与迁移
 
@@ -156,7 +156,9 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `Agent/collaboration/events/` | 成员、旧任务、评论、本人回应、共享视图、决策和选票的不可变 UUID JSON 协作日志事件；新事件写在这里。只有打包流程会在历史记录包写入并读回核对之后移除事件文件；删除只是隐藏记录。 |
 | `Agent/collaboration/packs/` | 已完结的协作日志主题的不可变历史记录包（正文 `<uuid>.json`，索引 `<uuid>.index.json`）：已结束或草稿状态的决策、已解决的文档讨论串和删除记录（任务的讨论串从不移动）。启动时只读取索引；需要某些记录时才读取正文；写入已打包的主题前，会先把它的事件写回松散文件（见[分层存储与容量（英文）](CONTRACT.md#storage-tiers-and-capacity)）。旧版本不读取此文件夹。 |
 | `Agent/collaboration/purged/` | 不含内容的删除回执（`{schema, id, actor, at, entities}`）：记录谁在何时删除了哪些记录，从不包含其文字。它们是共享协作记录；设备收到回执后即隐藏被删除的记录，恢复时移除回执。 |
-| `Agent/collaboration/flags/` | 不含内容的记录标记；`archived` 把一项决策设为只读并单独列出，直到其所有者取消归档。2026-10-21 之前的构建会忽略此文件夹。 |
+| `Agent/collaboration/flags/` | 不含内容的记录标记；`archived` 把一项决策设为只读并单独列出，直到其所有者取消归档；`tiebreak`（决策格式 2）记录拍板成员对平票投票的选择。2026-10-21 之前的构建会忽略此文件夹。 |
+| `Agent/collaboration/team.json` | 团队设置：拍板成员和决策格式；每位成员都准备好后，由维护者切换到格式 2（见[团队设置](CONTRACT.md#team-settings-and-decision-format-2)）。文件指定了拍板成员时，只有该成员可以修改它。文件缺失或无效时使用格式 1，并沿用本设备上一次读到的有效拍板成员（从未读到过时不指定）；文件缺失期间，只有该拍板成员可以重新写入它。 |
+| `Agent/collaboration/devices/` | 每台成员设备一条就绪记录（`<login>--<device>.json`：登录名、设备 ID、版本、决策格式、时间），记录缺失或版本变化时由 Identity 写入。 |
 | `Agent/collaboration/index/` | 按观察者生成的派生 Markdown 快照，包含原文上下文。 |
 | `Agent/collaboration/history/` | 仅追加的意图、完成和观察记录。各设备超过 30 天的记录会移入 `history/packs/`（正文和索引），见[历史记录协议（英文）](CONTRACT.md#index-snapshots-and-observation-history)。 |
 | `团队/成员与分工/<alias> (@<login>)/任务与待办.md` | 新任务的权威来源：成员状态节中的稳定 ID 任务块。 |
@@ -177,6 +179,8 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `<config>/plugins/orbit-comments/data.json` | Orbit Comments 的本机设置：页边、页边宽度和已解决讨论，以及评论页的筛选（`listFilter`）和排序（`listSort`）。 |
 | `<config>/plugins/orbit-notify/data.json` | Orbit Notify 的本机通知状态（schema 2）：偏好、回执、合并时间、Git 读取位置及收件箱，不含笔记或评论文字。 |
 | Obsidian 本地存储 `orbit-notify-device` | Notify 在本机为该仓库保存的横幅测试回答、所选标签、“已读”组的展开状态及待办的已读标记；不是文件。 |
+| Obsidian 本地存储 `orbit-identity-device` | 本设备的随机 ID，用作 `Agent/collaboration/devices/` 中就绪记录的名称；不是文件。 |
+| Obsidian 本地存储 `orbit-identity-team` | 本设备上一次从 `team.json` 读到的有效拍板成员，在该文件缺失或无效期间使用；不是文件。 |
 
 两处协作日志中的相同 UUID 相同事件会去重，不重复计数；不同副本阻止写入，须保留并审阅。迁移不删除旧文件夹，也不把旧任务转换为 Markdown。身份有效时，启动可创建受管理存储、镜像事件及持久化派生索引；“加载始终不写任何内容”的旧假设不再成立。
 
@@ -222,7 +226,7 @@ node Obsidian/orbit-collab-core/build.mjs
 
 按各插件文档使用安装器，或将其 **`main.js`、`manifest.json`、`styles.css`** 复制到 `<vault>/<config>/plugins/<id>/`。替换前禁用插件，将已安装的使用方与 Identity 同时更新，然后先启用 Identity，再启用使用方。不要把本核心目录或源码适配器当插件安装。安装器不会启用插件或修改 Git／同步设置。使用稳定副本，保留本地安装链接／配置。
 
-外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。`data.json`、`creation-baseline.json`、`reminders.json`、布局、缓存、备份和 `community-plugins.json` 留在本机。`Agent/collaboration/purged/` 中的删除回执、`Agent/collaboration/flags/` 中的记录标记，以及 `Agent/collaboration/packs/` 和 `Agent/collaboration/history/packs/` 中的历史记录包都是共享记录，应与事件一起分发。若 Git 忽略了某个历史记录包文件夹，Orbit 会在移除任何文件之前停止打包。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
+外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。`data.json`、`creation-baseline.json`、`reminders.json`、布局、缓存、备份和 `community-plugins.json` 留在本机。`Agent/collaboration/purged/` 中的删除回执、`Agent/collaboration/flags/` 中的记录标记，`Agent/collaboration/packs/` 和 `Agent/collaboration/history/packs/` 中的历史记录包，以及团队设置 `Agent/collaboration/team.json` 和 `Agent/collaboration/devices/` 中的设备就绪记录都是共享记录，应与事件一起分发。若 Git 忽略了某个历史记录包文件夹，Orbit 会在移除任何文件之前停止打包。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
 
 ## 隐私与信任边界
 

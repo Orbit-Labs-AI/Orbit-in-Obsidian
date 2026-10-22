@@ -6,7 +6,7 @@
 const { setIcon } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const {
-  element, button, iconButton, titleCase, conflicted, friendly, richText, renderMarkdown, hierarchy, assigneesOf, errorText, collator, selectionWithin,
+  element, button, iconButton, titleCase, conflicted, friendly, richText, sourceMarkdown, renderMarkdown, hierarchy, assigneesOf, errorText, collator, selectionWithin,
 } = require("./ui");
 
 const MENTION_KINDS = ["mention", "request"];
@@ -134,9 +134,10 @@ const mentionsPanel = {
     const [kind, label] = granularity(record);
     row.dataset.kind = kind;
     const comment = this.mentionHead(row, record, snapshot, task, label, kind, breadcrumb(record).join(" › "));
-    // source.text is the complete paragraph/section/list block, not its first-line title.
+    // source.text is the complete paragraph/section/list block, not its first-line title. It renders as it reads in
+    // the note: a nested item's indentation never turns it into a code block, and math and code keep their delimiters.
     const body = element(row, "div", "orbit-board-mention-body orbit-ui-markdown");
-    const content = renderMarkdown(this.app, body, richText(record, true), record.source?.path, this.cardsOwner);
+    const content = renderMarkdown(this.app, body, sourceMarkdown(record), record.source?.path, this.cardsOwner);
     this.clampMention(row, body, content, record.id);
     this.mentionError(row, record);
     this.mentionNavigation(row, record);

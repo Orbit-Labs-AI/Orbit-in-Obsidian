@@ -772,3 +772,36 @@ body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var
 @media (prefers-reduced-motion: reduce) {
   .orbit-trajectory-mark, .orbit-trajectory-cue { transition: none; }
 }
+
+/* ==========================================================================
+   Team: the settings tab's "Team decisions" section (the tie-breaker, decision format 2 and each member's readiness).
+   ========================================================================== */
+.orbit-identity-team { display: flex; flex-direction: column; }
+.orbit-identity-team > .orbit-ui-banner { margin: 8px 0; }
+.orbit-identity-team-current { display: flex; flex: none; align-items: center; gap: 6px; }
+.orbit-identity-team-none { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+.orbit-identity-team-format .setting-item-control > .orbit-ui-chip { flex: none; }
+/* Readiness: one block per member (avatar and name with a state chip, then under the name each device that records a
+   build reading format 2, with when it recorded itself with that build). */
+.orbit-identity-readiness {
+  display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; padding: 8px var(--orbit-ui-inset, 12px);
+  border-radius: var(--orbit-ui-radius-m, 10px); background: var(--orbit-ui-surface-alt, var(--background-secondary));
+}
+.orbit-identity-readiness-title { margin-bottom: 4px; color: var(--text-muted); font: 600 12px / 1.4 var(--font-interface); letter-spacing: .02em; }
+.orbit-identity-readiness-row { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
+.orbit-identity-readiness-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 28px; }
+.orbit-identity-readiness-head > .orbit-identity-person { min-width: 8em; }
+.orbit-identity-readiness-meta { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.orbit-identity-readiness-row > .orbit-identity-readiness-meta { margin-left: calc(var(--orbit-ui-avatar, 24px) + 6px); }
+/* Only the tie-breaker changes the team settings: one quiet line for everyone else. */
+.orbit-identity-team-guard { margin: 4px 0; color: var(--text-muted); font-size: 13px; }
+/* Under the tie-breaker: what changing it does to the ties already broken. */
+.orbit-identity-team-warning { margin-top: 4px; color: var(--text-muted); }
+/* Switching format 2 on: one or two steps, each a banner that says what happens and its two buttons; the last one also
+   asks the maintainer to confirm the members who use several devices. */
+.orbit-identity-team-confirm { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+.orbit-identity-team-confirm > .orbit-ui-banner { margin: 0; }
+.orbit-identity-team-several { color: var(--text-muted); font-size: 13px; }
+.orbit-identity-team-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.orbit-identity-team-check > input { flex: none; margin: 2px 0 0; }
+.orbit-identity-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

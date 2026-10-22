@@ -30,14 +30,17 @@ const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Component, Ma
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId } = __orbitUse("orbit-collab-core/notifications.js");
 const { archivedPath, protectedPath, safePath, mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
-const { ROOT } = __orbitUse("orbit-collab-core/core.js");
+const { ROOT, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { revealInNote } = __orbitUse("orbit-collab-core/reveal.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { ActivityFeed } = __orbitUse("orbit-notify/src/feed.js");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Rows fold away in LEAVE_MS when they change section; a completed to-do stays hidden while its reminder catches up (at
 // most SETTLE_MS); read marks of to-dos that are no longer listed fade after two weeks.
-const LEAVE_MS = 200, SETTLE_MS = 10000, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+const LEAVE_MS = 200, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+// Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
+const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
   default: "System notifications: not enabled yet", unsupported: "System notifications are unavailable on this device." };
 const KIND_SETTINGS = [
@@ -65,10 +68,13 @@ const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity
 // that puts deadlines and reviews first.
 const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "page-revise": ["Changes requested", "orange", 2], "page-review": ["Pending review", "accent", 2],
   "page-rereview": ["Revised", "blue", 2], "document-review": ["Page review", "green", 2], vote: ["Vote", "purple", 3], "decision-request-candidate": ["Mention", "cyan", 4],
-  "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7] };
+  "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7],
+  "sync-conflict": ["Sync conflict", "red", 0] };
+// A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
+const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
-const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot" };
+const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge" };
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
@@ -97,8 +103,20 @@ const records = (api, kind) => { try { return api?.list?.(kind) || []; } catch {
 const reduced = element => Boolean(element.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 // The review UI shared with Board and Decisions (state and round chips, step buttons, the trajectory), loaded on first use.
 const reviewUi = () => __orbitUse("orbit-collab-core/trajectory.js");
-// Orbit markers stay out of excerpts: ^orbit-… block anchors and the orbit-id / orbit-status comments.
-const cleanLine = text => String(text || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, " ").replace(/\s\^orbit-[A-Za-z0-9-]+\s*$/, "").trimEnd();
+// The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
+const navigation = () => __orbitUse("orbit-collab-core/reminders.js");
+const excerpts = () => __orbitUse("orbit-notify/src/excerpts.js");
+// A shown to-do as this device remembers it: what its row needs to render and open once its reminder is gone. Titles
+// are the member's own view of shared records and never leave this device.
+const SNAPSHOT_FIELDS = ["kind", "category", "title", "targetId", "sourcePath", "due", "commentId", "sender", "reason"];
+function snapshotOf(id, item) {
+  if (!HASH.test(id) || !item || typeof item !== "object" || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
+  const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
+  const result = { id, kind: item.kind, category: text(item.category, 64), title: text(item.title, 300), targetId: text(item.targetId, 1024), sourcePath: text(item.sourcePath, 1024),
+    due: text(item.due, 40), commentId: text(item.commentId, 256), sender: validLogin(item.sender) ? item.sender : "", reason: text(item.reason, 200), at: item.at };
+  if (Number.isSafeInteger(item.archivedAt)) result.archivedAt = item.archivedAt;
+  return result;
+}
 function relativeTime(at, now = Date.now()) {
   const seconds = Math.round((at - now) / 1000), size = Math.abs(seconds);
   if (size < 45) return t("Just now");
@@ -163,9 +181,8 @@ class ReminderView extends ItemView {
     // Element IDs for aria-labelledby: Obsidian shows any aria-label, including a container's, as a hover tooltip.
     this.uid = `orbit-notify-${Math.random().toString(36).slice(2, 8)}`;
     this.excerpts = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set(); this.limits = {};
-    // Motion between renders: the section each shown row was in, the fold-away in progress, and completed to-dos that stay
-    // hidden until their reminder is gone.
-    this.shown = null; this.leaving = Promise.resolve(); this.settled = new Map();
+    // Motion between renders: the section each shown row was in and the fold-away in progress.
+    this.shown = null; this.leaving = Promise.resolve(); this.viewNote = "";
   }
   getViewType() { return VIEW; }
   getDisplayText() { return t("Orbit notifications"); }
@@ -174,7 +191,7 @@ class ReminderView extends ItemView {
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     // Clamps are measured from the rendered height, again whenever wrapping or math changes it.
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     await this.render();
   }
   queue() { if (!this.alive) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.render(); }, 60); }
@@ -190,12 +207,13 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    for (const [id, until] of this.settled) if (until <= now) this.settled.delete(id);
     const activity = error ? [] : (plugin.delivery?.inbox(actor) || []).sort((a, b) => b.at - a.at);
-    const todo = error ? [] : plugin.todos(rows, api).filter(row => !this.settled.has(row.id)).sort(urgency);
-    if (!error) plugin.pruneReadMarks(rows);
-    const data = { actor, api, error, activity, todo, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length, todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length,
-      roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
+    const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
+    if (!error) plugin.pruneReadMarks([...lists.open, ...lists.archived]);
+    const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
+    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length,
+      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     await this.depart(shell.list, data);
     if (!this.alive || generation !== this.generation) return;
@@ -286,6 +304,8 @@ class ReminderView extends ItemView {
     const settings = (primary = false) => (SETTINGS_URL[os] ? [action("Open System Settings", () => plugin.openSystemSettings(), primary)] : []);
     if (data.error) return [{ tone: "error", lines: [t(data.error)] }];
     if (this.viewError) list.push({ tone: "error", lines: [t(this.viewError)], dismiss: () => { this.viewError = ""; this.queue(); } });
+    // A navigation that could not land on the exact place says where it went instead, in one line.
+    if (this.viewNote) list.push({ tone: "info", lines: [this.viewNote], dismiss: () => { this.viewNote = ""; this.queue(); } });
     if (plugin.lastError && plugin.lastError !== this.viewError) list.push({ tone: "error", lines: [t(plugin.lastError)], dismiss: () => { plugin.lastError = ""; this.queue(); } });
     if (state === "default") list.push({ tone: "info", lines: [t("System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.")], actions: [action("Enable system notifications", () => plugin.permission(), true)] });
     else if (state === "denied") list.push({ tone: "warning", lines: [t("Obsidian is not allowed to send notifications."), t(STEPS[os])], actions: settings(true) });
@@ -317,7 +337,9 @@ class ReminderView extends ItemView {
       void (async () => {
         try {
           if (!this.plugin.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-          await callback(control); this.plugin.changed();
+          const result = await callback(control);
+          if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
+          this.plugin.changed();
         } catch (failure) { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); }
         finally { if (control) { control.removeAttribute("aria-busy"); if ("disabled" in control) control.disabled = false; } }
       })();
@@ -351,7 +373,8 @@ class ReminderView extends ItemView {
   // The section each row belongs to in this render: unread or read.
   sections(data) {
     const map = new Map();
-    if (data.tab === "todo") for (const row of data.todo) map.set(row.id, this.plugin.todoRead(row.id) ? "read" : "unread");
+    // A to-do keeps its place when it is read; only archiving and restoring move it.
+    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, "open"); for (const row of data.archived) map.set(row.id, "archived"); }
     else for (const row of data.activity) map.set(row.id, row.read ? "read" : "unread");
     return map;
   }
@@ -419,12 +442,12 @@ class ReminderView extends ItemView {
     const rows = node(section, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", header.id);
     return rows;
   }
-  // Read rows fold into one group below the unread ones, collapsed by default; its open state is remembered per device,
-  // like the tab. Its rows render when it opens.
-  readGroup(parent, tab, rows, draw) {
+  // Read activity (and archived to-dos) fold into one group below the others, collapsed by default; its open state is
+  // remembered per device, like the tab. Its rows render when it opens.
+  readGroup(parent, tab, rows, draw, label = "Read") {
     const plugin = this.plugin, group = node(parent, "details", undefined, "orbit-ui-section orbit-notify-read"); group.dataset.group = tab;
     const summary = node(group, "summary", undefined, "orbit-ui-section-header orbit-notify-read-header"); summary.dataset.action = "read-group"; summary.id = `${this.uid}-read-${tab}`;
-    node(summary, "span", t("Read"), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
+    node(summary, "span", t(label), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
     const list = node(group, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", summary.id);
     const key = `${tab}-read`;
     const fill = lazy => {
@@ -481,7 +504,8 @@ class ReminderView extends ItemView {
     const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    const openTopic = this.rowAction(actor, api, error, () => plugin.openTopic(actor, row.id, target, api));
+    // The row and its headline item go to the same place (the navigation matrix); a notice has nothing to open.
+    const openTopic = this.rowAction(actor, api, error, () => plugin.openActivity(actor, row.id, api));
     const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, facts.item ? ITEM : "", facts), name, facts.item, target.unavailable || target.gone ? null : openTopic);
     this.label(item, line);
@@ -494,7 +518,7 @@ class ReminderView extends ItemView {
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => (row.read ? plugin.delivery.markUnread(actor, [row.id], api) : plugin.delivery.markRead(actor, [row.id], api))), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
-    this.clickable(item, this.rowAction(actor, api, error, () => (plugin.openable(row) && !target.gone ? plugin.openActivity(actor, row.id, api) : plugin.delivery.markRead(actor, [row.id], api))));
+    this.clickable(item, openTopic);
     if (!target.gone) fills.push(this.fill(slot, row, data));
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
@@ -513,21 +537,23 @@ class ReminderView extends ItemView {
     } else { node(link, "span", plainTitle(target.title, 120), "orbit-notify-crumb-page"); link.title = plainTitle(target.title, 300); }
     link.addEventListener("click", event => { event.stopPropagation(); open(event); });
   }
+  // To-dos stay where they are when read (their dot clears); finished ones show their state until archived. Archiving is
+  // manual, or part of the action that completes the work; archived to-dos fold below for 30 days.
   renderTodo(parent, data, fills) {
-    if (!data.todo.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
-    const plugin = this.plugin, unread = data.todo.filter(row => !plugin.todoRead(row.id)), read = data.todo.filter(row => plugin.todoRead(row.id));
-    if (!unread.length) node(parent, "p", t("No unread to-dos. Read ones stay below until their work is done."), "orbit-notify-caught-up");
+    if (!data.todo.length && !data.archived.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
+    if (!data.todo.length) node(parent, "p", t("Nothing to do. Archived to-dos stay below for 30 days."), "orbit-notify-caught-up");
     else {
-      const shown = unread.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
+      const shown = data.todo.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
       for (const row of shown) this.todoRow(rows, row, data, fills);
-      this.more(parent, unread.length - shown.length, "todo");
+      this.more(parent, data.todo.length - shown.length, "todo");
     }
-    if (read.length) this.readGroup(parent, "todo", read, (list, row) => this.todoRow(list, row, data, fills));
+    if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
   }
   todoRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, read = plugin.todoRead(row.id), facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
-    const [chip, tone] = todoKind(row), late = overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = receipt?.status === "snoozed" && receipt.until > Date.now();
-    const { item, lead, main } = this.row(parent, row.id, `is-todo${read ? " is-read" : ""}${snoozed ? " is-snoozed" : ""}`, read ? "read" : "unread");
+    const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
+    const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
+    const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
+    const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     if (person) this.avatar(lead, person, api, KIND_ICONS[row.kind]); else glyph(lead, KIND_ICONS[row.kind] || "list-todo");
     const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
@@ -536,53 +562,65 @@ class ReminderView extends ItemView {
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"), error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
     // The kind chip; a deadline shows its date there, red once it has passed. Review pages show the review state and round
-    // with the chips Board and Decisions use.
-    const state = row.kind === "page" ? facts.review?.state || row.review || "" : "";
+    // with the chips Board and Decisions use. A finished to-do adds its state.
+    const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
     if (state) { reviewUi().stateChip(meta, state); reviewUi().roundChip(meta, facts.review?.round || row.round || 1); }
-    else { const pill = node(meta, "span", row.category === "deadline" && row.due ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    else { const pill = node(meta, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
+    if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
     // A task written in a note shows that note as a folder breadcrumb on its own line; other items already name their page.
     const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
     if (path) this.topic(main.insertBefore(node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"), bar), { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
-    this.todoActions(bar, row, data, facts, error);
+    if (archived) {
+      // An acknowledged reminder (an earlier build's "Remove from To-do") is archived by Identity and has no Restore.
+      if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
+    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-primary").dataset.action = "archive";
+    else this.todoActions(bar, row, data, facts, error);
+    if (!bar.childElementCount) bar.remove();
     const toggle = iconButton(actions, "check", read ? "Mark as unread" : "Mark as read", () => plugin.markTodos([row.id], !read), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(read));
-    const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
-      const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-      for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
-      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
-    }, "mod-small");
-    later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
-    // Opening a to-do marks it read on this device.
-    this.clickable(item, this.rowAction(actor, api, error, async () => { await plugin.openReminder(actor, row.id, api); plugin.markTodos([row.id], true, { quiet: true }); }));
-    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
+    if (archived) toggle.remove();
+    if (!archived && !ended) {
+      const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
+        const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
+        for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+      }, "mod-small");
+      later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
+      iconButton(actions, "archive", "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-small").dataset.action = "archive";
+    }
+    // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
+    this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
+    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
   // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply. Progress shows on the button and errors on the row; a completed row folds away.
+  // converted into a task, a vote, a reply, a sync conflict resolved. Progress shows on the button and errors on the row;
+  // an action that finishes the work archives the to-do in the same click.
   todoActions(bar, row, data, facts, error) {
     const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
-    const add = (id, label, task, { primary = false, icon = "", settle = false } = {}) => {
+    const add = (id, label, task, { primary = false, icon = "", archive = false } = {}) => {
       const run = this.rowAction(actor, api, error, async control => {
         if ((await task(control)) === false) return;
         plugin.markTodos([row.id], true, { quiet: true });
-        if (settle) this.settled.set(row.id, Date.now() + SETTLE_MS);
+        if (archive) plugin.archiveTodos([row.id]);
       });
       const button = icon ? iconButton(bar, icon, label, run, "mod-small") : textButton(bar, label, run, primary ? "mod-primary" : "mod-quiet");
       button.dataset.action = id; return button;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
       // The steps the reader may take now (Identity's next), through the shared review buttons: the first is primary; each
-      // updates the review decision, the page's status and its banner, guarded by the state shown here.
+      // updates the review decision, the page's status and its banner, guarded by the state shown here. A verdict archives.
       if (facts.review) reviewUi().reviewSteps(bar, facts.review, { app: this.app, report: (text, tone) => { this.live(error, ".orbit-notify-row-error").textContent = tone === "error" ? text : ""; },
-        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); this.settled.set(row.id, Date.now() + SETTLE_MS); plugin.changed(); } });
+        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id]); } });
       else error.textContent = t("Update and enable Orbit Identity first.");
-      if (category === "page-revise") add("open", "Open document", () => plugin.openPath(path, 0, api));
-    } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api), { primary: true });
+      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row));
+    } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
-      add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, settle: true });
+      add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
       // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
       if (!row.due) textButton(bar, "Set due date", event => {
         const anchor = event.currentTarget;
@@ -592,17 +630,17 @@ class ReminderView extends ItemView {
           })({ currentTarget: this.live(anchor, '[data-action="due"]') }));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
       }, "mod-quiet").dataset.action = "due";
-    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, settle: true });
-    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true });
+    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
+    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api), { primary: true });
+    else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
+    else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     if (row.kind === "page") {
       node(bar, "span", undefined, "orbit-ui-spacer");
       add("history", "Review trajectory", () => plugin.openHistory(path), { icon: "git-graph" });
       if (typeof plugin.boardApi()?.openReviews === "function") add("board", "View on the board", () => plugin.boardApi().openReviews(path), { icon: "kanban-square" });
     }
-    if (!bar.childElementCount) bar.remove();
   }
   // The excerpt resolves live (comment text, mentioned line, outcome) and renders once per row and text.
   fill(slot, row, data, todo = false) {
@@ -610,7 +648,7 @@ class ReminderView extends ItemView {
     return this.plugin.excerptOf(row, data.api, this.texts, { todo }).then(source => {
       if (!source?.text || generation !== this.generation || !slot.isConnected) return;
       const row$ = slot.closest(".orbit-notify-row"); if (row$) row$.dataset.source = source.sourcePath || "";
-      return this.mount(slot, `${row.id}\u0000${source.sourcePath || ""}\u0000${source.text}`, source, row.id, data.api);
+      return this.mount(slot, `${row.id}\u0000${source.sourcePath || ""}\u0000${source.text}\u0000${source.removed || ""}`, source, row.id, data.api);
     }).catch(() => { /* No excerpt: the row keeps its headline and meta line. */ });
   }
   // Rendered Markdown is cached per row and text and moved between renders, so refreshes never re-render math or flicker.
@@ -619,6 +657,8 @@ class ReminderView extends ItemView {
     if (!entry) {
       const doc = slot.ownerDocument, box = doc.createElement("div"), body = doc.createElement("div"), more = doc.createElement("button"), component = new Component();
       box.className = "orbit-notify-excerpt orbit-ui-clamp"; body.className = "orbit-ui-markdown markdown-rendered"; box.appendChild(body);
+      // An edit that only removed words shows them struck through under the block, as plain text.
+      if (source.removed) { const gone = doc.createElement("p"), del = doc.createElement("del"); gone.className = "orbit-notify-removed"; del.textContent = source.removed; gone.appendChild(del); box.appendChild(gone); }
       // Plain text shows at once; the rendered Markdown replaces it when ready.
       body.textContent = plainText(source.text, 4000);
       more.type = "button"; more.className = "orbit-ui-more"; more.hidden = true;
@@ -674,7 +714,7 @@ class ReminderView extends ItemView {
   }
   forget() {
     for (const entry of this.excerpts.values()) { this.observer?.unobserve(entry.body); this.removeChild(entry.component); }
-    this.excerpts.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.shown = null; this.settled.clear();
+    this.excerpts.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.viewNote = ""; this.shown = null;
   }
   async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
 }
@@ -741,7 +781,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Review requests live in front matter, which can change before Identity rescans the page.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule();
@@ -762,10 +802,38 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async snapshot() {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    const rows = validRows(await api.request({ operation: "reminders.list" }));
+    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)) };
+    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts] };
+  }
+  syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
+  // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
+  async conflicts() {
+    const sync = this.syncApi();
+    if (typeof sync?.conflicts !== "function") return [];
+    try { const list = await sync.conflicts(); return Array.isArray(list) ? list.filter(item => item && typeof item.id === "string" && item.id && item.id.length <= 256 && typeof item.path === "string" && safePath(item.path)) : []; }
+    catch { return []; }
+  }
+  async syncRows(actor) {
+    return (await this.conflicts()).filter(item => Array.isArray(item.logins) && item.logins.includes(actor)).slice(0, 200).map(item => {
+      const other = item.logins.find(login => login !== actor && validLogin(login));
+      return { id: rowId(actor, "sync-conflict", item.id), kind: "sync", targetId: item.id, category: "sync-conflict", reason: "Sync conflict", title: basename(item.path), sourcePath: item.path, due: "",
+        ...(other ? { sender: other } : {}) };
+    });
+  }
+  // A conflict opens at its place in the note (flashed), then in Orbit Sync's resolver. A resolved one opens the note only.
+  async openConflict(id, { reveal = false } = {}) {
+    const sync = this.syncApi(), item = (await this.conflicts()).find(entry => entry.id === id);
+    let result = null;
+    if (reveal) {
+      if (!item) throw new Error("This sync conflict was resolved.");
+      if (!this.allowed(item.path)) throw new Error("This page is no longer available.");
+      result = await revealInNote(this.app, { path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote });
+    }
+    if (item && typeof sync?.openConflict === "function") await sync.openConflict(id);
+    else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
+    return result;
   }
   changed() { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
@@ -773,16 +841,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { return await action(); }
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
-  // Device preferences (the banner test answer, the open tab, the read groups' open state and the read marks of to-dos)
-  // live in this vault's local storage on this device: data.json keeps its strict delivery schema, and nothing here is shared.
+  // Device preferences (the banner test answer, the open tab, the folded groups' open state, the read marks and archive
+  // marks of to-dos, and snapshots of shown to-dos) live in this vault's local storage on this device: data.json keeps its
+  // strict delivery schema, and nothing here is shared. Values from earlier builds load; unknown or invalid entries drop.
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
-    const open = value?.readOpen, marks = value?.todoRead && typeof value.todoRead === "object" && !Array.isArray(value.todoRead) ? value.todoRead : {};
+    const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
+    const open = value?.readOpen, stamps = field => Object.entries(map(field)).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at >= 0);
+    const snapshots = Object.entries(map("snapshots")).map(([id, item]) => snapshotOf(id, item)).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, SNAPSHOT_MAX);
     return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0, tab: value?.tab === "todo" ? "todo" : "activity",
-      readOpen: { activity: open?.activity === true, todo: open?.todo === true },
-      todoRead: Object.fromEntries(Object.entries(marks).filter(([id, at]) => /^[a-f0-9]{64}$/.test(id) && Number.isSafeInteger(at)).slice(-READ_MAX)) };
+      readOpen: { activity: open?.activity === true, archived: open?.archived === true },
+      todoRead: Object.fromEntries(stamps("todoRead").slice(-READ_MAX)), archived: Object.fromEntries(stamps("archived").slice(-SNAPSHOT_MAX)),
+      snapshots: Object.fromEntries(snapshots.map(item => [item.id, item])) };
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
@@ -802,7 +874,88 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (changed) this.saveDevice({ todoRead: marks }, options);
   }
-  async markAllTodosRead() { const { api, rows } = await this.snapshot(); this.markTodos(this.todos(rows, api).map(row => row.id), true); }
+  // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
+  async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor).open.map(row => row.id), true); }
+  // Archiving is a device-local mark, like reading: the work itself is untouched. It also clears the dot.
+  archiveTodos(ids) {
+    const archived = { ...this.device.archived }, now = Date.now();
+    for (const id of ids) if (HASH.test(id) && !Object.hasOwn(archived, id)) archived[id] = now;
+    this.markTodos(ids, true, { quiet: true });
+    this.saveDevice({ archived });
+  }
+  restoreTodo(id) {
+    if (!Object.hasOwn(this.device.archived, id)) return;
+    const archived = { ...this.device.archived }; delete archived[id];
+    this.saveDevice({ archived });
+  }
+  // The To-do tab's rows. Listed reminders are open unless archived. A row shown before and no longer listed (its task
+  // done or reassigned, its vote cast or closed, its review approved, its thread resolved, its record deleted) stays open
+  // with its state until it is archived, unless a new reminder about the same subject replaced it (a deadline renews
+  // daily). Acknowledged reminders read as archived. Archive marks and snapshots last 30 days; snapshots are capped.
+  todoList(rows, api, actor, now = Date.now()) {
+    const listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged), snapshots = { ...this.device.snapshots }, archived = { ...this.device.archived };
+    let dirty = false;
+    const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
+    const remember = (row, extra = {}) => {
+      const previous = snapshots[row.id], next = snapshotOf(row.id, { ...previous, ...row, ...extra, at: now });
+      if (!next) return previous;
+      if (!previous || now - previous.at > SNAPSHOT_TOUCH || SNAPSHOT_FIELDS.some(field => previous[field] !== next[field])) { snapshots[row.id] = next; dirty = true; return next; }
+      return previous;
+    };
+    const open = [], done = [];
+    for (const row of listed) {
+      remember(row);
+      if (Object.hasOwn(archived, row.id)) done.push({ ...row, archivedAt: archived[row.id] }); else open.push(row);
+    }
+    for (const row of acknowledged) {
+      const kept = remember(row, { archivedAt: snapshots[row.id]?.archivedAt || now });
+      if (kept && now - kept.archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt: kept.archivedAt });
+    }
+    for (const [id, item] of Object.entries(snapshots)) {
+      if (ids.has(id)) continue;
+      // A reminder acknowledged on this device (Identity's receipt) keeps its archive time in its snapshot.
+      const archivedAt = archived[id] ?? item.archivedAt, stale = now - (archivedAt ?? item.at) >= ARCHIVE_KEEP;
+      if (stale || subjects.has(subject(item))) { delete snapshots[id]; delete archived[id]; dirty = true; continue; }
+      if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor), ...(Object.hasOwn(archived, id) ? {} : { acknowledged: true }) });
+      else open.push({ ...item, ended: this.endState(item, api, actor) });
+    }
+    // An archive mark without a listed row or a snapshot has nothing left to show.
+    for (const id of Object.keys(archived)) if (!ids.has(id) && !snapshots[id]) { delete archived[id]; dirty = true; }
+    const kept = Object.values(snapshots).sort((a, b) => b.at - a.at);
+    if (kept.length > SNAPSHOT_MAX) { for (const item of kept.slice(SNAPSHOT_MAX)) delete snapshots[item.id]; dirty = true; }
+    if (dirty) this.saveDevice({ snapshots, archived }, { quiet: true });
+    return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+  }
+  // Why a to-do that is no longer listed went away, from the live records.
+  endState(item, api, actor) {
+    const id = item.targetId;
+    if (item.kind === "sync") return "completed";
+    if (item.kind === "page") {
+      if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
+      return "completed";
+    }
+    if (item.kind === "task") {
+      const task = record(api, "task", id);
+      if (!task) return "removed";
+      if (task.values?.status === "canceled" || task.values?.archived) return "ended";
+      if (task.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
+      return (task.assignees || [task.values?.assignee]).includes(actor) ? "completed" : "unassigned";
+    }
+    if (item.kind === "decision") {
+      const decision = record(api, "decision", id);
+      if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
+      if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";
+      if (decision.values?.status === "closed" || decision.archived) return "ended";
+      if (Array.isArray(decision.values?.eligible) && decision.values.eligible.length && !decision.values.eligible.includes(actor)) return "unassigned";
+      return "completed";
+    }
+    if (item.kind === "document") {
+      const root = record(api, "comment", id), comment = item.commentId ? record(api, "comment", item.commentId) : root;
+      if (!root || !comment || comment.values?.deleted || this.gone(api, "comment", id, false, "")) return "removed";
+      return "completed";
+    }
+    return "ended";
+  }
   // Marks of to-dos that are no longer listed fade after two weeks; at most READ_MAX stay, newest first.
   pruneReadMarks(rows) {
     const listed = new Set(rows.map(row => row.id)), now = Date.now(), entries = Object.entries(this.device.todoRead);
@@ -1043,9 +1196,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // files stay in the vault but are not read.
   async excerptOf(row, api, cache = null, { todo = false } = {}) {
     if (todo) {
+      // A mention candidate's block renders as in its note (a nested item, a callout, math), never as a raw line.
       if (CANDIDATES.has(row.category)) {
-        const source = record(api, "task", row.targetId)?.source, text = cleanLine(source?.text).replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "");
-        return text.trim() ? { text, sourcePath: source.path || "" } : null;
+        const source = record(api, "task", row.targetId)?.source, text = typeof source?.text === "string" ? excerpts().blockExcerpt(source.text) : null;
+        return text?.trim() ? { text, sourcePath: source.path || "" } : null;
+      }
+      if (row.kind === "sync") {
+        const item = (await this.conflicts()).find(entry => entry.id === row.targetId);
+        if (!item || !this.allowed(item.path, api)) return null;
+        const file = this.app.vault.getAbstractFileByPath(item.path);
+        if (!file || file.extension !== "md") return null;
+        const text = excerpts().lineExcerpt(await this.fileText(file, cache), { path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote });
+        return text?.trim() ? { text, sourcePath: item.path } : null;
       }
       const comment = row.commentId ? record(api, "comment", row.commentId) : null;
       return comment && !comment.values.deleted && typeof comment.values.text === "string"
@@ -1069,9 +1231,39 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!["mention", "edit"].includes(row.kind) || !row.line || !this.allowed(row.path, api)) return null;
     const file = this.app.vault.getAbstractFileByPath(row.path);
     if (!file || file.extension !== "md") return null;
-    const lines = (await this.fileText(file, cache)).replace(/\r\n?/g, "\n").split("\n");
-    const index = row.kind === "mention" ? this.mentionIndex(row, lines, api) : row.line - 1, text = index >= 0 ? cleanLine(lines[index]) : "";
-    return text.trim() ? { text, sourcePath: row.path } : null;
+    // The whole block(s) at the row's lines as they are now, found again by content after later edits (R7): nested items,
+    // callouts, tables and math render as in the note. An edit marks what its sender changed since the row's base commit.
+    const text = await this.fileText(file, cache), target = await this.lineTarget(row, text, api);
+    if (!target) return null;
+    if (row.kind === "mention") { const markdown = excerpts().lineExcerpt(text, target); return markdown?.trim() ? { text: markdown, sourcePath: row.path } : null; }
+    const result = excerpts().editExcerpt(text, await this.baseText(row), target);
+    return result?.markdown?.trim() ? { text: result.markdown, removed: result.removed || "", sourcePath: row.path } : null;
+  }
+  // Where a mention or edit row points now (0-based lines for reveal.js): its content keys, else, for rows stored before
+  // keys existed, the mention line found by the row's ID, else the stored line while it still holds the mention.
+  async lineTarget(row, text, api) {
+    const line = row.line > 0 ? row.line - 1 : undefined, endLine = row.endLine > row.line ? row.endLine - 1 : undefined;
+    if (row.lineKey || row.blockKey || row.kind !== "mention") return { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
+    const index = this.mentionIndex(row, text.replace(/\r\n?/g, "\n").split("\n"), api);
+    return index >= 0 ? { path: row.path, line: index } : null;
+  }
+  // The page at an edit row's base commit, read from Git once per row (Git is only read). Null without Git or a base.
+  baseText(row) {
+    if (!row.base || !row.path) return Promise.resolve(null);
+    const spec = `${row.base}:${row.path}`, bases = (this.bases ||= new Map());
+    if (!bases.has(spec)) {
+      bases.set(spec, (async () => {
+        const root = this.app.vault.adapter?.getBasePath?.();
+        if (!root) return null;
+        const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
+        const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+        try { const blob = (await git.blobs([spec])).get(spec); return typeof blob?.text === "string" ? blob.text : null; }
+        finally { try { git.dispose(); } catch { /* Already closed. */ } }
+      })().catch(() => null));
+      // A bounded cache: the oldest entry leaves first.
+      if (bases.size > 200) bases.delete(bases.keys().next().value);
+    }
+    return bases.get(spec);
   }
   // The event file a feed row came from: the Git feed can run ahead of Identity's journal, so a banner preview or a
   // fresh inbox row reads the event's own patch until the journal has loaded the record.
@@ -1105,40 +1297,68 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Banner previews read the same live text as the inbox; notifications.js turns it into plain text.
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  openable(row) { return row.kind === "agent" || (row.kind === "comment" ? Boolean(row.commentId) : row.kind === "decision" ? Boolean(row.decisionId || row.topicId) : Boolean(row.path || row.topicId)); }
   // A banner click: one row opens that row, several open the inbox. The identity is rechecked first.
   async openTarget(actor, id, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
-    return this.openReminder(actor, id, api);
+    const result = await this.openReminder(actor, id, api);
+    this.markTodos([id], true, { quiet: true });
+    return result;
   }
+  // One click on an activity row (or its headline item) goes to its place by the navigation matrix, then marks it read.
+  // A failure leaves it unread and throws a short message for the row; a place found only nearby resolves with a note.
   async openActivity(actor, id, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const row = this.delivery?.inbox(actor).find(item => item.id === id);
     if (!row) throw new Error("This notification is no longer in the inbox.");
-    // A deleted comment or decision has nothing to open: the row is marked read and the inbox shows why.
-    if (this.target(row, api).gone) { await this.delivery.markRead(actor, [id], api); await this.openInbox(); return; }
-    if (row.kind === "comment") {
-      if (typeof api.comments?.open !== "function") throw new Error("Enable Orbit Comments to open this comment.");
-      // Board opens a task thread only beside a card on screen; otherwise the task's or decision's own dialog shows it.
-      try { await api.comments.open(row.commentId); }
-      catch (error) {
-        if (row.topicKind === "task") await this.openTask(row.topicId);
-        else if (row.topicKind === "decision") await this.openDecision(row.topicId);
-        else throw error;
-      }
-    } else if (row.kind === "decision") await this.openDecision(row.decisionId || row.topicId);
-    else if (row.kind === "agent") {
-      if (row.paths?.length) await this.openPath(row.paths[0], 0, api);
-      else if (row.decisions?.length) await this.openDecision(row.decisions[0]);
-      else if (row.tasks?.length) await this.openTask(row.tasks[0]);
-      else await this.openInbox();
-    } else if (row.kind === "assignment" && row.topicKind === "task") await this.openTask(row.topicId);
-    else if (row.path) await this.openPath(row.path, row.line || 0, api);
-    else await this.openInbox();
+    const result = row.kind === "notice" ? null : await this.goActivity(row, api);
+    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     await this.delivery.markRead(actor, [id], api);
+    return result;
   }
+  async goActivity(row, api) {
+    const nav = navigation(), target = this.target(row, api), gone = Boolean(target.gone), line = row.line > 0 ? row.line - 1 : undefined;
+    const page = path => { if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
+    if (row.kind === "comment") {
+      const options = gone ? undefined : { commentId: row.commentId };
+      if (row.topicKind === "task") return this.noted(await this.openTask(row.topicId, options), gone && t("That comment was deleted; the task opened instead."));
+      if (row.topicKind === "decision") {
+        if (this.gone(api, "decision", row.topicId, !record(api, "decision", row.topicId), "")) throw new Error("This decision was deleted.");
+        return this.noted(await this.openDecision(row.topicId, options), gone && t("That comment was deleted; the decision opened instead."));
+      }
+      const path = this.topicPath(row, api);
+      if (gone) return this.noted(await revealInNote(this.app, { path: page(path), line }), t("That comment was deleted; the page opened where it was."));
+      return this.landed(await nav.revealThread(this.app, { topicId: row.topicId, commentId: row.commentId, comments: api.comments, path: path && this.allowed(path, api) ? path : "", line }), path);
+    }
+    if (row.kind === "decision") {
+      if (gone) throw new Error("This decision was deleted.");
+      return this.openDecision(row.decisionId || row.topicId);
+    }
+    if (row.kind === "agent") {
+      if (row.paths?.length) return nav.revealPage(this.app, page(row.paths[0]));
+      if (row.decisions?.length) return this.openDecision(row.decisions[0]);
+      if (row.tasks?.length) return this.openTask(row.tasks[0]);
+      return null;
+    }
+    if (row.kind === "assignment" && row.topicKind === "task") return this.openTask(row.topicId);
+    if (row.kind === "assignment") return nav.revealPage(this.app, page(row.path));
+    const path = page(row.path);
+    if (row.kind === "summary") return revealInNote(this.app, { path });
+    const file = this.app.vault.getAbstractFileByPath(path), text = await this.app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
+    // A mention that is no longer on the page still opens the page where it was.
+    if (!at) return this.noted(await revealInNote(this.app, { path, line }), this.nearNote(path));
+    return this.landed(await revealInNote(this.app, at), path);
+  }
+  // A note when the exact place was not found again and the page opened at the nearest place there is. Orbit Comments
+  // reports a passage it lost as "detached"; reveal.js reports how it found its target.
+  landed(result, path) {
+    if (!result || typeof result !== "object") return result;
+    const near = typeof result.status === "string" ? result.status === "detached" : !result.exact && !["range", "key", "blockId", "quote"].includes(result.found);
+    return near ? this.noted(result, this.nearNote(path)) : result;
+  }
+  nearNote(path) { return t("{page} opened near where it was: that text has changed since.", { page: basename(path || "") || t("The page") }); }
+  noted(result, note) { return note ? { ...(result && typeof result === "object" ? result : {}), note } : result; }
   // The headline's item or the meta line's page; an activity row it belongs to is marked read.
   async openTopic(actor, id, target, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
@@ -1147,21 +1367,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api);
     if (id && this.delivery?.inbox(actor).some(row => row.id === id && !row.read)) await this.delivery.markRead(actor, [id], api);
   }
+  // A page at a 1-based line, or at its top (no line).
   async openPath(path, line, api) {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
-    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file === file) || this.app.workspace.getLeaf(false);
-    await leaf.openFile(file, line > 0 ? { eState: { line: line - 1 } } : {});
+    return revealInNote(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) });
   }
   async openDecision(id, options) {
     const decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     if (decisions?.version !== 1 || typeof decisions.openDecision !== "function") throw new Error("Enable Orbit Decisions to open this decision.");
-    await decisions.openDecision(id, options);
+    return decisions.openDecision(id, options);
   }
-  async openTask(id) {
+  async openTask(id, options) {
     const board = this.boardApi();
     if (typeof board?.openTask !== "function") throw new Error("Enable Orbit Board to open this task.");
-    await board.openTask(id);
+    return board.openTask(id, options);
   }
   async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
   // Task to-dos change the task through the Board, guarded by the heads of the task as it is now.
@@ -1183,12 +1403,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!source) throw new Error("This mention is no longer available.");
     return board.promote(source);
   }
-  async openReminder(actor, id, api) {
+  // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
+  // completed task or a closed vote still opens its details. A page is opened only while it is in scope.
+  async openReminder(actor, id, api, shown = null) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     const current = await this.snapshot();
-    if (current.api !== api || current.actor !== actor || !current.rows.some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
-    await api.request({ operation: "reminders.open", id });
+    if (current.api !== api || current.actor !== actor) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.device.snapshots[id];
+    if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true });
+    const path = row.kind === "page" ? row.targetId : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
+    if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
+    if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
+    const result = await navigation().openReminderTarget(this.app, row, { get: (kind, key) => api.get(kind, key), comments: api.comments });
+    return row.kind === "document" ? this.landed(result, row.sourcePath || path) : result;
   }
   async openInbox() {
     if (!this.active) return;
@@ -1245,10 +1474,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const strip = ({ title, summary, ...row }) => row;
     const status = this.feed?.status || {};
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id) })) };
+      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: Object.hasOwn(this.device.archived, row.id) })) };
   }
   onunload() {
-    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined;
+    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
     this.app.workspace.detachLeavesOfType(VIEW);
   }
 };
@@ -1653,7 +1882,7 @@ module.exports = { openDatePicker, dateField, formatDate, parseDate };
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js")];
+  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -1665,6 +1894,135 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/sync-config.js": (module, exports) => {
+"use strict";
+
+// Orbit Sync's shared Obsidian configuration (team settings) and Orbit Identity's Orbit Sync bootstrap.
+module.exports = {
+  // Status and settings section
+  "Team settings": "团队设置",
+  "Team settings are not running.": "团队设置同步未运行。",
+  "This vault shares no Obsidian settings ({path} is missing).": "此仓库不共享 Obsidian 设置（缺少 {path}）。",
+  "Update Orbit Sync to read the team settings (format {schema}).": "请更新 Orbit Sync 以读取团队设置（格式 {schema}）。",
+  "The team settings cannot be read.": "无法读取团队设置。",
+  "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
+  "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
+  "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
+  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
+    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Apply team settings now": "立即应用团队设置",
+  "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
+  "Share this device's plugin settings now": "立即共享本设备的插件设置",
+  "Writes the shared part of each plugin's settings to {path}.": "把各插件设置中的共享部分写入 {path}。",
+  "Share": "共享",
+  // Notices, problems and pending work
+  "Team settings are managed by {maintainers}; your change was undone.": "团队设置由 {maintainers} 维护；你的更改已撤销。",
+  "Could not read {path}: {error}": "无法读取 {path}：{error}",
+  "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
+  "Update Obsidian to {version} to use {plugin}.": "请将 Obsidian 更新到 {version} 以使用 {plugin}。",
+  "Waiting for the files of {plugins}; they turn on when they arrive.": "正在等待 {plugins} 的文件；同步到后会自动开启。",
+  "Could not turn on {plugins}.": "无法开启 {plugins}。",
+  "Restart Obsidian to apply the shared app and appearance settings.": "请重启 Obsidian 以应用共享的应用和外观设置。",
+  "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
+  "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
+  "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
+  "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
+  "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
+  // Orbit Identity: turning on Orbit Sync
+};
+
+},
+"orbit-collab-core/locales/sync.js": (module, exports) => {
+"use strict";
+
+// Orbit Sync: the Git sync engine, its status bar item and panel, settings, and the conflict resolver.
+module.exports = {
+  // Status bar and panel.
+  "Orbit Sync": "Orbit 同步",
+  "Sync starting": "正在启动同步",
+  "Syncing…": "正在同步…",
+  "Synced {time}": "已同步 {time}",
+  "Offline": "离线",
+  "Offline · {count} unpushed": "离线 · {count} 个提交待推送",
+  "Sync paused": "同步已暂停",
+  "Paused": "已暂停",
+  "Sign in to GitHub again": "请重新登录 GitHub",
+  "Git unavailable": "Git 不可用",
+  "Sync stopped": "同步已停止",
+  "Sync failed": "同步失败",
+  "Waiting for Git": "正在等待 Git",
+  "Waiting for another Git process": "正在等待另一个 Git 进程",
+  "Sync off": "同步已关闭",
+  "{count} files not synced": "{count} 个文件未同步",
+  "{count} conflicts kept": "保留了 {count} 处冲突",
+  "Branch": "分支",
+  "Last synced": "上次同步",
+  "Not yet": "尚未同步",
+  "Unpushed commits": "待推送的提交",
+  "Paused until": "暂停到",
+  "Resumed by hand": "手动恢复前一直暂停",
+  "Last error": "最近的错误",
+  "Not synced": "未同步的文件",
+  "Conflicts kept ({count})": "保留的冲突（{count}）",
+  "Resolve the conflict in {path}": "处理 {path} 中的冲突",
+  "Resume": "恢复",
+  "Pause 1 hour": "暂停 1 小时",
+  "Sync now": "立即同步",
+  "Pause sync": "暂停同步",
+  "Resume sync": "恢复同步",
+  "Show sync status": "查看同步状态",
+  // Why the engine stopped or skipped files.
+  "This vault is not a Git repository": "这个库不是 Git 仓库",
+  "No branch is checked out": "当前没有检出分支",
+  "The branch has no upstream branch": "当前分支没有上游分支",
+  "A rebase is in progress. Finish or abort it, then sync again.": "正在进行 rebase。请先完成或中止，再同步。",
+  "A cherry-pick is in progress. Finish or abort it, then sync again.": "正在进行 cherry-pick。请先完成或中止，再同步。",
+  "A revert is in progress. Finish or abort it, then sync again.": "正在进行 revert。请先完成或中止，再同步。",
+  "A bisect is in progress. Run git bisect reset, then sync again.": "正在进行 bisect。请先运行 git bisect reset，再同步。",
+  "A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.": "有一个不是 Orbit 同步发起的合并正在进行。请先完成或中止，再同步。",
+  "name has characters Windows does not allow": "文件名含有 Windows 不允许的字符",
+  "name ends with a dot or space": "文件名以句点或空格结尾",
+  "name is reserved on Windows": "文件名是 Windows 保留名称",
+  "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
+  "larger than 50 MB": "大于 50 MB",
+  // Settings.
+  "Git sync": "Git 同步",
+  "Sync this vault with Git": "用 Git 同步这个库",
+  "Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device.":
+    "每隔几秒提交你的修改、拉取并推送，并合并同时进行的编辑。关闭后，这台设备上不再自动执行任何 Git 操作。",
+  "Check for changes every (seconds)": "检查远程更新的间隔（秒）",
+  "Your own edits sync three seconds after you stop typing, whatever this says.": "无论这里设为多少，你停止输入三秒后自己的修改都会同步。",
+  "Git program": "Git 程序",
+  "Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.": "留空则使用系统路径中的 git。在 Windows 上会自动找到 Git for Windows。",
+  "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
+  "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
+    "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
+  "Team settings are unavailable.": "团队设置不可用。",
+  "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
+  "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
+  // The conflict resolver.
+  "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.": "{name} 同时修改了 {path} 的同一处。在你选择之前，笔记中保留你的内容。",
+  "another member": "另一位成员",
+  "Kept in the note": "笔记中保留的内容",
+  "{name}'s version": "{name} 的版本",
+  "(removed here)": "（这里已删除）",
+  "(removed in this version)": "（这个版本中已删除）",
+  "The full version is in {path}.": "完整版本在 {path}。",
+  "Open the note": "打开笔记",
+  "Keep current": "保留当前内容",
+  "Keep both": "两者都保留",
+  "Use {name}'s version": "使用 {name} 的版本",
+  "This conflict was already resolved.": "这处冲突已经处理过了。",
+  "Choose keep, theirs or both.": "请选择保留当前、使用对方版本或两者都保留。",
+  "The other version's copy is gone.": "对方版本的副本已不存在。",
+  "Only one version of a setting can stay.": "一项设置只能保留一个版本。",
+  "The changed value is no longer in the file. Open it and edit it by hand.": "改动的值已不在文件中。请打开文件手动编辑。",
+  "The other version is empty.": "对方的版本是空的。",
+  "The other version is too long to insert here. Compare it with the copy {path}.": "对方的版本太长，无法插入这里。请与副本 {path} 对照。",
+  "The passage changed since the conflict. Open the note and edit it by hand.": "冲突之后这段内容又被修改了。请打开笔记手动编辑。",
+};
 
 },
 "orbit-collab-core/locales/notify.js": (module, exports) => {
@@ -1707,6 +2065,10 @@ module.exports = {
   "{name} commented on your decision": "{name} 评论了你的决策",
   "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
   "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
+  "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
+  "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
   "Decision {item} closed": "决策{item}已结束",
@@ -1743,8 +2105,8 @@ module.exports = {
   "This decision awaits your vote": "决策等你投票",
   "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
   "Your draft decision has not started voting": "你的决策草稿还未开始投票",
-  "Decision {item} reached its deadline: close the vote": "决策{item}已到截止时间，请结束投票",
-  "Your decision reached its deadline: close the vote": "决策已到截止时间，请结束投票",
+  // A decision reminder that says why (a tie, too few votes, an edit): the decision, then the reason.
+  "Decision {item}: {reason}": "决策{item}：{reason}",
   "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
   "You were mentioned in a comment": "评论中提到了你",
   // Context after the action, and the banner's assembly.
@@ -1818,7 +2180,6 @@ module.exports = {
   "Unread": "未读",
   "Read": "已读",
   "No unread activity.": "没有未读动态。",
-  "No unread to-dos. Read ones stay below until their work is done.": "没有未读待办。已读的待办会留在下方，直到相关工作完成。",
   "Mark as read": "标为已读",
   "Mark as unread": "标为未读",
   "+{count} more": "另有 {count} 条",
@@ -1919,6 +2280,28 @@ module.exports = {
   "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
   "Could not close the host notification.": "无法关闭系统通知。",
   "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
+  // reveal.js, shared by every plugin that opens a note at a place.
+  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
+  // To-dos: manual archive, finished states, sync conflicts and navigation notes (round 4).
+  "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
+  "Archived {time}": "{time}归档",
+  "Completed": "已完成",
+  "Ended": "已结束",
+  "No longer assigned": "已不再分配给你",
+  "Removed": "已删除",
+  "Sync conflict": "同步冲突",
+  "Resolve": "解决",
+  "Sync conflict in {item} with {name}": "{item}中与 {name} 的同步冲突",
+  "Sync conflict with {name}": "与 {name} 的同步冲突",
+  "Sync conflict in {item}": "{item}中有同步冲突",
+  "Sync conflict on a page": "页面上有同步冲突",
+  "This sync conflict was resolved.": "这个同步冲突已解决。",
+  "Update Orbit Sync to resolve this conflict.": "请更新 Orbit Sync 以解决这个冲突。",
+  "That comment was deleted; the task opened instead.": "那条评论已删除，已改为打开任务。",
+  "That comment was deleted; the decision opened instead.": "那条评论已删除，已改为打开决策。",
+  "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
+  "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
+  "The page": "该页面",
 };
 
 },
@@ -2002,6 +2385,16 @@ module.exports = {
   "No discussions of this kind.": "没有这类讨论。",
   "Open source document": "打开原文",
   "Unavailable topic": "不可用的主题",
+  // Discussions as the home of comments: grouped by document, state and note filters (2026-10-22)
+  "Thread state": "讨论状态",
+  "This note": "当前笔记",
+  "This note: {name}": "当前笔记：{name}",
+  "Open a note first.": "请先打开一篇笔记。",
+  "No discussions match these filters.": "没有符合这些筛选条件的讨论。",
+  "Passage": "段落",
+  "Passage not found": "找不到原段落",
+  "Open discussion": "打开讨论",
+  "This discussion is unavailable.": "这条讨论不可用。",
 };
 
 },
@@ -2038,7 +2431,10 @@ module.exports = {
   "Show older discussions": "显示更早的讨论",
   "Loading…": "正在加载…",
   "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
-  "Could not load this decision": "无法加载这项决策"
+  "Could not load this decision": "无法加载这项决策",
+  // Every decision linked to a task (task details and the card menu; decision format 2 links)
+  "Linked decisions": "关联决策",
+  "Decision: {title}": "决策：{title}"
 };
 
 },
@@ -2094,6 +2490,24 @@ module.exports = {
   "Unarchive": "取消归档",
   "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
   "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
+  // Task editor and details: each field is its own control (2026-10-22)
+  "Related documents": "关联文档",
+  "No related documents yet.": "还没有关联文档。",
+  "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
+  "Add a label…": "添加标签…",
+  "Choose a project": "选择项目",
+  "New project “{name}”": "新建项目“{name}”",
+  "Choose parent task": "选择父任务",
+  "Link decision": "关联决策",
+  "Add prerequisites": "添加前置任务",
+  "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "行内任务保留原文 Markdown：这里可修改标题、完成状态和负责人，其余内容请在原文中修改。",
+  "Change labels": "更改标签",
+  "Change project": "更改项目",
+  "Change cycle": "更改周期",
+  "Change parent task": "更改父任务",
+  "Change linked decision": "更改关联决策",
+  "Change prerequisites": "更改前置任务",
+  "Change permissions": "更改编辑权限",
 };
 
 },
@@ -2402,13 +2816,13 @@ module.exports = {
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
   "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
-  // Restore and archive
-  "Invalid record flag.": "归档标记无效。",
-  "A flag must name exactly one record of a supported kind.": "归档标记必须只指向一条可归档的记录。",
-  "Unexpected nested flag folder. Preserve it and inspect before writing.": "归档标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
-  "Unexpected flag filename; keep it for review.": "归档标记的文件名不符合规范，请保留该文件以便检查。",
-  "Flag is too large.": "归档标记过大。",
-  "Flag ID does not match filename.": "归档标记的 ID 与文件名不一致。",
+  // Restore, archive and other record flags (archive marks and tie-break records)
+  "Invalid record flag.": "记录标记无效。",
+  "A flag must name exactly one record of a supported kind.": "记录标记必须只指向一条支持标记的记录。",
+  "Unexpected nested flag folder. Preserve it and inspect before writing.": "记录标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected flag filename; keep it for review.": "记录标记的文件名不符合规范，请保留该文件以便检查。",
+  "Flag is too large.": "记录标记过大。",
+  "Flag ID does not match filename.": "记录标记的 ID 与文件名不一致。",
   "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
   "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
   "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
@@ -2421,7 +2835,28 @@ module.exports = {
   "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
   "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
   "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
-  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。"
+  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。",
+  // Decision format 2: definition edits, links and tie-breaks (core.js), team settings and device readiness
+  "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
+  "A new option needs a new ID: the IDs of removed options cannot be used again.": "新选项需要新的 ID：已删除选项的 ID 不能再用。",
+  "Invalid links.": "关联的格式无效。",
+  "Link each task, page or decision only once.": "每个任务、页面或决策只能关联一次。",
+  "A decision cannot link to itself.": "决策不能关联到自身。",
+  "Invalid tie-break.": "拍板记录无效。",
+  "Only the tie-breaker can break this tie.": "只有指定的拍板成员可以对这次平票拍板。",
+  "Its owner has already ended this vote.": "所有者已经结束了这次投票。",
+  "Voting has not ended yet, so there is no tie to break.": "投票尚未截止，还没有需要拍板的平票。",
+  "Only a tied single-choice vote can be broken, with one of its tied options.": "只能对平票的单选投票拍板，并且要从并列最高的选项中选择。",
+  "This tie is already broken.": "这次平票已经拍板。",
+  "Identity changed before the tie-break.": "拍板前你的身份发生了变化，未执行拍板。",
+  "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。",
+  "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.": "团队设置需要包含 schema 1、tieBreaker 和 decisionFormat，且不能有其他字段。",
+  "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.": "tieBreaker 须为小写 GitHub 用户名或空文本，decisionFormat 须为 1 或 2。",
+  "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).": "决策格式 2 需要记录开启人和开启时间（decisionFormatBy、decisionFormatAt）。",
+  "Invalid device readiness record.": "设备就绪记录无效。",
+  "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
+  "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
+  "Invalid write time.": "写入时间无效。"
 };
 
 },
@@ -2503,20 +2938,17 @@ module.exports = {
   "Invalid reaction value.": "回应值无效。",
   "Invalid commentId.": "评论 ID 无效。",
   // Commands, the source bubble and Reading passages.
-  "Open document comments": "打开文档评论",
   "Comment on active document": "评论当前文档",
   "Comment on selected source text": "评论选中的文字",
   "Comment on this passage": "评论这段文字",
   "Comments ({count})": "评论（{count}）",
   "Whole document": "整篇文档",
-  "Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.": "请启用与之匹配的 Orbit Identity 版本，才能读写评论。此页面打开期间草稿会保留。",
   "Comments need attention. Refresh Identity and review diagnostics.": "评论暂时无法显示。请刷新身份并查看诊断信息。",
   "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.": "未保存，草稿已保留。请检查身份、原文和讨论是否有变化，再重试。",
   "Identity or view changed. Recapture the passage; your text is kept.": "身份或视图已改变。请重新选择文字，你写的内容已保留。",
   "Enable matching Orbit Identity before using document comments.": "请先启用与之匹配的 Orbit Identity 版本，再使用文档评论。",
   "Orbit Comments is disabled.": "Orbit Comments 已停用。",
   "Document thread is unavailable.": "文档讨论不可用。",
-  "Right sidebar is unavailable.": "右侧边栏不可用。",
   "Open a Markdown source editor first.": "请先打开 Markdown 编辑器。",
   "Save and reindex the document before capturing a comment.": "请先保存文档并等待重新索引，再添加评论。",
   "Save the source before capturing a comment.": "请先保存原文，再添加评论。",
@@ -2527,26 +2959,15 @@ module.exports = {
   // Comments page (sidebar).
   "New comment": "新评论",
   "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
-  "Document order": "文中顺序",
   "Newest": "最新",
-  "No document open": "未打开文档",
-  "Open a document to see its comments.": "打开一篇文档即可查看它的评论。",
-  "No comments in this document yet. Select some text and click “Comment” to start.": "这篇文档还没有评论。选中文字后点击“评论”即可开始。",
-  "No unresolved comments.": "没有未解决的评论。",
-  "No resolved comments.": "没有已解决的评论。",
   "Show in the document": "在文档中查看",
-  "Checking the source…": "正在核对原文…",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
   "Reattach": "重新关联",
-  "Select the new passage in the document, then click “Comment”.": "请在文档中选中新的位置，然后点击“评论”。",
-  "Attach here": "关联到这里",
-  "Attach the thread to this passage": "把讨论关联到这段文字",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
   "{count} replies": "{count} 条回复",
-  "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
   // Folding margin: the command (a toggle) and the folded count chip.
   "Show comments in the margin": "展开或收起页边评论",
@@ -2556,15 +2977,22 @@ module.exports = {
   "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
-  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, threads open in a popover beside their passage and the Comments button lists them on the Board.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后，讨论会在所评论文字旁的浮动卡片中打开，“评论”按钮会在看板中列出全部讨论。",
   "Fold comments when not in use": "不用时自动收起评论",
   "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter.": "在页边保留已解决的讨论。评论侧边栏仍可通过筛选查看它们。",
+  "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
-  "Comments settings were not saved.": "评论设置未保存。"
+  "Comments settings were not saved.": "评论设置未保存。",
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
+  "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
+  "Show all comments on the Board": "在看板中查看全部评论",
+  "The commented text was deleted.": "被评论的文字已删除。",
+  "Attach the thread here": "将讨论关联到这里",
+  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
 };
 
 },
@@ -2583,7 +3011,6 @@ module.exports = {
   "Decision unavailable": "决策不可用",
   "Loading decision": "正在加载决策",
   "Unavailable": "不可用",
-  "Deadline reached": "已到截止时间",
   "Eligible voters": "可投票成员",
   "All identified members": "所有成员",
   " · Other allowed": " · 可填写“其他”",
@@ -2635,7 +3062,6 @@ module.exports = {
   "Created the decision": "创建了决策",
   "Started voting": "开始了投票",
   "Ended voting": "结束了投票",
-  "Ended voting and recorded the outcome": "结束了投票并记录了结果",
   "Recorded the outcome": "记录了结果",
   "Changed the settings": "修改了设置",
   "Copy reference": "复制引用",
@@ -2656,24 +3082,13 @@ module.exports = {
 
   // Owner actions
   "Start voting": "开始投票",
-  "End voting and record the outcome": "结束并记录结果",
-  "Record the outcome": "记录结果",
-  "Counts never choose the outcome. Pick it yourself; quorum is advisory.": "票数不会自动决定结果，请你自己选择；最低投票人数仅供参考。",
-  "Most votes: {options}": "得票最多：{options}",
   "No recorded outcome": "未记录结果",
-  "Rationale": "理由",
-  "Optional. Markdown is supported.": "可选，支持 Markdown。",
   "End voting": "结束投票",
-  "Edit outcome": "修改结果",
-  "Save outcome": "保存结果",
   "Reopen voting": "重新开始投票",
   "Apply to task": "应用到任务",
   "Unsaved changes kept. The decision changed elsewhere; review it before saving.": "未保存的修改已保留。决策在别处有变化，保存前请先查看。",
-  "No owner changes to save.": "没有需要保存的修改。",
   "Voting started.": "投票已开始。",
-  "Voting ended.": "投票已结束。",
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
-  "Outcome saved.": "结果已保存。",
   "Saved.": "已保存。",
   // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
   "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
@@ -2728,12 +3143,9 @@ module.exports = {
   "Optional. Background that helps people vote; Markdown is supported.": "可选。补充背景，帮助大家投票；支持 Markdown。",
   "Why this decision, and what each option means": "为什么要做这个决定，各选项分别意味着什么",
   "More settings": "更多设置",
-  "Minimum counted voters. Zero means no minimum; it never decides the outcome.": "最少需要多少人投票。0 表示不限；它只供参考，不会自动决定结果。",
   "Linking does not change the task.": "关联不会修改任务。",
   "Allow Other with a written answer": "允许投“其他”并填写回答",
   "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
-  "Create and start voting": "创建并开始投票",
-  "Create draft": "创建草稿",
   "No linked task": "不关联任务",
   "Linked task unavailable": "关联任务不可用",
   "Decision created": "决策已创建",
@@ -2750,9 +3162,96 @@ module.exports = {
   "Update the task": "修改任务",
   "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用。",
 
+  // Ending a vote: the result follows from the votes (single choice: the top option; multiple choice: the counts).
+  "No votes yet": "还没有人投票",
+  "Quorum not reached": "未达到最少投票人数",
+  "Tied: {name} decides": "平票，由 {name} 拍板",
+  "Tied": "平票",
+  "Tied: choose the result": "平票：请选择结果",
+  "These options have the most votes. You break the tie: the option you choose becomes the result.": "这些选项票数相同且最多。由你拍板：你选的选项就是结果。",
+  "Voting ended. Result: {label}": "投票已结束，结果：{label}",
+  "Voting ended. The final counts are the result.": "投票已结束，最终票数即为结果。",
+  "Multiple choices · final counts": "多选 · 最终票数",
+  "1 vote": "1 票",
+  "{count} votes": "{count} 票",
+  "Result: {counts}": "结果：{counts}",
+  "Resolve the decision's conflicts first.": "请先解决这项决策的冲突。",
+  "This decision is archived. Unarchive it before ending the vote.": "这项决策已归档。取消归档后才能结束投票。",
+  "A review decision ends through its page's review.": "审阅决策随页面的审阅一起结束。",
+  "Only the decision owner can end the vote.": "只有决策所有者可以结束投票。",
+  "Only an open vote can end.": "只有投票中的决策才能结束投票。",
+  "No one has voted yet, so the vote cannot end.": "还没有人投票，暂时不能结束投票。",
+  "Fewer people voted than the quorum, so the vote cannot end.": "投票人数未达到最少投票人数，暂时不能结束投票。",
+  "The vote is tied; {name} breaks the tie.": "平票，由 {name} 拍板。",
+  "The vote is tied. Choose one of the tied options: {options}.": "平票。请从平票的选项中选一个：{options}。",
+  "Choose one of the tied options: {options}.": "请从平票的选项中选一个：{options}。",
+  "The vote cannot end now.": "现在不能结束投票。",
+  "The votes changed while you chose. Review them and end the vote again.": "你选择时票数有了变化。请查看后重新结束投票。",
+  // The owner's device ends its votes at the deadline; a failure shows on the vote, never as a popup.
+  // Context (the background voters read), edited in place by the owner.
+  "Edit context": "编辑背景",
+  "Add context": "添加背景",
+  "Context saved.": "背景已保存。",
+  "Context removed.": "背景已清空。",
+  // Older (packed) decisions load on request.
+  "Loading this decision from older history…": "正在从较早的记录中加载这项决策…",
+  "This decision's older history could not be loaded: {message}": "无法从较早的记录中加载这项决策：{message}",
+  "Update Orbit Identity to load older decisions.": "请更新 Orbit Identity 后再加载较早的决策。",
+  // Quick creation: /投票 in place, a selected list as a vote, and the one-page dialog.
+  "Start a vote": "发起投票",
+  "Question and options, right here": "就地填写问题和选项",
+  "New decision…": "新建决策…",
+  "Every setting in one dialog": "在对话框中完成全部设置",
+  "Start a vote at the cursor": "在光标处发起投票",
+  "Turn the list into a vote": "把列表转为投票",
+  "One option per line": "每行一个选项",
+  "1 option": "1 个选项",
+  "{count} options": "{count} 个选项",
+  "More settings…": "更多设置…",
+  "Add at least two options.": "请至少填写两个选项。",
+  "Keep the question under 300 characters.": "问题最多 300 个字符。",
+  "Keep each option under 200 characters.": "每个选项最多 200 个字符。",
+  "Each option needs its own wording.": "选项不能重复。",
+  "Choose a deadline in the future.": "请选择晚于现在的截止时间。",
+  "Choose a valid deadline.": "请选择有效的截止时间。",
+  "Turn into a vote": "转为投票",
+  "Turn into a vote: {reason}": "转为投票：{reason}",
+  "it needs at least two items": "至少需要两项",
+  "the list levels are unclear": "列表层级不明确",
+  "other text is selected": "选区含有列表以外的内容",
+  "the list cannot become options": "列表无法转为选项",
+  "Replaces the selected list in {path}": "将替换 {path} 中选中的列表",
+  "Save as draft": "存为草稿",
+  "Minimum counted voters before the vote can end. Zero means no minimum.": "结束投票前至少需要多少人投票。0 表示不限。",
+  "{count} can vote": "{count} 人可投票",
+  "No Other": "不可填写“其他”",
+  // Change history (the Git-style graph shared with reviews).
+  "Change history": "变更历史",
+  "Loading history…": "正在读取记录…",
+  "No history yet. Votes, comments and changes to this decision appear here.": "还没有记录。这项决策的投票、评论和修改会显示在这里。",
+  "Created and started voting": "创建并开始了投票",
+  "Reopened voting": "重新开始了投票",
+  "Archived the decision": "归档了决策",
+  "Changed the context": "修改了背景",
+  "Changed the vote": "修改了投票内容",
+  "Changed the links": "修改了关联",
+  "Changed their vote": "改投了",
+  "Links": "关联",
+  "Cleared": "已清空",
+  "{field}: {from} → {to}": "{field}：{from} → {to}",
+  "{field}: {changes}": "{field}：{changes}",
+  // The history's tie-breaker record and its computed steps (written by nobody): a deadline step nobody or too few had
+  // answered by (decision format 2; consecutive steps fold into one row), the end at the effective deadline, and their
+  // legend item.
+  "Broke the tie: {option}": "拍板：{option}",
+  "No votes by the deadline: extended to {date}": "截止时无人投票，延长到 {date}",
+  "Too few voters by the deadline: extended to {date}": "截止时投票人数未达到最少人数，延长到 {date}",
+  "No votes by the deadline: extended {count} times, to {date}": "截止时无人投票，已延长 {count} 次，到 {date}",
+  "Too few voters by the deadline: extended {count} times, to {date}": "截止时投票人数未达到最少人数，已延长 {count} 次，到 {date}",
+  "Voting ended at the deadline": "投票已截止",
+  "Computed": "按规则计算",
+
   // Commands and slash suggestion
-  "Insert decision / vote": "插入决策投票",
-  "A named team vote with a recorded outcome": "团队记名投票，并记录结果",
   "Insert a new decision": "插入新决策",
   "Browse decisions or open the selected reference": "浏览决策或打开选中的引用",
   "Invalid orbit-decision block: {message}": "无效的 orbit-decision 代码块：{message}",
@@ -2797,13 +3296,129 @@ module.exports = {
   "The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.": "草稿已保存，但无法创建笔记：{message}。可在“浏览决策”中找到它，不要重复创建。",
   "Only the decision owner can perform this action on a conflict-free record.": "只有决策所有者可以执行此操作，且决策不能有未解决的冲突。",
   "Provide the current decision expectedHeads after reviewing it.": "请先查看当前决策，再提供它的 expectedHeads。",
-  "Explicit confirmation, a recorded closed outcome and a linked task are required.": "需要明确确认、已结束并记录的结果，以及关联任务。",
   "Supply only the reviewed task status/people patch and current expectedTaskHeads.": "只能提供已确认的任务状态／人员修改及当前 expectedTaskHeads。",
   "Decision or Identity provider changed before application.": "应用前 Decisions 或 Identity 服务发生了变化。",
   "Decision changed before task application. Review the current outcome again.": "应用到任务前决策已变化，请重新查看当前结果。",
   "Unknown Decisions request operation.": "未知的 Decisions 请求操作。",
   "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已停用，请启用后重试。",
   "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请手动选中并复制引用。",
+  // The linked task uses the shared task picker (2026-10-22).
+  "Link task": "关联任务",
+
+  // Decision format 2 (2026-10-22): editing a vote in place, ballots after an edit, links, the tie-breaker and the
+  // automatic extension. 拍板 is the tie-breaker's word (团队决策 settings in Orbit Identity).
+  "Save changes": "保存修改",
+  "Drag to reorder": "拖动调整顺序",
+  "Drag to reorder, or press Alt+↑/↓": "拖动或按 Alt+↑/↓ 调整顺序",
+  "When you save": "保存后",
+  "Nothing has changed yet.": "还没有修改。",
+  "Votes already cast stay as they are.": "已投的票不受影响。",
+  "The question, options, voting mode or Other change: everyone who voted ({count}) is asked to check their vote again.": "问题、选项、投票方式或“其他”有改动：已投票的 {count} 人都会被提醒重新查看并投票。",
+  "{names} voted for an option you removed: their votes become void, and they are asked to vote again.": "{names} 投给了被删除的选项：他们的票会作废，并会被提醒重新投票。",
+  "{names} chose Other: without Other their votes become void.": "{names} 选了“其他”：不再允许“其他”后，他们的票会作废。",
+  "{names} chose several options: in a single-choice vote their votes become void.": "{names} 选了多个选项：改为单选后，他们的票会作废。",
+  "{names} can no longer vote: their votes become void.": "{names} 不再是可投票成员：他们的票会作废。",
+  "{names} voted after the new deadline: their votes become void.": "{names} 在新的截止时间之后投票：他们的票会作废。",
+  "{names}: their votes count again.": "{names} 的票将重新计入。",
+  "{names} and {count} more": "{names} 及另外 {count} 人",
+  "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.": "开始编辑后，这项投票已在别处被修改。请取消后重新编辑，以免覆盖较新的版本。",
+  "Editing stopped: this vote can no longer be edited.": "编辑已停止：这项投票现在不能修改。",
+  "Only a draft or an open vote can change. Reopen voting first.": "只有草稿或投票中的决策可以修改。请先重新开始投票。",
+  "Saved. Everyone who voted is asked to check their vote again.": "已保存。已投票的成员会被提醒重新查看并投票。",
+  "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).": "开启决策格式 2 后，才能修改问题、选项和投票规则（Orbit Identity 设置 → 团队决策）。",
+  "You can change the question, options and voting rules later; voters are then asked to check their vote.": "之后仍可修改问题、选项和投票规则；修改后会提醒已投票的成员重新查看。",
+  // Ballots after an edit
+  "Votes to check": "待确认的选票",
+  "The vote changed after these were cast.": "这些票投出后，投票内容有修改。",
+  "Cast before the edit": "修改前投出",
+  "{name} · cast before the edit": "{name} · 修改前投出",
+  "Void": "已作废",
+  "the option was removed": "所选选项已删除",
+  "Other is no longer allowed": "已不再允许填写“其他”",
+  "the vote is now single choice": "投票已改为单选",
+  "not an eligible voter anymore": "已不在可投票成员之列",
+  "cast after the deadline": "在截止时间之后投出",
+  "it no longer fits the vote": "与当前投票设置不符",
+  "Your vote is void: {reason}. Please vote again.": "你的票已作废：{reason}，请重新投票。",
+  "Your vote is void: {reason}.": "你的票已作废：{reason}。",
+  "You voted before the edit: {choices}": "你在修改前投了：{choices}",
+  "Keep my choice": "确认原选择",
+  "Check your vote": "重新确认投票",
+  // Links
+  "Add link": "添加关联",
+  "No links yet. Link the tasks, pages and decisions this vote belongs with.": "还没有关联。可关联与这项投票相关的任务、页面和决策。",
+  "Page": "页面",
+  "Supersedes": "取代",
+  "Follows": "接续",
+  "Related": "相关",
+  "Superseded by": "被取代",
+  "Follow-up": "后续",
+  "Task…": "任务…",
+  "Page…": "页面…",
+  "Supersedes a decision…": "取代另一项决策…",
+  "Follows a decision…": "接续另一项决策…",
+  "Related decision…": "相关决策…",
+  "Link tasks": "关联任务",
+  "Link pages": "关联页面",
+  "Choose the decision this one supersedes": "选择被本决策取代的决策",
+  "Choose the decision this one follows": "选择本决策所接续的决策",
+  "Choose a related decision": "选择相关决策",
+  "Linked.": "已关联。",
+  "Link removed.": "已移除关联。",
+  "A decision links at most 50 tasks, pages and decisions.": "一项决策最多关联 50 个任务、页面和决策。",
+  "Superseded by {title}": "已被 {title} 取代",
+  "Superseded by {title} and {count} more": "已被 {title} 及另外 {count} 项决策取代",
+  // The tie-breaker and stopping a tie
+  "Tied: break the tie": "平票：请拍板",
+  "{name} broke the tie": "已由 {name} 拍板",
+  "Voting stopped. {name} breaks the tie, and the vote ends with that choice.": "投票已停止。由 {name} 拍板，投票随后以其选择结束。",
+  "Update Orbit Identity to break ties.": "请更新 Orbit Identity 后再拍板。",
+  "The decision view closed before saving. Nothing was recorded.": "保存前决策窗口已关闭，没有记录任何内容。",
+  // The tie-breaker's wait after voting stopped
+  "Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.": "投票刚刚停止，其他设备上投出的票可能还在同步。你可以从 {time} 起拍板。",
+  // Resolve conflicts: two of the owner's devices changed a vote's status, result or deadline at once
+  "Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.": "你的两台设备同时修改了这项投票。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
+  "Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.": "{name} 的两台设备同时修改了这项投票。将由 {name} 解决；在此之前，任何人都不能投票或修改它。",
+  "Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.": "你的设备保存了不同版本的：{fields}。请选择要保留的版本，或根据投票重新计算。",
+  "No result": "无结果",
+  "final counts": "最终计数",
+  "From the votes: {state}": "根据投票：{state}",
+  "Recompute from the votes": "根据投票重新计算",
+  "Choose a result for a closed vote.": "请为已结束的投票选择结果。",
+  "Conflict resolved.": "冲突已解决。",
+  "Only the decision owner can resolve its conflict.": "只有决策所有者可以解决它的冲突。",
+  "Only a conflict in the status, result or deadline can be resolved here.": "这里只能解决状态、结果或截止时间的冲突。",
+  "Choose a value for every conflicting field: {fields}.": "请为每个冲突字段选择一个值：{fields}。",
+  // Undo after a quick vote or a list turned into a vote; where the commands put a vote; the quorum's limit
+  "Vote started": "已开始投票",
+  "Undo: delete this vote and take it out of the note": "撤销：删除这项投票，并把它从笔记中移除",
+  "Vote removed.": "投票已移除。",
+  "The vote was deleted, but its block could not be taken out of the note: {message}": "投票已删除，但未能把它的块从笔记中移除：{message}",
+  "This vote is no longer available.": "这项投票已不存在。",
+  "The vote's block is no longer in the note.": "投票的块已不在笔记中。",
+  "The note is no longer there.": "笔记已不存在。",
+  "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.": "投票不能放在属性区、代码块或注释中。请移动光标后再试。",
+  "The quorum ({quorum}) is more than the {count} people who can vote.": "最低投票人数（{quorum}）多于可投票的 {count} 人。",
+  // The vote as every device computes it (nothing is written at a deadline): what an ended or extended vote waits for
+  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
+  "No votes by the deadline": "截止时无人投票",
+  "Too few voters by the deadline": "截止时投票人数不足",
+  "No votes by the deadline, extended to {date}": "截止时无人投票，已延长到 {date}",
+  "Too few voters by the deadline, extended to {date}": "截止时投票人数不足，已延长到 {date}",
+  "Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.": "投票结束时票数不足，因此没有结果。团队开启决策格式 2 后，这类投票会再延长 3 天。",
+  "Voting has ended at its deadline: the votes decide the result, so there is nothing to end.": "投票已在截止时间结束：结果由投票决定，无需再结束。",
+  "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.": "投票刚停止不到两分钟，其他设备上投出的票可能还在同步。请从 {time} 起拍板。",
+  "Tied at the deadline": "截止时平票",
+  "These options have the most votes. {name} breaks the tie, and the vote's result is their choice.": "这些选项票数最多且相同。由 {name} 拍板，其选择即为投票结果。",
+  "You break this tie once the team uses decision format 2 (Orbit Identity settings → Team decisions).": "团队开启决策格式 2 后，你才能为这次平票拍板（Orbit Identity 设置 → 团队决策）。",
+  "These options have the most votes. As the team's tie-breaker you choose the result.": "这些选项票数最多且相同。你是团队的拍板成员，由你选择结果。",
+  "Recorded: {label}. It is the vote's result.": "已记录：{label}。这就是投票的结果。",
+  // Reopening after the deadline: a new deadline (decision format 2), or ballots that stay closed (format 1)
+  "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result.": "投票已重新开始，但截止时间已过：不能再投新票，结果由已投的票决定。",
+  "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.": "截止时间已过。请选择新的截止时间：在此之前投的票都会计入，结果再次由投票决定。",
+  "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
+  "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
+  "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
 };
 
 },
@@ -2840,6 +3455,17 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
+  // edit of the decision affected.
+  "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
+  "Tied at the deadline: break the tie": "截止时平票，请你拍板",
+  "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
+  "No votes by the deadline: the vote now runs until {date}": "截止时无人投票，投票已延长到 {date}",
+  "Too few voters by the deadline: the vote now runs until {date}": "截止时投票人数未达到最少人数，投票已延长到 {date}",
+  "No votes by the deadline: the vote waits until decision editing is switched on": "截止时无人投票；团队开启决策编辑后才会自动延长",
+  "Too few voters by the deadline: the vote waits until decision editing is switched on": "截止时投票人数未达到最少人数；团队开启决策编辑后才会自动延长",
+  "Edited after your vote: review it and vote again": "你投票后已修改，请重新查看并投票",
+  "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
   "Acknowledge on this device": "在本机标为已读",
@@ -3090,6 +3716,56 @@ module.exports = {
   "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
   "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
   "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
+  // Team settings (team.json) and device readiness
+  "Team settings must be one small JSON file.": "团队设置必须是一个较小的 JSON 文件。",
+  "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
+  "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
+  "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
+  "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
+  "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
+  "Decision editing stays on once the team uses decision format 2.": "团队开始使用决策格式 2 后，决策编辑无法再关闭。",
+  "Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.": "以下成员还没有能读取决策格式 2 的 Orbit 版本：{members}。请等他们更新 Orbit，或传入 force: true。",
+  "Orbit could not record which build this device runs: {error}": "Orbit 未能记录本设备运行的版本：{error}",
+  "The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}": "{path} 中的团队设置无效，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件修复前关闭决策编辑：{error}",
+  "Only the tie-breaker @{login} can change the team settings.": "只有拍板成员 @{login} 可以修改团队设置。",
+  "Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off.": "Orbit 还不知道团队有哪些成员，无法确认每个人都已就绪，因此不开启决策格式 2。",
+  "Fix the collaboration journal's diagnostics before switching the decision format.": "请先修复协作日志中的问题，再切换决策格式。",
+  "Recorded with this build": "使用此版本记录",
+  "The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.": "团队设置文件 {path} 不存在，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件恢复前关闭决策编辑。",
+  // Settings tab: Team decisions (the tie-breaker and decision format 2; 团队设置 is Orbit Sync's shared configuration)
+  "Team decisions": "团队决策",
+  "Shared with every member through {path}, and saved at once.": "通过 {path} 与全体成员共享，修改会立即保存。",
+  "Shared with every member through {path}. Refresh your GitHub identity to change them.": "通过 {path} 与全体成员共享。刷新你的 GitHub 身份后才能修改。",
+  "Repair or remove the file, then change the settings here.": "请先修复或删除该文件，再在这里修改。",
+  "Tie-breaker": "拍板成员",
+  "Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties.": "单选投票平票时由此成员拍板，也包括其他成员发起的投票。未指定时，由每项投票的所有者拍板。",
+  "Not chosen": "未指定",
+  "Choose tie-breaker": "选择拍板成员",
+  "Change tie-breaker": "更换拍板成员",
+  "Decision format 2 (editing and links)": "决策格式 2（修改与关联）",
+  "Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on.": "开启后，所有者可以直接修改投票（问题、选项、规则、可投票成员和截止时间），决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。开启后无法关闭。",
+  "On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.": "{name} 于 {date} 开启。所有者可以直接修改投票，决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。",
+  "On": "已开启",
+  "Turn on": "开启",
+  "Turn on anyway": "仍要开启",
+  "Turn on now": "立即开启",
+  "Members' Orbit builds": "成员的 Orbit 版本",
+  "Ready": "已就绪",
+  "Needs an update": "需要更新",
+  "No device runs a build that reads format 2 yet.": "还没有设备运行能读取格式 2 的版本。",
+  "{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.": "{members} 仍在使用旧版 Orbit。更新之前，他们的 Orbit 会停止同步共享日志：会显示错误，并且无法评论、投票或修改任务和决策。",
+  "Ask them to update Orbit first; each name leaves this list once its device runs the new build.": "请先让他们更新 Orbit；设备运行新版本后，名字就不再列在这里。",
+  "Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off.": "每位成员至少有一台设备运行能读取决策格式 2 的版本。其他仍使用旧版本的设备在更新前会停止同步共享日志。开启后无法关闭。",
+  "Check with every member that each device they use Orbit on runs the new build: {members}.": "请与每位成员确认，他们使用 Orbit 的每台设备都已运行新版本：{members}。",
+  "I checked with every member that each of their devices runs the new build.": "我已与每位成员确认：他们的每台设备都已运行新版本。",
+  "When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again.": "更换拍板成员后，前一位拍板成员的拍板不再有效，需要由新的拍板成员重新拍板。",
+  "Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.": "要在 {members} 更新之前开启决策格式 2 吗？在他们更新之前，他们的 Orbit 会停止同步共享日志。",
+  "Decision format 2 is on for the team.": "已为团队开启决策格式 2。",
+  "Saved for the team.": "已为团队保存。",
+  // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
+  "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
+  "Obsidian did not load it.": "Obsidian 未能加载它。",
 };
 
 },
@@ -3387,6 +4063,15 @@ module.exports = {
   "Post comment": "发表评论", "Apply": "应用", "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "New task": "新建任务",
   "Open details": "打开详情", "Open source": "打开原文", "Open linked task": "打开关联任务", "Show more": "展开", "Show less": "收起", "Copied": "已复制",
   "Click again to delete": "再次点击确认删除", "{count} comments": "{count} 条评论",
+  // Field pickers (pickers.js): searchable lists, chips, labels, projects, recurrence and date-time fields
+  "Choose": "选择", "Search…": "搜索…", "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
+  "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。", "Nothing to choose yet.": "暂时没有可选内容。", "Untitled decision": "未命名决策",
+  "Choose tasks": "选择任务", "Choose a task": "选择任务", "Find a task…": "查找任务…", "No other tasks yet.": "还没有其他任务。",
+  "Choose a decision": "选择决策", "Find a decision…": "查找决策…", "No decisions yet.": "还没有决策。",
+  "Link documents": "关联文档", "Link": "关联", "No notes to link.": "没有可关联的笔记。", "Create “{name}”": "新建“{name}”", "New “{name}”": "新建“{name}”",
+  "Does not repeat": "不重复", "Every day": "每天", "Every weekday": "每个工作日", "Every week": "每周", "Every two weeks": "每两周", "Every month": "每月",
+  "Every {count} days": "每 {count} 天", "Every {count} weeks": "每 {count} 周", "Every {count} months": "每 {count} 个月", "Custom interval…": "自定义间隔…",
+  "{count} chosen": "已选 {count} 项", "Interval": "间隔", "Unit": "单位", "days": "天", "weeks": "周", "months": "个月", "Time": "时间",
   // Messages
   "Enter a title.": "请输入标题。",
   "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
@@ -3492,11 +4177,14 @@ module.exports = {
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, ROOT, LEGACY_ROOT } = __orbitUse("orbit-collab-core/core.js");
+const { validLogin, validateFields, ROOT, LEGACY_ROOT, RECHECK_FIELDS } = __orbitUse("orbit-collab-core/core.js");
 const { STORE, digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = __orbitUse("orbit-collab-core/markdown.js");
 const { documentAuthors, documentOwner } = __orbitUse("orbit-collab-core/document-metadata.js");
 const { resolveAnchor, commentTopic, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
+// Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
+const { contentKeys } = __orbitUse("orbit-collab-core/reveal.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -3513,6 +4201,11 @@ const MAX_EVENT = 65536, CHUNK = 100, MAX_EDITS = 1000, SIMILAR = 0.8;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
+// Key-order-independent JSON, to tell a changed field value from a repeated one.
+const stable = value => Array.isArray(value) ? `[${value.map(stable).join(",")}]` : plain(value) ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value);
+// The review decision of an agent page, recognized by its shape (as in reminders.js): its page review is its notice.
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(option => option.id).join(",");
+const reviewDecision = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
 const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
 // Missing Git, a disposed reader or a refused spawn fail the whole batch, so Notify keeps its cursor.
@@ -3700,6 +4393,23 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     }
     return found.sort(byTime);
   };
+  // The record as the event's ancestors left it, applied parents first: times can tie, or differ between devices.
+  const priorOf = (event, kind, id) => {
+    const found = ancestors(event, kind, id), inside = new Set(found.map(item => item.id)), waiting = new Map(), children = new Map(), prior = {};
+    for (const item of found) {
+      const parents = (item.parents || []).filter(parent => inside.has(parent));
+      waiting.set(item.id, parents.length);
+      for (const parent of parents) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(item); }
+    }
+    const ready = found.filter(item => !waiting.get(item.id));
+    while (ready.length) {
+      ready.sort(byTime);
+      const item = ready.shift();
+      Object.assign(prior, item.patch);
+      for (const child of children.get(item.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+    }
+    return prior;
+  };
   const hit = text => {
     let all = false;
     for (const span of mentionSpans(typeof text === "string" ? text : "", roster)) { if (span.login === actor) return "direct"; if (span.all === true) all = true; }
@@ -3837,26 +4547,40 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const first = joined(topic);
     if (threadOwner(topic, values, id) === actor || (first !== undefined && first < event.at)) return row(key, "replied-in-thread");
   };
-  // A result is the owner's step into "closed with an outcome": closing after the outcome was set, or setting it after closing.
-  const decisionEvent = event => {
+  // A result is the owner's step into "closed with a result": closing after the outcome was set, setting it after closing,
+  // or closing a multiple-choice vote, whose counts are its result. Otherwise the owner's change of what an open vote asks
+  // (decision format 2) asks every eligible member, the voters among them, to review it and vote again. The end of voting
+  // at a deadline and the 3-day steps of an unanswered vote are computed, not events: reminders announce them.
+  const decisionEvent = async event => {
     const id = event.entityId, patch = event.patch;
-    if ((!has(patch, "status") && !has(patch, "outcome")) || hiddenOf("decision", id)) return;
+    if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
     if (!values.owner || event.actor !== values.owner) return;
-    const prior = {};
-    for (const item of ancestors(event, "decision", id)) for (const field of ["status", "outcome"]) if (has(item.patch, field)) prior[field] = item.patch[field];
-    const status = has(patch, "status") ? patch.status : prior.status, outcome = has(patch, "outcome") ? patch.outcome : prior.outcome;
-    if (status !== "closed" || !outcome || (prior.status === "closed" && prior.outcome === outcome)) return;
-    const eligible = Array.isArray(values.eligible) ? values.eligible : [];
-    if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
-    add({ id: rowId(actor, "decision-result", id, event.id), group: `decision:${id}`, kind: "decision", reason: "decision-result", sender: event.actor, senders: [event.actor],
-      path: "", line: 0, eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+    // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
+    const prior = priorOf(event, "decision", id);
+    const after = field => has(patch, field) ? patch[field] : prior[field];
+    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender: event.actor, senders: [event.actor], path: "", line: 0,
+      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
+    if (has(patch, "status") || has(patch, "outcome")) {
+      const status = after("status"), outcome = after("outcome");
+      if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
+        const eligible = Array.isArray(values.eligible) ? values.eligible : [];
+        if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
+        return row("decision-result", rowId(actor, "decision-result", id, event.id));
+      }
+    }
+    if (!event.parents.length) return;
+    if (after("status") !== "open" || reviewDecision({ title: after("title"), options: after("options") })) return;
+    if (!RECHECK_FIELDS.some(field => has(patch, field) && has(prior, field) && stable(patch[field]) !== stable(prior[field]))) return;
+    const eligible = after("eligible");
+    if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
+    row("decision-edited", rowId(actor, "decision-edited", id, event.id));
   };
   for (const event of loaded.sort(byTime)) {
     if (event.actor === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
-      else if (event.entity === "decision") decisionEvent(event);
+      else if (event.entity === "decision") await decisionEvent(event);
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
   }
 
@@ -3911,10 +4635,14 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
     // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits.
     const significant = all.filter(h => squash((before?.keys || []).slice(h.a0, h.a1)) !== squash((after?.keys || []).slice(h.b0, h.b1)));
-    const docRow = (kind, reason, author, { id, line = 0, request = false, added = 0, removed = 0 }) => {
+    // Rows that point into the page at head also carry the content keys of their lines (R7), and an edit row its
+    // base commit, so the inbox can show what changed even after later commits.
+    const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
+    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
       const sender = author?.login || "";
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}) });
+        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -3971,7 +4699,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);
-        if (item.author.login !== actor) docRow("mention", request ? "decision-request" : item.entry.direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request });
+        if (item.author.login !== actor) docRow("mention", request ? "decision-request" : item.entry.direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request, keys: keysAt(item.line) });
       }
     }
     if (edits.length) {
@@ -4005,8 +4733,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
       }
       for (const [sender, entry] of marks) {
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line: entry.text ?? entry.page,
-          added: sizes.get(sender)?.lines.size || 0, removed: sizes.get(sender)?.removed || 0 });
+        // The changed span at head: from the first marked line through the sender's lines that follow it (a blank line
+        // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
+        const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
+        let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line, endLine,
+          added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
       }
     }
     if (gained) {
@@ -4079,1879 +4811,499 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 }
 
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
-module.exports = { planBatch, analyzeBatch, rowId, lineKey };
+// diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
+module.exports = { planBatch, analyzeBatch, rowId, lineKey, diffKeys };
 
 },
-"orbit-collab-core/personal-tasks.js": (module, exports) => {
+"orbit-collab-core/reveal.js": (module, exports) => {
 "use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
+
+// Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
+// threads, decisions). A target is found again by content when the note changed after it was recorded, so a position
+// follows its text (R7). Lines are 0-based and offsets refer to the LF-normalized text without a BOM (excerpt.normalize),
+// like CodeMirror lines minus one and Obsidian's eState line.
+//
+// Content keys let a record find its text again without storing the text: `lineKey(line)` and `blockKey(lines)` are
+// short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
+// spaces, re-wrapped markers and moves never change them, while any edit of the words does.
 const { createHash } = require("node:crypto");
+const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
-const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
-const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
-const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
-const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
-const hash = text => createHash("sha256").update(text).digest("hex");
-const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
-const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
-function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
-  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
-  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
-  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
-  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
-  }
-  return parts.length ? `${parts.join(" · ")} ${META}` : "";
-}
-function parentContext(parsed, data, context = {}) {
-  if (!data.parentId || context.parent !== undefined) return context;
-  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
-  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
-}
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
-function metaEdit(block, task, meta, eol) {
-  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
-  const to = region ? from + region.index : task.closeStart - task.start;
-  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
-  if (hits.length > 1) return null;
-  if (hits.length) {
-    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
-    const text = meta ? `${meta}${eol}` : "";
-    return block.slice(start, end) === text ? null : { start, end, text };
-  }
-  if (!meta) return null;
-  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
-  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
-}
-function stableJson(value) {
-  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
-  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-}
-function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
-function validateMetadata(data) {
-  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
-  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
-  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
-  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
-  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
-  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
-  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
-  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
-  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
-  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-}
-function uniqueLine(raw, text, required = true) {
-  let fence = null;
-  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
-    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
-    if (marker) { fence = marker[1]; return false; }
-    return line === text;
-  });
-  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
-  if (!hits[0]) return null;
-  const end = hits[0].index + hits[0][0].length;
-  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
-}
-function contentRange(block) {
-  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
-  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
-  return begin ? { start: begin.end, end: end.start } : null;
-}
-function commentRange(block, id) {
-  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
-  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
-  if (!openings.length && !end) return null;
-  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
-  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
-  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
-  return { start, end: end.end, from, to: end.start };
-}
-function parsePersonalTasks(raw) {
-  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
-  if (!begin && !end) return null;
-  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
-  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
-  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
-  const tasks = [], ids = new Set();
-  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
-  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
-  for (const match of markers) {
-    const data = JSON.parse(match[1]); validateMetadata(data);
-    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
-    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
-    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
-    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
-    const section = headings.findLast(heading => heading.start < start);
-    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
-    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
-    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
-    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
-    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
-    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
-    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
-    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
-    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
-    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
-      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
-      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
-  }
-  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
-  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
-  return { begin, end, headings, tasks };
-}
-function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
-}
-function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
-function taskBlock(data, content = "", eol = "\n", context = {}) {
-  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
-  const meta = metaLine(data, context);
-  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
-}
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
-  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
-  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
-  const eol = eolOf(raw);
-  return raw.slice(0, at) + block + eol + raw.slice(at);
-}
-function appendTask(raw, data, content = "", context = {}) {
-  const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
-  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
-}
-function updatePersonalTask(raw, id, patch, context = {}) {
-  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), data = { ...task.data, ...patch };
-  delete data.description; delete data.assignee;
-  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
-  let block = task.text; const edits = [];
-  if (patch.description !== undefined) {
-    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
-    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
-    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
-  }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
-  if (patch.title !== undefined || patch.status !== undefined) {
-    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
-    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
-  }
-  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
-  if (meta) edits.push(meta);
-  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
-  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
-  if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
-    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
-    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
-  }
-  return raw.slice(0, task.start) + block + raw.slice(task.end);
-}
-function projectComments(comments, taskId, eol = "\n") {
-  const items = comments.filter(record => record.values.taskId === taskId);
-  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
-  const byId = new Map(items.map(record => [record.id, record]));
-  const depth = (record, seen = new Set()) => {
-    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
-    const parent = record.values.parentId;
-    if (!parent) return 0;
-    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
-    return 1 + depth(byId.get(parent), seen);
-  };
-  for (const record of items) depth(record);
-  const children = new Map();
-  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
-  const visible = new Map(), shown = record => {
-    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
-    return visible.get(record.id);
-  };
-  const lines = [];
-  const emit = (parent = "", level = 0) => {
-    for (const record of children.get(parent) || []) {
-      const value = record.values, indent = "  ".repeat(level);
-      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
-      if (!shown(record)) continue;
-      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
-      else {
-        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
-        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
-        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
-      }
-      emit(record.id, level + 1);
-    }
-  };
-  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
-}
-function createdAt(record) {
-  const history = Array.isArray(record.history) ? record.history : [];
-  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
-  return typeof at === "string" ? at : "";
-}
-function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
-function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
-  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
-  let fence = null;
-  for (const row of rows) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
-    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-  }
-  if (fence) rows.push(fence);
-  return rows;
-}
-function syncComments(raw, id, comments) {
-  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
-  if (!task) throw new Error("Personal task no longer exists.");
-  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
-  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
-  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
-  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
-  if (range && task.text.slice(range.start, range.end) === next) return raw;
-  if (!range && !projected) return raw;
-  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
-  return raw.slice(0, start) + next + raw.slice(end);
-}
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
 
-},
-"orbit-collab-core/core.js": (module, exports) => {
-"use strict";
+const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const KEY = /^[0-9a-f]{16}$/;
 
-const { randomUUID } = require("node:crypto");
-const { execFile } = require("node:child_process");
-const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
-const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
-
-const ROOT = "Agent/collaboration/events";
-const LEGACY_ROOT = ".orbit-collab/events";
-// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
-// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
-const PURGED_ROOT = "Agent/collaboration/purged";
-const PURGEABLE = ["comment", "decision"];
-// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
-// predate flags never read this folder and show the record as before.
-const FLAGS_ROOT = "Agent/collaboration/flags";
-const FLAGGABLE = Object.freeze({ archived: ["decision"] });
-// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
-// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
-// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
-const PACKS_ROOT = "Agent/collaboration/packs";
-const VERSION = 1;
-// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
-// patches that let a topic settle stay allowed.
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
-// is left out on its own. Neither ever blocks the journal.
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
-const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// A UUID string; RegExp.test alone would accept a one-element array.
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-// Optional additive fields keep every pre-upgrade event valid and byte-exact.
-const OPTIONAL = {
-  member: { aliases: [] }, task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-const DEFINITION = ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"];
-const frozenFields = kind => kind === "decision" ? DEFINITION : kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const clone = (value) => JSON.parse(JSON.stringify(value));
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
-function validLogin(value) { return typeof value === "string" && /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(value); }
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return validLogin(login) ? login : null;
+// Normalized line text, the shape both keys hash; blank lines and marker-only lines give "".
+const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
+function lineKey(line) { const text = keyText(line); return text ? hash(text) : ""; }
+// A block key covers several lines (an array, or text split at line breaks); blank lines inside do not count.
+function blockKey(lines) {
+  const list = Array.isArray(lines) ? lines : String(lines ?? "").split("\n");
+  const text = list.map(keyText).filter(Boolean).join("\n");
+  return text ? hash(text) : "";
 }
-function readIdentity(basePath) {
-  return new Promise((resolve, reject) => {
-    execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
-      if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
-      // Do not borrow a parent repository's identity for a nested, unrelated vault.
-      const { resolve: resolvePath } = require("node:path");
-      const { realpathSync } = require("node:fs");
-      try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
-      catch (failure) { return reject(failure); }
-      execFile("git", ["-C", basePath, "config", "--get", "user.email"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (failure, email) => {
-        if (failure && failure.code !== 1) return reject(new Error("Git user.email could not be read. No identity was selected."));
-        resolve(loginFromEmail(email));
-      });
-    });
-  });
-}
-function safeNotePath(path) {
-  return typeof path === "string" && path.length > 3 && path.length <= 1024 && /\.md$/i.test(path)
-    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path) && path === path.trim()
-    && path.split("/").every((part) => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !/^(?:private|archive|archives|archived|私有|私人|归档)$/i.test(part));
-}
-function newId() { return randomUUID(); }
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
-}
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-  }
-}
-function envelope(event) {
-  ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-// A receipt lists [entity, entityId] pairs and never their content. Events of a listed record, including
-// late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-function flagEnvelope(flag) {
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-}
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
-  // safety limit project without per-event ancestor sets.
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner, "Only the owner can change permissions.");
-    }
-  }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  // The fields written below each event (children first): a write is the latest for its field when no descendant
-  // writes that field again.
-  const below = new Map();
-  for (let index = order.length - 1; index >= 0; index--) {
-    const fields = new Set();
-    for (const child of children.get(order[index].id) || []) {
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(order[index].id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  // Fieldwise convergence may create combinations that never existed in one edit.
-  // Leave them visible but block appending/tallying until an explicit full repair.
-  if (!Object.keys(conflicts).length) validateFields(kind, values, true);
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-function validateBallot(decision, ballot, actor, at) {
-  const values = decision.values;
-  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
-  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!values.closesAt || Date.parse(at) <= Date.parse(values.closesAt), "The decision deadline has passed.");
-  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
-  if (ballot.withdrawn) {
-    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
-    return;
-  }
-  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
-  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
-  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
-  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
-}
-function tallyDecision(decision, ballots, now = Date.now()) {
-  const values = decision.values;
-  const result = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true };
-  if (Object.keys(decision.conflicts).length) return result;
-  for (const item of values.options) result.counts[item.id] = 0;
-  if (values.allowOther) result.counts.other = 0;
-  result.closed = values.status !== "open" || Boolean(values.closesAt && now >= Date.parse(values.closesAt));
-  const seen = new Set();
-  for (const ballot of ballots) {
-    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
-    try {
-      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      const actor = ballot.values.owner;
-      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
-      validateFields("ballot", ballot.values, true);
-      const latestTime = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      validateBallot(decision, ballot.values, actor, latestTime);
-      seen.add(actor);
-      if (ballot.values.withdrawn) { result.excluded++; continue; }
-      result.voters++;
-      for (const choice of ballot.values.choices) result.counts[choice]++;
-      result.ballots.push({ actor, choices: [...ballot.values.choices], otherText: ballot.values.otherText });
-    } catch { result.excluded++; }
-  }
-  result.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  result.quorumMet = result.voters >= values.quorum;
+// The keys of lines start..end (inclusive) of a note: the first line's key and the key of the widened block.
+function contentKeys(text, start, end = start) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  let first = start; while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
+  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
+  if (line) result.lineKey = line;
+  if (block) result.blockKey = block;
   return result;
 }
-function parseDecisionBlock(source) {
-  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
-  const value = JSON.parse(source);
-  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
-  return value;
+
+const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+function lineAt(starts, offset) {
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
+const integer = value => Number.isSafeInteger(value) && value >= 0;
+const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
+const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
+// The first line of the note body: past front matter and blank lines.
+function topLine(lines) {
+  let start = 0;
+  if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
+  while (start < lines.length - 1 && !lines[start].trim()) start++;
+  return start;
 }
 
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-// A review decision of an agent page, recognized by its own shape (as in reminders.js).
-const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-// The topics of a packed record: one name, or an array when it was packed under several.
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
-const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
-const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
-// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
-// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
-function packTopics(topics) {
-  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const records = new Map(), names = new Set();
-  for (const topic of topics) {
-    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
-    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
-    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
-    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
-    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
-    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
-    names.add(`${topic.kind}:${topic.id}`);
-    for (const item of topic.records) {
-      // A record belongs to exactly one topic of a pack.
-      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
-      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+// Resolves a target against the note text: { from, to, line, endLine, range, exact, found } where `range` says the
+// target is a character range (flashed as marked text) and not whole lines; `found` names the rule that matched.
+function resolveTarget(text, target = {}) {
+  const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
+  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
+  const span = (lineFrom, lineTo, found, exact) => {
+    const widened = widenLines(source, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
+    const start = Math.min(widened.start, lineFrom), end = Math.max(widened.end, lineTo);
+    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
+  };
+  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
+  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
+  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
+
+  // 1. Offsets, proven by the quote when one is given.
+  // An empty range (a whole-page anchor) is no position: the rules below place it.
+  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
+    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
+  }
+  // 2. A block ID at a line end.
+  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
+  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
+    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
+    const hit = nearest(hits, hint);
+    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
+  }
+  // 3. Content keys: the line key names the line; the block key confirms it or, alone, names the block.
+  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
+  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
+  if (wantLine || wantBlock) {
+    const list = blocks(source), blockOf = new Map(), blockHits = [];
+    for (const block of list) {
+      if (!wantBlock) break;
+      if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
+    }
+    // A widened block can span several parsed blocks (an item and its continuation); try the pairs too when needed.
+    if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
+      const a = list[index], b = list[index + 1];
+      if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
+    }
+    for (const block of blockHits) for (let line = block.start; line <= block.end; line++) blockOf.set(line, block);
+    if (wantLine) {
+      const hits = lines.map((line, index) => lineKey(line) === wantLine ? index : -1).filter(index => index >= 0);
+      const inBlock = hits.filter(index => blockOf.has(index)), hit = nearest(inBlock.length ? inBlock : hits, hint);
+      if (hit !== null) {
+        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
+        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
+      }
+    }
+    if (blockHits.length) {
+      const hit = blockHits.reduce((best, block) => Math.abs(block.start - hint) < Math.abs(best.start - hint) ? block : best);
+      return span(hit.start, hit.end, "key", hit.start === target.line);
     }
   }
-  return records;
-}
-function packHeader(value, file, keys, suffix) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
-  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
-}
-function packIndex(index, file) {
-  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
-  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
-  packTopics(index.topics);
-  return index;
-}
-// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
-// it holds exactly once and nothing else. With its index, both must describe the same pack.
-function packBody(body, text, file, index = null) {
-  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
-  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
-  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
-  const listed = packTopics(body.topics), held = new Set();
-  let previous = "";
-  for (const event of body.events) {
-    envelope(event);
-    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
-    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
-    previous = event.id; held.add(keyOf(event));
-  }
-  ensure(held.size === listed.size, INVALID_PACK);
-  if (index) {
-    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
-      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
-  }
-  return body;
-}
-// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
-// decision (also encoded in their IDs) and a task's decision.
-function references(event) {
-  const patch = event.patch, refs = [];
-  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
-  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
-  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
-  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
-  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
-  return refs;
-}
-// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
-function refKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
-// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
-function touchKeys(kind, id, values = {}) {
-  const keys = [`${kind}/${id}`];
-  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
-  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
-    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
-  }
-  return keys;
-}
-// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
-function settleTimes(active, limit) {
-  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
-  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
-}
-// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
-// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
+  // 4. The quoted text, unique or nearest to the hint.
+  if (quote) {
+    const hits = []; for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    if (hits.length) {
+      const at = hits.reduce((best, hit) => Math.abs(lineAt(starts, hit) - hint) < Math.abs(lineAt(starts, best) - hint) ? hit : best);
+      return ranged(at, at + quote.length, "quote", false);
     }
   }
-  return order;
-}
-const retireOrder = (events) => causalOrder(events).reverse();
-// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
-// path, a repository or Git. Packing removes loose files only when its packs reach the team.
-function gitIgnores(base, paths) {
-  if (!base || !paths.length) return Promise.resolve(null);
-  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
-    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+  // 5. The recorded line (clamped), unless it is blank; 6. a heading; 7. the top of the note.
+  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
+  if (integer(target.line)) {
+    let line = Math.min(target.line, last);
+    while (line < last && !lines[line].trim()) line++;
+    while (line > 0 && !lines[line].trim()) line--;
+    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
+  }
+  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
+  if (heading) {
+    const hit = lines.findIndex(line => { const match = HEADING.exec(line); return match && match[2].replace(MARKERS, "").trim() === heading; });
+    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
+  }
+  const top = topLine(lines);
+  return span(top, top, "top", false);
 }
 
-class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
-    this.adapter = adapter;
-    this.actor = actor;
-    this.onChange = onChange;
-    this.externalTask = externalTask;
-    this.externalDocument = externalDocument;
-    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
-    // adapter's stat decides, and a file with no stat at all is read again on every load.
-    this.fileStat = typeof fileStat === "function" ? fileStat : null;
-    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
-    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
-    const active = limits?.activeEvents;
-    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
-    this.records = new Map();
-    this.purged = new Set();
-    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
-    this.receipts = new Map();
-    this.hiddenBy = new Map();
-    this.hiddenRecords = new Map();
-    // "kind/id" → flag files naming it, earliest first.
-    this.flagged = new Map();
-    this.diagnostics = [];
-    this.signature = "";
-    this.queue = Promise.resolve();
-    this.loading = Promise.resolve();
-    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
-    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
-    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
-    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
-    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
-    this.notes = []; this.passNotes = []; this.packFailures = new Map();
-    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
-    this.thawed = new Set(); this.thawRequests = new Map();
-    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
-    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
-    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
-    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
-    this.recordTopics = new Map(); this.warm = new Set();
-    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
-  }
-  serialize(action) {
-    const pending = this.queue.then(action);
-    this.queue = pending.catch(() => {});
-    return pending;
-  }
-  errors() { return clone(this.diagnostics); }
-  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
-  notices() { return clone([...this.notes, ...this.passNotes]); }
-  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
-  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
-  get(kind, id) {
-    const key = `${kind}/${id}`, record = this.records.get(key);
-    if (record) return clone(record);
-    if (this.isColdKey(key)) this.autoThaw(key);
-    return null;
-  }
-  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
-  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
-  autoThaw(key) {
-    const state = this.thawRequests.get(key);
-    if (this.diagnostics.length || state === true || state === this.packListing) return;
-    this.thawRequests.set(key, true);
-    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
-      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
-  }
-  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
-  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
-  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
-  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
-  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
-  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
-  // `batch` (any value the caller keeps for one feed batch).
-  async packedEvent(id, key, batch) {
-    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
-      this.packedBatch = batch;
-      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
-    }
-    const packs = new Set();
-    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
-    if (!packs.size) return null;
-    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
-    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
-    return null;
-  }
-  refresh() { return this.serialize(() => this.load()); }
-  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
-  load() {
-    const run = this.loading.then(() => this.loadOnce());
-    this.loading = run.catch(() => {});
-    return run;
-  }
-  async loadOnce() {
-    const errors = [], load = ++this.loads;
-    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
-    let loose = null, next = null;
-    try {
-      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
-      await this.readFlags(errors, load, flagged);
-      await this.readPacks(errors, load, packs, notes);
-      this.sweep(this.metaFiles, load, "meta");
-      loose = await this.readLoose(errors, load);
-      const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
-        // Nothing changed on disk or in this session: the last complete projection stands.
-        this.diagnostics = [];
-        this.notes = [...notes, ...snapshot.notes];
-        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
-        return;
-      }
-      next = await this.assemble({ purged, flagged, packs, loose }, errors);
-    } catch (error) { errors.push({ path: ROOT, message: error.message }); }
-    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
-    // warm topics, and a counter for an event file whose content changed in place.
-    const ids = next?.events || new Map();
-    let same = ids.size === this.lastIds.size;
-    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
-    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
-    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
-    this.diagnostics = errors;
-    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
-    // Retain the last complete snapshot on a partial Git checkout or corruption.
-    // Consumers must show errors; never let a partial snapshot authorize writes.
-    if (!errors.length && next) {
-      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
-      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
-      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
-      this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
-    }
-    if (signature !== this.signature) { this.signature = signature; this.onChange(); }
-    if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
-  }
-  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
-  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
-  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
-  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
-  async readFile(path, limit, tooLarge, info) {
-    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
-    const body = await this.adapter.read(path);
-    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
-    return body;
-  }
-  async listing(root, nested, options) {
-    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
-    if (!await this.adapter.exists(root)) return [];
-    const listing = await this.adapter.list(root);
-    ensure(!listing.folders.length, nested);
-    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
-  }
-  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
-  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
-  async cachedMeta(path, load, limit, tooLarge, parse) {
-    const info = await this.statOf(path), hit = this.metaFiles.get(path);
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const value = parse(await this.readFile(path, limit, tooLarge, info));
-    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
-    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
-    this.generations.meta++;
-    return value;
-  }
-  // A path that left its listing leaves the cache.
-  sweep(cache, load, generation) {
-    let gone = false;
-    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
-    if (gone) this.generations[generation]++;
-  }
-  async readReceipts(errors, load, receipts, purged, hiddenBy) {
-    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(PURGED_ROOT.length + 1);
-        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
-        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
-          const value = JSON.parse(text);
-          receiptEnvelope(value);
-          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
-          return value;
-        });
-        receipts.set(receipt.id, receipt);
-        for (const [entity, entityId] of receipt.entities) {
-          const key = `${entity}/${entityId}`;
-          purged.add(key);
-          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
-        }
-      } catch (error) { errors.push({ path, message: error.message }); }
-    }
-  }
-  async readFlags(errors, load, flagged) {
-    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
-      try {
-        const file = path.slice(FLAGS_ROOT.length + 1);
-        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
-        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
-          const value = JSON.parse(text);
-          flagEnvelope(value);
-          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
-          return value;
-        });
-        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
-        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
-        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
-      } catch (error) { errors.push({ path, message: error.message }); }
-    }
-  }
-  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
-  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
-  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
-  // (an unreadable index falls back to its body).
-  async readPacks(errors, load, packs, notes) {
-    const names = [];
-    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
-      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
-      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
-      names.push(file);
-      if (!packs.has(match[1])) packs.set(match[1], {});
-      const pack = packs.get(match[1]);
-      if (!match[2]) { pack.body = true; continue; }
-      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
-      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
-    for (const [id, pack] of packs) {
-      if (!pack.body || pack.index) continue;
-      const path = `${PACKS_ROOT}/${id}.json`;
-      try {
-        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
-          const body = packBody(JSON.parse(text), text, `${id}.json`);
-          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
-        });
-        pack.derived = true;
-      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
-    }
-  }
-  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
-  // file is not parsed again on every poll.
-  async cachedPack(path, load, limit, tooLarge, parse) {
-    const failed = this.packFailures.get(path), info = await this.statOf(path);
-    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
-    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
-    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
-  }
-  async readLoose(errors, load) {
-    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
-    let files = 0, kept = 0;
-    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
-    // a listing and one lookup per file.
-    for (const root of [LEGACY_ROOT, ROOT]) {
-      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
-      listed.push(paths);
-      for (const path of paths) {
-        files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
-        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
-        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
-        catch (error) { failures.push({ path, message: error.message }); }
-      }
-    }
-    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
-    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
-    const events = new Map(), rootPaths = new Map(), legacy = new Set();
-    listed.forEach((paths, index) => {
-      for (const path of paths) {
-        const hit = this.looseFiles.get(path);
-        if (hit?.load !== load) continue;
-        const event = hit.event, copy = events.get(event.id);
-        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
-        if (!copy) events.set(event.id, event);
-        else if (copy !== event && this.verified.get(copy) !== event) {
-          if (stable(copy) === stable(event)) this.verified.set(copy, event);
-          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
-        }
-      }
-    });
-    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
-    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
-    this.lastLoose = failures.length ? null : result;
-    return result;
-  }
-  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
-  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
-  async readEvent(root, path, hit, info, base, load) {
-    const file = path.slice(root.length + 1);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
-    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
-    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
-    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
-    envelope(event);
-    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
-    // Event files are immutable; one changed in place re-projects its record and notifies views.
-    if (hit) this.generations.content++;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
-    this.generations.loose++;
-  }
-  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
-  // array for a record packed under several); rebuilt only when pack files change.
-  coldMaps(packs) {
-    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
-    const topics = new Map(), byRecord = new Map();
-    for (const id of [...packs.keys()].sort()) {
-      const index = packs.get(id).index;
-      if (!index) continue;
-      for (const entry of index.topics) {
-        const name = `${entry.kind}:${entry.id}`;
-        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
-        const info = topics.get(name);
-        // A topic packed more than once is described by its newest entry.
-        if (entry.last >= info.last) {
-          info.last = entry.last;
-          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
-          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
-        }
-        info.packs.add(id);
-        for (const [kind, recordId] of entry.records) {
-          const key = `${kind}/${recordId}`, current = byRecord.get(key);
-          info.records.add(key);
-          if (current === undefined) byRecord.set(key, name);
-          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
-        }
-      }
-    }
-    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
-  }
-  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
-  // are the same objects).
-  async assemble({ purged, flagged, packs, loose }, errors) {
-    const cold = this.coldMaps(packs), warm = new Set();
-    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
-    if (cold.byRecord.size) {
-      const looseKeys = new Set();
-      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
-      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
-      // Records with a loose event, and records a loose event refers to, need their packed history.
-      for (const key of looseKeys) warmRecord(key);
-      for (const event of loose.events.values()) references(event).forEach(warmRecord);
-      // Records on screen whose loose files another device packed stay warm until restart.
-      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
-        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
-        for (const name of namesOf(cold.byRecord.get(key))) {
-          warm.add(name);
-          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
-        }
-      }
-      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
-      // packed events and never projects from a part of its history.
-      const queue = [...warm];
-      while (queue.length) {
-        for (const key of cold.topics.get(queue.pop()).records) {
-          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
-        }
-      }
-    }
-    const needs = new Map();
-    for (const name of warm) {
-      const info = cold.topics.get(name);
-      for (const pack of info.packs) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { out, failures } = await this.packEvents(needs, packs);
-    for (const { path, message } of failures) errors.push({ path, message });
-    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
-    for (const [pack, entry] of out) {
-      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
-      for (const [key, list] of entry.events) {
-        if (!wanted.has(key)) continue;
-        for (const event of list) {
-          const copy = events.get(event.id);
-          if (!copy) events.set(event.id, event);
-          else if (copy !== event && this.verified.get(copy) !== event) {
-            if (stable(copy) === stable(event)) this.verified.set(copy, event);
-            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
-          }
-          if (!packed.has(event.id)) packed.set(event.id, event);
-          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
-          const name = listing.get(key), current = packedTopics.get(event.id);
-          if (name && current === undefined) packedTopics.set(event.id, name);
-          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
-        }
-      }
-    }
-    const groups = new Map();
-    for (const event of events.values()) {
-      const key = keyOf(event);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(event);
-    }
-    const records = new Map(), hidden = new Map(), notes = [];
-    for (const [key, group] of groups) {
-      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
-      // left out on its own.
-      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
-      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
-      if (group.length > 1) group.sort(byId);
-      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
-      if (result.record) target.set(key, result.record);
-      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
-      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
-    }
-    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
-    for (const [key, flags] of flagged) {
-      const record = records.get(key);
-      // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
-    }
-    let active = 0, hiddenEvents = 0;
-    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
-    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
-  }
-  // "kind/id" → topic name in one pack index, kept per index object.
-  listingOf(index) {
-    if (!index) return new Map();
-    let listing = this.listings.get(index);
-    if (!listing) {
-      listing = new Map();
-      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
-      this.listings.set(index, listing);
-    }
-    return listing;
-  }
-  projection(key, group) {
-    const hit = this.projections.get(key);
-    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
-    const [kind, id] = splitKey(key);
-    let result;
-    try { result = { events: group, record: project(kind, id, group) }; }
-    catch (error) { result = { events: group, error: error.message }; }
-    this.projections.set(key, result);
-    return result;
-  }
-  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
-  // only for those records; a later need for more records of a pack reads it again.
-  async packEvents(needs, packs) {
-    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
-    for (const [id, keys] of needs) {
-      const path = `${PACKS_ROOT}/${id}.json`;
-      try {
-        let info;
-        try { info = await this.statOf(path); } catch { info = undefined; }
-        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
-        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
-        let text, body;
-        try {
-          assertPhysicalPath(base, path);
-          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
-          body = JSON.parse(text);
-        } catch { throw new Error(PACK_MISSING); }
-        const pack = packs.get(id);
-        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
-        const keep = new Set(keys), events = new Map();
-        // The file is immutable: records kept before keep their event objects, so their projections are reused.
-        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
-        for (const event of body.events) {
-          const key = keyOf(event);
-          if (!keep.has(key) || (same && hit.events.has(key))) continue;
-          if (!events.has(key)) events.set(key, []);
-          events.get(key).push(event);
-        }
-        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
-        this.bodies.set(id, entry);
-        out.set(id, entry);
-      } catch (error) { failures.push({ id, path, message: error.message }); }
-    }
-    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
-    return { out, failures };
-  }
-  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
-  closure(names) {
-    const all = new Set(names), queue = [...names];
-    while (queue.length) {
-      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
-        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
-      }
-    }
-    return [...all];
-  }
-  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
-  // changes, then keeps the topics warm for this session; returns the topics added.
-  async warmTopics(names) {
-    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
-    for (const name of all) {
-      const info = this.coldTopicInfo.get(name);
-      for (const pack of info?.packs || []) {
-        if (!needs.has(pack)) needs.set(pack, new Set());
-        for (const key of info.records) needs.get(pack).add(key);
-      }
-    }
-    const { failures } = await this.packEvents(needs, this.packFiles);
-    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
-    for (const name of all) this.thawed.add(name);
-    this.generations.thawed++;
-    return all;
-  }
-  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
-  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
-  async thawNames(names) {
-    const added = await this.warmTopics(names);
-    try { await this.load(); }
-    catch (error) {
-      for (const name of added) this.thawed.delete(name);
-      this.generations.thawed++;
-      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
-      throw Object.assign(error, { code: "ORBIT_PACK" });
-    }
-    return added;
-  }
-  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
-  async prepare(keysFor) {
-    await this.load();
-    for (let round = 0; round < 3; round++) {
-      const names = new Set();
-      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      if (!names.size) return;
-      await this.thawNames([...names]);
-    }
-  }
-  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
-  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
-  selectTopics(spec, required) {
-    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
-    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
-    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
-      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
-    const names = new Set();
-    if (keys !== undefined) {
-      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
-        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
-      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
-      return [...names];
-    }
-    for (const [name, info] of this.coldTopicInfo) {
-      if (this.warm.has(name)) continue;
-      let deleted = 0;
-      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
-      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
-      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
-        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
-          : true) names.add(name);
-    }
-    return [...names];
-  }
-  // Index facts (never content) of the cold topics a request names, newest first.
-  coldTopics(spec = {}) {
-    const topics = this.selectTopics(spec, false).map((name) => {
-      const info = this.coldTopicInfo.get(name);
-      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
-        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
-    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
-    return { count: topics.length, topics };
-  }
-  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
-  // the thaw and changes nothing.
-  thaw(spec) {
-    return this.serialize(async () => {
-      this.selectTopics(spec, true);
-      await this.load();
-      const names = this.selectTopics(spec, true);
-      if (!names.length) return 0;
-      await this.thawNames(names);
-      return names.filter((name) => this.warm.has(name)).length;
-    });
-  }
-  capacity() {
-    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
-    let coldTopics = 0;
-    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
-    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
-      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
-  }
-  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
-      validateFields(kind, patch);
-      ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      const previous = this.get(kind, id);
-      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
-      if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
-      if (expectedHeads !== undefined) {
-        ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
-      }
-      const conflicts = Object.keys(previous?.conflicts || {});
-      ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      if (previous && kind !== "task") ensure(previous.values.owner === actor, "You can edit only your own record.");
-      if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
-      const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
-      validateFields(kind, values, true);
-      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
-        "This decision is archived. Restore it before changing it, voting or commenting.");
-      if (previous) {
-        for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      }
-      if (kind === "member") {
-        const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
-        for (const member of this.list("member")) if (member.id !== id) {
-          const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
-          ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
-        }
-      }
-      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
-      // or soft-deleting a comment); deleting and packing free room.
-      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
-        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
-      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
-      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      const at = new Date().toISOString();
-      if (kind === "ballot") {
-        ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        const decision = this.get("decision", values.decisionId);
-        ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        validateBallot(decision, values, actor, at);
-      }
-      const requireRecord = (type, target) => {
-        const record = this.get(type, target);
-        const external = type === "task" && this.externalTask(target);
-        const linked = record || external;
-        ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
-        return linked;
-      };
-      if (kind === "task") {
-        ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
-        for (const target of values.blockedBy) requireRecord("task", target);
-        const visited = new Set();
-        const checkCycle = (target) => {
-          ensure(target !== id, "Task dependencies would form a cycle.");
-          if (visited.has(target)) return;
-          visited.add(target);
-          for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
-        };
-        values.blockedBy.forEach(checkCycle);
-        // A link to a deleted decision is inert; it must not lock the task against further edits.
-        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
-        const parents = new Set([id]); let parent = values.parentId;
-        while (parent) {
-          ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
-          const record = requireRecord("task", parent);
-          parent = record.values?.parentId;
-        }
-      }
-      if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
-      const checkComment = () => {
-        if (kind !== "comment") return;
-        const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
-        const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        assertCanEdit(topic, actor);
-        if (values.documentId) {
-          ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
-          if (values.parentId) {
-            const root = requireRecord("comment", values.documentId);
-            ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
-          }
-        }
-        const seen = new Set([id]); let parentId = values.parentId;
-        while (parentId) {
-          ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
-          const parent = requireRecord("comment", parentId);
-          ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
-          if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
-          parentId = parent.values.parentId;
-        }
-      };
-      const checkReaction = () => {
-        if (kind !== "reaction") return;
-        ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
-        const comment = requireRecord("comment", values.commentId);
-        ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
-        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
-        const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
-          : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        assertCanEdit(topic, actor);
-      };
-      checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, at,
-        parents: previous?.heads || [], patch: previous ? clone(patch) : values };
-      envelope(event);
-      const body = `${JSON.stringify(event, null, 2)}\n`;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      // Validate the proposed history before creating the immutable event.
-      project(kind, id, [...(previous?.history || []), event]);
-      await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      checkComment(); checkReaction();
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      checkComment(); checkReaction();
-      await this.unpack(touchKeys(kind, id, values));
-      await this.adapter.write(path, body);
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
-  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
-  purgeTargets(kind, id) {
-    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
-    const thread = (rootId) => {
-      const queue = [rootId];
-      while (queue.length) {
-        const current = queue.shift(); keys.add(`comment/${current}`);
-        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
-      }
-    };
-    if (kind === "comment") {
-      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
-      thread(id);
-    }
-    if (kind === "decision") {
-      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
-      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
-    }
-    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
-    return [...keys];
-  }
-  async ensureFolder(root) {
-    for (const folder of ["Agent", "Agent/collaboration", root]) {
-      if (!await this.adapter.exists(folder)) {
-        try { await this.adapter.mkdir(folder); }
-        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
-      }
-    }
-  }
-  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
-  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
-  hidden(kind, id) {
-    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
-    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
-  }
-  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
-  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
-  // (receipts written before hiding replaced removal).
-  receiptList() {
-    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
-      const entities = receipt.entities.map(([kind, id]) => {
-        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
-        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
-        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
-      });
-      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
-    });
-  }
-  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
-  async writeBack(keys) {
-    const base = this.adapter.getBasePath?.();
-    let written = 0;
-    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
-      if (this.loose.has(event.id)) continue;
-      if (!written) await this.ensureFolder(ROOT);
-      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
-      assertPhysicalPath(base, path);
-      if (await this.adapter.exists(path)) continue;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      await this.adapter.write(path, body);
-      written++;
-    }
-    return written;
-  }
-  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
-  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
-  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
-  async unpack(keys) {
-    const records = new Set();
-    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
-    return records.size ? this.writeBack([...records]) : 0;
-  }
-  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
-  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
-  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
-  // the keys visible again.
-  restore(receiptId, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
-      await this.prepare(named);
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const receipt = this.receipts.get(receiptId);
-      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
-      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
-      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the restore.");
-      const path = `${PURGED_ROOT}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
-      await this.unpack(named());
-      await this.adapter.remove(path);
-      await this.load();
-      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
-    });
-  }
-  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
-  // refuses every change, and is listed apart. `unarchive` removes the flag.
-  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can archive only your own decisions.");
-      ensure(!record.archived, "This decision is already archived.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
-      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
-      flagEnvelope(flag);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before archiving.");
-      await this.ensureFolder(FLAGS_ROOT);
-      const path = `${FLAGS_ROOT}/${flag.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  unarchive(kind, id, { beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      const record = this.get(kind, id);
-      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can restore only your own decisions.");
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before restoring.");
-      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
-        if (flag.flag !== "archived") continue;
-        const path = `${FLAGS_ROOT}/${flag.id}.json`;
-        assertPhysicalPath(this.adapter.getBasePath?.(), path);
-        if (await this.adapter.exists(path)) await this.adapter.remove(path);
-      }
-      await this.load();
-      return this.get(kind, id);
-    });
-  }
-  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
-  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
-  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
-    return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
-      const record = this.get(kind, id);
-      ensure(record, "This item no longer exists. Refresh to see the current list.");
-      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
-      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
-      const keys = this.purgeTargets(kind, id);
-      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
-      receiptEnvelope(receipt);
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the deletion.");
-      await this.unpack(keys);
-      await this.ensureFolder(PURGED_ROOT);
-      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
-      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      await this.load();
-      return keys;
-    });
-  }
-  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
-  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
-  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
-  topicMap() {
-    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
-    const add = (name, key) => {
-      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
-      topics.get(name).keys.push(key);
-      topicOf.set(key, name);
-    };
-    for (const [key, record] of this.records) {
-      if (record.kind === "decision") add(`decision:${record.id}`, key);
-      if (record.kind !== "comment") continue;
-      comments.push(record);
-      const parent = record.values.parentId;
-      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
-    }
-    for (const [key, record] of this.records) {
-      if (record.kind !== "ballot") continue;
-      const decision = record.values.decisionId || record.id.slice(0, 36);
-      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
-    }
-    for (const record of comments) {
-      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
-      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
-      else if (documentId) {
-        const root = this.records.get(`comment/${documentId}`);
-        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
-      } else if (!parentId && taskId) {
-        // A task thread: the root and every reply below it.
-        const queue = [record];
-        while (queue.length) {
-          const current = queue.shift();
-          add(`thread:${record.id}`, `comment/${current.id}`);
-          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
-        }
-      }
-    }
-    for (const [key, record] of this.records) {
-      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
-      if (name) add(name, key);
-    }
-    // Hidden records belong only to the receipt that hides them.
-    for (const key of this.hiddenRecords.keys()) {
-      const name = `hidden:${this.hiddenBy.get(key)}`;
-      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
-      topics.get(name).keys.push(key);
-    }
-    return topics;
-  }
-  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
-  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
-  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
-  settledTopics(now, settle) {
-    const result = [];
-    for (const [name, topic] of this.topicMap()) {
-      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
-      if (events.some((event) => this.legacyIds.has(event.id))) continue;
-      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      let owner, since = last, threshold = settle.topics, entry;
-      if (topic.kind === "hidden") {
-        const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
-        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
-        entry = { kind: "hidden", id: topic.id, last, records: [] };
-      } else {
-        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
-        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
-        // A task's threads never leave the loose files: every device projects them into member task documents.
-        if (topic.kind === "thread" && head.taskId) continue;
-        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
-        owner = head.owner;
-        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
-          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
-      }
-      if (!last || Date.parse(since) > now - threshold) continue;
-      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
-    }
-    return result;
-  }
-  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
-  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
-  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
-  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
-  retirement(now, settle, actor) {
-    const latest = new Map();
-    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
-    const topics = this.settledTopics(now, settle)
-      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
-      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
-      .filter((topic) => topic.loose.length)
-      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
-    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
-    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
-    const packed = [], fresh = [];
-    for (const topic of topics) {
-      const own = new Map();
-      for (const event of topic.loose) {
-        const copy = this.packedEvents.get(event.id);
-        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
-          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
-          packed.push(copy);
-          continue;
-        }
-        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
-        own.get(keyOf(event)).push(event);
-      }
-      if (own.size) fresh.push({ ...topic, own });
-    }
-    // The packs that already hold the removal-only events, for the Git-ignore check.
-    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
-    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
-  }
-  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
-  // is larger than one.
-  planPacks(topics) {
-    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
-    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
-    let pack = null;
-    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
-    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
-      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
-    for (const topic of topics) {
-      const base = size(topic.entry);
-      for (const [key, events] of topic.own) {
-        const pair = splitKey(key), bytes = events.map(size);
-        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
-        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
-        let start = 0;
-        while (start < events.length) {
-          let end = start, used = 0;
-          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
-          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
-          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
-          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
-          pack.events.push(...events.slice(start, end));
-          pack.eventBytes += used;
-          start = end;
-        }
-      }
-    }
-    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
-  }
-  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
-  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
-  async writePack({ topics, events }, actor) {
-    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
-    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
-    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
-    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
-    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
-    await this.ensureFolder(PACKS_ROOT);
-    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
-    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
-      assertPhysicalPath(base, path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-    }
-    ensure(this.actor() === actor, "Identity changed before the journal append.");
-    if (typeof this.adapter.rename === "function") {
-      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
-      await this.adapter.write(`${indexPath}.tmp`, indexText);
-      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
-      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
-    } else {
-      await this.adapter.write(bodyPath, bodyText);
-      await this.adapter.write(indexPath, indexText);
-    }
-    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
-    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
-    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
-    return { id, events: body.events, files: [bodyPath, indexPath] };
-  }
-  // Pack files that an interrupted pass left under temporary names, older than a day.
-  async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
-    const base = this.adapter.getBasePath?.();
-    let removed = 0;
-    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
-      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
-      const info = await this.statOf(path);
-      if (!info || !(now - info.mtime > DAY)) continue;
-      assertPhysicalPath(base, path);
-      await this.adapter.remove(path);
-      removed++;
-    }
-    return removed;
-  }
-  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
-  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
-  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
-  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
-  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
-  // triggers it, so a pass never writes back what it then packs again.
-  async heal() {
-    const keys = new Set();
-    for (const key of this.records.keys()) {
-      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
-      if (!loose.length || loose.length === events.length) continue;
-      const ids = new Set(loose.map((event) => event.id));
-      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
-    }
-    for (const topic of this.topicMap().values()) {
-      if (topic.kind === "hidden") continue;
-      let fresh = false, packedOnly = false;
-      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
-        if (!this.loose.has(event.id)) packedOnly = true;
-        else if (!this.packedEvents.has(event.id)) fresh = true;
-      }
-      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
-    }
-    const written = keys.size ? await this.unpack([...keys]) : 0;
-    if (written) await this.load();
-    return written;
-  }
-  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
-  // another device already removed is skipped; a differing copy stops the pass.
-  async removeLoose(events, summary) {
-    const base = this.adapter.getBasePath?.();
-    for (const event of retireOrder(events)) {
-      const path = `${ROOT}/${event.id}.json`;
-      assertPhysicalPath(base, path);
-      if (!await this.adapter.exists(path)) continue;
-      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
-      await this.adapter.remove(path);
-      summary.removed++;
-    }
-  }
-  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
-  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
-  // ones are packed again under their own topic by the same pass, so the repair never repeats.
-  async repair() {
-    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
-    if (!restored.length) return 0;
-    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
-    // (with the topics sharing their records) are warmed.
-    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
-    for (const [, info] of restored) for (const key of info.records) {
-      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
-    }
-    if (!keys.size) return 0;
-    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
-    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
-    const written = await this.writeBack([...keys]);
-    if (written) await this.load();
-    return written;
-  }
-  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
-  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
-  compact({ now = Date.now() } = {}) {
-    return this.serialize(async () => {
-      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
-      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
-      const actor = this.actor();
-      if (!validLogin(actor)) return { ...summary, reason: "identity" };
-      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
-      try {
-        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
-        summary.temporary = await this.removeTemporary(now);
-        summary.healed = await this.heal();
-        summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor);
-        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
-        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
-        // duplicates are fine, gaps are not.
-        const written = [];
-        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
-        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
-        // Removing loose files only makes sense when Git shares the packs.
-        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
-        let ignored = false;
-        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
-        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
-        if (ignored) return { ...summary, reason: "ignored" };
-        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
-        summary.topics = plan.topics;
-        return summary;
-      } finally {
-        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
-      }
-    });
-  }
+// The flash style, once per document (popout windows have their own).
+function ensureStyle(doc) {
+  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  const style = doc.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `@keyframes orbit-reveal-fade {
+  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
+  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+}
+.${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
+.cm-line.${FLASH} { border-radius: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+  .cm-line.${FLASH} { outline: none; }
+}`;
+  (doc.head || doc.documentElement)?.appendChild(style);
 }
 
-module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
-  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
+// Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+  if (!element?.classList) return false;
+  ensureStyle(element.ownerDocument);
+  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
+  element.classList.remove(FLASH);
+  void element.offsetWidth; // Restart the animation when the same element flashes twice.
+  element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
+  element.classList.add(FLASH);
+  clearTimeout(element.__orbitRevealTimer);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  return true;
+}
+
+// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
+// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
+let editorFlash = null;
+function flashKit() {
+  if (editorFlash) return editorFlash;
+  const { StateEffect, StateField } = require("@codemirror/state");
+  const { EditorView, Decoration } = require("@codemirror/view");
+  const set = StateEffect.define();
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      value = value.map(transaction.changes);
+      for (const effect of transaction.effects) if (effect.is(set)) value = effect.value;
+      return value;
+    },
+    provide: source => EditorView.decorations.from(source),
+  });
+  editorFlash = { set, field, EditorView, Decoration, StateEffect, installed: new WeakSet() };
+  return editorFlash;
+}
+function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const clamp = value => Math.max(0, Math.min(doc.length, value + shift));
+  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } };
+  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
+  else for (let number = first; number <= lastLine; number++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(number).from));
+  const anchor = clamp(range ? from : doc.line(first).from);
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
+  cm.dispatch({ effects });
+  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; flash their widgets too.
+  const win = cm.dom?.ownerDocument?.defaultView || globalThis;
+  win.requestAnimationFrame?.(() => {
+    for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
+      let pos = -1; try { pos = cm.posAtDOM(widget); } catch { continue; }
+      if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(widget, { flashMs, scroll: false });
+    }
+  });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+}
+
+// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
+const sectionLines = section => {
+  const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
+  return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
+};
+// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
+async function flashPreview(view, { line, endLine }, flashMs) {
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
+  const started = Date.now();
+  let sections = [];
+  while (Date.now() - started < 1000) {
+    await frame();
+    const all = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, lines: sectionLines(section) })).filter(section => section.el && section.lines);
+    sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
+    if (sections.length) break;
+    if (Date.now() - started > 600 && all.length) {
+      // The nearest rendered section stands in for one that never appeared.
+      const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
+      const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
+      if (best) { sections = [best]; break; }
+    }
+  }
+  sections.forEach((section, index) => flashElement(section.el, { flashMs, scroll: index === 0, block: "center" }));
+  return sections.length > 0;
+}
+
+// A leaf for the note: one that shows it already, else the most recent main-area Markdown or empty leaf unless pinned,
+// else a new tab.
+function leafFor(app, file, newLeaf) {
+  const workspace = app.workspace;
+  if (!newLeaf) {
+    const showing = workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view?.file?.path === file.path);
+    if (showing) return showing;
+    const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
+    const type = recent?.view?.getViewType?.();
+    const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
+    if (recent && !pinned && ["markdown", "empty"].includes(type) && recent.getRoot?.() === workspace.rootSplit) return recent;
+  }
+  return workspace.getLeaf("tab");
+}
+
+// Opens `path` and lands on the target: reuses a leaf that shows the file, else the most recent Markdown leaf unless it
+// is pinned, else a new tab. Scrolls the target into the vertical middle, flashes it, and resolves
+// { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
+// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top").
+// Throws Error(user-facing message) only when the file itself is unavailable.
+async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
+  { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
+  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
+  if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  const leaf = leafFor(app, file, newLeaf), already = leaf.view?.file?.path === file.path;
+  // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
+  // edits, decides the final place in Source and Live Preview.
+  let text;
+  try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
+  let found = resolveTarget(text, target);
+  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
+  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
+  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  const view = leaf.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
+    if (live !== normalize(text)) found = resolveTarget(live, target);
+    if (flash) flashEditor(cm, found, flashMs);
+    else cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.from), { y: "center" }) });
+  } else if (mode === "preview") {
+    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
+    if (flash) await flashPreview(view, found, flashMs);
+    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
+  } else if (already) {
+    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
+  }
+  return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+}
+
+module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+
+},
+"orbit-collab-core/excerpt.js": (module, exports) => {
+"use strict";
+
+// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
+// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
+// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
+// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
+// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
+// CodeMirror and the comment anchors use. Lines are 0-based.
+
+const TAB = 4, MAX_CHARS = 4000;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
+const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
+const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/;
+const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+// Leading whitespace as columns: a tab moves to the next multiple of four.
+function columns(line) {
+  let width = 0;
+  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
+  return width;
+}
+// Removes `count` columns of leading whitespace; a tab that spans the cut keeps its remaining columns as spaces.
+function dedentLine(line, count) {
+  let width = 0, index = 0;
+  while (index < line.length && width < count) {
+    const char = line[index];
+    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
+    index++;
+  }
+  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+}
+const blank = line => !line.trim();
+const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
+// "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
+const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
+
+// The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
+// Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
+// items), continuation (indented lines that continue the list item above after a blank line), indented (an indented
+// code block), paragraph.
+function blocks(text) {
+  const lines = normalize(text).split("\n"), result = [], n = lines.length;
+  let i = 0, lastItemIndent = -1;
+  const push = (type, start, end, extra = {}) => { result.push({ type, start, end, ...extra }); i = end + 1; };
+  if (lines[0] === "---") {
+    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
+    if (j < n) push("frontmatter", 0, j);
+  }
+  while (i < n) {
+    const line = lines[i];
+    if (blank(line)) { i++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
+      push("code", i, Math.min(j, n - 1)); continue;
+    }
+    if (mathOpens(line)) {
+      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
+      let j = i + 1; while (j < n && !/\$\$/.test(lines[j])) j++;
+      push("math", i, Math.min(j, n - 1)); continue;
+    }
+    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    const item = LIST.exec(line);
+    if (item) {
+      const indent = columns(item[1]);
+      let j = i;
+      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      lastItemIndent = indent; push("item", i, j, { indent }); continue;
+    }
+    const indent = columns(line);
+    if (lastItemIndent >= 0 && indent > lastItemIndent) {
+      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      push("continuation", i, j, { indent: lastItemIndent }); continue;
+    }
+    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    lastItemIndent = -1;
+    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+    push("paragraph", i, j);
+  }
+  return result;
+}
+
+// The lines of the blocks that meet lines `start`..`end` (inclusive); a range of blank lines widens to nothing.
+function widenLines(text, start, end = start) {
+  const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
+  if (!hit.length) return null;
+  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+}
+function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
+function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
+
+// Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
+// header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
+// shows as YAML code.
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
+  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
+    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
+  }
+  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
+  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
+  return balance(out.join("\n").replace(/\s+$/, ""));
+}
+// Closes what a cut left open: a code fence, then a $$ math block outside code.
+function balance(markdown) {
+  let open = null, math = 0;
+  for (const line of markdown.split("\n")) {
+    const fence = FENCE.exec(line);
+    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
+    if (fence) { open = fence[2]; continue; }
+    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
+  }
+  if (open) return `${markdown}\n${open}`;
+  return math % 2 ? `${markdown}\n$$` : markdown;
+}
+// Cuts long fragments at a line boundary and marks the cut.
+function cap(markdown, maxChars) {
+  if (markdown.length <= maxChars) return markdown;
+  const cut = markdown.lastIndexOf("\n", maxChars);
+  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+}
+
+// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
+// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
+function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  if (!span) return null;
+  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
+  const from = lineStart(lines, span.start);
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+}
+// The same for a character range [from, to).
+function excerptRange(text, from, to = from, options) {
+  const source = normalize(text);
+  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
+}
+
+// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
+// and highlights. Returns the [start, end) spans of `line`.
+function inlineSpans(line) {
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
+// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
+// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
+function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
+  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
+  const grow = (line, offset, side) => {
+    const base = lineStart(lines, line), column = offset - base;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
+    return offset;
+  };
+  const start = grow(first, from, -1), end = grow(last, to, 1);
+  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
+  if (owner?.type === "code" && owner.start < first && owner.end > last) {
+    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
+    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  }
+  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  let rest = body.slice(1);
+  if (rest.length) {
+    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
+    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+  }
+  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
+}
+
+module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
 "orbit-collab-core/review-state.js": (module, exports) => {
@@ -6537,13 +5889,2251 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 module.exports = { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, protectedPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, BROADCAST_TOKENS, isBroadcastToken, mentions, mentionSpans, resolveAssignments, replaceMentions, splitFrontmatter, lineContext, scanMarkdown, patchBlock, linkChildren, emojiPriority };
 
 },
+"orbit-collab-core/personal-tasks.js": (module, exports) => {
+"use strict";
+// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
+const { createHash } = require("node:crypto");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
+// half-initialized core.
+const safeNotePath = path => __orbitUse("orbit-collab-core/core.js").safeNotePath(path);
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
+const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
+// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
+// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
+const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
+const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
+// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
+const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
+const hash = text => createHash("sha256").update(text).digest("hex");
+const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
+const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
+const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
+function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
+// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
+function metaLine(data, context = {}) {
+  const parts = [], parent = data.parentId ? context.parent : null;
+  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
+  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
+  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
+  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
+  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
+  if (data.sourceId && data.note) {
+    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+    // Obsidian matches heading links after replacing its reserved link characters with spaces.
+    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+  }
+  return parts.length ? `${parts.join(" · ")} ${META}` : "";
+}
+function parentContext(parsed, data, context = {}) {
+  if (!data.parentId || context.parent !== undefined) return context;
+  const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
+  return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
+}
+// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
+// handwritten line; ambiguous copies are left alone.
+function metaEdit(block, task, meta, eol) {
+  const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
+  const to = region ? from + region.index : task.closeStart - task.start;
+  const hits = [...block.slice(from, to).matchAll(/^[^\r\n]*<!-- orbit-meta -->\r?$/gm)];
+  if (hits.length > 1) return null;
+  if (hits.length) {
+    const start = from + hits[0].index; let end = start + hits[0][0].length; if (block[end] === "\n") end++;
+    const text = meta ? `${meta}${eol}` : "";
+    return block.slice(start, end) === text ? null : { start, end, text };
+  }
+  if (!meta) return null;
+  const previous = block.slice(0, to).replace(/\r?\n$/, ""), blank = !previous.slice(previous.lastIndexOf("\n") + 1).trim();
+  return { start: to, end: to, text: blank ? `${meta}${eol}` : `${eol}${meta}${eol}` };
+}
+function stableJson(value) {
+  const sorted = item => Array.isArray(item) ? item.map(sorted) : item && typeof item === "object"
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
+  return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+}
+function isPersonalTaskPath(path) { return /^团队\/成员与分工\/[^/]+\/任务与待办\.md$/.test(path); }
+function validateMetadata(data) {
+  if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
+  if (!STATUSES.includes(data.status)) throw new Error("Personal task has an unsupported orbit_status.");
+  if (!LOGIN.test(data.owner || "") || typeof data.title !== "string" || !data.title.trim() || data.title.length > 300 || /[\r\n\0]/.test(data.title)) throw new Error("Invalid personal task owner or title.");
+  for (const field of ["assignees", "editors"]) if (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(login => !LOGIN.test(login))) throw new Error(`Invalid personal task ${field}.`);
+  if (!["team", "participants", "owner"].includes(data.permission) || !["none", "low", "medium", "high", "urgent"].includes(data.priority)) throw new Error("Invalid personal task priority or permission.");
+  if (data.parentId !== undefined && (typeof data.parentId !== "string" || (data.parentId && !ID.test(data.parentId)))) throw new Error("Invalid personal task parentId.");
+  for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
+  for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
+  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
+  if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
+  if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
+  if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
+}
+function uniqueLine(raw, text, required = true) {
+  let fence = null;
+  const hits = [...raw.matchAll(/^.*$/gm)].filter(match => {
+    const line = match[0].replace(/\r$/, ""), marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null; return false; }
+    if (marker) { fence = marker[1]; return false; }
+    return line === text;
+  });
+  if (hits.length > 1 || (required && !hits.length)) throw new Error(`Missing or ambiguous managed delimiter: ${text}`);
+  if (!hits[0]) return null;
+  const end = hits[0].index + hits[0][0].length;
+  return { start: hits[0].index, end: end + (raw.startsWith("\r\n", end) ? 2 : raw[end] === "\n" ? 1 : 0) };
+}
+function contentRange(block) {
+  const begin = uniqueLine(block, "<!-- orbit-content:begin -->", false), end = uniqueLine(block, "<!-- orbit-content:end -->", false);
+  if (Boolean(begin) !== Boolean(end) || (begin && begin.end > end.start)) throw new Error("Invalid task content delimiters; preserve the manual text.");
+  return begin ? { start: begin.end, end: end.start } : null;
+}
+function commentRange(block, id) {
+  const openings = [...block.matchAll(/^<!-- orbit-comments:begin ([0-9a-f-]{36}) ([0-9a-f]{64}) -->\r?$/gm)];
+  const end = uniqueLine(block, `<!-- orbit-comments:end ${id} -->`, false);
+  if (!openings.length && !end) return null;
+  if (openings.length !== 1 || openings[0][1] !== id || !end) throw new Error("Invalid projected comment delimiters.");
+  const match = openings[0], start = match.index, from = start + match[0].length + (block[start + match[0].length] === "\n" ? 1 : 0);
+  if (from > end.start || hash(block.slice(from, end.start)) !== match[2]) throw new Error("Projected comments were edited manually; preserve them and review before syncing.");
+  return { start, end: end.end, from, to: end.start };
+}
+function parsePersonalTasks(raw) {
+  const begin = uniqueLine(raw, BEGIN, false), end = uniqueLine(raw, END, false);
+  if (!begin && !end) return null;
+  if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
+  const headings = [...raw.slice(begin.end, end.start).matchAll(/^## [^\r\n]+ <!-- orbit-status-section:([a-z-]+) -->\r?$/gm)].map(match => ({ status: match[1], start: begin.end + match.index, end: begin.end + match.index + match[0].length + 1 }));
+  if (headings.length !== STATUSES.length || headings.some((heading, index) => heading.status !== STATUSES[index])) throw new Error("Personal task status headings are missing, duplicated or out of order.");
+  const tasks = [], ids = new Set();
+  const markers = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(\{[^\r\n]*\}) -->\r?$/gm)];
+  if ([...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:(?!end )/gm)].length !== markers.length) throw new Error("Invalid personal task metadata delimiter.");
+  for (const match of markers) {
+    const data = JSON.parse(match[1]); validateMetadata(data);
+    if (ids.has(data.id)) throw new Error("Personal task has multiple primary anchors or duplicate IDs."); ids.add(data.id);
+    const start = begin.end + match.index, metadataEnd = start + match[0].length + 1;
+    const close = uniqueLine(raw, `<!-- orbit-task:end ${data.id} -->`);
+    if (close.start < metadataEnd || close.end > end.start || (tasks.length && start < tasks.at(-1).end)) throw new Error("Overlapping personal task blocks.");
+    const section = headings.findLast(heading => heading.start < start);
+    if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
+    const block = raw.slice(start, close.end), inner = raw.slice(metadataEnd, close.start);
+    const anchors = [...inner.matchAll(new RegExp(`^.*\\^orbit-${data.id}\\s*$`, "gm"))];
+    if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
+    const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}\s*$/.exec(anchors[0][0]);
+    if (!primary) throw new Error("Task is missing its primary checkbox anchor.");
+    uniqueLine(inner, anchors[0][0].split(/\r?\n/)[0]); // A code example cannot substitute for the primary checkbox.
+    const content = contentRange(block), primaryOffset = metadataEnd + anchors[0].index - start;
+    if (content && primaryOffset >= content.start && primaryOffset < content.end) throw new Error("The primary checkbox overlaps user-editable content.");
+    tasks.push({ data, start, end: close.end, metadataEnd, closeStart: close.start, section: section.status, text: block,
+      primaryStart: metadataEnd + anchors[0].index, primaryEnd: metadataEnd + anchors[0].index + anchors[0][0].trimEnd().length,
+      checkbox: primary[1], description: content ? block.slice(content.start, content.end).replace(/\r?\n$/, "") : "" });
+  }
+  const endings = [...raw.slice(begin.end, end.start).matchAll(/^<!-- orbit-task:end [^\r\n]+ -->\r?$/gm)];
+  if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
+  return { begin, end, headings, tasks };
+}
+function emptyRegion(eol = "\n") {
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+}
+function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
+function taskBlock(data, content = "", eol = "\n", context = {}) {
+  if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(content)) throw new Error("Task content contains reserved managed delimiters.");
+  const meta = metaLine(data, context);
+  return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
+}
+function insertBlock(raw, block, status) {
+  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+  if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
+  const at = parsed.headings[index + 1]?.start ?? parsed.end.start;
+  const eol = eolOf(raw);
+  return raw.slice(0, at) + block + eol + raw.slice(at);
+}
+function appendTask(raw, data, content = "", context = {}) {
+  const eol = eolOf(raw);
+  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+  const parsed = parsePersonalTasks(raw);
+  if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+}
+function updatePersonalTask(raw, id, patch, context = {}) {
+  const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), data = { ...task.data, ...patch };
+  delete data.description; delete data.assignee;
+  if (patch.assignee !== undefined && patch.assignees === undefined) data.assignees = patch.assignee ? [patch.assignee] : [];
+  let block = task.text; const edits = [];
+  if (patch.description !== undefined) {
+    if (/(?:^|\n)<!-- orbit-(?:tasks|task|content|comments):/.test(patch.description)) throw new Error("Task content contains reserved managed delimiters.");
+    const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
+    edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
+  }
+  // Replace only the primary checkbox line, never any subordinate checklist or prose.
+  if (patch.title !== undefined || patch.status !== undefined) {
+    const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
+    edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
+  }
+  const meta = metaEdit(block, task, metaLine(data, parentContext(parsed, data, context)), eol);
+  if (meta) edits.push(meta);
+  for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
+  block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
+  if (data.status !== task.section) {
+    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
+    const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
+    return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
+  }
+  return raw.slice(0, task.start) + block + raw.slice(task.end);
+}
+function projectComments(comments, taskId, eol = "\n") {
+  const items = comments.filter(record => record.values.taskId === taskId);
+  if (items.some(record => Object.keys(record.conflicts || {}).length)) throw new Error("Resolve comment conflicts before projection.");
+  const byId = new Map(items.map(record => [record.id, record]));
+  const depth = (record, seen = new Set()) => {
+    if (seen.has(record.id)) throw new Error("Comment parents form a cycle."); seen.add(record.id);
+    const parent = record.values.parentId;
+    if (!parent) return 0;
+    if (!byId.has(parent)) throw new Error("Comment parent is missing or belongs to another task.");
+    return 1 + depth(byId.get(parent), seen);
+  };
+  for (const record of items) depth(record);
+  const children = new Map();
+  for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+  for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
+  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
+  const visible = new Map(), shown = record => {
+    if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
+    return visible.get(record.id);
+  };
+  const lines = [];
+  const emit = (parent = "", level = 0) => {
+    for (const record of children.get(parent) || []) {
+      const value = record.values, indent = "  ".repeat(level);
+      if (!LOGIN.test(value.owner || "") || typeof value.text !== "string") throw new Error("Invalid journal comment projection.");
+      if (!shown(record)) continue;
+      if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
+      else {
+        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
+        if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
+        else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
+      }
+      emit(record.id, level + 1);
+    }
+  };
+  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
+}
+function createdAt(record) {
+  const history = Array.isArray(record.history) ? record.history : [];
+  const at = (history.find(event => Array.isArray(event.parents) && !event.parents.length) || history[0])?.at;
+  return typeof at === "string" ? at : "";
+}
+function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
+function commentRows(text) {
+  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
+  const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
+  let fence = null;
+  for (const row of rows) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(row); if (!marker) continue;
+    if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+  }
+  if (fence) rows.push(fence);
+  return rows;
+}
+function syncComments(raw, id, comments) {
+  const task = parsePersonalTasks(raw)?.tasks.find(item => item.data.id === id);
+  if (!task) throw new Error("Personal task no longer exists.");
+  const eol = eolOf(raw), projected = projectComments(comments, id, eol), range = commentRange(task.text, id), content = contentRange(task.text);
+  if (range && content && range.start < content.end && range.end > content.start) throw new Error("Projected comments overlap user-editable content; nothing was overwritten.");
+  if (range && task.primaryStart - task.start >= range.start && task.primaryStart - task.start < range.end) throw new Error("Projected comments overlap the primary checkbox.");
+  const next = `<!-- orbit-comments:begin ${id} ${hash(projected)} -->${eol}${projected}<!-- orbit-comments:end ${id} -->${eol}`;
+  if (range && task.text.slice(range.start, range.end) === next) return raw;
+  if (!range && !projected) return raw;
+  const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
+  return raw.slice(0, start) + next + raw.slice(end);
+}
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, syncComments, projectComments };
+
+},
+"orbit-collab-core/core.js": (module, exports) => {
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { execFile } = require("node:child_process");
+const { assertPhysicalPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { PERMISSIONS, assertCanEdit } = __orbitUse("orbit-collab-core/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-collab-core/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
+
+const ROOT = "Agent/collaboration/events";
+const LEGACY_ROOT = ".orbit-collab/events";
+// Deletion receipts: content-free files naming the records hidden from every view. Their events stay in `events/` (or a
+// history pack) and Git, so removing a receipt restores them. Receipts written before 2026-10-21 came with removed events.
+const PURGED_ROOT = "Agent/collaboration/purged";
+const PURGEABLE = ["comment", "decision"];
+// Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
+// predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
+// carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
+const FLAGS_ROOT = "Agent/collaboration/flags";
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+// Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
+const TEAM_PATH = "Agent/collaboration/team.json";
+const DEVICES_ROOT = "Agent/collaboration/devices";
+// The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
+// every build of this core accepts them, and writes them only once team.json switches the team to format 2.
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+// History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
+// immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
+// the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
+const PACKS_ROOT = "Agent/collaboration/packs";
+const VERSION = 1;
+// Writes stop only for a runaway active set (loose events of visible records); deleting and packing free room, and the
+// patches that let a topic settle stay allowed.
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+// mutate refuses a record's 1,001st event, and loading flags such a record as read-only; a record above the safety limit
+// is left out on its own. Neither ever blocks the journal.
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+// Days before a settled decision or thread, and a deletion, are packed; shorter under pressure (settleTimes).
+const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = "Git ignores Agent/collaboration/packs/, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// A UUID string; RegExp.test alone would accept a one-element array.
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+// Optional additive fields keep every pre-upgrade event valid and byte-exact.
+const OPTIONAL = {
+  member: { aliases: [] }, task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+// A decision's definition: its owner may change it in place under decision format 2 (later events may set these fields;
+// kept option IDs never change). Older builds treat these fields as immutable and reject such events.
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// The fields whose change marks earlier ballots pre-edit and asks the voters to look again and vote (the tally, the
+// decision-edited reminder and feed row): what was voted on. A new deadline, quorum or voter list asks nobody to vote
+// again; a ballot that an eligibility or deadline change rejects is void instead.
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+// The definition fields that decide which ballots count and when voting ends (all but the question): a vote changed in
+// them after a deadline step ends at that change at the earliest (voteDeadline).
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
+// steps of 3 days. Every device computes the steps; nothing is written for them.
+const EXTENSION_DAYS = 3;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+// Option IDs, ballot choices and outcomes share one shape.
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Decision links: tasks and pages are plain links; another decision is superseded, followed or related.
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw new Error(message); }
+function validLogin(value) { return typeof value === "string" && /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(value); }
+function loginFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
+  const login = match?.[1]?.toLowerCase();
+  return validLogin(login) ? login : null;
+}
+function readIdentity(basePath) {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["-C", basePath, "rev-parse", "--show-toplevel"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (error, stdout) => {
+      if (error) return reject(new Error("Cannot read this vault's Git repository. Git must be installed and the vault must be a repository."));
+      // Do not borrow a parent repository's identity for a nested, unrelated vault.
+      const { resolve: resolvePath } = require("node:path");
+      const { realpathSync } = require("node:fs");
+      try { ensure(realpathSync(resolvePath(stdout.trim())) === realpathSync(resolvePath(basePath)), "The vault must be the Git repository root."); }
+      catch (failure) { return reject(failure); }
+      execFile("git", ["-C", basePath, "config", "--get", "user.email"], { timeout: 5000, maxBuffer: 8192, windowsHide: true }, (failure, email) => {
+        if (failure && failure.code !== 1) return reject(new Error("Git user.email could not be read. No identity was selected."));
+        resolve(loginFromEmail(email));
+      });
+    });
+  });
+}
+function safeNotePath(path) {
+  return typeof path === "string" && path.length > 3 && path.length <= 1024 && /\.md$/i.test(path)
+    && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path) && path === path.trim()
+    && path.split("/").every((part) => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
+      && !/^(?:private|archive|archives|archived|私有|私人|归档)$/i.test(part));
+}
+function newId() { return randomUUID(); }
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+// Now, or 1 ms after the latest of `times` (ISO times or epoch milliseconds) when that is later. A time more than a day
+// ahead (a device whose clock is far off) is ignored rather than followed.
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      // Task and decision targets are UUIDs (the scanner's candidate IDs share the shape); pages are note paths.
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+  }
+}
+// Rules of a complete record that need its ID.
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+function envelope(event) {
+  ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+// A receipt lists [entity, entityId] pairs and never their content. Events of a listed record, including
+// late ones from a device that edited it before syncing the deletion, are ignored instead of blocking writes.
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+// A tiebreak flag alone carries `choice` (an option ID or "other").
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+// Team settings (`team.json`): validated and normalized, or an error that names the problem. Unknown keys are refused.
+// `changedBy` and `changedAt` name who wrote the file last and when (both or neither).
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+// The settings the journal applies (from Identity's `team()`): an invalid value means no tie-breaker and format 1.
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+// A device's readiness record (`devices/<login>--<device>.json`), written by builds that read decision format 2.
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  // Causal order, parents first (every parent present, no cycle), in time linear in the history: records up to the
+  // safety limit project without per-event ancestor sets.
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    if (kind !== "task") ensure(event.actor === owner, `Only the owner may write ${kind} history.`);
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  // The fields written below each event (children first): a write is the latest for its field when no descendant
+  // writes that field again.
+  const below = new Map();
+  for (let index = order.length - 1; index >= 0; index--) {
+    const fields = new Set();
+    for (const child of children.get(order[index].id) || []) {
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(order[index].id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = events.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  // Fieldwise convergence may create combinations that never existed in one edit.
+  // Leave them visible but block appending/tallying until an explicit full repair.
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+// `deadline` is when voting ends (voteDeadline: the stored one, or under decision format 2 a later step).
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
+  const values = decision.values;
+  ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
+  ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
+  ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
+  if (ballot.withdrawn) {
+    ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
+    return;
+  }
+  ensure(ballot.choices.length > 0 && (values.mode === "multiple" || ballot.choices.length === 1), "Choose the required number of options.");
+  const allowed = new Set([...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])]);
+  ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
+  ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
+}
+// The time of the latest change of `fields` (by default what a decision asks), or "" when they never changed: the
+// latest event (in causal order) that set one of them to a value its parents did not hold. A patch that repeats a value
+// changes nothing.
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
+// Why the current definition rejects a well-formed ballot ("" when it does not). The ballot stays in the journal; it is
+// left out of the counts with this reason until its voter casts it again. A ballot later than `deadline` (when voting
+// ended) is void.
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+// Counts the valid ballots under the current definition. `ballots` lists the counted ones with their latest time and
+// whether they predate the latest definition change (`preEdit`); `void` lists ballots the definition now rejects, with
+// the reason; `excluded` counts everything not counted (void, withdrawn, conflicted or invalid). `result` is what ending
+// the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
+// voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
+// when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
+  const values = decision.values;
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
+  const seen = new Set();
+  for (const ballot of ballots) {
+    if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
+    try {
+      ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
+      actor = ballot.values.owner;
+      ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
+      validateFields("ballot", ballot.values, true);
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    // Withdrawn and malformed ballots count nothing, whatever the definition says.
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
+  }
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    // Explicit order (options, then Other): object keys would put numeric option IDs first.
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+  }
+  return tally;
+}
+// When voting ends, as every device computes it from the records it has: the stored deadline; under decision format 2,
+// while nobody or fewer voters than the quorum had voted by a deadline step (each valid ballot counted at its latest
+// change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
+// (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
+// `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
+// "empty", "quorum" or "").
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
+  while (at <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    // After the last ballot nothing changes any more: straight on to the first step after now.
+    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+// A decision's vote as every device computes it from the records it has (`ballots`: any list that holds its ballots);
+// nothing in it is ever written by itself. `phase` is "draft", "voting" (before `deadline`, or without one until the owner
+// ends it), "ended" (from `deadline` on) or "closed" (ended by its owner). `deadline` and `extensions` come from
+// voteDeadline, for a closed vote as it stood when its owner ended it. `tally` counts the ballots up to the deadline, and
+// `result` is its result. `outcome` is the owner's for a closed vote; for an ended one the top option of a single-choice
+// vote, or for a tie the choice of the tie-break that counts (`record.tiebreak`); a multiple-choice vote's result is its
+// counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
+// `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
+// a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
+// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
+// in milliseconds or a Date.
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
+  }
+  // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
+}
+// The options tied when voting ended, if it had ended by `time` (voteDeadline at that time); none otherwise.
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+}
+// When the current round of voting started: the latest event that set the status to open ("" when none did).
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+// A tie-break answers the vote as it stood after its last opening and its last definition change (any definition field:
+// a new deadline, quorum or voter list can change the tie too); a tiebreak flag counts only when written after both.
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+// The latest event of a history that wrote `field`, in causal order (an event after its parents; equal depths by
+// time), so events written in the same millisecond or by devices with different clocks never swap; null when none did.
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+// The tie-break that counts for a decision: the latest tiebreak flag by its tie-breaker (team.json's, else the
+// decision's owner) written after `tiebreakSince`, once voting had ended by the flag's own time, with one of the options
+// tied then. Each flag is checked at its own time, so the answer never depends on when a device loads. A flag that no
+// longer counts lets the tie-breaker record a new one. While the vote is open, a flag by anyone else is ignored with a
+// notice.
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    // Flags arrive earliest first, so the last valid one wins.
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
+}
+function parseDecisionBlock(source) {
+  ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
+  const value = JSON.parse(source);
+  ensure(plain(value) && Object.keys(value).length === 1 && UUID.test(value.id), "Expected JSON containing only a UUID id.");
+  return value;
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+// A review decision of an agent page, recognized by its own shape (as in reminders.js).
+const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+// The topics of a packed record: one name, or an array when it was packed under several.
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+// Byte length of a one-line pack file; a checkout that turned the final newline into CRLF still matches.
+const textBytes = (text) => Buffer.byteLength(text.endsWith("\r\n") ? `${text.slice(0, -2)}\n` : text, "utf8");
+const TOPIC_KINDS = Object.freeze({ decision: ["decision", "ballot", "comment", "reaction"], thread: ["comment", "reaction"], hidden: Object.keys(FIELDS) });
+// Topic entries of a pack: kind, id, last event time and the records whose events the pack holds, plus a decision's
+// status (and review: true for a review decision) or a thread's document path and task. Returns "kind/id" → topic.
+function packTopics(topics) {
+  ensure(Array.isArray(topics) && topics.length > 0 && topics.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const records = new Map(), names = new Set();
+  for (const topic of topics) {
+    ensure(plain(topic) && has(TOPIC_KINDS, topic.kind), INVALID_PACK);
+    const extra = topic.kind === "decision" ? ["status", ...(has(topic, "review") ? ["review"] : [])] : topic.kind === "thread" ? ["path", "taskId"] : [];
+    ensure(Object.keys(topic).sort().join(",") === ["id", "kind", "last", "records", ...extra].sort().join(",") && isUuid(topic.id) && iso(topic.last), INVALID_PACK);
+    if (topic.kind === "decision") ensure(["draft", "open", "closed"].includes(topic.status) && (!has(topic, "review") || topic.review === true), INVALID_PACK);
+    if (topic.kind === "thread") ensure((topic.path === "" || safePath(topic.path)) && (topic.taskId === "" || (typeof topic.taskId === "string" && UUID.test(topic.taskId))), INVALID_PACK);
+    ensure(Array.isArray(topic.records) && topic.records.length > 0 && topic.records.length <= MAX_PACK_EVENTS && !names.has(`${topic.kind}:${topic.id}`), INVALID_PACK);
+    names.add(`${topic.kind}:${topic.id}`);
+    for (const item of topic.records) {
+      // A record belongs to exactly one topic of a pack.
+      ensure(Array.isArray(item) && item.length === 2 && TOPIC_KINDS[topic.kind].includes(item[0]) && validId(item[0], item[1]) && !records.has(`${item[0]}/${item[1]}`), INVALID_PACK);
+      records.set(`${item[0]}/${item[1]}`, `${topic.kind}:${topic.id}`);
+    }
+  }
+  return records;
+}
+function packHeader(value, file, keys, suffix) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === keys && value.schema === VERSION && isUuid(value.id) && validLogin(value.actor) && iso(value.at), INVALID_PACK);
+  ensure(file === `${value.id}${suffix}`, "History pack ID does not match filename.");
+}
+function packIndex(index, file) {
+  packHeader(index, file, "actor,at,bytes,count,id,schema,topics", ".index.json");
+  ensure(Number.isSafeInteger(index.count) && index.count > 0 && index.count <= MAX_PACK_EVENTS && Number.isSafeInteger(index.bytes) && index.bytes > 0 && index.bytes <= MAX_PACK_BYTES, INVALID_PACK);
+  packTopics(index.topics);
+  return index;
+}
+// A body holds complete events exactly as their loose files did, sorted by ID and unique; its topics list every record
+// it holds exactly once and nothing else. With its index, both must describe the same pack.
+function packBody(body, text, file, index = null) {
+  packHeader(body, file, "actor,at,events,id,schema,topics", ".json");
+  ensure(textBytes(text) <= MAX_PACK_BYTES, "History pack is too large.");
+  ensure(Array.isArray(body.events) && body.events.length > 0 && body.events.length <= MAX_PACK_EVENTS, INVALID_PACK);
+  const listed = packTopics(body.topics), held = new Set();
+  let previous = "";
+  for (const event of body.events) {
+    envelope(event);
+    ensure(typeof event.id === "string" && event.parents.every((parent) => typeof parent === "string") && event.id > previous && listed.has(keyOf(event)), INVALID_PACK);
+    ensure(Buffer.byteLength(`${JSON.stringify(event, null, 2)}\n`, "utf8") <= MAX_BYTES, "Event is too large.");
+    previous = event.id; held.add(keyOf(event));
+  }
+  ensure(held.size === listed.size, INVALID_PACK);
+  if (index) {
+    ensure(index.id === body.id && index.actor === body.actor && index.at === body.at && index.count === body.events.length
+      && index.bytes === textBytes(text) && stable(index.topics) === stable(body.topics), "History pack index does not match its body.");
+  }
+  return body;
+}
+// Records a loose event refers to: a comment's decision, document root and parent, a reaction's comment, a ballot's
+// decision (also encoded in their IDs) and a task's decision.
+function references(event) {
+  const patch = event.patch, refs = [];
+  if (event.entity === "ballot" || event.entity === "reaction") refs.push(`${event.entity === "ballot" ? "decision" : "comment"}/${event.entityId.slice(0, 36)}`);
+  if (patch.decisionId) refs.push(`decision/${patch.decisionId}`);
+  if (patch.commentId) refs.push(`comment/${patch.commentId}`);
+  if (event.entity === "comment" && patch.documentId) refs.push(`comment/${patch.documentId}`);
+  if (event.entity === "comment" && patch.parentId) refs.push(`comment/${patch.parentId}`);
+  return refs;
+}
+// Records a write touches or references: the record itself and its decision, document root, comment, task and parent.
+function refKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["commentId", "comment"], ["taskId", "task"], ["parentId", kind === "task" ? "task" : "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Records a write touches: the record itself and those it lives under (a comment's decision, document root and parent, a
+// ballot's decision, a reaction's comment). A task's link to a decision is a reference, not a touch.
+function touchKeys(kind, id, values = {}) {
+  const keys = [`${kind}/${id}`];
+  if ((kind === "ballot" || kind === "reaction") && typeof id === "string") keys.push(`${kind === "ballot" ? "decision" : "comment"}/${id.slice(0, 36)}`);
+  if (kind === "comment") for (const [field, type] of [["decisionId", "decision"], ["documentId", "comment"], ["parentId", "comment"]]) {
+    if (typeof values?.[field] === "string" && values[field]) keys.push(`${type}/${values[field]}`);
+  }
+  return keys;
+}
+// Settle times shrink under pressure: at 60 % of the active limit 60 and 14 days, at 80 % 14 and 7.
+function settleTimes(active, limit) {
+  const [topics, hidden] = active >= limit * 0.8 ? [14, 7] : active >= limit * 0.6 ? [60, 14] : [SETTLE_DAYS, HIDDEN_DAYS];
+  return { days: topics, hiddenDays: hidden, topics: topics * DAY, hidden: hidden * DAY };
+}
+// Parents before their children within each record (iterative, for long histories): an interrupted write-back leaves
+// every record's loose events closed under their parents. retireOrder is the reverse, for removals.
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+const retireOrder = (events) => causalOrder(events).reverse();
+// Whether Git ignores any of these vault paths (`git check-ignore --no-index -q`): true or false, or null without a vault
+// path, a repository or Git. Packing removes loose files only when its packs reach the team.
+function gitIgnores(base, paths) {
+  if (!base || !paths.length) return Promise.resolve(null);
+  return new Promise((resolve) => execFile("git", ["-C", base, "check-ignore", "--no-index", "-q", "--", ...paths], { timeout: 5000, maxBuffer: 8192, windowsHide: true },
+    (error) => resolve(!error ? true : error.code === 1 ? false : null)));
+}
+
+class Journal {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
+    this.adapter = adapter;
+    this.actor = actor;
+    // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
+    // format 1, so format-2 data is read but never written.
+    this.team = typeof team === "function" ? team : () => null;
+    this.onChange = onChange;
+    this.externalTask = externalTask;
+    this.externalDocument = externalDocument;
+    // A sync stat source (Obsidian's file index) tells whether a cached file changed without disk I/O; without it the
+    // adapter's stat decides, and a file with no stat at all is read again on every load.
+    this.fileStat = typeof fileStat === "function" ? fileStat : null;
+    // Whether Git ignores pack files (tests replace it); by default `git check-ignore` in the vault.
+    this.checkIgnore = typeof checkIgnore === "function" ? checkIgnore : (paths) => gitIgnores(this.adapter.getBasePath?.(), paths);
+    const active = limits?.activeEvents;
+    this.limits = Object.freeze({ activeEvents: Number.isSafeInteger(active) && active > 0 ? active : MAX_ACTIVE_EVENTS });
+    this.records = new Map();
+    this.purged = new Set();
+    // receipt ID → receipt; "kind/id" → the earliest receipt hiding it; hidden records projected from their kept events.
+    this.receipts = new Map();
+    this.hiddenBy = new Map();
+    this.hiddenRecords = new Map();
+    // "kind/id" → flag files naming it, earliest first.
+    this.flagged = new Map();
+    this.diagnostics = [];
+    this.signature = "";
+    this.queue = Promise.resolve();
+    this.loading = Promise.resolve();
+    // Parsed immutable files by path, kept pack events by pack ID and projections by record key, reused across loads.
+    this.looseFiles = new Map(); this.metaFiles = new Map(); this.bodies = new Map(); this.projections = new Map();
+    this.generations = { loose: 0, meta: 0, thawed: 0, ids: 0, content: 0 };
+    this.loads = 0; this.lastIds = new Set(); this.snapshot = null; this.verified = new WeakMap(); this.packListing = ""; this.coldCache = null;
+    // Non-blocking notices: of the last load (skipped pack files, oversized records) and of the last packing pass.
+    this.notes = []; this.passNotes = []; this.packFailures = new Map();
+    // Topics warmed in this session stay warm until restart; a failed automatic thaw waits for the pack files to change.
+    this.thawed = new Set(); this.thawRequests = new Map();
+    // Storage tiers of the last complete load: loaded events by record and by ID, loose events and their files, pack
+    // events in memory, the pack files, cold records and topics, warm topics and the counts behind capacity().
+    this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
+    this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
+    this.recordTopics = new Map(); this.warm = new Set();
+    this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
+  }
+  serialize(action) {
+    const pending = this.queue.then(action);
+    this.queue = pending.catch(() => {});
+    return pending;
+  }
+  errors() { return clone(this.diagnostics); }
+  teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
+  // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
+  notices() { return clone([...this.notes, ...this.passNotes]); }
+  list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
+  // A miss on a packed record warms its topics in the background; the reload's onChange lets views render it.
+  get(kind, id) {
+    const key = `${kind}/${id}`, record = this.records.get(key);
+    if (record) return clone(record);
+    if (this.isColdKey(key)) this.autoThaw(key);
+    return null;
+  }
+  // One background thaw per record, never while the journal has diagnostics. A missing or invalid pack (or a thaw whose
+  // load failed and was undone) is retried only after the pack files change; other failures once diagnostics clear.
+  autoThaw(key) {
+    const state = this.thawRequests.get(key);
+    if (this.diagnostics.length || state === true || state === this.packListing) return;
+    this.thawRequests.set(key, true);
+    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
+      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
+  }
+  // A packed record counts as cold while any topic that lists it is not warm, so a partly loaded record loads the rest.
+  isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
+  isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
+  // The packed copy of an event of record `key`, or null when no pack holds it; read from the bodies of the packs that
+  // list the record. The Git activity feed uses it to tell events written back from a pack apart from new ones. A pack
+  // that arrived with the same sync may not be loaded yet, so an unknown record refreshes first, at most once per
+  // `batch` (any value the caller keeps for one feed batch).
+  async packedEvent(id, key, batch) {
+    if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
+      this.packedBatch = batch;
+      try { await this.refresh(); } catch { /* The last complete snapshot answers. */ }
+    }
+    const packs = new Set();
+    for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
+    if (!packs.size) return null;
+    const { out } = await this.packEvents(new Map([...packs].map((pack) => [pack, new Set([key])])), this.packFiles);
+    for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
+    return null;
+  }
+  refresh() { return this.serialize(() => this.load()); }
+  // Loads never overlap, also for callers outside the write queue, so the caches stay consistent.
+  load() {
+    const run = this.loading.then(() => this.loadOnce());
+    this.loading = run.catch(() => {});
+    return run;
+  }
+  async loadOnce() {
+    const errors = [], load = ++this.loads;
+    const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    // The team settings decide which tie-break flags count, so a change of them projects the flags again.
+    const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
+    let loose = null, next = null;
+    try {
+      await this.readReceipts(errors, load, receipts, purged, hiddenBy);
+      await this.readFlags(errors, load, flagged);
+      await this.readPacks(errors, load, packs, notes);
+      this.sweep(this.metaFiles, load, "meta");
+      loose = await this.readLoose(errors, load);
+      const snapshot = this.snapshot;
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+        && snapshot.team === teamKey) {
+        // Nothing changed on disk or in this session: the last complete projection stands.
+        this.diagnostics = [];
+        this.notes = [...notes, ...snapshot.notes];
+        if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+        return;
+      }
+      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
+    } catch (error) { errors.push({ path: ROOT, message: error.message }); }
+    // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
+    // warm topics, the team settings, and a counter for an event file whose content changed in place.
+    const ids = next?.events || new Map();
+    let same = ids.size === this.lastIds.size;
+    if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
+    if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
+    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey])}`;
+    this.diagnostics = errors;
+    this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
+    // Retain the last complete snapshot on a partial Git checkout or corruption.
+    // Consumers must show errors; never let a partial snapshot authorize writes.
+    if (!errors.length && next) {
+      this.records = next.records; this.purged = purged; this.receipts = receipts; this.hiddenBy = hiddenBy; this.hiddenRecords = next.hidden; this.flagged = flagged;
+      this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
+      this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
+      this.warm = next.warm; this.stats = next.stats;
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
+    }
+    if (signature !== this.signature) { this.signature = signature; this.onChange(); }
+    if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
+  }
+  // Stat of a file without reading it: Obsidian's index when given, else the adapter's stat, else undefined.
+  syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
+  async statOf(path) { return this.fileStat ? this.syncStat(path) : this.adapter.stat ? await this.adapter.stat(path) : undefined; }
+  // Reads a file that a size limit guards; Obsidian's index may lag behind the disk, so the adapter's stat checks.
+  async readFile(path, limit, tooLarge, info) {
+    if (this.adapter.stat) ensure((this.fileStat || !info ? await this.adapter.stat(path) : info)?.size <= limit, tooLarge);
+    const body = await this.adapter.read(path);
+    ensure(Buffer.byteLength(body, "utf8") <= limit, tooLarge);
+    return body;
+  }
+  async listing(root, nested, options) {
+    assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
+    if (!await this.adapter.exists(root)) return [];
+    const listing = await this.adapter.list(root);
+    ensure(!listing.folders.length, nested);
+    return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
+  }
+  // Receipts, flags and pack indexes are parsed once and reused while their stat is unchanged. A file without a stat is
+  // read again on every load and keeps its cached value while unchanged; a failure is never cached.
+  async cachedMeta(path, load, limit, tooLarge, parse) {
+    const info = await this.statOf(path), hit = this.metaFiles.get(path);
+    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
+    const value = parse(await this.readFile(path, limit, tooLarge, info));
+    if (hit && stable(hit.value) === stable(value)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return hit.value; }
+    this.metaFiles.set(path, { size: info?.size, mtime: info?.mtime, value, load });
+    this.generations.meta++;
+    return value;
+  }
+  // A path that left its listing leaves the cache.
+  sweep(cache, load, generation) {
+    let gone = false;
+    for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); gone = true; }
+    if (gone) this.generations[generation]++;
+  }
+  async readReceipts(errors, load, receipts, purged, hiddenBy) {
+    for (const path of (await this.listing(PURGED_ROOT, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(PURGED_ROOT.length + 1);
+        ensure(path.startsWith(`${PURGED_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected deletion-receipt filename; keep it for review.");
+        const receipt = await this.cachedMeta(path, load, MAX_BYTES * 8, "Deletion receipt is too large.", (text) => {
+          const value = JSON.parse(text);
+          receiptEnvelope(value);
+          ensure(file === `${value.id}.json`, "Deletion receipt ID does not match filename.");
+          return value;
+        });
+        receipts.set(receipt.id, receipt);
+        for (const [entity, entityId] of receipt.entities) {
+          const key = `${entity}/${entityId}`;
+          purged.add(key);
+          if (!hiddenBy.has(key) || receipts.get(hiddenBy.get(key)).at > receipt.at) hiddenBy.set(key, receipt.id);
+        }
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  async readFlags(errors, load, flagged) {
+    for (const path of (await this.listing(FLAGS_ROOT, "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort()) {
+      try {
+        const file = path.slice(FLAGS_ROOT.length + 1);
+        ensure(path.startsWith(`${FLAGS_ROOT}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+        const flag = await this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (text) => {
+          const value = JSON.parse(text);
+          flagEnvelope(value);
+          ensure(file === `${value.id}.json`, "Flag ID does not match filename.");
+          return value;
+        });
+        // Two devices may archive one record before syncing; the earliest flag names it, unarchiving removes all.
+        const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
+        flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
+      } catch (error) { errors.push({ path, message: error.message }); }
+    }
+  }
+  // Pack indexes (bodies are only listed); a body without its index, left by a crash between the two renames, is read
+  // once to recover its topics in memory. Files still under their temporary `.tmp` names are not packs yet. An index or
+  // an index-less body that cannot be read is a notice, never a diagnostic: the pack is skipped and kept for review
+  // (an unreadable index falls back to its body).
+  async readPacks(errors, load, packs, notes) {
+    const names = [];
+    for (const path of (await this.listing(PACKS_ROOT, "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort()) {
+      const file = path.slice(PACKS_ROOT.length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
+      if (path.startsWith(`${PACKS_ROOT}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
+      if (!path.startsWith(`${PACKS_ROOT}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      names.push(file);
+      if (!packs.has(match[1])) packs.set(match[1], {});
+      const pack = packs.get(match[1]);
+      if (!match[2]) { pack.body = true; continue; }
+      try { pack.index = await this.cachedPack(path, load, MAX_INDEX_BYTES + 1, "History pack index is too large.", (text) => packIndex(JSON.parse(text), file)); }
+      catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+    if (names.join("|") !== this.packListing) { this.packListing = names.join("|"); this.generations.meta++; }
+    for (const [id, pack] of packs) {
+      if (!pack.body || pack.index) continue;
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        pack.index = await this.cachedPack(path, load, MAX_PACK_BYTES + 1, "History pack is too large.", (text) => {
+          const body = packBody(JSON.parse(text), text, `${id}.json`);
+          return { schema: VERSION, id, actor: body.actor, at: body.at, topics: body.topics, count: body.events.length, bytes: textBytes(text) };
+        });
+        pack.derived = true;
+      } catch (error) { notes.push({ path, message: PACK_SKIPPED, detail: error.message }); }
+    }
+  }
+  // A pack file read like the other meta files; a failure is remembered while the file's stat is unchanged, so a skipped
+  // file is not parsed again on every poll.
+  async cachedPack(path, load, limit, tooLarge, parse) {
+    const failed = this.packFailures.get(path), info = await this.statOf(path);
+    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
+    try { const value = await this.cachedMeta(path, load, limit, tooLarge, parse); this.packFailures.delete(path); return value; }
+    catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
+  }
+  async readLoose(errors, load) {
+    const base = this.adapter.getBasePath?.(), failures = [], listed = [];
+    let files = 0, kept = 0;
+    // Unchanged files are not read again; with Obsidian's index the check is synchronous, so an unchanged reload costs
+    // a listing and one lookup per file.
+    for (const root of [LEGACY_ROOT, ROOT]) {
+      const paths = await this.listing(root, "Unexpected nested journal folder. Preserve it and inspect before writing.", { allowHiddenRoots: [".orbit-collab"] });
+      listed.push(paths);
+      for (const path of paths) {
+        files++;
+        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : await this.statOf(path);
+        if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
+        try { await this.readEvent(root, path, hit, info, base, load); kept++; }
+        catch (error) { failures.push({ path, message: error.message }); }
+      }
+    }
+    if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
+    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
+    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    listed.forEach((paths, index) => {
+      for (const path of paths) {
+        const hit = this.looseFiles.get(path);
+        if (hit?.load !== load) continue;
+        const event = hit.event, copy = events.get(event.id);
+        if (index === 0) legacy.add(event.id); else rootPaths.set(event.id, path);
+        if (!copy) events.set(event.id, event);
+        else if (copy !== event && this.verified.get(copy) !== event) {
+          if (stable(copy) === stable(event)) this.verified.set(copy, event);
+          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+        }
+      }
+    });
+    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
+    this.lastLoose = failures.length ? null : result;
+    return result;
+  }
+  // One event file, read because it is new, changed or has no stat. A file without a stat (an adapter without one, or a
+  // dot folder Obsidian does not index) keeps its cached event while its content is the same.
+  async readEvent(root, path, hit, info, base, load) {
+    const file = path.slice(root.length + 1);
+    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    assertPhysicalPath(base, path, { allowHiddenRoots: [".orbit-collab"] });
+    const event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info));
+    ensure(plain(event) && typeof event.id === "string" && Array.isArray(event.parents) && event.parents.every((parent) => typeof parent === "string"), "Invalid event envelope.");
+    envelope(event);
+    ensure(file === `${event.id}.json`, "Event ID does not match filename.");
+    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); return; }
+    // Event files are immutable; one changed in place re-projects its record and notifies views.
+    if (hit) this.generations.content++;
+    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
+    this.generations.loose++;
+  }
+  // Packed topics from the indexes, deduplicated across packs, and the topics of each packed record (one name, or an
+  // array for a record packed under several); rebuilt only when pack files change.
+  coldMaps(packs) {
+    if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
+    const topics = new Map(), byRecord = new Map();
+    for (const id of [...packs.keys()].sort()) {
+      const index = packs.get(id).index;
+      if (!index) continue;
+      for (const entry of index.topics) {
+        const name = `${entry.kind}:${entry.id}`;
+        if (!topics.has(name)) topics.set(name, { kind: entry.kind, id: entry.id, last: "", status: "", review: false, path: "", taskId: "", records: new Set(), packs: new Set() });
+        const info = topics.get(name);
+        // A topic packed more than once is described by its newest entry.
+        if (entry.last >= info.last) {
+          info.last = entry.last;
+          if (entry.kind === "decision") { info.status = entry.status; info.review = entry.review === true; }
+          if (entry.kind === "thread") { info.path = entry.path; info.taskId = entry.taskId; }
+        }
+        info.packs.add(id);
+        for (const [kind, recordId] of entry.records) {
+          const key = `${kind}/${recordId}`, current = byRecord.get(key);
+          info.records.add(key);
+          if (current === undefined) byRecord.set(key, name);
+          else if (current !== name && !(Array.isArray(current) && current.includes(name))) byRecord.set(key, [].concat(current, name));
+        }
+      }
+    }
+    return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
+  }
+  // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
+  // are the same objects).
+  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
+    const cold = this.coldMaps(packs), warm = new Set();
+    for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
+    if (cold.byRecord.size) {
+      const looseKeys = new Set();
+      for (const event of loose.events.values()) looseKeys.add(keyOf(event));
+      const warmRecord = (key) => { for (const name of namesOf(cold.byRecord.get(key))) warm.add(name); };
+      // Records with a loose event, and records a loose event refers to, need their packed history.
+      for (const key of looseKeys) warmRecord(key);
+      for (const event of loose.events.values()) references(event).forEach(warmRecord);
+      // Records on screen whose loose files another device packed stay warm until restart.
+      for (const map of [this.records, this.hiddenRecords]) for (const key of map.keys()) {
+        if (looseKeys.has(key) || !cold.byRecord.has(key)) continue;
+        for (const name of namesOf(cold.byRecord.get(key))) {
+          warm.add(name);
+          if (!this.thawed.has(name)) { this.thawed.add(name); this.generations.thawed++; }
+        }
+      }
+      // A topic that shares a record with a warm topic warms too (to a fixpoint), so every loaded record has all of its
+      // packed events and never projects from a part of its history.
+      const queue = [...warm];
+      while (queue.length) {
+        for (const key of cold.topics.get(queue.pop()).records) {
+          for (const name of namesOf(cold.byRecord.get(key))) if (!warm.has(name)) { warm.add(name); queue.push(name); }
+        }
+      }
+    }
+    const needs = new Map();
+    for (const name of warm) {
+      const info = cold.topics.get(name);
+      for (const pack of info.packs) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { out, failures } = await this.packEvents(needs, packs);
+    for (const { path, message } of failures) errors.push({ path, message });
+    const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
+    for (const [pack, entry] of out) {
+      const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
+      for (const [key, list] of entry.events) {
+        if (!wanted.has(key)) continue;
+        for (const event of list) {
+          const copy = events.get(event.id);
+          if (!copy) events.set(event.id, event);
+          else if (copy !== event && this.verified.get(copy) !== event) {
+            if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else errors.push({ path: `${PACKS_ROOT}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
+          }
+          if (!packed.has(event.id)) packed.set(event.id, event);
+          // The topics under which packs hold the event: a loose copy only leaves when a pack lists it under its own topic.
+          const name = listing.get(key), current = packedTopics.get(event.id);
+          if (name && current === undefined) packedTopics.set(event.id, name);
+          else if (name && current !== name && !(Array.isArray(current) && current.includes(name))) packedTopics.set(event.id, [].concat(current, name));
+        }
+      }
+    }
+    const groups = new Map();
+    for (const event of events.values()) {
+      const key = keyOf(event);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
+    }
+    const records = new Map(), hidden = new Map(), notes = [];
+    for (const [key, group] of groups) {
+      // An oversized record never blocks the journal: above 1,000 events it is read-only, above the safety limit it is
+      // left out on its own.
+      if (group.length > MAX_SAFE_EVENTS) { if (!purged.has(key)) notes.push({ path: key, message: RECORD_LEFT_OUT }); continue; }
+      if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
+      if (group.length > 1) group.sort(byId);
+      const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
+      if (result.record) target.set(key, result.record);
+      // Hidden records only label receipts for restoring; a broken one never blocks the journal.
+      else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
+    }
+    if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
+    let ballots = null;
+    const ballotsOf = (id) => {
+      if (!ballots) { ballots = new Map(); for (const [ballotKey, ballot] of records) if (ballot.kind === "ballot") { const owner = ballotKey.slice(7, 43); if (!ballots.has(owner)) ballots.set(owner, []); ballots.get(owner).push(ballot); } }
+      return ballots.get(id) || [];
+    };
+    for (const [key, flags] of flagged) {
+      const record = records.get(key);
+      if (!record) continue;
+      const archived = flags.find((flag) => flag.flag === "archived"), tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(record, flags, team, notes, ballotsOf(record.id)) : null;
+      // Cached projections are shared across loads: per-load fields go on a shallow copy.
+      if (archived || tiebreak) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}) });
+    }
+    let active = 0, hiddenEvents = 0;
+    for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
+    return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  // "kind/id" → topic name in one pack index, kept per index object.
+  listingOf(index) {
+    if (!index) return new Map();
+    let listing = this.listings.get(index);
+    if (!listing) {
+      listing = new Map();
+      for (const topic of index.topics) for (const [kind, id] of topic.records) listing.set(`${kind}/${id}`, `${topic.kind}:${topic.id}`);
+      this.listings.set(index, listing);
+    }
+    return listing;
+  }
+  projection(key, group) {
+    const hit = this.projections.get(key);
+    if (hit && hit.events.length === group.length && hit.events.every((event, index) => event === group[index])) return hit;
+    const [kind, id] = splitKey(key);
+    let result;
+    try { result = { events: group, record: project(kind, id, group) }; }
+    catch (error) { result = { events: group, error: error.message }; }
+    this.projections.set(key, result);
+    return result;
+  }
+  // Events of the records each pack must supply (pack ID → "kind/id" keys), read and validated once per pack and kept
+  // only for those records; a later need for more records of a pack reads it again.
+  async packEvents(needs, packs) {
+    const out = new Map(), failures = [], base = this.adapter.getBasePath?.();
+    for (const [id, keys] of needs) {
+      const path = `${PACKS_ROOT}/${id}.json`;
+      try {
+        let info;
+        try { info = await this.statOf(path); } catch { info = undefined; }
+        const hit = this.bodies.get(id), same = Boolean(hit && info) && hit.size === info.size && hit.mtime === info.mtime;
+        if (same && [...keys].every((key) => hit.keys.has(key))) { out.set(id, hit); continue; }
+        let text, body;
+        try {
+          assertPhysicalPath(base, path);
+          text = await this.readFile(path, MAX_PACK_BYTES + 1, PACK_MISSING, info);
+          body = JSON.parse(text);
+        } catch { throw new Error(PACK_MISSING); }
+        const pack = packs.get(id);
+        packBody(body, text, `${id}.json`, pack?.derived ? null : pack?.index || null);
+        const keep = new Set(keys), events = new Map();
+        // The file is immutable: records kept before keep their event objects, so their projections are reused.
+        if (same) for (const [key, list] of hit.events) { keep.add(key); events.set(key, list); }
+        for (const event of body.events) {
+          const key = keyOf(event);
+          if (!keep.has(key) || (same && hit.events.has(key))) continue;
+          if (!events.has(key)) events.set(key, []);
+          events.get(key).push(event);
+        }
+        const entry = { size: info?.size, mtime: info?.mtime, keys: keep, events };
+        this.bodies.set(id, entry);
+        out.set(id, entry);
+      } catch (error) { failures.push({ id, path, message: error.message }); }
+    }
+    for (const id of this.bodies.keys()) if (!packs.has(id)) this.bodies.delete(id);
+    return { out, failures };
+  }
+  // These topics and every topic that shares a record with them, to a fixpoint: a record warms with all of its packs.
+  closure(names) {
+    const all = new Set(names), queue = [...names];
+    while (queue.length) {
+      for (const key of this.coldTopicInfo.get(queue.pop())?.records || []) {
+        for (const name of namesOf(this.recordTopics.get(key))) if (!all.has(name)) { all.add(name); queue.push(name); }
+      }
+    }
+    return [...all];
+  }
+  // Reads the bodies these cold topics (and their closure) need, failing on a missing or invalid one before anything
+  // changes, then keeps the topics warm for this session; returns the topics added.
+  async warmTopics(names) {
+    const all = this.closure(names).filter((name) => !this.thawed.has(name)), needs = new Map();
+    for (const name of all) {
+      const info = this.coldTopicInfo.get(name);
+      for (const pack of info?.packs || []) {
+        if (!needs.has(pack)) needs.set(pack, new Set());
+        for (const key of info.records) needs.get(pack).add(key);
+      }
+    }
+    const { failures } = await this.packEvents(needs, this.packFiles);
+    if (failures.length) throw Object.assign(new Error(failures[0].message), { code: "ORBIT_PACK" });
+    for (const name of all) this.thawed.add(name);
+    this.generations.thawed++;
+    return all;
+  }
+  // Warms topics for this session and reloads. When that load fails (topics whose events do not fit together), the
+  // topics leave the session's set again and the journal reloads, so an optional thaw never blocks writes.
+  async thawNames(names) {
+    const added = await this.warmTopics(names);
+    try { await this.load(); }
+    catch (error) {
+      for (const name of added) this.thawed.delete(name);
+      this.generations.thawed++;
+      try { await this.load(); } catch { /* Diagnostics the thaw did not cause stay visible. */ }
+      throw Object.assign(error, { code: "ORBIT_PACK" });
+    }
+    return added;
+  }
+  // Writes first warm the cold records they touch or reference, so validation sees their complete history.
+  async prepare(keysFor) {
+    await this.load();
+    for (let round = 0; round < 3; round++) {
+      const names = new Set();
+      for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      if (!names.size) return;
+      await this.thawNames([...names]);
+    }
+  }
+  // The cold, not yet warm topics a request names: {keys: ["kind/id", …]} (topics holding those records),
+  // {kind: "decision", review?}, {kind: "thread", path?}, {hidden: true}, or {} (all, for coldTopics only).
+  selectTopics(spec, required) {
+    ensure(plain(spec) && Object.keys(spec).every((key) => ["keys", "kind", "path", "review", "hidden"].includes(key)), INVALID_REQUEST);
+    const { keys, kind, path, review, hidden } = spec, modes = [keys, kind, hidden].filter((value) => value !== undefined).length;
+    ensure(modes <= 1 && (modes === 1 || !required) && (kind === undefined || ["decision", "thread"].includes(kind)) && (hidden === undefined || hidden === true)
+      && (path === undefined || (kind === "thread" && typeof path === "string")) && (review === undefined || (kind === "decision" && typeof review === "boolean")), INVALID_REQUEST);
+    const names = new Set();
+    if (keys !== undefined) {
+      ensure(Array.isArray(keys) && keys.length > 0 && keys.length <= 1000 && keys.every((key) => typeof key === "string" && key.includes("/")
+        && has(FIELDS, splitKey(key)[0]) && validId(...splitKey(key))), INVALID_REQUEST);
+      for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+      return [...names];
+    }
+    for (const [name, info] of this.coldTopicInfo) {
+      if (this.warm.has(name)) continue;
+      let deleted = 0;
+      if (hidden || kind) for (const key of info.records) if (this.purged.has(key)) deleted++;
+      // A deletion counts as hidden until restored; a topic whose records are all deleted is no thread or decision.
+      if (hidden ? (info.kind === "hidden" && this.receipts.has(info.id)) || deleted > 0
+        : kind ? info.kind === kind && deleted < info.records.size && (path === undefined || info.path === path) && (review === undefined || info.review === review)
+          : true) names.add(name);
+    }
+    return [...names];
+  }
+  // Index facts (never content) of the cold topics a request names, newest first.
+  coldTopics(spec = {}) {
+    const topics = this.selectTopics(spec, false).map((name) => {
+      const info = this.coldTopicInfo.get(name);
+      return { kind: info.kind, id: info.id, last: info.last, records: [...info.records].map(splitKey),
+        ...(info.kind === "decision" ? { status: info.status, review: info.review } : info.kind === "thread" ? { path: info.path, taskId: info.taskId } : {}) };
+    }).sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id));
+    return { count: topics.length, topics };
+  }
+  // Warms the named cold topics for this session; resolves with how many became warm. A missing or invalid body fails
+  // the thaw and changes nothing.
+  thaw(spec) {
+    return this.serialize(async () => {
+      this.selectTopics(spec, true);
+      await this.load();
+      const names = this.selectTopics(spec, true);
+      if (!names.length) return 0;
+      await this.thawNames(names);
+      return names.filter((name) => this.warm.has(name)).length;
+    });
+  }
+  capacity() {
+    const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
+    let coldTopics = 0;
+    for (const name of this.coldTopicInfo.keys()) if (!this.warm.has(name)) coldTopics++;
+    return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
+      warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
+  }
+  // A decision patch as the team's decision format allows it. Under format 1 a definition change or a nonempty link list
+  // is refused, and an empty `links` that changes nothing is left out of the event, so builds that predate format 2
+  // keep loading it. A new option never reuses the ID of an option the decision had before, so a ballot for a removed
+  // option stays void instead of counting for a different answer.
+  decisionPatch(patch, previous) {
+    const format = this.teamSettings().decisionFormat, current = previous?.values || {};
+    let result = patch;
+    if (has(patch, "links") && format < DECISION_FORMAT) {
+      ensure(!patch.links.length && !fieldValue("decision", current, "links").length, EDITING_OFF);
+      result = { ...patch };
+      delete result.links;
+    }
+    if (!previous) return result;
+    // Resolving a conflict with one of its versions (for example two owner devices that ended a vote differently)
+    // writes no new definition, so it needs no format 2.
+    const versions = (field) => has(previous.conflicts, field) ? previous.conflicts[field].map((entry) => stable(entry.value)) : [stable(fieldValue("decision", current, field))];
+    const edits = DEFINITION.filter((field) => has(patch, field) && !versions(field).includes(stable(patch[field])));
+    if (edits.length) ensure(format >= DECISION_FORMAT, EDITING_OFF);
+    if (edits.includes("options")) {
+      const versions = has(previous.conflicts, "options") ? previous.conflicts.options.map((entry) => entry.value) : [current.options || []];
+      const kept = new Set(versions.flat().map((item) => item.id)), used = new Set(previous.history.flatMap((event) => Array.isArray(event.patch.options) ? event.patch.options.map((item) => item.id) : []));
+      ensure(patch.options.every((item) => kept.has(item.id) || !used.has(item.id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
+    }
+    return result;
+  }
+  // The time of the latest tiebreak flag that could count for a decision ("" when none): one by its tie-breaker, written
+  // after `tiebreakSince`. A flag by anyone else never moves the time of the owner's next event.
+  latestTiebreakAt(id) {
+    const record = this.records.get(`decision/${id}`);
+    if (!record) return "";
+    const breaker = this.teamSettings().tieBreaker || record.values.owner, since = tiebreakSince(record);
+    let latest = "";
+    for (const flag of this.flagged.get(`decision/${id}`) || []) if (flag.flag === "tiebreak" && flag.actor === breaker && flag.at > since && flag.at > latest) latest = flag.at;
+    return latest;
+  }
+  // The loaded ballots of a decision, not copied, for the tallies inside the journal.
+  decisionBallots(id) {
+    const ballots = [];
+    for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
+    return ballots;
+  }
+  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
+      validateFields(kind, patch);
+      ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
+      const previous = this.get(kind, id);
+      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
+      if (kind === "decision") patch = this.decisionPatch(patch, previous);
+      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
+      if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
+      if (expectedHeads !== undefined) {
+        ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
+      }
+      const conflicts = Object.keys(previous?.conflicts || {});
+      ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
+      if (previous && kind !== "task") ensure(previous.values.owner === actor, "You can edit only your own record.");
+      if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
+      const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
+      validateFields(kind, values, true);
+      validateRecord(kind, id, values);
+      // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
+      if (previous) {
+        for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
+        if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      }
+      if (kind === "member") {
+        const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
+        for (const member of this.list("member")) if (member.id !== id) {
+          const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
+          ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
+        }
+      }
+      // A runaway active set stops new events, except the patches that let a topic settle (closing a decision, resolving
+      // or soft-deleting a comment); deleting and packing free room.
+      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
+        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
+      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
+      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
+      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
+      // The event's time comes after the newest event it answers, also when this device's clock is behind (and after
+      // `notBefore`): a reopening or a definition change after every tie-break of the vote that could count, so those
+      // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
+      // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
+      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
+      const ends = (time) => decision && !Object.keys(decision.conflicts).length ? voteDeadline(decision, this.decisionBallots(decision.id), format, time).deadline : undefined;
+      let ballotFloor = decision ? definitionChangedAt(decision) : "";
+      const deadline = ballotFloor ? ends(Date.now()) : "";
+      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
+      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
+      if (kind === "ballot") {
+        ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
+        ensure(decision && decision.values.status === "open", "Decision missing or closed.");
+        // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
+        validateBallot(decision, values, actor, at, ends(Date.parse(at)));
+      }
+      const requireRecord = (type, target) => {
+        const record = this.get(type, target);
+        const external = type === "task" && this.externalTask(target);
+        const linked = record || external;
+        ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
+        return linked;
+      };
+      if (kind === "task") {
+        ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
+        for (const target of values.blockedBy) requireRecord("task", target);
+        const visited = new Set();
+        const checkCycle = (target) => {
+          ensure(target !== id, "Task dependencies would form a cycle.");
+          if (visited.has(target)) return;
+          visited.add(target);
+          for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
+        };
+        values.blockedBy.forEach(checkCycle);
+        // A link to a deleted decision is inert; it must not lock the task against further edits.
+        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
+        const parents = new Set([id]); let parent = values.parentId;
+        while (parent) {
+          ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
+          const record = requireRecord("task", parent);
+          parent = record.values?.parentId;
+        }
+      }
+      if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
+      const checkComment = () => {
+        if (kind !== "comment") return;
+        const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
+        const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
+        assertCanEdit(topic, actor);
+        if (values.documentId) {
+          ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
+          if (values.parentId) {
+            const root = requireRecord("comment", values.documentId);
+            ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
+          }
+        }
+        const seen = new Set([id]); let parentId = values.parentId;
+        while (parentId) {
+          ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
+          const parent = requireRecord("comment", parentId);
+          ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
+          if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
+          parentId = parent.values.parentId;
+        }
+      };
+      const checkReaction = () => {
+        if (kind !== "reaction") return;
+        ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
+        const comment = requireRecord("comment", values.commentId);
+        ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
+        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
+        const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
+          : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
+        assertCanEdit(topic, actor);
+      };
+      checkComment(); checkReaction();
+      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor, at,
+        parents: previous?.heads || [], patch: previous ? clone(patch) : values };
+      envelope(event);
+      const body = `${JSON.stringify(event, null, 2)}\n`;
+      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      // Validate the proposed history before creating the immutable event.
+      project(kind, id, [...(previous?.history || []), event]);
+      await this.ensureFolder(ROOT);
+      const path = `${ROOT}/${event.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      ensure(this.actor() === actor, "Identity changed before the journal append.");
+      if (previous && kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+      checkComment(); checkReaction();
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the journal append.");
+      checkComment(); checkReaction();
+      await this.unpack(touchKeys(kind, id, values));
+      await this.adapter.write(path, body);
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  // Records removed together with `kind/id`: a comment takes its replies (a document root its whole thread) and
+  // their reactions; a decision takes its ballots and its discussion. Keys are "entity/entityId".
+  purgeTargets(kind, id) {
+    const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
+    const thread = (rootId) => {
+      const queue = [rootId];
+      while (queue.length) {
+        const current = queue.shift(); keys.add(`comment/${current}`);
+        for (const child of comments) if (child.values.parentId === current && !keys.has(`comment/${child.id}`)) queue.push(child.id);
+      }
+    };
+    if (kind === "comment") {
+      if (this.get("comment", id)?.values.documentId === id) for (const comment of comments) if (comment.values.documentId === id) keys.add(`comment/${comment.id}`);
+      thread(id);
+    }
+    if (kind === "decision") {
+      for (const ballot of this.list("ballot")) if (ballot.values.decisionId === id || ballot.id.startsWith(`${id}--`)) keys.add(`ballot/${ballot.id}`);
+      for (const comment of comments) if (comment.values.decisionId === id) thread(comment.id);
+    }
+    for (const reaction of this.list("reaction")) if (keys.has(`comment/${reaction.values.commentId}`)) keys.add(`reaction/${reaction.id}`);
+    return [...keys];
+  }
+  async ensureFolder(root) {
+    for (const folder of ["Agent", "Agent/collaboration", root]) {
+      if (!await this.adapter.exists(folder)) {
+        try { await this.adapter.mkdir(folder); }
+        catch (error) { if (!await this.adapter.exists(folder)) throw error; }
+      }
+    }
+  }
+  archived(kind, id) { return this.records.get(`${kind}/${id}`)?.archived || null; }
+  // The receipt that hides `kind/id` ({ receipt, actor, at }), or null; for "deleted" placeholders and undo.
+  hidden(kind, id) {
+    const receipt = this.receipts.get(this.hiddenBy.get(`${kind}/${id}`));
+    return receipt ? { receipt: receipt.id, actor: receipt.actor, at: receipt.at } : null;
+  }
+  // Deletion receipts, newest first. Each hidden record carries a short label from its kept events; `available` is true
+  // while those events are loaded or packed (a label needs them loaded), and `restorable` is false when they are gone
+  // (receipts written before hiding replaced removal).
+  receiptList() {
+    return [...this.receipts.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).map((receipt) => {
+      const entities = receipt.entities.map(([kind, id]) => {
+        const values = this.hiddenRecords.get(`${kind}/${id}`)?.values;
+        const label = String(values?.title || values?.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        return { kind, id, available: Boolean(values) || this.isColdKey(`${kind}/${id}`), ...(label ? { label } : {}) };
+      });
+      return { id: receipt.id, actor: receipt.actor, at: receipt.at, entities, restorable: entities.some((entity) => entity.available) };
+    });
+  }
+  // Writes packed-only events of these records back as loose files, byte-equal to what mutate wrote; existing files stay.
+  async writeBack(keys) {
+    const base = this.adapter.getBasePath?.();
+    let written = 0;
+    for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
+      if (this.loose.has(event.id)) continue;
+      if (!written) await this.ensureFolder(ROOT);
+      const path = `${ROOT}/${event.id}.json`, body = `${JSON.stringify(event, null, 2)}\n`;
+      assertPhysicalPath(base, path);
+      if (await this.adapter.exists(path)) continue;
+      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+      await this.adapter.write(path, body);
+      written++;
+    }
+    return written;
+  }
+  // Before a write touches a packed record, or one under a packed topic, every packed event of that topic goes back to
+  // a loose file (byte-equal, as restore writes them): an active topic is fully loose for every build, and it settles and
+  // leaves again by the normal rules. The records' topics must be warm (prepare). Returns the files written.
+  async unpack(keys) {
+    const records = new Set();
+    for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
+    return records.size ? this.writeBack([...records]) : 0;
+  }
+  // Removes the actor's own deletion receipt, so its records return from their kept events (a record also named by
+  // another receipt stays hidden). The packed topics of the named records are first written back as loose files, so
+  // every device and build sees them; a crash before the receipt goes leaves hidden duplicates, never a gap. Returns
+  // the keys visible again.
+  restore(receiptId, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      const named = () => (this.receipts.get(receiptId)?.entities || []).map(([kind, id]) => `${kind}/${id}`);
+      await this.prepare(named);
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const receipt = this.receipts.get(receiptId);
+      ensure(receipt, "This deletion no longer exists. Refresh to see the current list.");
+      ensure(receipt.actor === actor, "Only the member who deleted these items can restore them.");
+      ensure(receipt.entities.some(([kind, id]) => this.hiddenRecords.has(`${kind}/${id}`) || this.isColdKey(`${kind}/${id}`)), "These items' events are no longer in the vault. Restore them from Git history.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the restore.");
+      const path = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
+      await this.unpack(named());
+      await this.adapter.remove(path);
+      await this.load();
+      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
+    });
+  }
+  // Archives the actor's own decision with a content-free flag: it stays readable with its ballots and discussion,
+  // refuses every change, and is listed apart. `unarchive` removes the flag.
+  archive(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can archive only your own decisions.");
+      ensure(!record.archived, "This decision is already archived.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before archiving.");
+      const flag = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), flag: "archived", entities: [[kind, id]] };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before archiving.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  unarchive(kind, id, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      const record = this.get(kind, id);
+      ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can restore only your own decisions.");
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before restoring.");
+      for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
+        if (flag.flag !== "archived") continue;
+        const path = `${FLAGS_ROOT}/${flag.id}.json`;
+        assertPhysicalPath(this.adapter.getBasePath?.(), path);
+        if (await this.adapter.exists(path)) await this.adapter.remove(path);
+      }
+      await this.load();
+      return this.get(kind, id);
+    });
+  }
+  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2): a content-free flag
+  // naming the decision and one of the tied options, since only the owner writes the decision itself. Every device then
+  // computes the outcome from it (`record.tiebreak`, decisionState); nothing else is written. A recorded one that no
+  // longer counts (its choice is no longer tied, or the vote opened again or changed after it) leaves room for a new one.
+  // Its time follows the end of voting, the vote's last opening and definition change and every earlier tie-break that
+  // could count, also when this device's clock is behind.
+  tiebreak(id, choice, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
+      const team = this.teamSettings();
+      ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
+      const record = this.get("decision", id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(!record.archived, ARCHIVED);
+      ensure(!Object.keys(record.conflicts).length, "Decision has unresolved conflicts.");
+      ensure(actor === (team.tieBreaker || record.values.owner), "Only the tie-breaker can break this tie.");
+      const state = decisionState(record, this.decisionBallots(id), { team });
+      ensure(state.phase !== "closed", "Its owner has already ended this vote.");
+      ensure(state.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
+      ensure(state.result.kind === "single" && (state.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
+      ensure(state.waiting === "tiebreak", "This tie is already broken.");
+      const flag = { schema: VERSION, id: newId(), actor, at: stampAfter(tiebreakSince(record), this.latestTiebreakAt(id), Date.parse(state.deadline) - 1), flag: "tiebreak", entities: [["decision", id]], choice };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the tie-break.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get("decision", id);
+    });
+  }
+  // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
+  // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
+  purge(kind, id, { expectedHeads, beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
+      const record = this.get(kind, id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(record.values.owner === actor, "You can delete only your own comments and decisions.");
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(record.heads), "This item changed during your action. Review it before deleting.");
+      const keys = this.purgeTargets(kind, id);
+      const receipt = { schema: VERSION, id: newId(), actor, at: new Date().toISOString(), entities: keys.map((key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)]) };
+      receiptEnvelope(receipt);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the deletion.");
+      await this.unpack(keys);
+      await this.ensureFolder(PURGED_ROOT);
+      const receiptPath = `${PURGED_ROOT}/${receipt.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
+      ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      await this.load();
+      return keys;
+    });
+  }
+  // Topics of the loaded records: "decision:<id>" (the decision, its ballots, its comments and their reactions),
+  // "thread:<root>" (a root comment outside decisions with its document topic or its replies, and their reactions)
+  // and "hidden:<receipt>" (the records that receipt hides). Members, views, tasks and orphans belong to none.
+  topicMap() {
+    const topics = new Map(), topicOf = new Map(), children = new Map(), comments = [];
+    const add = (name, key) => {
+      if (!topics.has(name)) topics.set(name, { kind: name.slice(0, name.indexOf(":")), id: name.slice(name.indexOf(":") + 1), keys: [] });
+      topics.get(name).keys.push(key);
+      topicOf.set(key, name);
+    };
+    for (const [key, record] of this.records) {
+      if (record.kind === "decision") add(`decision:${record.id}`, key);
+      if (record.kind !== "comment") continue;
+      comments.push(record);
+      const parent = record.values.parentId;
+      if (parent) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
+    }
+    for (const [key, record] of this.records) {
+      if (record.kind !== "ballot") continue;
+      const decision = record.values.decisionId || record.id.slice(0, 36);
+      if (topics.has(`decision:${decision}`)) add(`decision:${decision}`, key);
+    }
+    for (const record of comments) {
+      const { decisionId, documentId, parentId, taskId } = record.values, key = `comment/${record.id}`;
+      if (decisionId) { if (topics.has(`decision:${decisionId}`)) add(`decision:${decisionId}`, key); }
+      else if (documentId) {
+        const root = this.records.get(`comment/${documentId}`);
+        if (root && root.values.documentId === root.id && !root.values.parentId) add(`thread:${documentId}`, key);
+      } else if (!parentId && taskId) {
+        // A task thread: the root and every reply below it.
+        const queue = [record];
+        while (queue.length) {
+          const current = queue.shift();
+          add(`thread:${record.id}`, `comment/${current.id}`);
+          for (const child of children.get(current.id) || []) if (!topicOf.has(`comment/${child.id}`) && !child.values.decisionId && !child.values.documentId) queue.push(child);
+        }
+      }
+    }
+    for (const [key, record] of this.records) {
+      const name = record.kind === "reaction" && topicOf.get(`comment/${record.values.commentId}`);
+      if (name) add(name, key);
+    }
+    // Hidden records belong only to the receipt that hides them.
+    for (const key of this.hiddenRecords.keys()) {
+      const name = `hidden:${this.hiddenBy.get(key)}`;
+      if (!topics.has(name)) topics.set(name, { kind: "hidden", id: this.hiddenBy.get(key), keys: [] });
+      topics.get(name).keys.push(key);
+    }
+    return topics;
+  }
+  // Loaded topics that may leave the loose files now, with their pack entry: a settled decision (a draft, one its owner
+  // ended, or one whose voting ended with a result or with counts, by decisionState), a thread whose root is resolved or
+  // soft-deleted (both without conflicts and untouched for the settle time) and a deletion older than its settle time that
+  // hides no unsettled decision. A decision whose voting ended by its deadline settles then (or when the tie-break that
+  // decided it was written), unless its last event is later. A topic with an event under the legacy root never qualifies.
+  settledTopics(now, settle) {
+    const result = [], team = this.teamSettings();
+    for (const [name, topic] of this.topicMap()) {
+      const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
+      if (events.some((event) => this.legacyIds.has(event.id))) continue;
+      const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      // When a decision of the topic settled: "" for a draft or a closed vote (its last event counts), null while it is
+      // still voting or waits for someone.
+      const settled = (decision) => {
+        const state = decisionState(decision, records.filter((record) => record.kind === "ballot"), { team, now });
+        if (state.phase === "draft" || state.phase === "closed") return "";
+        if (state.phase !== "ended" || state.waiting) return null;
+        return state.decidedBy === "tiebreak" && decision.tiebreak.at > state.deadline ? decision.tiebreak.at : state.deadline;
+      };
+      let owner, since = last, threshold = settle.topics, entry;
+      if (topic.kind === "hidden") {
+        const receipt = this.receipts.get(topic.id);
+        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
+        owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
+        entry = { kind: "hidden", id: topic.id, last, records: [] };
+      } else {
+        if (records.some((record) => Object.keys(record.conflicts).length)) continue;
+        const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
+        // A task's threads never leave the loose files: every device projects them into member task documents.
+        if (topic.kind === "thread" && head.taskId) continue;
+        const ended = topic.kind === "decision" ? settled(this.records.get(`decision/${topic.id}`)) : "";
+        if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
+        if (ended > since) since = ended;
+        owner = head.owner;
+        entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
+          : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
+      }
+      if (!last || Date.parse(since) > now - threshold) continue;
+      result.push({ name, keys: topic.keys, owner, since, threshold, entry, events });
+    }
+    return result;
+  }
+  // The retirement plan, or null when it is not worth writing yet: the owner retires a topic, or anyone once the owner
+  // has written nothing for the settle time; a pass writes once eligible topics hold 100 loose events or one of them is
+  // 30 days past its threshold. An event that a pack already holds under this same topic only leaves the loose files;
+  // one held only under another topic (a restored deletion) goes into a new pack, so its topic can be found again.
+  retirement(now, settle, actor) {
+    const latest = new Map();
+    for (const event of this.loaded.values()) if ((latest.get(event.actor) || "") < event.at) latest.set(event.actor, event.at);
+    const topics = this.settledTopics(now, settle)
+      .filter((topic) => topic.owner === actor || !latest.has(topic.owner) || Date.parse(latest.get(topic.owner)) <= now - settle.topics)
+      .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
+      .filter((topic) => topic.loose.length)
+      .sort((a, b) => a.since.localeCompare(b.since) || a.name.localeCompare(b.name));
+    const count = topics.reduce((sum, topic) => sum + topic.loose.length, 0);
+    if (!topics.length || (count < 100 && !topics.some((topic) => Date.parse(topic.since) <= now - topic.threshold - 30 * DAY))) return null;
+    const packed = [], fresh = [];
+    for (const topic of topics) {
+      const own = new Map();
+      for (const event of topic.loose) {
+        const copy = this.packedEvents.get(event.id);
+        if (copy && namesOf(this.packedTopics.get(event.id)).includes(topic.name)) {
+          ensure(stable(copy) === stable(event), "Event copies disagree; preserve both and review.");
+          packed.push(copy);
+          continue;
+        }
+        if (!own.has(keyOf(event))) own.set(keyOf(event), []);
+        own.get(keyOf(event)).push(event);
+      }
+      if (own.size) fresh.push({ ...topic, own });
+    }
+    // The packs that already hold the removal-only events, for the Git-ignore check.
+    const holders = new Set(topics.filter((topic) => this.coldTopicInfo.has(topic.name)).flatMap((topic) => [...this.coldTopicInfo.get(topic.name).packs]));
+    return { topics: topics.length, packed, holders, packs: this.planPacks(fresh) };
+  }
+  // Groups new events into bodies within the bounds, whole topics in order; a record stays in one body unless it alone
+  // is larger than one.
+  planPacks(topics) {
+    const packs = [], size = (value) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
+    const BODY = MAX_PACK_BYTES - 4096, INDEX = MAX_INDEX_BYTES - 4096;
+    let pack = null;
+    const open = () => { pack = { entries: new Map(), listed: new Set(), events: [], topicBytes: 0, eventBytes: 0 }; packs.push(pack); };
+    const room = (count, events, topics) => Boolean(pack) && pack.events.length + count <= MAX_PACK_EVENTS
+      && pack.topicBytes + topics + pack.eventBytes + events <= BODY && pack.topicBytes + topics <= INDEX;
+    for (const topic of topics) {
+      const base = size(topic.entry);
+      for (const [key, events] of topic.own) {
+        const pair = splitKey(key), bytes = events.map(size);
+        const cost = () => (pack?.listed.has(key) ? 0 : size(pair)) + (pack?.entries.has(topic.name) ? 0 : base);
+        if (!room(events.length, bytes.reduce((sum, value) => sum + value, 0), cost())) open();
+        let start = 0;
+        while (start < events.length) {
+          let end = start, used = 0;
+          while (end < events.length && room(end - start + 1, used + bytes[end], cost())) used += bytes[end++];
+          if (end === start) { ensure(pack.events.length, "History pack is too large."); open(); continue; }
+          if (!pack.entries.has(topic.name)) { pack.entries.set(topic.name, { ...topic.entry, records: [] }); pack.topicBytes += base; }
+          if (!pack.listed.has(key)) { pack.entries.get(topic.name).records.push(pair); pack.listed.add(key); pack.topicBytes += size(pair); }
+          pack.events.push(...events.slice(start, end));
+          pack.eventBytes += used;
+          start = end;
+        }
+      }
+    }
+    return packs.map((item) => ({ topics: [...item.entries.values()], events: item.events.sort(byId) }));
+  }
+  // Writes one pack: both texts validated in memory, written under temporary names and renamed body first (a partly
+  // written file is never a pack), then read back and compared. Loose files go only after every pack of the pass.
+  async writePack({ topics, events }, actor) {
+    const id = newId(), at = new Date().toISOString(), base = this.adapter.getBasePath?.();
+    const bodyText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, events })}\n`;
+    const indexText = `${JSON.stringify({ schema: VERSION, id, actor, at, topics, count: events.length, bytes: textBytes(bodyText) })}\n`;
+    ensure(textBytes(bodyText) <= MAX_PACK_BYTES && textBytes(indexText) <= MAX_INDEX_BYTES, "History pack is too large.");
+    packBody(JSON.parse(bodyText), bodyText, `${id}.json`, packIndex(JSON.parse(indexText), `${id}.index.json`));
+    await this.ensureFolder(PACKS_ROOT);
+    const bodyPath = `${PACKS_ROOT}/${id}.json`, indexPath = `${PACKS_ROOT}/${id}.index.json`;
+    for (const path of [bodyPath, indexPath, `${bodyPath}.tmp`, `${indexPath}.tmp`]) {
+      assertPhysicalPath(base, path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+    }
+    ensure(this.actor() === actor, "Identity changed before the journal append.");
+    if (typeof this.adapter.rename === "function") {
+      await this.adapter.write(`${bodyPath}.tmp`, bodyText);
+      await this.adapter.write(`${indexPath}.tmp`, indexText);
+      await this.adapter.rename(`${bodyPath}.tmp`, bodyPath);
+      await this.adapter.rename(`${indexPath}.tmp`, indexPath);
+    } else {
+      await this.adapter.write(bodyPath, bodyText);
+      await this.adapter.write(indexPath, indexText);
+    }
+    const bodyBack = await this.adapter.read(bodyPath), indexBack = await this.adapter.read(indexPath);
+    const body = packBody(JSON.parse(bodyBack), bodyBack, `${id}.json`, packIndex(JSON.parse(indexBack), `${id}.index.json`));
+    ensure(body.events.length === events.length && body.events.every((event, index) => stable(event) === stable(events[index])), "The written history pack differs from its events; nothing was removed.");
+    return { id, events: body.events, files: [bodyPath, indexPath] };
+  }
+  // Pack files that an interrupted pass left under temporary names, older than a day.
+  async removeTemporary(now) {
+    if (!await this.adapter.exists(PACKS_ROOT)) return 0;
+    const base = this.adapter.getBasePath?.();
+    let removed = 0;
+    for (const path of (await this.adapter.list(PACKS_ROOT)).files) {
+      if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_ROOT.length + 1))) continue;
+      const info = await this.statOf(path);
+      if (!info || !(now - info.mtime > DAY)) continue;
+      assertPhysicalPath(base, path);
+      await this.adapter.remove(path);
+      removed++;
+    }
+    return removed;
+  }
+  // A topic with new activity is active again and goes back to loose files whole, as a write to a packed topic would:
+  // when a record's loose events lack their creation or a parent (an edit by a device that had not synced a
+  // retirement), or when the topic has a loose event that no pack holds (a new reply, ballot or reaction from such a
+  // device) while some of its events are packed only. Builds without packs then load it whole: never a reply without
+  // its root. Hidden topics need no heal (every build hides their records), and a record outside the topic never
+  // triggers it, so a pass never writes back what it then packs again.
+  async heal() {
+    const keys = new Set();
+    for (const key of this.records.keys()) {
+      const events = this.groups.get(key) || [], loose = events.filter((event) => this.loose.has(event.id));
+      if (!loose.length || loose.length === events.length) continue;
+      const ids = new Set(loose.map((event) => event.id));
+      if (!loose.some((event) => !event.parents.length) || loose.some((event) => event.parents.some((parent) => !ids.has(parent)))) keys.add(key);
+    }
+    for (const topic of this.topicMap().values()) {
+      if (topic.kind === "hidden") continue;
+      let fresh = false, packedOnly = false;
+      for (const key of topic.keys) for (const event of this.groups.get(key) || []) {
+        if (!this.loose.has(event.id)) packedOnly = true;
+        else if (!this.packedEvents.has(event.id)) fresh = true;
+      }
+      if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
+    }
+    const written = keys.size ? await this.unpack([...keys]) : 0;
+    if (written) await this.load();
+    return written;
+  }
+  // Removes loose copies of packed events, each read and compared first; descendants go before their parents. A copy
+  // another device already removed is skipped; a differing copy stops the pass.
+  async removeLoose(events, summary) {
+    const base = this.adapter.getBasePath?.();
+    for (const event of retireOrder(events)) {
+      const path = `${ROOT}/${event.id}.json`;
+      assertPhysicalPath(base, path);
+      if (!await this.adapter.exists(path)) continue;
+      ensure(stable(JSON.parse(await this.adapter.read(path))) === stable(event), "Event copies disagree; preserve both and review.");
+      await this.adapter.remove(path);
+      summary.removed++;
+    }
+  }
+  // A hidden topic packed before someone removed its receipt (a build without storage tiers restores without writing
+  // events back): its records come back as loose files unless a pack already lists them under a live topic. Settled
+  // ones are packed again under their own topic by the same pass, so the repair never repeats.
+  async repair() {
+    const restored = [...this.coldTopicInfo].filter(([, info]) => info.kind === "hidden" && !this.receipts.has(info.id));
+    if (!restored.length) return 0;
+    // Decided from the indexes first: only records that no live topic lists need writing back, and only their topics
+    // (with the topics sharing their records) are warmed.
+    const gone = new Set(restored.map(([name]) => name)), keys = new Set();
+    for (const [, info] of restored) for (const key of info.records) {
+      if (!this.purged.has(key) && !namesOf(this.recordTopics.get(key)).some((name) => !gone.has(name))) keys.add(key);
+    }
+    if (!keys.size) return 0;
+    const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
+    if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
+    const written = await this.writeBack([...keys]);
+    if (written) await this.load();
+    return written;
+  }
+  // Moves settled topics from loose files into history packs (serialized). Runs only after a load without diagnostics
+  // and with a valid actor; returns {packs, topics, events, removed, repaired, healed, temporary, reason?}.
+  compact({ now = Date.now() } = {}) {
+    return this.serialize(async () => {
+      const summary = { packs: [], topics: 0, events: 0, removed: 0, repaired: 0, healed: 0, temporary: 0 };
+      try { await this.load(); } catch { return { ...summary, reason: "diagnostics" }; }
+      const actor = this.actor();
+      if (!validLogin(actor)) return { ...summary, reason: "identity" };
+      if (typeof this.adapter.remove !== "function") return { ...summary, reason: "unsupported" };
+      try {
+        const settle = settleTimes(this.stats.active, this.limits.activeEvents);
+        summary.temporary = await this.removeTemporary(now);
+        summary.healed = await this.heal();
+        summary.repaired = await this.repair();
+        const plan = this.retirement(now, settle, actor);
+        if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
+        // Every pack of the pass is written and verified before anything is removed; on any failure the pass stops:
+        // duplicates are fine, gaps are not.
+        const written = [];
+        for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
+        for (const pack of written) { summary.packs.push(pack.id); summary.events += pack.events.length; }
+        // Removing loose files only makes sense when Git shares the packs.
+        const files = [...written.flatMap((pack) => pack.files), ...[...plan.holders].flatMap((id) => [`${PACKS_ROOT}/${id}.json`, `${PACKS_ROOT}/${id}.index.json`])];
+        let ignored = false;
+        try { ignored = (await this.checkIgnore(files)) === true; } catch { ignored = false; }
+        this.passNotes = ignored ? [{ path: `${PACKS_ROOT}/`, message: PACKS_IGNORED }] : [];
+        if (ignored) return { ...summary, reason: "ignored" };
+        await this.removeLoose([...written.flatMap((pack) => pack.events), ...plan.packed], summary);
+        summary.topics = plan.topics;
+        return summary;
+      } finally {
+        try { await this.load(); } catch { /* Diagnostics stay visible to the next refresh. */ }
+      }
+    });
+  }
+}
+
+module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
+  STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };
+
+},
 "orbit-collab-core/comment-anchor.js": (module, exports) => {
 "use strict";
 
 const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
 function validateAnchor(anchor) {
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
@@ -6564,644 +8154,175 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
     quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
     suffix: kind === "range" ? text.slice(to, to + 64) : "" });
 }
-function resolveAnchor(anchor, raw) {
-  validateAnchor(anchor);
-  const text = normalized(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0 };
-  if (digest(text) === anchor.textHash && text.slice(anchor.from, anchor.to) === anchor.quote) {
-    return { status: "attached", from: anchor.from, to: anchor.to, line: text.slice(0, anchor.from).split("\n").length - 1 };
+
+// Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
+// note costs a few linear scans per thread, never a quadratic one.
+const MAX_HITS = 1000, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, NEAR_SCORE = 4, SIMILAR = 0.5;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+// Words, and single CJK characters (CJK text has no spaces between words).
+const TOKEN = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
+let cache = { raw: null, text: "", hash: "" };
+function textOf(raw) {
+  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
+  return cache;
+}
+function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
+// The end of front matter, so a recovered passage never spans the properties and the body.
+function frontMatterEnd(text) {
+  if (!text.startsWith("---\n")) return 0;
+  const close = text.indexOf("\n---", 3);
+  return close === -1 ? 0 : close + 4;
+}
+// A passage found again must not run across a heading or the front matter edge, unless the original did.
+function plausibleGap(text, from, to, basis, matterEnd) {
+  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
+  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
+  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
+}
+function lastHeadingEnd(region) {
+  let end = -1;
+  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
+  return end;
+}
+const nearness = (at, expected, length) => NEAR_SCORE * Math.max(0, 1 - Math.abs(at - expected) / Math.max(2000, length * 0.1));
+function attached(text, from, to, exact) {
+  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to) };
+  if (to === from) result.deleted = true;
+  return result;
+}
+function validBasis(basis) {
+  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length;
+}
+
+// 1. Exact quote occurrences: a unique one attaches; several are scored by context and closeness.
+function byQuote(text, basis) {
+  const quote = basis.quote, hits = [];
+  for (let at = text.indexOf(quote); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(quote, at + 1)) hits.push(at);
+  if (!hits.length) return null;
+  const scored = hits.map(at => {
+    const before = text.slice(Math.max(0, at - basis.prefix.length), at), after = text.slice(at + quote.length, at + quote.length + basis.suffix.length);
+    const context = commonSuffix(basis.prefix, before) + commonPrefix(basis.suffix, after);
+    return { at, context, score: context + nearness(at, basis.from, text.length) };
+  }).sort((a, b) => b.score - a.score || a.at - b.at);
+  const [best, second] = scored, short = quote.trim().length < SHORT_QUOTE;
+  // A short quote occurs by chance: it needs some of its context, even when it is unique.
+  if (hits.length === 1) return !short || best.context >= MIN_CONTEXT ? attached(text, best.at, best.at + quote.length, false) : null;
+  if (best.context >= MIN_CONTEXT && best.score - second.score >= CLEAR_LEAD) return attached(text, best.at, best.at + quote.length, false);
+  return { status: "ambiguous" };
+}
+// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), nearest to `expected`
+// first. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits there are
+// tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
+function contextEnds(text, prefix, expected) {
+  if (!prefix) return [0];
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > prefix.length) continue;
+    const tail = prefix.slice(prefix.length - size - skip, prefix.length - skip), hits = [];
+    for (let at = text.indexOf(tail); at !== -1 && hits.length < 200; at = text.indexOf(tail, at + 1)) hits.push(at);
+    // In repetitive text (a run of one character) only the last hit of a run touches the passage.
+    const found = hits.filter((at, i) => hits[i + 1] !== at + 1).map(at => at + size + skip);
+    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
   }
-  // Never pick the closest duplicate. Context must still match exactly after drift.
-  const hits = []; let at = text.indexOf(anchor.quote);
-  while (at !== -1 && hits.length < 2) { hits.push(at); at = text.indexOf(anchor.quote, at + 1); }
-  if (hits.length > 1) return { status: "ambiguous" };
-  if (!hits.length) return { status: "detached" };
-  const from = hits[0], to = from + anchor.quote.length;
-  if (text.slice(Math.max(0, from - anchor.prefix.length), from) !== anchor.prefix || text.slice(to, to + anchor.suffix.length) !== anchor.suffix) return { status: "detached" };
-  return { status: "attached", from, to, line: text.slice(0, from).split("\n").length - 1 };
+  return prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [prefix.length] : [];
+}
+function contextStarts(text, suffix, expected) {
+  if (!suffix) return [text.length];
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > suffix.length) continue;
+    const head = suffix.slice(skip, skip + size), hits = [];
+    for (let at = text.indexOf(head); at !== -1 && hits.length < 200; at = text.indexOf(head, at + 1)) hits.push(at);
+    const found = hits.filter((at, i) => hits[i - 1] !== at - 1).map(at => Math.max(0, at - skip));
+    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+  }
+  return suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [text.length - suffix.length] : [];
+}
+function tokensOf(text) {
+  const counts = new Map(); let size = 0;
+  for (const match of text.matchAll(TOKEN)) { counts.set(match[0], (counts.get(match[0]) || 0) + 1); size++; }
+  return { counts, size };
+}
+// The window beside one surviving context whose tokens best match the old quote (Dice coefficient, grown one token at
+// a time, so the cost stays linear in the bounded window).
+function approximate(text, basis, edge, forward) {
+  const quote = tokensOf(basis.quote);
+  if (!quote.size) return null;
+  const reach = 2 * basis.quote.length + 200;
+  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
+  // A passage never continues into another section.
+  if (!HEADING_LINE.test(basis.quote)) {
+    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
+    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
+  }
+  const tokens = [...region.matchAll(TOKEN)].map(match => ({ value: match[0], from: base + match.index, to: base + match.index + match[0].length }));
+  if (!forward) tokens.reverse();
+  const seen = new Map(); let shared = 0, best = null;
+  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
+    const value = tokens[i].value, count = seen.get(value) || 0;
+    if (count < (quote.counts.get(value) || 0)) shared++;
+    seen.set(value, count + 1);
+    const dice = 2 * shared / (quote.size + i + 1);
+    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
+  }
+  if (!best || best.dice < SIMILAR) return null;
+  return forward ? { from: edge, to: best.at } : { from: best.at, to: edge };
+}
+// 2. The quote changed: the text between the surviving prefix and suffix contexts, or an approximate match beside one.
+function byContext(text, basis) {
+  const matterEnd = frontMatterEnd(text), maxGap = 4 * basis.quote.length + 200;
+  const ends = contextEnds(text, basis.prefix, basis.from), starts = contextStarts(text, basis.suffix, basis.from + basis.quote.length);
+  let best = null;
+  for (const from of ends.slice(0, 20)) for (const to of starts.slice(0, 20)) {
+    // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
+    if (to < from ? from - to > 8 : to - from > maxGap || !plausibleGap(text, from, to, basis, matterEnd)) continue;
+    const cost = Math.abs((to - from) - basis.quote.length) + Math.abs(from - basis.from) / 64;
+    if (!best || cost < best.cost) best = to < from ? { from: to, to, cost } : { from, to, cost };
+  }
+  // Both contexts meet: the passage between them (empty when it was deleted).
+  if (best) return attached(text, best.from, best.to, false);
+  if (!basis.quote) return null;
+  for (const edge of ends.slice(0, 5)) {
+    const found = approximate(text, basis, edge, true);
+    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  }
+  for (const edge of starts.slice(0, 5)) {
+    const found = approximate(text, basis, edge, false);
+    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  }
+  return null;
+}
+// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints, newest
+// first (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`); otherwise the
+// passage is found again by its quote, then by its surrounding context. Returns { status: "attached" | "ambiguous" |
+// "detached", from, to, line, exact, quote }, with `deleted` when only the place of a deleted passage is known.
+// Nothing plausible stays detached: a passage is never guessed far away. Pure and deterministic.
+function resolveAnchor(anchor, raw, hints = []) {
+  validateAnchor(anchor);
+  const { text, hash } = textOf(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "" };
+  const bases = [...(Array.isArray(hints) ? hints : []).filter(validBasis).sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))), anchor];
+  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+  let ambiguous = false;
+  for (const basis of bases) {
+    if (basis.quote) {
+      const found = byQuote(text, basis);
+      if (found?.status === "attached") return found;
+      if (found) { ambiguous = true; continue; }
+    }
+    const found = byContext(text, basis);
+    if (found) return found;
+  }
+  return { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic };
-
-},
-"orbit-collab-core/trajectory.js": (module, exports) => {
-"use strict";
-// Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
-// of a decision, and the review trajectory, a Git-graph-like history of one reviewed page built from Identity's
-// api.reviews.timeline(). Contract (kept stable): openTrajectory(app, path) opens the view and resolves once it is shown;
-// renderTrajectory(parent, timeline, options) draws it inline and returns a cleanup function.
-// Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin runs. Only obsidian
-// and i18n are imported, so any plugin can bundle this module without the comment editor.
-const { Modal, setIcon } = require("obsidian");
-const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
-
-// Review states: chip label and tone, and the lane title on the Board.
-const REVIEW_STATES = Object.freeze({
-  pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
-  "changes-requested": Object.freeze({ label: "Changes requested", tone: "orange", lane: "Changes requested" }),
-  revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised · awaiting re-review" }),
-  approved: Object.freeze({ label: "Approved", tone: "green", lane: "Approved" }),
-});
-// Steps a person takes (api.reviews.transition targets), in button order: an author's revision report first, then the
-// verdicts; reopening an approved page usually lives in menus.
-const REVIEW_STEPS = Object.freeze({
-  revised: Object.freeze({ label: "Mark revised", icon: "file-check-2" }),
-  approved: Object.freeze({ label: "Approve", icon: "check" }),
-  "changes-requested": Object.freeze({ label: "Request changes", icon: "pencil-line" }),
-  pending: Object.freeze({ label: "Reopen review", icon: "rotate-ccw" }),
-});
-const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
-// Verdict options of a review decision (review-state.js OPTIONS) and the step each one performs.
-const VERDICT_STEPS = Object.freeze({ approve: "approved", revise: "changes-requested" });
-const VERDICT_LABELS = Object.freeze({ approve: "Approve", revise: "Request changes" });
-const VERDICT_TONES = Object.freeze({ approve: "green", revise: "orange" });
-
-function el(parent, tag, className = "", text) {
-  const node = parent.ownerDocument.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = String(text);
-  parent.appendChild(node);
-  return node;
-}
-function identity(app) {
-  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
-  return api?.version === 1 ? api : null;
-}
-function reviewsApi(app) {
-  const reviews = identity(app)?.reviews;
-  return reviews?.version === 1 ? reviews : null;
-}
-function reviewRows(app) {
-  try { return reviewsApi(app)?.list() || []; } catch { return []; }
-}
-// Review decisions: the decision each review page links through orbit_review_decision (front matter, read by Identity).
-function reviewsByDecision(app) {
-  return new Map(reviewRows(app).filter(row => row.decisionId).map(row => [row.decisionId, row]));
-}
-function memberName(api, login) {
-  if (!login) return t("Unknown");
-  try { return api?.getMembers?.().find(member => member.id === login)?.label || login; } catch { return login; }
-}
-function hueOf(api, login) {
-  try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
-}
-function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
-// Local copies of the discussion helpers keep this module light (Notify bundles it without discussion.js).
-function relativeTime(ms, now = Date.now()) {
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
-  if (size < 45) return t("Just now");
-  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
-  catch { return new Date(ms).toLocaleString(); }
-}
-function exactTime(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
-  catch { return new Date(ms).toLocaleString(); }
-}
-function plain(text, limit = 140) {
-  return String(text || "").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
-    .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
-}
-function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
-
-// Highlighter chips: the review state and, from the second round on, the round.
-function stateChip(parent, state, className = "") {
-  const info = REVIEW_STATES[state];
-  const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
-  node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
-  return node;
-}
-function roundChip(parent, round, className = "") {
-  if (!(round > 1)) return null;
-  const node = el(parent, "span", `orbit-ui-chip orbit-review-round${className ? ` ${className}` : ""}`, t("Round {n}", { n: round }));
-  node.dataset.tone = "gray";
-  return node;
-}
-function kitButton(parent, label, icon, mods = []) {
-  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
-  node.type = "button";
-  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
-  el(node, "span", "orbit-review-label", t(label));
-  return node;
-}
-function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
-function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
-
-// One review step through Identity, guarded by the state the caller displayed.
-async function performStep(app, row, to) {
-  const reviews = reviewsApi(app);
-  if (!reviews) throw new Error("Update and enable Orbit Identity first.");
-  return reviews.transition(row.path, to, { expected: row.state });
-}
-// Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
-// report(message, tone) receives the inline result, onDone runs after a successful step.
-function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
-  const group = el(parent, "div", "orbit-review-steps");
-  const shown = STEP_ORDER.filter(to => steps.includes(to));
-  shown.forEach((to, index) => {
-    const mods = [...(small ? ["small"] : []), index === 0 && to !== "pending" ? "primary" : "quiet"];
-    const control = kitButton(group, REVIEW_STEPS[to].label, REVIEW_STEPS[to].icon, mods);
-    control.dataset.step = to;
-    control.classList.toggle("orbit-review-approve", to === "approved");
-    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
-    control.addEventListener("click", async event => {
-      event.stopPropagation();
-      if (control.dataset.busy === "true") return;
-      const buttons = [...group.querySelectorAll("button")];
-      for (const node of buttons) node.disabled = true;
-      control.dataset.busy = "true"; control.setAttribute("aria-busy", "true");
-      report("", "");
-      try { await performStep(app, row, to); report(doneText(to), "success"); await onDone?.(to); }
-      catch (error) { report(message(error), "error"); }
-      finally { for (const node of buttons) node.disabled = false; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
-    });
-  });
-  group.hidden = !shown.length;
-  return group;
-}
-
-// ----- Trajectory: rows newest first, a lane per person, the page's history as one line across the lanes. -----
-const SVG = "http://www.w3.org/2000/svg";
-// Row height, round rule height, lane-head row height, lane spacing and the graph's side paddings (px). The first lane
-// sits half a 20px head in, so the lane heads start on the dialog's column edge; the end keeps room before the rows.
-const ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
-
-function svg(parent, tag, attributes = {}, className = "") {
-  const node = parent.ownerDocument.createElementNS(SVG, tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-  if (className) node.setAttribute("class", className);
-  parent.appendChild(node);
-  return node;
-}
-
-// Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
-// commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
-function historyOf(timeline) {
-  const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
-  const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [];
-  for (const event of events) {
-    if (event.type === "state" && commits.has(event.sha)) continue;
-    ordered.push(event);
-    if (event.type === "commit") ordered.push(...events.filter(other => other.type === "state" && other.sha && other.sha === event.sha));
-  }
-  const review = timeline?.review, last = ordered.findLast(event => event.type === "state");
-  if (review?.state && (last?.to || "") !== review.state) {
-    ordered.push({ type: "state", at: Math.max(Number(review.updated) || 0, ordered.at(-1)?.at || 0), actor: "", from: last?.to || "", to: review.state,
-      unsynced: true, lane: ordered.at(-1)?.actor || review.reviewers?.[0] || "" });
-  }
-  return ordered;
-}
-// Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
-// reopened review) starts the next one. Numbers end at the page's current round when history was cut short.
-function roundsOf(events, current = 0) {
-  let round = 1;
-  const rounds = events.map(event => {
-    if (event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
-    return round;
-  });
-  // The commit that recorded such a change opens the round with it.
-  events.forEach((event, index) => { if (index && event.type === "state" && events[index - 1].type === "commit" && events[index - 1].sha === event.sha) rounds[index - 1] = rounds[index]; });
-  const offset = Math.max(0, (Number(current) || 0) - round);
-  return { rounds: rounds.map(value => value + offset), total: round + offset, first: 1 + offset };
-}
-
-function edgePath(x1, y1, x2, y2) {
-  if (x1 === x2) return `M${x1} ${y1}V${y2}`;
-  // The line climbs its own lane and bends into the newer event's lane within the last row, like a branch merging.
-  const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
-  return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
-}
-// Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
-// speech glyph and decision square.
-function drawNode(group, event) {
-  const mark = svg(group, "g", {}, "orbit-trajectory-mark");
-  if (event.type === "commit" && event.assisted) {
-    svg(mark, "circle", { r: 7.5 }, "orbit-trajectory-ring");
-    svg(mark, "path", { d: "M0 -4.6C.5 -1.4 1.4 -.5 4.6 0C1.4 .5 .5 1.4 0 4.6C-.5 1.4 -1.4 .5 -4.6 0C-1.4 -.5 -.5 -1.4 0 -4.6Z" }, "orbit-trajectory-spark");
-  } else if (event.type === "commit") svg(mark, "circle", { r: 5 }, "orbit-trajectory-dot");
-  else if (event.type === "state") {
-    svg(mark, "circle", { r: 8 }, `orbit-trajectory-state${event.unsynced ? " is-unsynced" : ""}`).dataset.state = event.to || "";
-    if (!event.unsynced) svg(mark, "circle", { r: 2.6 }, "orbit-trajectory-core");
-  } else if (event.type === "verdict") {
-    svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 1.6, transform: "rotate(45)" }, "orbit-trajectory-diamond").dataset.choice = event.choice || "withdrawn";
-  } else if (event.type === "comment") {
-    svg(mark, "circle", { r: 7 }, "orbit-trajectory-bubble");
-    for (const x of [-2.6, 0, 2.6]) svg(mark, "circle", { cx: x, cy: 0, r: 1 }, "orbit-trajectory-speech");
-  } else {
-    const square = svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.2 }, "orbit-trajectory-square");
-    square.dataset.step = event.step || ""; square.dataset.outcome = event.outcome || "";
-  }
-  return mark;
-}
-
-function outcomeChip(parent, choice) {
-  const node = el(parent, "span", "orbit-ui-chip", t(VERDICT_LABELS[choice] || choice));
-  node.dataset.tone = VERDICT_TONES[choice] || "gray";
-  return node;
-}
-// Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
-// resolve to a short confirmation shown in place of the time.
-function describe(row, event, context) {
-  const { app, api, timeline, close } = context, what = el(row, "span", "orbit-trajectory-what");
-  const verb = text => el(what, "span", "orbit-trajectory-verb", text);
-  const decision = () => {
-    const id = timeline?.review?.decisionId;
-    return id ? async () => {
-      const decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api, board = app?.plugins?.plugins?.["orbit-board"];
-      if (decisions?.version === 1 && typeof decisions.openDecision === "function") return void await decisions.openDecision(id);
-      if (typeof board?.openDecision === "function") return void await board.openDecision(id);
-      throw new Error("Enable Orbit Decisions to open this decision.");
-    } : null;
-  };
-  if (event.type === "commit") {
-    verb(t("Commit"));
-    el(what, "code", "orbit-trajectory-sha", String(event.sha || "").slice(0, 7));
-    if (event.assisted) el(what, "span", "orbit-ui-chip orbit-trajectory-agent", "Agent").dataset.tone = "purple";
-    el(what, "span", "orbit-trajectory-subject", event.subject || "");
-    const stats = el(what, "span", "orbit-trajectory-stats");
-    if (event.added) el(stats, "span", "is-added", `+${event.added}`);
-    if (event.removed) el(stats, "span", "is-removed", `−${event.removed}`);
-    stats.hidden = !event.added && !event.removed;
-    const clipboard = globalThis.navigator?.clipboard;
-    return { hint: "Copy the commit SHA", icon: "copy", action: event.sha && typeof clipboard?.writeText === "function" ? async () => { await clipboard.writeText(event.sha); return "Copied"; } : null };
-  }
-  if (event.type === "state") {
-    verb(t(event.unsynced ? "Current state" : "Status"));
-    if (event.from) { stateChip(what, event.from, "is-from"); el(what, "span", "orbit-trajectory-arrow", "→"); }
-    stateChip(what, event.to);
-    if (event.unsynced && !(timeline?.notes || []).length) el(what, "span", "orbit-trajectory-note", t("Not synced yet"));
-    return {};
-  }
-  if (event.type === "verdict") {
-    if (event.choice) { verb(t("Vote")); outcomeChip(what, event.choice); } else verb(t("Withdrew the vote"));
-    return { hint: "Open decision", icon: "chevron-right", action: decision() };
-  }
-  if (event.type === "decision") {
-    if (event.step === "closed") { verb(t("Closed the review decision")); if (event.outcome) outcomeChip(what, event.outcome); }
-    else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
-    return { hint: "Open decision", icon: "chevron-right", action: decision() };
-  }
-  verb(t(event.reply ? "Reply" : "Comment"));
-  el(what, "span", "orbit-trajectory-subject", plain(event.text) || "…");
-  if (event.resolved) el(what, "span", "orbit-ui-chip", t("Resolved")).dataset.tone = "green";
-  const comments = api?.comments;
-  return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
-}
-
-// Legend glyphs reuse the node shapes in a neutral color.
-function legend(parent) {
-  const list = el(parent, "div", "orbit-trajectory-legend");
-  for (const [label, event] of [["Commit", { type: "commit" }], ["Agent commit", { type: "commit", assisted: true }], ["Status change", { type: "state", to: "pending" }],
-    ["Vote", { type: "verdict", choice: "approve" }], ["Comment", { type: "comment" }], ["Decision", { type: "decision", step: "created" }]]) {
-    const item = el(list, "span", "orbit-trajectory-legend-item");
-    const icon = svg(item, "svg", { width: 18, height: 18, viewBox: "-9 -9 18 18", "aria-hidden": "true" }, "orbit-trajectory-legend-glyph");
-    drawNode(svg(icon, "g", {}, "orbit-trajectory-node is-legend"), event);
-    el(item, "span", "", t(label));
-  }
-  return list;
-}
-
-// options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
-function renderTrajectory(parent, timeline, options = {}) {
-  const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
-  const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
-  const notes = (timeline?.notes || []).filter(Boolean);
-  if (notes.length) el(root, "div", "orbit-ui-banner orbit-trajectory-notes", notes.map(note => t(note)).join(" ")).dataset.tone = "info";
-  const events = historyOf(timeline);
-  if (!events.length) {
-    el(root, "p", "orbit-ui-empty orbit-trajectory-empty", t("No review history yet. Commits, votes and comments on this page appear here."));
-    return () => root.remove();
-  }
-  const { rounds, total, first } = roundsOf(events, timeline?.review?.round);
-  // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
-  const laneOf = event => event.lane ?? event.actor ?? "";
-  const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
-  const x = login => PAD + lanes.indexOf(login) * GAP, width = PAD + PAD_END + (lanes.length - 1) * GAP;
-  root.style.setProperty("--orbit-trajectory-graph", `${width}px`);
-  // Layout, newest first: a dashed rule names each round above its events once there is more than one.
-  const items = [], y = new Map();
-  let top = HEAD;
-  for (let index = events.length - 1; index >= 0; index--) {
-    if (total > first && (index === events.length - 1 || rounds[index] !== rounds[index + 1])) { items.push({ round: rounds[index], top }); top += RULE; }
-    items.push({ index, top }); y.set(index, top + ROW / 2); top += ROW;
-  }
-  const body = el(root, "div", "orbit-trajectory-body");
-  body.style.height = `${top}px`;
-  const graph = svg(body, "svg", { width, height: top, viewBox: `0 0 ${width} ${top}`, "aria-hidden": "true" }, "orbit-trajectory-graph");
-  const heads = el(body, "div", "orbit-trajectory-heads");
-  heads.style.height = `${HEAD}px`;
-  for (const login of lanes) {
-    const head = el(heads, "span", "orbit-trajectory-head");
-    head.style.left = `${x(login)}px`;
-    if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
-  }
-  legend(heads);
-  // Faint lane lines span each person's first to last event; the history line joins consecutive events.
-  const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
-  for (const login of lanes) {
-    const marks = events.map((event, index) => laneOf(event) === login ? y.get(index) : null).filter(value => value !== null);
-    if (marks.length > 1) tint(svg(graph, "line", { x1: x(login), y1: Math.min(...marks), x2: x(login), y2: Math.max(...marks) }, "orbit-trajectory-lane"), login);
-  }
-  for (let index = 1; index < events.length; index++) {
-    const older = events[index - 1], newer = events[index];
-    tint(svg(graph, "path", { d: edgePath(x(laneOf(older)), y.get(index - 1), x(laneOf(newer)), y.get(index)) }, `orbit-trajectory-edge${newer.unsynced ? " is-unsynced" : ""}`), laneOf(newer));
-  }
-  const nodes = new Map();
-  events.forEach((event, index) => {
-    const group = tint(svg(graph, "g", { transform: `translate(${x(laneOf(event))} ${y.get(index)})` }, "orbit-trajectory-node"), laneOf(event));
-    group.dataset.type = event.type; drawNode(group, event); nodes.set(index, group);
-  });
-  const context = { app, api, timeline, close: options.close }, rows = [];
-  for (const item of items) {
-    if (item.round !== undefined) {
-      const rule = el(body, "div", "orbit-trajectory-rule");
-      rule.style.top = `${item.top}px`; rule.style.height = `${RULE}px`;
-      el(rule, "span", "orbit-trajectory-rule-label", t("Round {n}", { n: item.round }));
-      continue;
-    }
-    const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
-    row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
-    row.dataset.type = event.type;
-    const who = el(row, "span", "orbit-trajectory-who");
-    if (event.unsynced) who.classList.add("is-empty");
-    else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
-    else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
-    const { action, hint, icon } = describe(row, event, context);
-    const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
-    when.title = exactTime(event.at);
-    if (Number.isFinite(event.at) && event.at > 0) when.setAttribute("datetime", new Date(event.at).toISOString());
-    // Every row keeps the cue's slot so times line up; rows that act show it on hover or focus.
-    const cue = el(row, "span", "orbit-trajectory-cue");
-    cue.setAttribute("aria-hidden", "true");
-    const node = nodes.get(item.index), active = on => node?.classList.toggle("is-active", on);
-    row.addEventListener("mouseenter", () => active(true));
-    row.addEventListener("mouseleave", () => active(false));
-    if (action) {
-      row.classList.add("is-action"); row.tabIndex = 0; row.setAttribute("role", "button");
-      setIcon(cue, icon);
-      el(row, "span", "orbit-trajectory-sr", ` · ${t(hint)}`);
-      let busy = false;
-      row.addEventListener("click", async () => {
-        if (busy) return;
-        busy = true; row.classList.remove("is-failed");
-        try {
-          const done = await action();
-          if (done) {
-            // A short confirmation replaces the time for a moment; the exact time stays in its tooltip.
-            when.textContent = t(done); row.classList.add("is-done");
-            const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
-            timers.add(timer);
-          }
-        } catch (error) { when.textContent = message(error); row.classList.add("is-failed"); }
-        finally { busy = false; }
-      });
-      row.addEventListener("focus", () => active(true));
-      row.addEventListener("blur", () => active(false));
-    }
-    rows.push(row);
-  }
-  // Arrow keys move between rows that act; Enter or Space acts.
-  body.addEventListener("keydown", event => {
-    const current = rows.indexOf(event.target);
-    if (current < 0) return;
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.target.click(); return; }
-    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    for (let index = current + step; index >= 0 && index < rows.length; index += step) if (rows[index].tabIndex === 0) { rows[index].focus(); break; }
-  });
-  return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
-}
-
-// ----- Trajectory dialog: the page with its state and next steps, the graph, links to the page and the decision. -----
-class TrajectoryModal extends Modal {
-  constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
-
-  onOpen() {
-    this.closed = false;
-    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal");
-    this.titleEl?.setText?.(t("Review trajectory"));
-    this.modalEl.setAttribute("aria-label", t("Review trajectory"));
-    this.contentEl.classList.add("orbit-trajectory-dialog");
-    this.hero = el(this.contentEl, "header", "orbit-ui-modal-hero orbit-trajectory-hero");
-    this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
-    this.status.setAttribute("role", "status"); this.status.hidden = true;
-    this.body = el(this.contentEl, "section", "orbit-trajectory-section");
-    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history…"));
-    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
-    const links = el(footer, "div", "orbit-review-steps");
-    el(footer, "span", "orbit-ui-spacer");
-    this.openPage = kitButton(links, "Open document", "file-text", ["quiet"]);
-    this.openPage.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
-    this.openDecision = kitButton(links, "Open review decision", "vote", ["quiet"]);
-    this.openDecision.hidden = true;
-    this.openDecision.addEventListener("click", () => { void this.attempt(async () => {
-      const id = this.row?.decisionId, decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api, board = this.app.plugins?.plugins?.["orbit-board"];
-      if (!id) return;
-      if (decisions?.version === 1 && typeof decisions.openDecision === "function") await decisions.openDecision(id);
-      else if (typeof board?.openDecision === "function") await board.openDecision(id);
-      else throw new Error("Enable Orbit Decisions to open this decision.");
-    }); });
-    // Live: review steps, journal records (votes, comments) and front matter edits of this page refresh it.
-    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
-    const workspace = this.app.workspace, cache = this.app.metadataCache;
-    this.refs = [
-      [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
-      [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
-      [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
-    ].filter(([, ref]) => ref);
-    void this.load();
-  }
-
-  async attempt(action) {
-    this.report("", "");
-    try { await action(); } catch (error) { this.report(message(error), "error"); }
-  }
-
-  report(text, tone) {
-    clearTimeout(this.statusTimer);
-    this.status.textContent = text || ""; this.status.hidden = !text; this.status.dataset.tone = tone || "info";
-    if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
-  }
-
-  async revealPage() {
-    const file = this.app.vault.getAbstractFileByPath(this.path);
-    if (!file || file.extension !== "md") throw new Error("This page is not available for review.");
-    this.close();
-    await this.app.workspace.getLeaf(false).openFile(file);
-  }
-
-  async load() {
-    const serial = ++this.serial, reviews = reviewsApi(this.app);
-    if (!reviews) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
-    let row, timeline;
-    try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
-    catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
-    if (this.closed || serial !== this.serial) return;
-    const key = JSON.stringify([row, timeline, language()]);
-    if (key === this.key) return;
-    this.key = key; this.row = row;
-    this.renderHero(row, timeline);
-    this.openDecision.hidden = !row?.decisionId;
-    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
-    const scroller = this.contentEl, scroll = scroller.scrollTop;
-    this.cleanup?.(); this.body.replaceChildren();
-    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
-    scroller.scrollTop = scroll;
-  }
-
-  renderHero(row, timeline) {
-    const api = identity(this.app);
-    this.hero.replaceChildren();
-    const page = el(this.hero, "button", "orbit-trajectory-page");
-    page.type = "button";
-    setIcon(el(page, "span", "orbit-review-glyph"), "file-text");
-    el(page, "span", "orbit-trajectory-page-title", row?.title || timeline?.title || titleOf(this.path));
-    page.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
-    const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta");
-    if (row) { stateChip(meta, row.state); roundChip(meta, row.round); }
-    for (const [label, people] of [["Reviewers", row?.reviewers || []], ["Authors", row?.authors || []]]) {
-      if (!people.length) continue;
-      const group = el(meta, "span", "orbit-review-people");
-      el(group, "span", "orbit-review-people-label", t(label));
-      for (const login of people) api?.renderPerson?.(group, login);
-    }
-    if (row?.updated) { const time = el(meta, "time", "", relativeTime(row.updated)); time.title = exactTime(row.updated); }
-    if (row?.next?.length) reviewSteps(this.hero, row, { app: this.app, small: false, report: (text, tone) => this.report(text, tone), onDone: () => this.load() });
-  }
-
-  onClose() {
-    this.closed = true;
-    clearTimeout(this.timer); clearTimeout(this.statusTimer);
-    for (const [source, ref] of this.refs || []) source?.offref?.(ref);
-    this.refs = [];
-    this.cleanup?.(); this.cleanup = null;
-    this.contentEl.replaceChildren();
-  }
-}
-
-async function openTrajectory(app, path) {
-  if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, path);
-  modal.open();
-  return modal;
-}
-
-module.exports = { openTrajectory, renderTrajectory, reviewsApi, reviewRows, reviewsByDecision, reviewSteps, performStep, stateChip, roundChip,
-  stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
-
-},
-"orbit-notify/src/feed.js": (module, exports) => {
-"use strict";
-// Git activity feed host. The Git reader and the classifier load lazily: if either fails, the feed reports
-// "unavailable" while reminders keep their banners. Git is read, never written.
-const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
-const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000;
-// A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
-const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
-const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0 });
-class ActivityFeed {
-  constructor({ app, delivery, current, parseYaml, clock = Date.now }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock });
-    this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
-  }
-  modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-collab-core/activity.js") }; }
-  root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
-  // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
-  // A run that only (re)set the cursor analyzed nothing, so for a short grace period it cannot vouch for reminders
-  // that Identity lists for the commits it skipped.
-  healthy(actor) {
-    return !this.disposed && this.status.state === "ok" && this.clock() >= this.status.freshUntil && this.status.actor === actor && Boolean(this.delivery.cursor(actor));
-  }
-  watch(onChange) {
-    const root = this.root();
-    if (!root || this.disposed) return () => {};
-    try { return this.modules().watchHead({ root, onChange }); }
-    catch (error) { this.status = { ...idle(this.status.actor), state: "unavailable", reason: error?.message || "Git activity is unavailable." }; return () => {}; }
-  }
-  run(actor, api, options = {}) {
-    if (!this.running) this.running = this.once(actor, api, options).finally(() => { this.running = null; });
-    return this.running;
-  }
-  allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
-  async once(actor, api, { force = false } = {}) {
-    if (this.disposed) return;
-    if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
-    if (!force && this.clock() < this.retryAt) return;
-    let git;
-    try {
-      const root = this.root();
-      if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const { GitHistory, gitBinary, planBatch, analyzeBatch } = this.modules();
-      const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
-      git = new GitHistory({ root, gitPath });
-      // The repository check runs once per root and Git binary; any failure repeats it.
-      if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
-      const cursor = this.delivery.cursor(actor), plan = await planBatch({ git, cursor: cursor?.head || null });
-      if (plan.action === "baseline") await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } });
-      else if (plan.action === "rewritten") {
-        await this.ingest(actor, api, { notices: [{ id: rowId(actor, "history-rewritten", cursor?.head || "", plan.head), kind: "notice", reason: "history-rewritten", base: cursor?.head || "", head: plan.head, at: this.clock() }],
-          cursor: { head: plan.head, at: this.clock() } });
-      } else if (plan.action === "analyze") await this.analyze(actor, api, git, analyzeBatch, plan.base, plan.head);
-      else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      const freshUntil = ["baseline", "rewritten"].includes(plan.action) ? this.clock() + GRACE : this.status.freshUntil || 0;
-      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil }; this.retryAt = 0;
-    } catch (error) { await this.fail(actor, api, error); }
-    finally { try { git?.dispose(); } catch { /* Already closed. */ } }
-  }
-  async analyze(actor, api, git, analyzeBatch, base, head) {
-    const batch = (from, to, limits) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
-      // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
-      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
-        packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) },
-      locate: id => api.comments?.location?.(id) ?? null, limits });
-    const whole = await batch(base, head, LIMITS);
-    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, cursor: { head, at: this.clock() } });
-    // Each part ends at a commit that descends from the previous end, so every part is a true net change and the
-    // saved cursor never passes an unanalyzed commit.
-    let from = base, rest = [...whole.tooLarge.commits];
-    while (from !== head) {
-      let budget = PART, part, to;
-      for (;;) {
-        to = await this.splitPoint(git, from, rest, budget, head);
-        part = await batch(from, to, budget === 1 ? UNLIMITED : LIMITS);
-        if (!part.tooLarge) break;
-        if (budget === 1) throw new Error("A commit is too large to analyze.");
-        budget = Math.max(1, Math.floor(budget / 2));
-      }
-      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, cursor: { head: to, at: this.clock() } });
-      const index = rest.indexOf(to); rest = index < 0 ? [] : rest.slice(index + 1); from = to;
-    }
-  }
-  async splitPoint(git, from, rest, budget, head) {
-    if (rest.length <= budget) return head;
-    for (let index = budget - 1; index < rest.length; index++) if (await git.isAncestor(from, rest[index])) return rest[index];
-    return head;
-  }
-  async ingest(actor, api, batch) {
-    if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
-    const result = await this.delivery.ingest(actor, { rows: [], notices: [], ...batch }, api);
-    if (result.status === "unavailable") throw new Error("Identity changed during Git analysis; the cursor was kept.");
-  }
-  // The cursor stays and the feed never rebaselines silently: it retries with backoff, and the third failure in a
-  // row adds one visible inbox notice.
-  async fail(actor, api, error) {
-    this.checked = "";
-    const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
-    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0 };
-    this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
-    if (failures !== 3 || this.disposed) return;
-    try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }
-    catch { /* The status line still shows the failure. */ }
-  }
-  dispose() { this.disposed = true; }
-}
-module.exports = { ActivityFeed };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt };
 
 },
 "orbit-collab-core/git-history.js": (module, exports) => {
@@ -7577,6 +8698,122 @@ function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
 module.exports = { GitHistory, gitBinary, watchHead };
 
 },
+"orbit-notify/src/excerpts.js": (module, exports) => {
+"use strict";
+// Inbox excerpts that render as the note does (R7): whole blocks around a row's lines, found again by their content keys,
+// and for an edit the words that changed, marked as highlights only where a mark cannot break the Markdown.
+const { normalize, excerptLines, displayLines, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
+const { resolveTarget, keyText } = __orbitUse("orbit-collab-core/reveal.js");
+const { diffKeys } = __orbitUse("orbit-collab-core/activity.js");
+const { plainText } = __orbitUse("orbit-collab-core/notifications.js");
+
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
+// Tokens: one CJK character, a word (letters and digits), a whitespace run, or one other character.
+const TOKEN = new RegExp(`[${CJK}]|[^\\s${CJK}\\p{P}\\p{S}]+|\\s+|[\\s\\S]`, "gu");
+// Blocks whose text a highlight could break: code, math, HTML, comments, front matter and indented code.
+const RAW = new Set(["code", "math", "html", "comment", "frontmatter", "indented"]);
+// Inline constructs a highlight must not touch: code spans, math, links and embeds, HTML tags, existing highlights,
+// footnote references, bare URLs and block IDs.
+const INLINE = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$/g, /(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g,
+  /<\/?[A-Za-z][^>]*>/g, /==[^=\n]+==/g, /\[\^[^\]]+\]/g, /https?:\/\/\S+/g, /\s\^[A-Za-z0-9-]+\s*$/gm];
+// What a line starts with that is structure, not text: list markers and checkboxes, headings, quotes, callout titles.
+const PREFIX = /^(?:\s*>\s?)*(?:\s*\[![^\]]*\][+-]?\s*)?\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+)?/;
+const MAX_TOKENS = 4000, MARK_SHARE = 0.7, REMOVED_CHARS = 120;
+
+const tokenize = text => text.match(TOKEN) || [];
+function spansOf(markdown) {
+  const spans = [];
+  for (const pattern of INLINE) for (const match of markdown.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+const lineMap = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+
+// The lines of `oldText` that the new lines start..end came from: kept lines map one to one, replaced lines to their
+// hunk's old lines, and a deletion next to the span counts as part of it. Null when every line is new.
+function oldSpan(oldText, newText, start, end) {
+  const a = oldText.split("\n").map(keyText), b = newText.split("\n").map(keyText), lines = [];
+  let ai = 0, bi = 0;
+  for (const h of [...diffKeys(a, b), { a0: a.length, a1: a.length, b0: b.length, b1: b.length }]) {
+    // Kept lines between hunks pair up one to one.
+    for (; bi < h.b0; bi++, ai++) if (bi >= start && bi <= end) lines.push(ai);
+    const touches = h.b1 > h.b0 ? h.b0 <= end && h.b1 - 1 >= start : h.b0 >= start && h.b0 <= end + 1;
+    if (touches) for (let old = h.a0; old < h.a1; old++) lines.push(old);
+    ai = h.a1; bi = h.b1;
+  }
+  const valid = lines.filter(line => line >= 0 && line < a.length);
+  return valid.length ? { start: Math.min(...valid), end: Math.max(...valid) } : null;
+}
+
+// Highlights the inserted runs of `next` (against `previous`) where that is safe, or says what was only removed.
+// Returns { markdown, removed } where removed is plain text for a struck-through line, or "".
+function markChanges(previous, next, types = []) {
+  if (previous === next) return { markdown: next, removed: "" };
+  const a = tokenize(previous), b = tokenize(next);
+  if (a.length > MAX_TOKENS || b.length > MAX_TOKENS) return { markdown: next, removed: "" };
+  const hunks = diffKeys(a, b), offsets = [0];
+  for (const token of b) offsets.push(offsets.at(-1) + token.length);
+  const inserted = hunks.filter(h => h.b1 > h.b0 && b.slice(h.b0, h.b1).join("").trim());
+  if (!inserted.length) {
+    const removed = hunks.map(h => a.slice(h.a0, h.a1).join("").trim()).filter(Boolean).join(" … ");
+    return { markdown: next, removed: removed ? plainText(removed, REMOVED_CHARS) : "" };
+  }
+  const visible = next.replace(/\s+/g, "").length, added = inserted.reduce((sum, h) => sum + b.slice(h.b0, h.b1).join("").replace(/\s+/g, "").length, 0);
+  if (RAW.size && types.some(type => RAW.has(type)) || !visible || added / visible > MARK_SHARE) return { markdown: next, removed: "" };
+  const unsafe = spansOf(next), starts = lineMap(next), marks = [];
+  for (const h of inserted) {
+    let from = offsets[h.b0];
+    const to = offsets[h.b1];
+    // A run never crosses a line or a table cell, so it splits at line breaks and pipes.
+    for (const piece of next.slice(from, to).split(/(\n|\|)/)) {
+      const pieceFrom = from; from += piece.length;
+      if (piece === "\n" || piece === "|" || !piece.trim()) continue;
+      let left = pieceFrom, right = pieceFrom + piece.length;
+      // Structure at a line start (a list marker, heading or quote) stays outside the mark.
+      const lineStart = starts[starts.findLastIndex(start => start <= left)], prefix = PREFIX.exec(next.slice(lineStart))?.[0].length || 0;
+      if (left < lineStart + prefix) left = lineStart + prefix;
+      while (left < right && /\s/.test(next[left])) left++;
+      while (right > left && /\s/.test(next[right - 1])) right--;
+      if (right <= left) continue;
+      const text = next.slice(left, right);
+      if (/[=\\]/.test(text) || next[left - 1] === "=" || next[right] === "=" || !/[^\p{P}\p{S}]/u.test(text)) continue;
+      if (unsafe.some(([start, end]) => start < right && left < end)) continue;
+      marks.push([left, right]);
+    }
+  }
+  let markdown = next;
+  for (const [left, right] of marks.sort((x, y) => y[0] - x[0])) markdown = `${markdown.slice(0, left)}==${markdown.slice(left, right)}==${markdown.slice(right)}`;
+  return { markdown, removed: "" };
+}
+
+// The excerpt of an edit: the block(s) at the row's lines as they are now, with what the sender changed since `oldText`
+// (the page at the row's base commit, or null when Git cannot supply it).
+function editExcerpt(newText, oldText, target) {
+  const text = normalize(newText), found = resolveTarget(text, target);
+  if (found.found === "top" && (target.lineKey || target.blockKey || target.line)) return null;
+  const now = excerptLines(text, found.line, found.endLine);
+  if (!now) return null;
+  if (typeof oldText !== "string") return { markdown: now.markdown, removed: "" };
+  const before = normalize(oldText), span = oldSpan(before, text, now.start, now.end);
+  if (!span) return { markdown: now.markdown, removed: "" };
+  const widened = widenLines(before, span.start, span.end) || span, lines = before.split("\n").slice(widened.start, widened.end + 1);
+  const previous = displayLines(lines, widened.types || []);
+  return markChanges(previous, now.markdown, [...now.types, ...(widened.types || [])]);
+}
+// The excerpt of a mention or other line: the whole block(s) there, found again by content.
+function lineExcerpt(newText, target) {
+  const text = normalize(newText), found = resolveTarget(text, target);
+  if (found.found === "top") return null;
+  return excerptLines(text, found.line, found.endLine)?.markdown || null;
+}
+// A scanned block's own text (a mention candidate's source) as display Markdown.
+function blockExcerpt(text) {
+  const source = normalize(text).replace(/\n+$/, ""), lines = source.split("\n");
+  return excerptLines(source, 0, lines.length - 1)?.markdown || null;
+}
+
+module.exports = { editExcerpt, lineExcerpt, blockExcerpt, markChanges, oldSpan, tokenize };
+
+},
 "orbit-collab-core/notifications.js": (module, exports) => {
 "use strict";
 
@@ -7584,7 +8821,7 @@ module.exports = { GitHistory, gitBinary, watchHead };
 // inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
-const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
 const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
@@ -7593,8 +8830,13 @@ const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
 const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+// `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+// Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
+const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 // Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
@@ -7621,6 +8863,7 @@ const REASONS = [
   ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
   ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
   ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
+  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
 ];
@@ -7640,11 +8883,16 @@ const REMINDERS = {
   "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
   vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
   draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
-  expired: [null, ["Decision {item} reached its deadline: close the vote", "Your decision reached its deadline: close the vote"]],
   "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
+  // The member whose change met yours; Orbit Sync names the other side of the conflict.
+  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
+  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
+  // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
+  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
 };
 const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
-const HEADLINE = ["kind", "reason", "line", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
+const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
 const NOTICES = {
   "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
   "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
@@ -7672,6 +8920,10 @@ const FIELDS = {
   paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
   // Edit sizes: lines another member added and removed on the page (numbers, never text).
   added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
+  // Where a row's lines are at head and the content keys that find them again after later edits (reveal.js digests,
+  // never text); rows stored before these fields existed load as they are.
+  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
 };
 const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
@@ -7716,7 +8968,7 @@ function migrateState(value) {
   return validateState(next);
 }
 function validRows(rows) {
-  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !["task", "decision", "document", "page"].includes(row.kind) || typeof row.targetId !== "string"
+  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
     || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
     || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
   return [...new Map(rows.map(row => [row.id, row])).values()];
@@ -7789,6 +9041,11 @@ function displayName(login, roster = [], agent = false) {
 }
 // The item a notification names: a title quoted and cut to about 40 characters ("「…」" in Chinese).
 const quote = title => t("“{title}”", { title: plainTitle(title, ITEM_CHARS) });
+// A time in the reader's language, as plain text (when a vote that ran past its deadline now ends).
+function dateText(iso) {
+  try { return new Intl.DateTimeFormat(language() === "en" ? "en" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
+  catch { return String(iso || "").slice(0, 10); }
+}
 // The sentence of an activity row: with item (the quoted title, or a marker the inbox replaces) it is the inbox headline;
 // without it, the banner body under a banner title that names the item. facts.outcome names a decision's result.
 function activityText(row, name, item = "", facts = {}) {
@@ -7803,8 +9060,12 @@ function reminderText(row, name, item = "", facts = {}) {
   const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
   // Older Identity builds sent comment mentions without a category; only those carry a sender.
   const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
-  if (!pair) return t(row.reason);
-  const [inline, body] = (row.sender || facts.sender) && pair[0] ? pair[0] : pair[1];
+  const personal = (row.sender || facts.sender) && pair?.[0];
+  // A decision reason may name when voting now ends: {date}, the row's due time.
+  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
+  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
+  if (!pair) return reason;
+  const [inline, body] = personal ? pair[0] : pair[1];
   return t(item ? inline : body, { name, item });
 }
 // One line of context after the action: due date, priority, review round, section, size or state, as plain text.
@@ -7994,7 +9255,1365 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };
+
+},
+"orbit-collab-core/reminders.js": (module, exports) => {
+"use strict";
+
+const { Modal } = require("obsidian");
+const { digest, mentions, archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+const clean = record => record && !Object.keys(record.conflicts || {}).length;
+const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const DAY = 86400000;
+const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
+const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
+const { decisionState } = __orbitUse("orbit-collab-core/core.js");
+const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+// Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
+// Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
+// of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
+// them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
+// few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
+const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
+const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
+const ENDED = "Voting has ended: open it to see the result";
+const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
+
+// Deterministic local inbox. Never sends watched note text to a network service.
+// Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
+// due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
+// unanswered deadline and deadline step are keyed by the deadline they concern.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
+  if (!actor) return [];
+  const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
+  const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
+  // Agent pages under review: reviewers act on pending and revised pages, the page's authors on requested changes.
+  const reviews = pages.filter(page => typeof page?.path === "string").map(page => ({ page, info: reviewState(page.frontmatter) })).filter(({ info }) => info);
+  const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
+  // A mention or request already turned into a task (sourceId) or a decision (taskId) is one to-do: the result's.
+  const converted = new Set([...tasks.map(r => r.values?.sourceId), ...decisions.map(r => r.values?.taskId)].filter(Boolean));
+  // A page's review decision is that review's vote: the page's review row is its one to-do. A page links it through
+  // orbit_review_decision; an approved or out-of-scope page is recognized by the decision's own shape.
+  const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
+  const reviewOptions = REVIEW_OPTIONS.map(option => option.id).join(",");
+  const reviewDecision = record => reviewDecisions.has(record.id) || (String(record.values.title || "").startsWith("审阅：")
+    && (record.values.options || []).map(option => option.id).join(",") === reviewOptions);
+  const add = (kind, record, reason, key, category, title = record.values.title, extra = {}) => rows.push({
+    id: digest(JSON.stringify([actor, ...key])), kind, targetId: record.id, reason, category,
+    title: title || t("Untitled"), sourcePath: record.source?.path || record.values.note || "", due: record.values.due || "", ...extra,
+  });
+  for (const record of tasks) {
+    if (!clean(record) || record.values.archived) continue;
+    const assigned = record.assignees || (record.values.assignee ? [record.values.assignee] : []);
+    if (!assigned.includes(actor)) continue;
+    // An agent page that names the reader as reviewer shows one review row, not a second document review.
+    if (record.source?.structure === "document" && record.values.documentReview && !reviewed.has(record.source.path)) add("task", record, "Document review pending", [record.id, "document-review"], "document-review");
+    if (["done", "canceled"].includes(record.values.status)) continue;
+    const candidate = ["mention", "request"].includes(record.nativeKind);
+    // Inherited paragraph candidates do not each repeat a document assignment.
+    if (candidate && (converted.has(record.id) || record.source?.structure !== "document" && assignedDocuments.has(record.source?.path))) continue;
+    const assignment = [record.id, "assignment"];
+    if (candidate) add("task", record, record.nativeKind === "request" ? "Decision requested" : "Mentioned or assigned", assignment, record.nativeKind === "request" ? "decision-request-candidate" : "mention-candidate");
+    else if (!record.values.due) add("task", record, "Deadline needs confirmation", assignment, "assignment");
+    else if (record.values.due <= dateKey(soon)) { const reason = record.values.due < today ? "Overdue" : "Due soon"; add("task", record, reason, [record.id, reason, record.values.due, today], "deadline"); }
+    else add("task", record, "Assigned to you", assignment, "assignment");
+  }
+  for (const record of decisions) {
+    // An archived decision is frozen: no vote, draft or deadline reminder until its owner restores it.
+    if (!clean(record) || record.archived || reviewDecision(record)) continue;
+    const value = record.values;
+    if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
+    if (value.status !== "open") continue;
+    // The tie-breaker is team.json's, else the owner; `due` is when voting ends (the effective deadline).
+    const state = decisionState(record, ballots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    const eligible = !value.eligible?.length || value.eligible.includes(actor);
+    if (state.phase === "ended") {
+      // One reminder per member and end (a new end after an edit is announced again).
+      if (state.waiting && breaker === actor) {
+        const tie = state.waiting === "tiebreak";
+        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
+          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
+      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
+        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
+      }
+      continue;
+    }
+    // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
+    if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (!eligible) continue;
+    const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
+    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
+    // A ballot that an edit of the definition made void, or that predates the latest edit, asks for a new look and vote:
+    // one reminder per edit.
+    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
+    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
+      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
+  }
+  for (const record of comments) {
+    if (!clean(record) || record.values.deleted || record.values.owner === actor || !mentions(record.values.text || "", members).includes(actor)) continue;
+    const decision = decisions.find(r => r.id === record.values.decisionId), task = tasks.find(r => r.id === record.values.taskId);
+    const document = record.values.documentId ? documentTopic(record) : null;
+    const topic = decision || task || document;
+    if (!clean(topic)) continue;
+    add(decision ? "decision" : document ? "document" : "task", topic, "Mentioned in a comment", [record.id, "comment-mention"], "comment-mention", topic.values.title,
+      { sender: record.values.owner, commentId: record.id });
+  }
+  for (const { page, info } of reviews) {
+    const title = page.path.split("/").at(-1).replace(/\.md$/i, ""), base = { kind: "page", targetId: page.path, title, sourcePath: page.path, due: "", review: info.state, round: info.round };
+    // The first round keeps the earlier reminder ID, so pages that waited before this change are not announced twice.
+    if (info.reviewers.includes(actor) && info.state === "pending") rows.push({ id: digest(JSON.stringify([actor, "page", page.path, ...(info.round > 1 ? [info.round] : [])])), reason: "Agent page waits for your review", category: "page-review", ...base });
+    else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base });
+    else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
+  }
+  return rows;
+}
+
+// One click, one place (the suite's navigation matrix): a page opens at its review banner, else its top; a mention at its
+// block; a document thread at its passage with the margin card; a task or decision in its details, scrolled to the comment
+// that the reminder is about. Every path resolves after the target is on screen, or throws a short user-facing message.
+const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
+const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
+const OPEN = { "orbit-board": ["openTask", "Enable Orbit Board to open this task."], "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."] };
+async function openDetails(app, id, targetId, options) {
+  const [method, missing] = OPEN[id], api = pluginApi(app, id);
+  if (typeof api?.[method] !== "function") throw new Error(t(missing));
+  return api[method](targetId, options);
+}
+// A page at its agent review banner (a callout on its first body line), else at its first line.
+async function revealPage(app, path, options) {
+  const file = app.vault.getAbstractFileByPath(path);
+  let line;
+  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => text.startsWith(REVIEW_MARKER)); if (index >= 0) line = index; }
+  catch { line = undefined; }
+  return revealInNote(app, { path, line }, options);
+}
+// A scanned block (a mention or request candidate's source): its block ID, else its content, else its recorded line.
+function revealSource(app, source, options) {
+  const text = typeof source.text === "string" ? source.text : "", first = text.split("\n").find(line => line.trim()) || "";
+  return revealInNote(app, { path: source.path, line: source.line, endLine: source.endLine, blockId: source.blockId || "", lineKey: first ? lineKey(first) : "", blockKey: text ? blockKey(text) : "" }, options);
+}
+// A document thread: Orbit Comments reveals the passage and opens its margin card; without that API the thread's proven
+// location (Identity's CommentsService) or, failing that, the recorded page still opens.
+async function revealThread(app, { topicId, commentId = "", comments = null, path = "", line } = {}, options) {
+  const api = pluginApi(app, "orbit-comments");
+  let failure = null;
+  if (typeof api?.reveal === "function") {
+    try { const result = await api.reveal({ topicId, commentId }); if (result?.ok !== false) return result; }
+    catch (error) { failure = error; }
+  }
+  let location = null;
+  try { location = comments?.location?.(topicId) || null; } catch { location = null; }
+  const at = location?.path || path;
+  if (!at) throw failure || new Error(t("Enable Orbit Comments to open this comment."));
+  if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
+  return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
+}
+// A reminder row (collectReminders, or Notify's own rows of the same shape) opened by the matrix. get(kind, id) reads the
+// journal; comments is Identity's CommentsService for the thread fallback.
+async function openReminderTarget(app, row, { get = () => null, comments = null } = {}) {
+  const extra = row.commentId ? { commentId: row.commentId } : undefined;
+  if (row.kind === "page") return revealPage(app, row.targetId);
+  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" });
+  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
+  if (row.kind === "task") {
+    let record = null; try { record = get("task", row.targetId); } catch { record = null; }
+    if (CANDIDATE_CATEGORIES.has(row.category)) {
+      if (!record?.source?.path) throw new Error(t("This mention is no longer available."));
+      return revealSource(app, record.source);
+    }
+    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path);
+    return openDetails(app, "orbit-board", row.targetId, extra);
+  }
+  throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
+}
+
+class ReminderService {
+  constructor(plugin) {
+    this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
+    this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
+  }
+  get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
+  async start() {
+    if (this.started || this.disposed) return;
+    const adapter = this.app.vault.adapter;
+    if (await adapter.exists(this.path)) {
+      const state = JSON.parse(await adapter.read(this.path));
+      if (state.schema !== 1 || ![state.shown, state.acknowledged].every(map => map && typeof map === "object" && !Array.isArray(map)
+        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error(t("Invalid local reminder receipts; preserve the file and review it before restarting Identity."));
+      this.state = state;
+    }
+    if (this.disposed) return;
+    this.started = true;
+    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
+      // Immediately replace stale actor/scope content, even if the next poll fails.
+      for (const modal of this.modals) modal.render();
+      this.schedule();
+    }));
+    // Review requests live in front matter, which can change before the workspace rescans the page.
+    const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
+    if (reviews) this.plugin.registerEvent(reviews);
+    this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
+    this.status = this.plugin.addStatusBarItem();
+    this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
+    this.plugin.registerDomEvent(this.status, "click", () => { void this.show().catch(error => this.plugin.notifyError(error)); });
+    this.plugin.registerDomEvent(this.status, "keydown", event => {
+      if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.plugin.notifyError(error)); }
+    });
+    this.schedule();
+  }
+  assertAvailable() {
+    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    if (this.plugin.settingsTrusted === false || this.plugin.workspaceService.scopeError || this.plugin.workspaceService.diagnostics.length || this.plugin.journal.errors().length) throw new Error(t("Resolve collaboration diagnostics before reading reminders."));
+  }
+  list() {
+    this.assertAvailable();
+    const api = this.plugin.api;
+    const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
+    const documentTopic = record => {
+      const root = api.get("comment", record.values.documentId);
+      if (!clean(root) || root.values.resolved) return null;
+      const doc = this.plugin.commentsService?.sourceFor(record.values, record.id);
+      if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
+      return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
+    };
+    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
+      team: api.team?.() || {} })
+      .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
+  }
+  // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
+  // a reminder. Only cached front matter is consulted, never file contents.
+  reviewPages() {
+    const workspace = this.plugin.workspaceService, cache = this.app.metadataCache, pages = [];
+    for (const doc of workspace.documents?.values?.() || []) {
+      const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? cache?.getFileCache?.(file)?.frontmatter : null;
+      if (frontmatter?.origin !== "agent" || frontmatter.status !== "review" || !Object.hasOwn(frontmatter, "orbit_reviewers")) continue;
+      if (this.app.vault.getAbstractFileByPath(path) !== file || !workspace.allowedSource(path) || archivedPath(path, this.app)) continue;
+      const keep = ["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"];
+      pages.push({ path, frontmatter: Object.fromEntries(keep.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
+    }
+    return pages;
+  }
+  schedule() {
+    if (this.disposed || !this.started) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
+      this.lastError = error.message;
+      this.status?.setText(t("Orbit reminders unavailable"));
+      this.status?.setAttribute("title", error.message);
+      for (const modal of this.modals) modal.render();
+    }); }, 500);
+  }
+  save() {
+    const operation = this.queue.then(async () => {
+      for (const name of ["shown", "acknowledged"]) this.state[name] = Object.fromEntries(Object.entries(this.state[name])
+        .filter(([, time]) => Date.now() - time < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
+      await this.app.vault.adapter.write(this.path, `${JSON.stringify(this.state, null, 2)}\n`);
+    });
+    this.queue = operation.catch(() => {}); return operation;
+  }
+  async refresh() {
+    const pending = this.list().filter(row => !row.acknowledged); this.lastError = "";
+    this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
+    for (const modal of this.modals) modal.render();
+    if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
+    const unseen = pending.filter(row => !this.state.shown[row.id]);
+    if (!unseen.length) return;
+    // Show a persistent local status, not a new popup on each synchronization cycle.
+    this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
+    const time = Date.now(); for (const row of unseen) this.state.shown[row.id] = time;
+    await this.save();
+  }
+  async acknowledge(id) {
+    const row = this.list().find(item => item.id === id);
+    if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
+    this.state.acknowledged[id] = Date.now(); await this.save(); this.schedule();
+    return { id, acknowledged: true, deviceLocal: true };
+  }
+  async open(row) {
+    const current = this.list().find(item => item.id === row.id);
+    if (!current) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+    if (current.kind === "page") {
+      // list() just rechecked the scope, the archive and the review front matter for this path.
+      const file = this.app.vault.getAbstractFileByPath(current.targetId);
+      if (!file || file.extension !== "md" || file.path !== current.targetId) throw new Error(t("This page is no longer available."));
+    }
+    // The matrix never opens a sidebar: a thread opens at its passage, a task or decision in its details.
+    await openReminderTarget(this.app, current, { get: (kind, id) => this.plugin.api.get(kind, id), comments: this.plugin.commentsService });
+  }
+  async show() {
+    // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.
+    if (this.disposed || !this.started) throw new Error(t("Local reminders are not ready."));
+    // Orbit Notify's sidebar inbox replaces the modal when it is enabled.
+    const notify = this.app.plugins?.plugins?.["orbit-notify"]?.api;
+    if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
+    const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
+  }
+  dispose() { this.disposed = true; clearTimeout(this.timer); for (const modal of [...this.modals]) modal.close(); this.status?.remove(); }
+}
+class ReminderModal extends Modal {
+  constructor(service) { super(service.app); this.service = service; }
+  onOpen() { this.render(); }
+  render() {
+    this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
+    this.contentEl.createEl("p", { text: t("Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.") });
+    let rows;
+    try { rows = this.service.list().filter(row => !row.acknowledged); }
+    catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
+    if (!rows.length) this.contentEl.createEl("p", { text: t("No pending reminders.") });
+    // Bound the DOM without marking hidden entries as read.
+    for (const row of rows.slice(0, 200)) {
+      const item = this.contentEl.createDiv({ cls: "orbit-reminder" });
+      item.createEl("h3", { text: row.title });
+      // A decision reason may name when voting now ends ({date}, the row's due time).
+      item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
+      const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
+      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
+        const button = item.createEl("button", { text: t(label) });
+        button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
+      }
+    }
+    if (rows.length > 200) this.contentEl.createEl("p", { text: t("Showing the first 200 reminders. Acknowledge reviewed items to see more.") });
+  }
+  onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
+}
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+
+},
+"orbit-collab-core/trajectory.js": (module, exports) => {
+"use strict";
+// Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
+// of a decision, and the Git-graph-like history that reviews and decisions share. A review trajectory is one reviewed
+// page's history from Identity's api.reviews.timeline(); a decision history is one decision's from decisionTimeline().
+// Contract (kept stable): openTrajectory(app, path) opens a page's review trajectory and resolves once it is shown;
+// renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
+// returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
+// opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
+// runs (Decisions adds the decision node variants). Only obsidian, i18n and core (the computed vote state) are
+// imported, so any plugin can bundle this module without the comment editor.
+const { Modal, setIcon } = require("obsidian");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { decisionState, voteDeadline, DECISION_FORMAT, EXTENSION_DAYS } = __orbitUse("orbit-collab-core/core.js");
+
+// Review states: chip label and tone, and the lane title on the Board.
+const REVIEW_STATES = Object.freeze({
+  pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
+  "changes-requested": Object.freeze({ label: "Changes requested", tone: "orange", lane: "Changes requested" }),
+  revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised · awaiting re-review" }),
+  approved: Object.freeze({ label: "Approved", tone: "green", lane: "Approved" }),
+});
+// Steps a person takes (api.reviews.transition targets), in button order: an author's revision report first, then the
+// verdicts; reopening an approved page usually lives in menus.
+const REVIEW_STEPS = Object.freeze({
+  revised: Object.freeze({ label: "Mark revised", icon: "file-check-2" }),
+  approved: Object.freeze({ label: "Approve", icon: "check" }),
+  "changes-requested": Object.freeze({ label: "Request changes", icon: "pencil-line" }),
+  pending: Object.freeze({ label: "Reopen review", icon: "rotate-ccw" }),
+});
+const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
+// Verdict options of a review decision (review-state.js OPTIONS) and the step each one performs.
+const VERDICT_STEPS = Object.freeze({ approve: "approved", revise: "changes-requested" });
+const VERDICT_LABELS = Object.freeze({ approve: "Approve", revise: "Request changes" });
+const VERDICT_TONES = Object.freeze({ approve: "green", revise: "orange" });
+
+function el(parent, tag, className = "", text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  parent.appendChild(node);
+  return node;
+}
+function identity(app) {
+  const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
+  return api?.version === 1 ? api : null;
+}
+function reviewsApi(app) {
+  const reviews = identity(app)?.reviews;
+  return reviews?.version === 1 ? reviews : null;
+}
+function reviewRows(app) {
+  try { return reviewsApi(app)?.list() || []; } catch { return []; }
+}
+// Review decisions: the decision each review page links through orbit_review_decision (front matter, read by Identity).
+function reviewsByDecision(app) {
+  return new Map(reviewRows(app).filter(row => row.decisionId).map(row => [row.decisionId, row]));
+}
+function memberName(api, login) {
+  if (!login) return t("Unknown");
+  try { return api?.getMembers?.().find(member => member.id === login)?.label || login; } catch { return login; }
+}
+function hueOf(api, login) {
+  try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
+}
+function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
+// Local copies of the discussion helpers keep this module light (Notify bundles it without discussion.js).
+function relativeTime(ms, now = Date.now()) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
+  if (size < 45) return t("Just now");
+  const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
+  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
+  catch { return new Date(ms).toLocaleString(); }
+}
+function exactTime(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
+  catch { return new Date(ms).toLocaleString(); }
+}
+function plain(text, limit = 140) {
+  return String(text || "").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+    .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
+
+// Highlighter chips: the review state and, from the second round on, the round.
+function stateChip(parent, state, className = "") {
+  const info = REVIEW_STATES[state];
+  const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
+  node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
+  return node;
+}
+function roundChip(parent, round, className = "") {
+  if (!(round > 1)) return null;
+  const node = el(parent, "span", `orbit-ui-chip orbit-review-round${className ? ` ${className}` : ""}`, t("Round {n}", { n: round }));
+  node.dataset.tone = "gray";
+  return node;
+}
+function kitButton(parent, label, icon, mods = []) {
+  const node = el(parent, "button", ["orbit-ui-btn", ...mods.map(mod => `mod-${mod}`)].join(" "));
+  node.type = "button";
+  if (icon) setIcon(el(node, "span", "orbit-review-glyph"), icon);
+  el(node, "span", "orbit-review-label", t(label));
+  return node;
+}
+function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
+function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
+
+// One review step through Identity, guarded by the state the caller displayed.
+async function performStep(app, row, to) {
+  const reviews = reviewsApi(app);
+  if (!reviews) throw new Error("Update and enable Orbit Identity first.");
+  return reviews.transition(row.path, to, { expected: row.state });
+}
+// Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
+// report(message, tone) receives the inline result, onDone runs after a successful step.
+function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
+  const group = el(parent, "div", "orbit-review-steps");
+  const shown = STEP_ORDER.filter(to => steps.includes(to));
+  shown.forEach((to, index) => {
+    const mods = [...(small ? ["small"] : []), index === 0 && to !== "pending" ? "primary" : "quiet"];
+    const control = kitButton(group, REVIEW_STEPS[to].label, REVIEW_STEPS[to].icon, mods);
+    control.dataset.step = to;
+    control.classList.toggle("orbit-review-approve", to === "approved");
+    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
+    control.addEventListener("click", async event => {
+      event.stopPropagation();
+      if (control.dataset.busy === "true") return;
+      const buttons = [...group.querySelectorAll("button")];
+      for (const node of buttons) node.disabled = true;
+      control.dataset.busy = "true"; control.setAttribute("aria-busy", "true");
+      report("", "");
+      try { await performStep(app, row, to); report(doneText(to), "success"); await onDone?.(to); }
+      catch (error) { report(message(error), "error"); }
+      finally { for (const node of buttons) node.disabled = false; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
+    });
+  });
+  group.hidden = !shown.length;
+  return group;
+}
+
+// ----- Trajectory: rows newest first, a lane per person, the page's history as one line across the lanes. -----
+const SVG = "http://www.w3.org/2000/svg";
+// Row height, round rule height, lane-head row height, lane spacing and the graph's side paddings (px). The first lane
+// sits half a 20px head in, so the lane heads start on the dialog's column edge; the end keeps room before the rows.
+const ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
+
+function svg(parent, tag, attributes = {}, className = "") {
+  const node = parent.ownerDocument.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+  if (className) node.setAttribute("class", className);
+  parent.appendChild(node);
+  return node;
+}
+
+// Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
+// commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
+// A decision's timeline is already in order.
+function historyOf(timeline) {
+  const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
+  if (timeline?.kind === "decision") return events;
+  const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [];
+  for (const event of events) {
+    if (event.type === "state" && commits.has(event.sha)) continue;
+    ordered.push(event);
+    if (event.type === "commit") ordered.push(...events.filter(other => other.type === "state" && other.sha && other.sha === event.sha));
+  }
+  const review = timeline?.review, last = ordered.findLast(event => event.type === "state");
+  if (review?.state && (last?.to || "") !== review.state) {
+    ordered.push({ type: "state", at: Math.max(Number(review.updated) || 0, ordered.at(-1)?.at || 0), actor: "", from: last?.to || "", to: review.state,
+      unsynced: true, lane: ordered.at(-1)?.actor || review.reviewers?.[0] || "" });
+  }
+  return ordered;
+}
+// Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
+// reopened review) starts the next one; in a decision, reopened voting does. Numbers end at the page's current round
+// when history was cut short.
+function roundsOf(events, current = 0, kind = "review") {
+  let round = 1;
+  const rounds = events.map(event => {
+    if (kind === "decision" ? event.type === "reopened" : event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
+    return round;
+  });
+  // The commit that recorded such a change opens the round with it.
+  events.forEach((event, index) => { if (index && event.type === "state" && events[index - 1].type === "commit" && events[index - 1].sha === event.sha) rounds[index - 1] = rounds[index]; });
+  const offset = Math.max(0, (Number(current) || 0) - round);
+  return { rounds: rounds.map(value => value + offset), total: round + offset, first: 1 + offset };
+}
+
+function edgePath(x1, y1, x2, y2) {
+  if (x1 === x2) return `M${x1} ${y1}V${y2}`;
+  // The line climbs its own lane and bends into the newer event's lane within the last row, like a branch merging.
+  const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
+  return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
+}
+// Decision history events (decisionTimeline): steps draw as squares (like the review decision's), edits as dots (like
+// commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
+const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
+  tiebreak: "tiebreak" });
+const DECISION_EDITS = new Set(["context", "definition", "settings", "links"]);
+
+// Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
+// speech glyph, computed clock and decision square.
+function drawNode(group, event) {
+  const mark = svg(group, "g", {}, "orbit-trajectory-mark");
+  if (event.type === "commit" && event.assisted) {
+    svg(mark, "circle", { r: 7.5 }, "orbit-trajectory-ring");
+    svg(mark, "path", { d: "M0 -4.6C.5 -1.4 1.4 -.5 4.6 0C1.4 .5 .5 1.4 0 4.6C-.5 1.4 -1.4 .5 -4.6 0C-1.4 -.5 -.5 -1.4 0 -4.6Z" }, "orbit-trajectory-spark");
+  } else if (event.type === "commit" || DECISION_EDITS.has(event.type)) svg(mark, "circle", { r: 5 }, "orbit-trajectory-dot").dataset.change = DECISION_EDITS.has(event.type) ? event.type : "";
+  else if (event.type === "state") {
+    svg(mark, "circle", { r: 8 }, `orbit-trajectory-state${event.unsynced ? " is-unsynced" : ""}`).dataset.state = event.to || "";
+    if (!event.unsynced) svg(mark, "circle", { r: 2.6 }, "orbit-trajectory-core");
+  } else if (event.type === "verdict" || event.type === "ballot") {
+    const choice = event.type === "ballot" ? event.change === "withdrawn" ? "withdrawn" : "ballot" : event.choice || "withdrawn";
+    svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 1.6, transform: "rotate(45)" }, "orbit-trajectory-diamond").dataset.choice = choice;
+  } else if (event.type === "comment") {
+    svg(mark, "circle", { r: 7 }, "orbit-trajectory-bubble");
+    for (const x of [-2.6, 0, 2.6]) svg(mark, "circle", { cx: x, cy: 0, r: 1 }, "orbit-trajectory-speech");
+  } else if (event.computed) {
+    svg(mark, "circle", { r: 6.5 }, "orbit-trajectory-clock");
+    svg(mark, "path", { d: "M0 -3.6V0H2.8" }, "orbit-trajectory-hand");
+  } else {
+    const square = svg(mark, "rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.2 }, "orbit-trajectory-square");
+    square.dataset.step = DECISION_STEPS[event.type] || event.step || ""; square.dataset.outcome = event.type === "decision" ? event.outcome || "" : "";
+    if (event.result) square.dataset.result = event.result;
+  }
+  return mark;
+}
+
+function outcomeChip(parent, choice) {
+  const node = el(parent, "span", "orbit-ui-chip", t(VERDICT_LABELS[choice] || choice));
+  node.dataset.tone = VERDICT_TONES[choice] || "gray";
+  return node;
+}
+function toneChip(parent, text, tone) {
+  const node = el(parent, "span", "orbit-ui-chip", text);
+  node.dataset.tone = tone;
+  return node;
+}
+
+// Decision history rows: what changed, field by field ("Question: A → B", "Options: +C −B", "Deadline: … → …").
+const DECISION_VERBS = Object.freeze({ created: "Created the decision", started: "Started voting", ended: "Ended voting", outcome: "Recorded the outcome",
+  reopened: "Reopened voting", archived: "Archived the decision", context: "Changed the context", definition: "Changed the vote", settings: "Changed the settings", links: "Changed the links" });
+const FIELD_LABELS = Object.freeze({ title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters",
+  quorum: "Quorum", closesAt: "Deadline", priority: "Priority", taskId: "Linked task", permission: "Permission", editors: "Editors", links: "Links" });
+const PRIORITY_NAMES = Object.freeze({ none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" });
+const PERMISSION_NAMES = Object.freeze({ team: "Team", participants: "Participants and editors", owner: "Owner only" });
+function shortText(value, limit = 40) {
+  const text = plain(value, limit + 1);
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+function peopleChange(api, from = [], to = [], everyone = false) {
+  const name = login => `@${memberName(api, login)}`;
+  if (everyone && (!from.length || !to.length)) return `${from.length ? from.map(name).join(" ") : t("All identified members")} → ${to.length ? to.map(name).join(" ") : t("All identified members")}`;
+  return [...to.filter(login => !from.includes(login)).map(login => `+${name(login)}`), ...from.filter(login => !to.includes(login)).map(login => `−${name(login)}`)].join(" ");
+}
+// Options by ID: a new ID is added, a missing one removed, a kept one with new wording reworded.
+function optionsChange(from = [], to = []) {
+  const before = new Map(from.map(item => [item.id, item.label])), after = new Map(to.map(item => [item.id, item.label])), parts = [];
+  for (const [id, label] of after) {
+    if (!before.has(id)) parts.push(`+${shortText(label, 24)}`);
+    else if (before.get(id) !== label) parts.push(`${shortText(before.get(id), 20)} → ${shortText(label, 20)}`);
+  }
+  for (const [id, label] of before) if (!after.has(id)) parts.push(`−${shortText(label, 24)}`);
+  return parts.join(" ");
+}
+function fieldValue(field, value, api) {
+  if (field === "title") return shortText(value) || "…";
+  if (field === "mode") return t(value === "multiple" ? "Multiple choices" : "Single choice");
+  if (field === "allowOther") return t(value ? "Yes" : "No");
+  if (field === "quorum") return value ? String(value) : t("No minimum");
+  if (field === "closesAt") return value ? exactTime(Date.parse(value)) : t("No deadline");
+  if (field === "priority") return t(PRIORITY_NAMES[value || "none"] || String(value));
+  if (field === "permission") return t(PERMISSION_NAMES[value || "team"] || String(value));
+  if (field === "taskId") {
+    if (!value) return t("None");
+    let title = "";
+    try { title = api?.get?.("task", value)?.values?.title || ""; } catch { title = ""; }
+    return shortText(title || t("Linked task unavailable"), 30);
+  }
+  return String(value ?? "");
+}
+function changeText(change, api) {
+  const field = t(FIELD_LABELS[change.field] || change.field);
+  if (change.field === "options") return t("{field}: {changes}", { field, changes: optionsChange(change.from, change.to) });
+  if (change.field === "eligible" || change.field === "editors") return t("{field}: {changes}", { field, changes: peopleChange(api, change.from, change.to, change.field === "eligible") });
+  if (change.field === "links") return t("{field}: {from} → {to}", { field, from: String(change.from?.length || 0), to: String(change.to?.length || 0) });
+  return t("{field}: {from} → {to}", { field, from: fieldValue(change.field, change.from, api), to: fieldValue(change.field, change.to, api) });
+}
+// Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
+// resolve to a short confirmation shown in place of the time.
+function describe(row, event, context) {
+  const { app, api, timeline, close } = context, what = el(row, "span", "orbit-trajectory-what");
+  const verb = text => el(what, "span", "orbit-trajectory-verb", text);
+  const decision = () => {
+    const id = timeline?.review?.decisionId;
+    return id ? async () => {
+      const decisions = app?.plugins?.plugins?.["orbit-decisions"]?.api, board = app?.plugins?.plugins?.["orbit-board"];
+      if (decisions?.version === 1 && typeof decisions.openDecision === "function") return void await decisions.openDecision(id);
+      if (typeof board?.openDecision === "function") return void await board.openDecision(id);
+      throw new Error("Enable Orbit Decisions to open this decision.");
+    } : null;
+  };
+  if (event.type === "commit") {
+    verb(t("Commit"));
+    el(what, "code", "orbit-trajectory-sha", String(event.sha || "").slice(0, 7));
+    if (event.assisted) el(what, "span", "orbit-ui-chip orbit-trajectory-agent", "Agent").dataset.tone = "purple";
+    el(what, "span", "orbit-trajectory-subject", event.subject || "");
+    const stats = el(what, "span", "orbit-trajectory-stats");
+    if (event.added) el(stats, "span", "is-added", `+${event.added}`);
+    if (event.removed) el(stats, "span", "is-removed", `−${event.removed}`);
+    stats.hidden = !event.added && !event.removed;
+    const clipboard = globalThis.navigator?.clipboard;
+    return { hint: "Copy the commit SHA", icon: "copy", action: event.sha && typeof clipboard?.writeText === "function" ? async () => { await clipboard.writeText(event.sha); return "Copied"; } : null };
+  }
+  if (event.type === "state") {
+    verb(t(event.unsynced ? "Current state" : "Status"));
+    if (event.from) { stateChip(what, event.from, "is-from"); el(what, "span", "orbit-trajectory-arrow", "→"); }
+    stateChip(what, event.to);
+    if (event.unsynced && !(timeline?.notes || []).length) el(what, "span", "orbit-trajectory-note", t("Not synced yet"));
+    return {};
+  }
+  if (event.type === "verdict") {
+    if (event.choice) { verb(t("Vote")); outcomeChip(what, event.choice); } else verb(t("Withdrew the vote"));
+    return { hint: "Open decision", icon: "chevron-right", action: decision() };
+  }
+  if (event.type === "decision") {
+    if (event.step === "closed") { verb(t("Closed the review decision")); if (event.outcome) outcomeChip(what, event.outcome); }
+    else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
+    return { hint: "Open decision", icon: "chevron-right", action: decision() };
+  }
+  // The tie-breaker's record. Computed steps: a deadline that nobody (or too few) had answered moving 3 days, and the
+  // end at the effective deadline with what it left (the result, a tie, or no result).
+  if (event.type === "tiebreak") { verb(t("Broke the tie: {option}", { option: shortText(event.label, 30) })); return {}; }
+  if (event.type === "extended") {
+    const steps = event.steps || [], date = exactTime(Date.parse(event.until)), quorum = event.reason === "quorum";
+    if (steps.length > 1) {
+      verb(t(quorum ? "Too few voters by the deadline: extended {count} times, to {date}" : "No votes by the deadline: extended {count} times, to {date}", { count: steps.length, date }));
+      // Each step's deadline and the one it moved to.
+      row.title = steps.map(item => `${exactTime(item.at)} → ${exactTime(Date.parse(item.until))}`).join("\n");
+    } else verb(t(quorum ? "Too few voters by the deadline: extended to {date}" : "No votes by the deadline: extended to {date}", { date }));
+    return {};
+  }
+  if (event.type === "deadline") {
+    verb(t("Voting ended at the deadline"));
+    if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    else if (event.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: event.name }), "orange");
+    else if (event.tied) toneChip(what, t("Tied"), "gray");
+    else if (event.waiting === "owner") toneChip(what, t(event.empty ? "No votes by the deadline" : "Too few voters by the deadline"), "orange");
+    return {};
+  }
+  if (Object.hasOwn(DECISION_STEPS, event.type)) {
+    verb(t(event.type === "created" && event.open ? "Created and started voting" : DECISION_VERBS[event.type]));
+    // The result: a single choice's outcome, or a multiple choice's final counts.
+    if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
+    return {};
+  }
+  if (DECISION_EDITS.has(event.type)) {
+    verb(t(DECISION_VERBS[event.type]));
+    el(what, "span", "orbit-trajectory-subject", event.type === "context" ? event.text || "…" : (event.changes || []).map(change => changeText(change, api)).join(" · "));
+    return {};
+  }
+  if (event.type === "ballot") {
+    verb(t(event.change === "withdrawn" ? "Withdrew the vote" : event.change === "changed" ? "Changed their vote" : "Vote"));
+    const labels = event.change === "withdrawn" ? [] : event.labels || [];
+    for (const label of labels.slice(0, 3)) toneChip(what, shortText(label, 24), "gray");
+    if (labels.length > 3) el(what, "span", "orbit-trajectory-note", `+${labels.length - 3}`);
+    return {};
+  }
+  verb(t(event.reply ? "Reply" : "Comment"));
+  el(what, "span", "orbit-trajectory-subject", plain(event.text) || "…");
+  if (event.resolved) el(what, "span", "orbit-ui-chip", t("Resolved")).dataset.tone = "green";
+  const comments = api?.comments;
+  return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
+}
+
+// Legend glyphs reuse the node shapes in a neutral color; the computed clock only when a row shows it.
+function legend(parent, kind = "review", computed = false) {
+  const list = el(parent, "div", "orbit-trajectory-legend");
+  const items = kind === "decision" ? [["Status change", { type: "created" }], ["Edit", { type: "context" }], ["Vote", { type: "ballot" }], ["Comment", { type: "comment" }],
+    ...(computed ? [["Computed", { type: "extended", computed: true }]] : [])]
+    : [["Commit", { type: "commit" }], ["Agent commit", { type: "commit", assisted: true }], ["Status change", { type: "state", to: "pending" }],
+      ["Vote", { type: "verdict", choice: "approve" }], ["Comment", { type: "comment" }], ["Decision", { type: "decision", step: "created" }]];
+  for (const [label, event] of items) {
+    const item = el(list, "span", "orbit-trajectory-legend-item");
+    const icon = svg(item, "svg", { width: 18, height: 18, viewBox: "-9 -9 18 18", "aria-hidden": "true" }, "orbit-trajectory-legend-glyph");
+    drawNode(svg(icon, "g", {}, "orbit-trajectory-node is-legend"), event);
+    el(item, "span", "", t(label));
+  }
+  return list;
+}
+
+// timeline: a review's (api.reviews.timeline) or a decision's (decisionTimeline, kind "decision").
+// options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
+function renderTrajectory(parent, timeline, options = {}) {
+  const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
+  const kind = timeline?.kind === "decision" ? "decision" : "review";
+  const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
+  root.dataset.kind = kind;
+  const notes = (timeline?.notes || []).filter(Boolean);
+  if (notes.length) el(root, "div", "orbit-ui-banner orbit-trajectory-notes", notes.map(note => t(note)).join(" ")).dataset.tone = "info";
+  const events = historyOf(timeline);
+  if (!events.length) {
+    el(root, "p", "orbit-ui-empty orbit-trajectory-empty", t(kind === "decision" ? "No history yet. Votes, comments and changes to this decision appear here."
+      : "No review history yet. Commits, votes and comments on this page appear here."));
+    return () => root.remove();
+  }
+  const { rounds, total, first } = roundsOf(events, timeline?.review?.round, kind);
+  // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
+  const laneOf = event => event.lane ?? event.actor ?? "";
+  const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
+  const x = login => PAD + lanes.indexOf(login) * GAP, width = PAD + PAD_END + (lanes.length - 1) * GAP;
+  root.style.setProperty("--orbit-trajectory-graph", `${width}px`);
+  // Layout, newest first: a dashed rule names each round above its events once there is more than one.
+  const items = [], y = new Map();
+  let top = HEAD;
+  for (let index = events.length - 1; index >= 0; index--) {
+    if (total > first && (index === events.length - 1 || rounds[index] !== rounds[index + 1])) { items.push({ round: rounds[index], top }); top += RULE; }
+    items.push({ index, top }); y.set(index, top + ROW / 2); top += ROW;
+  }
+  const body = el(root, "div", "orbit-trajectory-body");
+  body.style.height = `${top}px`;
+  const graph = svg(body, "svg", { width, height: top, viewBox: `0 0 ${width} ${top}`, "aria-hidden": "true" }, "orbit-trajectory-graph");
+  const heads = el(body, "div", "orbit-trajectory-heads");
+  heads.style.height = `${HEAD}px`;
+  for (const login of lanes) {
+    const head = el(heads, "span", "orbit-trajectory-head");
+    head.style.left = `${x(login)}px`;
+    if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
+  }
+  legend(heads, kind, events.some(event => event.computed));
+  // Faint lane lines span each person's first to last event; the history line joins consecutive events.
+  const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
+  for (const login of lanes) {
+    const marks = events.map((event, index) => laneOf(event) === login ? y.get(index) : null).filter(value => value !== null);
+    if (marks.length > 1) tint(svg(graph, "line", { x1: x(login), y1: Math.min(...marks), x2: x(login), y2: Math.max(...marks) }, "orbit-trajectory-lane"), login);
+  }
+  for (let index = 1; index < events.length; index++) {
+    const older = events[index - 1], newer = events[index];
+    tint(svg(graph, "path", { d: edgePath(x(laneOf(older)), y.get(index - 1), x(laneOf(newer)), y.get(index)) }, `orbit-trajectory-edge${newer.unsynced ? " is-unsynced" : ""}`), laneOf(newer));
+  }
+  const nodes = new Map();
+  events.forEach((event, index) => {
+    const group = tint(svg(graph, "g", { transform: `translate(${x(laneOf(event))} ${y.get(index)})` }, `orbit-trajectory-node${event.computed ? " is-computed" : ""}`), laneOf(event));
+    group.dataset.type = event.type; drawNode(group, event); nodes.set(index, group);
+  });
+  const context = { app, api, timeline, close: options.close }, rows = [];
+  for (const item of items) {
+    if (item.round !== undefined) {
+      const rule = el(body, "div", "orbit-trajectory-rule");
+      rule.style.top = `${item.top}px`; rule.style.height = `${RULE}px`;
+      el(rule, "span", "orbit-trajectory-rule-label", t("Round {n}", { n: item.round }));
+      continue;
+    }
+    const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
+    row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
+    row.dataset.type = event.type;
+    // A computed row (written by nobody) names no one.
+    if (event.computed) row.classList.add("is-computed");
+    const who = el(row, "span", "orbit-trajectory-who");
+    if (event.unsynced || event.computed) who.classList.add("is-empty");
+    else if (event.actor) { api?.renderPerson?.(who, event.actor); el(who, "span", "orbit-trajectory-name", memberName(api, event.actor)); }
+    else { el(who, "span", "orbit-person orbit-trajectory-unknown", "?"); el(who, "span", "orbit-trajectory-name", event.email || t("Unknown")); }
+    const { action, hint, icon } = describe(row, event, context);
+    const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
+    when.title = exactTime(event.at);
+    if (Number.isFinite(event.at) && event.at > 0) when.setAttribute("datetime", new Date(event.at).toISOString());
+    // Every row keeps the cue's slot so times line up; rows that act show it on hover or focus.
+    const cue = el(row, "span", "orbit-trajectory-cue");
+    cue.setAttribute("aria-hidden", "true");
+    const node = nodes.get(item.index), active = on => node?.classList.toggle("is-active", on);
+    row.addEventListener("mouseenter", () => active(true));
+    row.addEventListener("mouseleave", () => active(false));
+    if (action) {
+      row.classList.add("is-action"); row.tabIndex = 0; row.setAttribute("role", "button");
+      setIcon(cue, icon);
+      el(row, "span", "orbit-trajectory-sr", ` · ${t(hint)}`);
+      let busy = false;
+      row.addEventListener("click", async () => {
+        if (busy) return;
+        busy = true; row.classList.remove("is-failed");
+        try {
+          const done = await action();
+          if (done) {
+            // A short confirmation replaces the time for a moment; the exact time stays in its tooltip.
+            when.textContent = t(done); row.classList.add("is-done");
+            const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
+            timers.add(timer);
+          }
+        } catch (error) { when.textContent = message(error); row.classList.add("is-failed"); }
+        finally { busy = false; }
+      });
+      row.addEventListener("focus", () => active(true));
+      row.addEventListener("blur", () => active(false));
+    }
+    rows.push(row);
+  }
+  // Arrow keys move between rows that act; Enter or Space acts.
+  body.addEventListener("keydown", event => {
+    const current = rows.indexOf(event.target);
+    if (current < 0) return;
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.target.click(); return; }
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    for (let index = current + step; index >= 0 && index < rows.length; index += step) if (rows[index].tabIndex === 0) { rows[index].focus(); break; }
+  });
+  return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
+}
+
+// ----- Trajectory dialog: the page with its state and next steps, the graph, links to the page and the decision. -----
+class TrajectoryModal extends Modal {
+  constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
+
+  onOpen() {
+    this.closed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal");
+    this.titleEl?.setText?.(t("Review trajectory"));
+    this.modalEl.setAttribute("aria-label", t("Review trajectory"));
+    this.contentEl.classList.add("orbit-trajectory-dialog");
+    this.hero = el(this.contentEl, "header", "orbit-ui-modal-hero orbit-trajectory-hero");
+    this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
+    this.status.setAttribute("role", "status"); this.status.hidden = true;
+    this.body = el(this.contentEl, "section", "orbit-trajectory-section");
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history…"));
+    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
+    const links = el(footer, "div", "orbit-review-steps");
+    el(footer, "span", "orbit-ui-spacer");
+    this.openPage = kitButton(links, "Open document", "file-text", ["quiet"]);
+    this.openPage.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
+    this.openDecision = kitButton(links, "Open review decision", "vote", ["quiet"]);
+    this.openDecision.hidden = true;
+    this.openDecision.addEventListener("click", () => { void this.attempt(async () => {
+      const id = this.row?.decisionId, decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api, board = this.app.plugins?.plugins?.["orbit-board"];
+      if (!id) return;
+      if (decisions?.version === 1 && typeof decisions.openDecision === "function") await decisions.openDecision(id);
+      else if (typeof board?.openDecision === "function") await board.openDecision(id);
+      else throw new Error("Enable Orbit Decisions to open this decision.");
+    }); });
+    // Live: review steps, journal records (votes, comments) and front matter edits of this page refresh it.
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const workspace = this.app.workspace, cache = this.app.metadataCache;
+    this.refs = [
+      [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
+      [workspace, workspace?.on?.("orbit-collab:changed", schedule)],
+      [cache, cache?.on?.("changed", file => { if (file?.path === this.path) schedule(); })],
+    ].filter(([, ref]) => ref);
+    void this.load();
+  }
+
+  async attempt(action) {
+    this.report("", "");
+    try { await action(); } catch (error) { this.report(message(error), "error"); }
+  }
+
+  report(text, tone) {
+    clearTimeout(this.statusTimer);
+    this.status.textContent = text || ""; this.status.hidden = !text; this.status.dataset.tone = tone || "info";
+    if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
+  }
+
+  async revealPage() {
+    const file = this.app.vault.getAbstractFileByPath(this.path);
+    if (!file || file.extension !== "md") throw new Error("This page is not available for review.");
+    this.close();
+    await this.app.workspace.getLeaf(false).openFile(file);
+  }
+
+  async load() {
+    const serial = ++this.serial, reviews = reviewsApi(this.app);
+    if (!reviews) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
+    let row, timeline;
+    try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
+    catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
+    if (this.closed || serial !== this.serial) return;
+    const key = JSON.stringify([row, timeline, language()]);
+    if (key === this.key) return;
+    this.key = key; this.row = row;
+    this.renderHero(row, timeline);
+    this.openDecision.hidden = !row?.decisionId;
+    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
+    const scroller = this.contentEl, scroll = scroller.scrollTop;
+    this.cleanup?.(); this.body.replaceChildren();
+    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    scroller.scrollTop = scroll;
+  }
+
+  renderHero(row, timeline) {
+    const api = identity(this.app);
+    this.hero.replaceChildren();
+    const page = el(this.hero, "button", "orbit-trajectory-page");
+    page.type = "button";
+    setIcon(el(page, "span", "orbit-review-glyph"), "file-text");
+    el(page, "span", "orbit-trajectory-page-title", row?.title || timeline?.title || titleOf(this.path));
+    page.addEventListener("click", () => { void this.attempt(() => this.revealPage()); });
+    const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta");
+    if (row) { stateChip(meta, row.state); roundChip(meta, row.round); }
+    for (const [label, people] of [["Reviewers", row?.reviewers || []], ["Authors", row?.authors || []]]) {
+      if (!people.length) continue;
+      const group = el(meta, "span", "orbit-review-people");
+      el(group, "span", "orbit-review-people-label", t(label));
+      for (const login of people) api?.renderPerson?.(group, login);
+    }
+    if (row?.updated) { const time = el(meta, "time", "", relativeTime(row.updated)); time.title = exactTime(row.updated); }
+    if (row?.next?.length) reviewSteps(this.hero, row, { app: this.app, small: false, report: (text, tone) => this.report(text, tone), onDone: () => this.load() });
+  }
+
+  onClose() {
+    this.closed = true;
+    clearTimeout(this.timer); clearTimeout(this.statusTimer);
+    for (const [source, ref] of this.refs || []) source?.offref?.(ref);
+    this.refs = [];
+    this.cleanup?.(); this.cleanup = null;
+    this.contentEl.replaceChildren();
+  }
+}
+
+async function openTrajectory(app, path) {
+  if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
+  const modal = new TrajectoryModal(app, path);
+  modal.open();
+  return modal;
+}
+
+// ----- Decision history: one decision's journal history as a timeline for renderTrajectory. -----
+const DEFINITION_FIELDS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const SETTING_FIELDS = Object.freeze(["priority", "taskId", "permission", "editors"]);
+// Values that an optional field reads as when an event never wrote it.
+const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+const atOf = value => Date.parse(value || "") || 0;
+// A record's events in causal order (an event after its parents; equal depths by time), so events written in the same
+// millisecond keep their order.
+function inOrder(history) {
+  const events = [...(history || [])], byId = new Map(events.map(event => [event.id, event])), depth = new Map();
+  const depthOf = event => {
+    if (depth.has(event.id)) return depth.get(event.id);
+    let value = 0;
+    for (const parent of event.parents || []) if (byId.has(parent)) value = Math.max(value, depthOf(byId.get(parent)) + 1);
+    depth.set(event.id, value);
+    return value;
+  };
+  return events.sort((a, b) => depthOf(a) - depthOf(b) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+}
+const optionLabel = (definition, choice) => choice === "other" ? t("Other") : definition?.options?.find(item => item.id === choice)?.label || t("Unavailable option");
+
+// { kind: "decision", id, title, decision, events, lanes, notes, state, status }. Events, oldest first: created {open},
+// started, ended {result: "outcome" | "counts", label | counts, text}, outcome (an outcome recorded or changed after
+// closing), reopened, definition {changes: [{field, from, to}]} (format 2 edits), context {text}, settings {changes},
+// links {changes}, ballot {change: cast | changed | withdrawn, choices, labels}, comment {id, text, reply, resolved},
+// tiebreak {choice, label} (the tie-breaker's record) and archived; each with `at` (ms) and `actor`. Computed steps
+// (`computed`, no actor, on the lane of the event before them) come from the vote's computed state (`state`, core
+// decisionState), which nothing writes: extended {until, reason: "empty" | "quorum", steps: [{at, until}]} for the
+// deadline steps nobody or too few had answered by (consecutive steps for the same reason fold into one row at the
+// first, `until` the last step's), and deadline {label | counts | tied, waiting, empty, name} where a vote still open
+// at its effective deadline ended. `status` is the dialog's chip (decisionStatus). Lanes: the owner first, then voters
+// and commenters as they appear. A packed decision is loaded first. Labels follow the definition each event saw.
+async function decisionTimeline(api, id) {
+  if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
+  const notes = [];
+  try { if (typeof api.isCold === "function" && api.isCold("decision", id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] }); }
+  catch (error) { notes.push(error instanceof Error ? error.message : String(error || "")); }
+  const decision = api.get("decision", id);
+  if (!decision) throw new Error("Decision unavailable.");
+  const ballots = (api.list?.("ballot") || []).filter(record => record.values?.decisionId === id || String(record.id).startsWith(`${id}--`));
+  // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
+  const ballotAt = (record, at) => {
+    let state = null;
+    for (const event of inOrder(record.history)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    return state;
+  };
+  const resultOf = (definition, at) => {
+    if (definition.outcome) return { result: "outcome", label: optionLabel(definition, definition.outcome) };
+    if (definition.mode !== "multiple") return {};
+    const counts = new Map((definition.options || []).map(item => [item.id, 0]));
+    if (definition.allowOther) counts.set("other", 0);
+    for (const record of ballots) {
+      const state = ballotAt(record, at);
+      if (state && !state.withdrawn) for (const choice of state.choices || []) if (counts.has(choice)) counts.set(choice, counts.get(choice) + 1);
+    }
+    return { result: "counts", counts: [...counts].map(([choice, count]) => ({ label: optionLabel(definition, choice), count })).sort((a, b) => b.count - a.count) };
+  };
+  const events = [], snapshots = [];
+  let values = null;
+  for (const event of inOrder(decision.history)) {
+    const patch = event.patch || {}, at = atOf(event.at), actor = event.actor || "";
+    if (!values) {
+      values = { ...patch }; snapshots.push([at, values]);
+      events.push({ type: "created", at, actor, open: patch.status === "open" });
+      continue;
+    }
+    const before = values, prior = field => before[field] ?? FIELD_DEFAULTS[field];
+    const changed = field => Object.hasOwn(patch, field) && stable(patch[field]) !== stable(prior(field));
+    values = { ...before, ...patch }; snapshots.push([at, values]);
+    const closing =changed("status") && values.status === "closed", recorded = changed("outcome") && values.status === "closed" && Boolean(values.outcome);
+    if (changed("status")) {
+      if (values.status === "open") events.push({ type: before.status === "closed" ? "reopened" : "started", at, actor });
+      else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, at) });
+    } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, at) });
+    // A rationale written with the closing step explains the outcome; any other is the vote's context.
+    if (changed("rationale")) {
+      if ((closing || recorded) && values.rationale) events.at(-1).text = shortText(values.rationale, 60);
+      else if (!closing && !recorded) events.push({ type: "context", at, actor, text: shortText(values.rationale, 80) || t("Cleared") });
+    }
+    const definition = DEFINITION_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
+    if (definition.length) events.push({ type: "definition", at, actor, changes: definition });
+    const settings = SETTING_FIELDS.filter(changed).map(field => ({ field, from: prior(field), to: values[field] }));
+    if (settings.length) events.push({ type: "settings", at, actor, changes: settings });
+    if (changed("links")) events.push({ type: "links", at, actor, changes: [{ field: "links", from: prior("links"), to: values.links || [] }] });
+  }
+  const definitionAt = at => { let found = snapshots[0]?.[1] || decision.values; for (const [when, snapshot] of snapshots) { if (when > at) break; found = snapshot; } return found; };
+  for (const record of ballots) {
+    let previous = null;
+    for (const event of inOrder(record.history)) {
+      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
+      if (!same) {
+        const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);
+        events.push({ type: "ballot", at, actor: event.actor || record.values?.owner || "", change, choices: state.withdrawn ? [] : [...(state.choices || [])],
+          labels: state.withdrawn ? [] : (state.choices || []).map(choice => optionLabel(definition, choice)) });
+      }
+      previous = state;
+    }
+  }
+  const comments = (api.list?.("comment") || []).filter(record => record.values?.decisionId === id), byId = new Map(comments.map(record => [record.id, record]));
+  for (const record of comments) {
+    if (record.values.deleted) continue;
+    let root = record;
+    for (let depth = 0; root.values.parentId && byId.has(root.values.parentId) && depth < 50; depth++) root = byId.get(root.values.parentId);
+    const first = inOrder(record.history)[0];
+    events.push({ type: "comment", at: atOf(first?.at), actor: record.values.owner || first?.actor || "", id: record.id, reply: Boolean(record.values.parentId),
+      text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
+  }
+  if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
+  // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
+  const tiebreak = decision.tiebreak;
+  if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
+  // The computed vote: under decision format 2 each deadline step that nobody or too few had answered by moves the
+  // deadline 3 days (its reason as voteDeadline gives it at that step), and a vote still open at its effective deadline
+  // ends there. A conflicted record has no computed result.
+  let team = null, state = null;
+  try { team = typeof api.team === "function" ? api.team() || null : null; } catch { team = null; }
+  try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
+  if (state && !state.conflicted) {
+    const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
+    for (let index = 0; index < state.extensions && Number.isFinite(first); index++) {
+      const at = first + index * step, until = new Date(at + step).toISOString();
+      events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
+        reason: voteDeadline(decision, ballots, DECISION_FORMAT, at).unanswered || state.unanswered });
+    }
+    if (state.phase === "ended") {
+      const result = state.result || {}, end = { type: "deadline", computed: true, at: Date.parse(state.deadline), actor: "", waiting: state.waiting, empty: Boolean(result.empty) };
+      if (state.decidedBy === "votes" && result.kind === "multiple") {
+        const order = [...(current.options || []).map(item => item.id), ...(current.allowOther ? ["other"] : [])];
+        end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
+      } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
+      else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
+      events.push(end);
+    }
+  }
+  events.sort((a, b) => a.at - b.at);
+  // Consecutive steps for the same reason (no other row between them) fold into one row at the first step.
+  for (let index = events.length - 1; index > 0; index--) {
+    const before = events[index - 1], event = events[index];
+    if (event.type !== "extended" || before.type !== "extended" || before.reason !== event.reason) continue;
+    before.steps.push(...event.steps); before.until = event.until; events.splice(index, 1);
+  }
+  // A computed step stays on the lane of the event before it, so it adds no lane of its own.
+  events.forEach((event, index) => { if (event.computed) event.lane = index ? events[index - 1].lane ?? events[index - 1].actor ?? "" : decision.values?.owner || ""; });
+  const lanes = [...new Set([decision.values?.owner, ...events.map(event => event.actor)].filter(Boolean))];
+  return { kind: "decision", id, title: decision.values?.title || "", decision, events, lanes, notes, state,
+    status: decisionStatus(decision, state, team, login => memberName(api, login)) };
+}
+
+// The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
+// Voting (投票中), Tied, waiting for the tie-breaker (平票，等待 {name} 拍板) or Closed (已结束: ended at its effective
+// deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
+function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
+  const values = decision?.values || {};
+  if (decision?.archived) return { label: t("Archived"), tone: "gray" };
+  if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
+  const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
+  if (phase === "draft") return { label: t("Draft"), tone: "gray" };
+  if (phase === "voting") return { label: t("Voting"), tone: "accent" };
+  if (state?.waiting === "tiebreak") return { label: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || values.owner) }), tone: "orange" };
+  return { label: t("Closed"), tone: "green" };
+}
+
+// ----- Decision history dialog: the question with its status, result and owner, the graph, links to the decision. -----
+class DecisionHistoryModal extends Modal {
+  // fromDialog: opened from the decision's own dialog, which stays open underneath (no second copy of it).
+  constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.serial = 0; this.closed = false; }
+
+  onOpen() {
+    this.closed = false;
+    this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal", "orbit-decision-history-modal");
+    this.titleEl?.setText?.(t("Change history"));
+    this.modalEl.setAttribute("aria-label", t("Change history"));
+    this.contentEl.classList.add("orbit-trajectory-dialog");
+    this.hero = el(this.contentEl, "header", "orbit-ui-modal-hero orbit-trajectory-hero");
+    this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
+    this.status.setAttribute("role", "status"); this.status.hidden = true;
+    this.body = el(this.contentEl, "section", "orbit-trajectory-section");
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading history…"));
+    const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
+    const links = el(footer, "div", "orbit-review-steps");
+    el(footer, "span", "orbit-ui-spacer");
+    this.openSource = kitButton(links, "Open source", "file-text", ["quiet"]);
+    this.openSource.hidden = true;
+    this.openSource.addEventListener("click", () => { void this.attempt(() => this.revealSource()); });
+    this.openDecision = kitButton(links, "Open decision", "vote", ["quiet"]);
+    this.openDecision.hidden = this.fromDialog;
+    this.openDecision.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
+    // Live: new ballots, comments and steps refresh it in place.
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const workspace = this.app.workspace;
+    this.refs = ["orbit-collab:changed", "orbit-language:changed"].map(name => [workspace, workspace?.on?.(name, schedule)]).filter(([, ref]) => ref);
+    void this.findSource();
+    void this.load();
+  }
+
+  decisions() { const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api; return api?.version === 1 ? api : null; }
+  async findSource() {
+    try { this.found = (await this.decisions()?.locate?.(this.id)) || null; } catch { this.found = null; }
+    if (!this.closed) this.openSource.hidden = !this.found;
+  }
+  async revealSource() {
+    const file = this.found && this.app.vault.getAbstractFileByPath(this.found.path);
+    if (!file) throw new Error("This decision is not in any note yet.");
+    this.close();
+    await this.app.workspace.getLeaf(false).openFile(file, this.found.line > 0 ? { eState: { line: this.found.line } } : {});
+  }
+  async showDecision() {
+    // From the decision's dialog, closing returns to it.
+    if (this.fromDialog) { this.close(); return; }
+    const decisions = this.decisions(), board = this.app.plugins?.plugins?.["orbit-board"];
+    if (typeof decisions?.openDecision === "function") { this.close(); await decisions.openDecision(this.id); return; }
+    if (typeof board?.openDecision === "function") { this.close(); await board.openDecision(this.id); return; }
+    throw new Error("Enable Orbit Decisions to open this decision.");
+  }
+  async attempt(action) {
+    this.report("", "");
+    try { await action(); } catch (error) { this.report(message(error), "error"); }
+  }
+  report(text, tone) {
+    clearTimeout(this.statusTimer);
+    this.status.textContent = text || ""; this.status.hidden = !text; this.status.dataset.tone = tone || "info";
+    if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
+  }
+
+  async load() {
+    const serial = ++this.serial, api = identity(this.app);
+    if (!api) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
+    let timeline;
+    try { timeline = await decisionTimeline(api, this.id); }
+    catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
+    if (this.closed || serial !== this.serial) return;
+    // The computed vote changes at its effective deadline without any write: load again then.
+    clearTimeout(this.deadlineTimer);
+    const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") - Date.now() : NaN;
+    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
+    const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
+    if (key === this.key) return;
+    this.key = key;
+    this.renderHero(timeline);
+    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
+    const scroller = this.contentEl, scroll = scroller.scrollTop;
+    this.cleanup?.(); this.body.replaceChildren();
+    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    scroller.scrollTop = scroll;
+  }
+
+  renderHero(timeline) {
+    const api = identity(this.app), decision = timeline.decision, values = decision.values || {};
+    this.hero.replaceChildren();
+    const question = el(this.hero, "button", "orbit-trajectory-page");
+    question.type = "button";
+    setIcon(el(question, "span", "orbit-review-glyph"), "vote");
+    el(question, "span", "orbit-trajectory-page-title", plain(values.title, 300) || t("Decision"));
+    question.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
+    const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta"), status = timeline.status || decisionStatus(decision);
+    toneChip(meta, status.label, status.tone);
+    // The result: the owner's outcome, or the computed one of a vote that ended at its deadline.
+    const outcome = timeline.state ? timeline.state.outcome : values.status === "closed" ? values.outcome : "";
+    if (outcome) toneChip(meta, t("Outcome: {label}", { label: shortText(optionLabel(values, outcome), 30) }), "green");
+    if (values.owner) {
+      const group = el(meta, "span", "orbit-review-people");
+      el(group, "span", "orbit-review-people-label", t("Owner"));
+      api?.renderPerson?.(group, values.owner);
+    }
+    // The last recorded change (computed steps are nobody's).
+    const last = timeline.events.findLast(event => !event.computed)?.at;
+    if (last) { const time = el(meta, "time", "", relativeTime(last)); time.title = exactTime(last); }
+  }
+
+  onClose() {
+    this.closed = true;
+    clearTimeout(this.timer); clearTimeout(this.statusTimer); clearTimeout(this.deadlineTimer);
+    for (const [source, ref] of this.refs || []) source?.offref?.(ref);
+    this.refs = [];
+    this.cleanup?.(); this.cleanup = null;
+    this.contentEl.replaceChildren();
+  }
+}
+
+// Opens a decision's change history and resolves with the dialog. A review decision's history is its page's review
+// trajectory (openTrajectory); callers choose.
+async function openDecisionHistory(app, id, options = {}) {
+  if (typeof id !== "string" || !id) throw new Error("Decision unavailable.");
+  const modal = new DecisionHistoryModal(app, id, options);
+  modal.open();
+  return modal;
+}
+
+module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows, reviewsByDecision, reviewSteps,
+  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS };
+
+},
+"orbit-notify/src/feed.js": (module, exports) => {
+"use strict";
+// Git activity feed host. The Git reader and the classifier load lazily: if either fails, the feed reports
+// "unavailable" while reminders keep their banners. Git is read, never written.
+const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
+const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000;
+// A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
+const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
+const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0 });
+class ActivityFeed {
+  constructor({ app, delivery, current, parseYaml, clock = Date.now }) {
+    Object.assign(this, { app, delivery, current, parseYaml, clock });
+    this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
+  }
+  modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-collab-core/activity.js") }; }
+  root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
+  // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
+  // A run that only (re)set the cursor analyzed nothing, so for a short grace period it cannot vouch for reminders
+  // that Identity lists for the commits it skipped.
+  healthy(actor) {
+    return !this.disposed && this.status.state === "ok" && this.clock() >= this.status.freshUntil && this.status.actor === actor && Boolean(this.delivery.cursor(actor));
+  }
+  watch(onChange) {
+    const root = this.root();
+    if (!root || this.disposed) return () => {};
+    try { return this.modules().watchHead({ root, onChange }); }
+    catch (error) { this.status = { ...idle(this.status.actor), state: "unavailable", reason: error?.message || "Git activity is unavailable." }; return () => {}; }
+  }
+  run(actor, api, options = {}) {
+    if (!this.running) this.running = this.once(actor, api, options).finally(() => { this.running = null; });
+    return this.running;
+  }
+  allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
+  async once(actor, api, { force = false } = {}) {
+    if (this.disposed) return;
+    if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
+    if (!force && this.clock() < this.retryAt) return;
+    let git;
+    try {
+      const root = this.root();
+      if (!root) throw new Error("Git activity needs a desktop vault folder.");
+      const { GitHistory, gitBinary, planBatch, analyzeBatch } = this.modules();
+      const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
+      git = new GitHistory({ root, gitPath });
+      // The repository check runs once per root and Git binary; any failure repeats it.
+      if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
+      const cursor = this.delivery.cursor(actor), plan = await planBatch({ git, cursor: cursor?.head || null });
+      if (plan.action === "baseline") await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } });
+      else if (plan.action === "rewritten") {
+        await this.ingest(actor, api, { notices: [{ id: rowId(actor, "history-rewritten", cursor?.head || "", plan.head), kind: "notice", reason: "history-rewritten", base: cursor?.head || "", head: plan.head, at: this.clock() }],
+          cursor: { head: plan.head, at: this.clock() } });
+      } else if (plan.action === "analyze") await this.analyze(actor, api, git, analyzeBatch, plan.base, plan.head);
+      else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
+      const freshUntil = ["baseline", "rewritten"].includes(plan.action) ? this.clock() + GRACE : this.status.freshUntil || 0;
+      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil }; this.retryAt = 0;
+    } catch (error) { await this.fail(actor, api, error); }
+    finally { try { git?.dispose(); } catch { /* Already closed. */ } }
+  }
+  async analyze(actor, api, git, analyzeBatch, base, head) {
+    const batch = (from, to, limits) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
+      // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
+      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
+        packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) },
+      locate: id => api.comments?.location?.(id) ?? null, limits });
+    const whole = await batch(base, head, LIMITS);
+    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, cursor: { head, at: this.clock() } });
+    // Each part ends at a commit that descends from the previous end, so every part is a true net change and the
+    // saved cursor never passes an unanalyzed commit.
+    let from = base, rest = [...whole.tooLarge.commits];
+    while (from !== head) {
+      let budget = PART, part, to;
+      for (;;) {
+        to = await this.splitPoint(git, from, rest, budget, head);
+        part = await batch(from, to, budget === 1 ? UNLIMITED : LIMITS);
+        if (!part.tooLarge) break;
+        if (budget === 1) throw new Error("A commit is too large to analyze.");
+        budget = Math.max(1, Math.floor(budget / 2));
+      }
+      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, cursor: { head: to, at: this.clock() } });
+      const index = rest.indexOf(to); rest = index < 0 ? [] : rest.slice(index + 1); from = to;
+    }
+  }
+  async splitPoint(git, from, rest, budget, head) {
+    if (rest.length <= budget) return head;
+    for (let index = budget - 1; index < rest.length; index++) if (await git.isAncestor(from, rest[index])) return rest[index];
+    return head;
+  }
+  async ingest(actor, api, batch) {
+    if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
+    const result = await this.delivery.ingest(actor, { rows: [], notices: [], ...batch }, api);
+    if (result.status === "unavailable") throw new Error("Identity changed during Git analysis; the cursor was kept.");
+  }
+  // The cursor stays and the feed never rebaselines silently: it retries with backoff, and the third failure in a
+  // row adds one visible inbox notice.
+  async fail(actor, api, error) {
+    this.checked = "";
+    const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
+    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0 };
+    this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
+    if (failures !== 3 || this.disposed) return;
+    try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }
+    catch { /* The status line still shows the failure. */ }
+  }
+  dispose() { this.disposed = true; }
+}
+module.exports = { ActivityFeed };
 
 },
 "orbit-collab-core/native-notification.js": (module, exports) => {

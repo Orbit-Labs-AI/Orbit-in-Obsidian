@@ -2,11 +2,14 @@
 
 // Activity rows for Orbit Notify (Orbit-Tools/docs/orbit-notifications-design.md, sections 3 and 4): the net change from
 // base to head made by other members, classified for one reader. Rows hold kinds, logins, paths, lines, IDs and times, never text.
-const { validLogin, validateFields, ROOT, LEGACY_ROOT } = require("./core");
+const { validLogin, validateFields, ROOT, LEGACY_ROOT, RECHECK_FIELDS } = require("./core");
 const { STORE, digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
 const { isPersonalTaskPath, parsePersonalTasks } = require("./personal-tasks");
+const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
+// Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
+const { contentKeys } = require("./reveal");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -23,6 +26,11 @@ const MAX_EVENT = 65536, CHUNK = 100, MAX_EDITS = 1000, SIMILAR = 0.8;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
+// Key-order-independent JSON, to tell a changed field value from a repeated one.
+const stable = value => Array.isArray(value) ? `[${value.map(stable).join(",")}]` : plain(value) ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value);
+// The review decision of an agent page, recognized by its shape (as in reminders.js): its page review is its notice.
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(option => option.id).join(",");
+const reviewDecision = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
 const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
 // Missing Git, a disposed reader or a refused spawn fail the whole batch, so Notify keeps its cursor.
@@ -210,6 +218,23 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     }
     return found.sort(byTime);
   };
+  // The record as the event's ancestors left it, applied parents first: times can tie, or differ between devices.
+  const priorOf = (event, kind, id) => {
+    const found = ancestors(event, kind, id), inside = new Set(found.map(item => item.id)), waiting = new Map(), children = new Map(), prior = {};
+    for (const item of found) {
+      const parents = (item.parents || []).filter(parent => inside.has(parent));
+      waiting.set(item.id, parents.length);
+      for (const parent of parents) { if (!children.has(parent)) children.set(parent, []); children.get(parent).push(item); }
+    }
+    const ready = found.filter(item => !waiting.get(item.id));
+    while (ready.length) {
+      ready.sort(byTime);
+      const item = ready.shift();
+      Object.assign(prior, item.patch);
+      for (const child of children.get(item.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+    }
+    return prior;
+  };
   const hit = text => {
     let all = false;
     for (const span of mentionSpans(typeof text === "string" ? text : "", roster)) { if (span.login === actor) return "direct"; if (span.all === true) all = true; }
@@ -347,26 +372,40 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const first = joined(topic);
     if (threadOwner(topic, values, id) === actor || (first !== undefined && first < event.at)) return row(key, "replied-in-thread");
   };
-  // A result is the owner's step into "closed with an outcome": closing after the outcome was set, or setting it after closing.
-  const decisionEvent = event => {
+  // A result is the owner's step into "closed with a result": closing after the outcome was set, setting it after closing,
+  // or closing a multiple-choice vote, whose counts are its result. Otherwise the owner's change of what an open vote asks
+  // (decision format 2) asks every eligible member, the voters among them, to review it and vote again. The end of voting
+  // at a deadline and the 3-day steps of an unanswered vote are computed, not events: reminders announce them.
+  const decisionEvent = async event => {
     const id = event.entityId, patch = event.patch;
-    if ((!has(patch, "status") && !has(patch, "outcome")) || hiddenOf("decision", id)) return;
+    if (hiddenOf("decision", id)) return;
     const values = valuesOf("decision", id) || {};
     if (!values.owner || event.actor !== values.owner) return;
-    const prior = {};
-    for (const item of ancestors(event, "decision", id)) for (const field of ["status", "outcome"]) if (has(item.patch, field)) prior[field] = item.patch[field];
-    const status = has(patch, "status") ? patch.status : prior.status, outcome = has(patch, "outcome") ? patch.outcome : prior.outcome;
-    if (status !== "closed" || !outcome || (prior.status === "closed" && prior.outcome === outcome)) return;
-    const eligible = Array.isArray(values.eligible) ? values.eligible : [];
-    if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
-    add({ id: rowId(actor, "decision-result", id, event.id), group: `decision:${id}`, kind: "decision", reason: "decision-result", sender: event.actor, senders: [event.actor],
-      path: "", line: 0, eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head });
+    // The record as the event's ancestors left it; without them (an unknown history) nothing counts as a change.
+    const prior = priorOf(event, "decision", id);
+    const after = field => has(patch, field) ? patch[field] : prior[field];
+    const row = (reason, key, extra = {}) => add({ id: key, group: `decision:${id}`, kind: "decision", reason, sender: event.actor, senders: [event.actor], path: "", line: 0,
+      eventId: event.id, commentId: "", topicKind: "decision", topicId: id, decisionId: id, agent: false, request: false, at: Date.parse(event.at), count: 1, head, ...extra });
+    if (has(patch, "status") || has(patch, "outcome")) {
+      const status = after("status"), outcome = after("outcome");
+      if (status === "closed" && (outcome || after("mode") === "multiple") && !(prior.status === "closed" && prior.outcome === outcome)) {
+        const eligible = Array.isArray(values.eligible) ? values.eligible : [];
+        if (eligible.length && !eligible.includes(actor) && !recordOf("ballot", `${id}--${actor}`)) return;
+        return row("decision-result", rowId(actor, "decision-result", id, event.id));
+      }
+    }
+    if (!event.parents.length) return;
+    if (after("status") !== "open" || reviewDecision({ title: after("title"), options: after("options") })) return;
+    if (!RECHECK_FIELDS.some(field => has(patch, field) && has(prior, field) && stable(patch[field]) !== stable(prior[field]))) return;
+    const eligible = after("eligible");
+    if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;
+    row("decision-edited", rowId(actor, "decision-edited", id, event.id));
   };
   for (const event of loaded.sort(byTime)) {
     if (event.actor === actor) continue;
     try {
       if (event.entity === "comment") await commentEvent(event);
-      else if (event.entity === "decision") decisionEvent(event);
+      else if (event.entity === "decision") await decisionEvent(event);
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", `${ROOT}/${event.id}.json`, head); }
   }
 
@@ -421,10 +460,14 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     const all = before && after ? diffKeys(before.keys, after.keys) : [{ a0: 0, a1: before ? before.lines.length : 0, b0: 0, b1: after ? after.lines.length : 0 }];
     // Whitespace-only and marker-only hunks (markers are already out of the keys) are not edits.
     const significant = all.filter(h => squash((before?.keys || []).slice(h.a0, h.a1)) !== squash((after?.keys || []).slice(h.b0, h.b1)));
-    const docRow = (kind, reason, author, { id, line = 0, request = false, added = 0, removed = 0 }) => {
+    // Rows that point into the page at head also carry the content keys of their lines (R7), and an edit row its
+    // base commit, so the inbox can show what changed even after later commits.
+    const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
+    const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
       const sender = author?.login || "";
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}) });
+        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
     };
 
     // Mentions: the reader's count must rise; the new occurrences come from lines whose text is not in the old line multiset.
@@ -481,7 +524,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const request = DECISION_TAG.test(stripCode(after.lines[item.j]));
       for (let k = 0; k < item.entry.count && remaining > 0; k++, remaining--) {
         const occurrence = counted.get(item.key) || 0; counted.set(item.key, occurrence + 1);
-        if (item.author.login !== actor) docRow("mention", request ? "decision-request" : item.entry.direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request });
+        if (item.author.login !== actor) docRow("mention", request ? "decision-request" : item.entry.direct ? "mention" : "mention-all", item.author, { id: rowId(actor, "mention", path, item.key, occurrence), line: item.line, request, keys: keysAt(item.line) });
       }
     }
     if (edits.length) {
@@ -515,8 +558,12 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         if (remover) { mark({ login: remover.login, email: remover.email }, "text", after ? Math.min(fileLine(after, removal.h.b0), after.offset + after.size) : 0); grow(remover.login || "", [], removal.gone.length); }
       }
       for (const [sender, entry] of marks) {
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line: entry.text ?? entry.page,
-          added: sizes.get(sender)?.lines.size || 0, removed: sizes.get(sender)?.removed || 0 });
+        // The changed span at head: from the first marked line through the sender's lines that follow it (a blank line
+        // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
+        const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
+        let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line, endLine,
+          added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
       }
     }
     if (gained) {
@@ -589,4 +636,5 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
 }
 
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
-module.exports = { planBatch, analyzeBatch, rowId, lineKey };
+// diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
+module.exports = { planBatch, analyzeBatch, rowId, lineKey, diffKeys };

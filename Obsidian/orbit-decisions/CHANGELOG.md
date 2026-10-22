@@ -4,12 +4,45 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Changed: nothing is written when a deadline passes
+
+- **Every surface shows the vote as every device computes it** (Identity's computed vote state): before its deadline a vote is **Voting**; from its deadline on it is **Closed** (已结束) with the result its ballots give, on the dialog, note cards, Browse decisions and Board (ended votes move to Closed). A tie reads "Tied, waiting for {name}" (平票，等待 {name} 拍板) until the tie-breaker chooses; under decision format 2 a vote nobody (or too few) answered runs 3 more days and reads "No votes by the deadline, extended to {date}" (截止时无人投票，已延长到 {date}). There is no deadline job, no automatic close, extension or repair, and no device setting for them.
+- **End voting** is for a vote that is still running; after the deadline there is nothing to end, and `decision.end` answers the computed state. The tie-breaker's choice is a tie-break record that every device reads as the result (the owner who breaks a tie closes it), two minutes after voting ended. **Reopen voting** after the deadline asks for a new deadline (decision format 2), or reopens a closed vote with its ballots closed (format 1). `decision.get` and `decision.query` return the computed state; `decision.apply` takes the result of a vote that ended at its deadline.
+- **Conflicts between your devices** (one ended a vote, the other reopened it, or both moved its deadline) wait for you: the dialog's **Resolve conflicts** step lets you pick the status, result or deadline among the versions, or what the votes give.
+
+### Fixed (review of quick creation and ties)
+
+- **Tie-breaks:** the tie-breaker waits two minutes after voting ends (also `decision.tiebreak`), and can break the tie again when the recorded choice no longer counts.
+- **Tie-breaks:** the tie-breaker waits two minutes after voting stops (also `decision.tiebreak`), and can break the tie again when the recorded choice no longer counts.
+- **Undo after a quick vote:** after `/投票` or **Turn into a vote**, a notice reads **Vote started · Undo**; **Undo** deletes the vote and takes its block out of the note (restoring the list). Editor undo alone keeps the vote.
+- **Where a vote goes:** **Start a vote at the cursor** and **Insert a new decision** never put a vote into front matter, a code block or a comment, never split a line and never replace selected text (the vote goes below it); over a selected list, **Start a vote at the cursor** turns it into a vote. Obsidian `%%` comments and indented code blocks in lists now count like HTML comments and fences, also for agents' `insert` places.
+- **The quorum can be at most the people who can vote** (the eligible voters, or every member), in the dialogs and in `decision.create`, `decision.edit` and `decision.propose`.
+
+### Added (decision format 2, once the team switches it on in Orbit Identity)
+
+- **Edit a vote in place.** The owner of a draft or open vote gets **Edit**: the question, the options (kept options keep their IDs and ballots, new ones get IDs the decision never used; drag or Alt+↑/↓ to reorder), voting mode, deadline, quorum, eligible voters and Other, with **When you save** saying which ballots become void and that voters are asked to check their vote again. **Save changes** writes only what changed. Before format 2 the owner reads one quiet line that editing comes with it.
+- **Ballots after an edit:** **Votes to check** marks ballots cast before the edit (**Cast before the edit**, a dashed ring on the voter's avatar) and void ones with their reason; a voter reads "Your vote is void: {reason}. Please vote again." or "You voted before the edit: {choices}" with **Keep my choice**, which casts the same choices again. Note cards read **Check your vote**.
+- **Links** to tasks (the linked task first), pages and decisions (**Supersedes**, **Follows**, **Related**) through the shared pickers, removed with ×, plus the decisions that link here (**Superseded by**, **Follow-up**); a superseded decision says "Superseded by {title}" at the top and on its card.
+- **Tie-breaks on other members' votes:** the owner's **End voting** on a running tie ends voting now; the tie-breaker chooses among the tied options only (**Tied: break the tie**), and that choice is the result.
+- **Unanswered votes run 3 more days:** a vote with no counted voter or below its quorum at its deadline runs 3 more days, again while that holds (computed, nothing written).
+- Agent requests `decision.edit`, `decision.link` and `decision.tiebreak`; `decision.get` returns `tiebreak` and `linkedFrom`; `decision.end` on a running tie answers `stopped`.
+
 ### Changed
 
+- Request errors keep their code in `error.code` only; the message no longer starts with "{code}: " (the CLI bridge prints "[code]").
+- Void ballots are no longer counted as "not counted; review More" in the tally line: **Votes to check** lists them with their reason.
+- Context, the Other answer and the new decision's context are Live Preview editors (Mod+Enter saves). **Linked task** (Properties and the creation dialog) uses the shared task picker: a removable chip and **Link task** / **Change**.
+- `api.openDecision(id, { ballot, commentId })`: with `commentId` the dialog opens with its discussion scrolled to that comment and flashed.
+
+- **Ending a vote sets the result.** **End voting** replaces the owner's outcome form: a single choice records its unique top option (Other included), a multiple choice closes with the final per-option counts as its result, a tie is broken by the team's tie-breaker (the owner when there is none) by choosing among the tied options only, and a vote with no votes or below its quorum cannot end yet, with the reason beside the button. **Reopen voting** clears the outcome. From its deadline on, a vote's result follows from its ballots on every device (see above).
+- **The creation dialog is one page**: the question and the options first; voting mode, deadline (date picker and time), voters, priority, quorum, linked task, permission, Other and context under **More settings**, whose header names what differs from the defaults. **Start voting** is the primary action, **Save as draft** the secondary one; Board's + and `api.create` open it.
+- Decision cards in notes show **Result: {counts}** for a closed multiple-choice vote and a **Tied** chip while a single choice is tied; the dialog shows the multiple-choice counts as its result card.
+- The owner edits the **Context** in place (**Edit context** / **Add context**, saved against the displayed revision); a rationale written when a vote ended the old way still shows with its outcome.
+- `decision.query` returns `{count, older, decisions}` summaries with filters instead of raw records; `decision.open` on a closed decision clears its outcome; by-ID requests accept a unique 8-character prefix and load packed decisions first; refusals carry a code.
+
 - One-click voting: clicking an option saves your ballot. With multiple choices each toggle saves, and clearing the last choice withdraws; only an Other answer waits for **Save answer**. **Save ballot** is gone.
-- The decision dialog is redesigned: a header with status, deadline and priority chips; options as selectable cards with counts, percentages, bars and voter avatars; the recorded outcome as a highlighted card; the discussion folded to the latest comment; a **Properties** panel; and a sticky footer with the owner's next step (**Start voting**, **End voting and record the outcome**, **Edit outcome**, **Reopen voting**, **Apply to task**). The owner changes **Priority**, **Linked task** and **Permission** in place; **Save owner changes** and the **Advanced** section are gone.
-- **End voting and record the outcome** closes voting and saves the outcome and rationale in one change.
-- The creation dialog starts with Yes / No rows (presets **Yes / No** and **A / B / C / D**, add and remove rows), keeps rarely used fields under **More settings**, and offers **Create draft** and **Create and start voting**.
+- The decision dialog is redesigned: a header with status, deadline and priority chips; options as selectable cards with counts, percentages, bars and voter avatars; the recorded outcome as a highlighted card; the discussion folded to the latest comment; a **Properties** panel; and a sticky footer with the owner's next step (**Start voting**, **End voting**, **Reopen voting**, **Apply to task**). The owner changes **Priority**, **Linked task** and **Permission** in place; **Save owner changes** and the **Advanced** section are gone.
+- The creation dialog starts with Yes / No rows (presets **Yes / No** and **A / B / C / D**, add and remove rows).
 - Decision blocks in notes are compact cards (status, question, deadline, votes, outcome, priority) with **Vote** and **Open details**; voting happens in the dialog.
 - **Apply the outcome to the task** is a compact confirmation that states the status change.
 - Open decisions show the status **Voting** (投票中 in Chinese), so they no longer share a label with the task status In progress. The **Decisions** list groups **Active decisions**, **Closed** and, when there are any, **Archived**.
@@ -19,6 +52,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Added
 
+- **Quick vote**: `/投票` or `/vote` (and **Start a vote at the cursor**) opens a compact popover at the cursor with the question, the options one per line and an optional deadline; **Start voting** or Mod+Enter creates, starts and inserts the vote in one editor change, Escape leaves the note unchanged, and **More settings…** continues in the full dialog. `/决策` and `/decision` open the full dialog; a bare `/` offers both.
+- **Turn into a vote** in the editor menu turns a selected Markdown list (bullets, numbers or checkboxes) into a vote: the items become the options, nested items join their item, the line above becomes the question, and one Cmd+Z restores the list.
+- **Change history**: a decision's Git-style history (created, started, ended with its result, reopened in rounds, context, settings and definition changes as field diffs, ballots, comments, the tie-breaker's choice, archiving, and the computed steps nobody writes: 3-day extensions and the end at the deadline) in the same graph as the review trajectory, from the dialog's header and the **Decisions** list. `trajectory.js` adds `decisionTimeline(api, id)` and `openDecisionHistory(app, id)`.
+- **Older decisions**: the **Decisions** list loads packed decisions from **Show {count} older decisions**; note cards and dialogs of a packed decision show a neutral loading line until it loads.
+- Agent requests `decision.get`, `decision.create` (create, start, insert into a page after a line, a matching line or a heading's section, with an `@所有人` or `@login` line), `decision.end` and `decision.delete` (returns the receipt for `journal.restore`).
 - **Delete** for the owner (red, two clicks): hides the decision from every view, with its ballots, its discussion and their reactions, and moves its unchanged reference note to the trash. A notice "Decision deleted." offers **Undo** for 10 seconds, which restores everything and recreates the note; the events stay in the vault and in Git. Notes of yours that embed the block are kept and show "This decision was deleted."
 - **Archive** / **Unarchive** for the owner (dialog footer, Board card menu): an archived decision stays readable with its results, ballots and discussion, accepts no votes, comments or owner changes, cannot be deleted, produces no reminders and is listed apart. Its note blocks show an **Archived** chip and who archived it when.
 - Review decisions of agent pages: a **Page review** chip, a **Reviewed page** section with the page's state, round, remaining steps (**Mark revised**, **Reopen review**) and **Review trajectory**. **Approve** and **Request changes** run the page's review step through Identity, so the page's state and banner stay in step; the owner's voting steps and **Withdraw** are hidden. A review decision raises no vote reminder: the page's review reminder is the review's one to-do.
@@ -26,7 +64,8 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ### Removed
 
-- **Save ballot**, **Save owner changes**, **Save as draft**, **Create & insert**, the Custom option preset and the voting controls on note blocks.
+- The owner's outcome form (**Record the outcome**, "Counts never choose the outcome", **Edit outcome**, **Save outcome**) and the dialog's **More → Activity** list, replaced by **Change history**.
+- **Save ballot**, **Save owner changes**, **Create & insert**, the Custom option preset and the voting controls on note blocks.
 
 ### Earlier unreleased changes
 

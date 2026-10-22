@@ -3,14 +3,17 @@ const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Component, Ma
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath, mentionSpans } = require("../../orbit-collab-core/markdown");
-const { ROOT } = require("../../orbit-collab-core/core");
+const { ROOT, validLogin } = require("../../orbit-collab-core/core");
+const { revealInNote } = require("../../orbit-collab-core/reveal");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
 const { t, language, configureI18n } = require("../../orbit-collab-core/i18n");
 const { ActivityFeed } = require("./feed");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Rows fold away in LEAVE_MS when they change section; a completed to-do stays hidden while its reminder catches up (at
 // most SETTLE_MS); read marks of to-dos that are no longer listed fade after two weeks.
-const LEAVE_MS = 200, SETTLE_MS = 10000, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+const LEAVE_MS = 200, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+// Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
+const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
   default: "System notifications: not enabled yet", unsupported: "System notifications are unavailable on this device." };
 const KIND_SETTINGS = [
@@ -38,10 +41,13 @@ const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity
 // that puts deadlines and reviews first.
 const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "page-revise": ["Changes requested", "orange", 2], "page-review": ["Pending review", "accent", 2],
   "page-rereview": ["Revised", "blue", 2], "document-review": ["Page review", "green", 2], vote: ["Vote", "purple", 3], "decision-request-candidate": ["Mention", "cyan", 4],
-  "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7] };
+  "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7],
+  "sync-conflict": ["Sync conflict", "red", 0] };
+// A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
+const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
-const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot" };
+const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge" };
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
@@ -70,8 +76,20 @@ const records = (api, kind) => { try { return api?.list?.(kind) || []; } catch {
 const reduced = element => Boolean(element.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 // The review UI shared with Board and Decisions (state and round chips, step buttons, the trajectory), loaded on first use.
 const reviewUi = () => require("../../orbit-collab-core/trajectory");
-// Orbit markers stay out of excerpts: ^orbit-… block anchors and the orbit-id / orbit-status comments.
-const cleanLine = text => String(text || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, " ").replace(/\s\^orbit-[A-Za-z0-9-]+\s*$/, "").trimEnd();
+// The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
+const navigation = () => require("../../orbit-collab-core/reminders");
+const excerpts = () => require("./excerpts");
+// A shown to-do as this device remembers it: what its row needs to render and open once its reminder is gone. Titles
+// are the member's own view of shared records and never leave this device.
+const SNAPSHOT_FIELDS = ["kind", "category", "title", "targetId", "sourcePath", "due", "commentId", "sender", "reason"];
+function snapshotOf(id, item) {
+  if (!HASH.test(id) || !item || typeof item !== "object" || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
+  const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
+  const result = { id, kind: item.kind, category: text(item.category, 64), title: text(item.title, 300), targetId: text(item.targetId, 1024), sourcePath: text(item.sourcePath, 1024),
+    due: text(item.due, 40), commentId: text(item.commentId, 256), sender: validLogin(item.sender) ? item.sender : "", reason: text(item.reason, 200), at: item.at };
+  if (Number.isSafeInteger(item.archivedAt)) result.archivedAt = item.archivedAt;
+  return result;
+}
 function relativeTime(at, now = Date.now()) {
   const seconds = Math.round((at - now) / 1000), size = Math.abs(seconds);
   if (size < 45) return t("Just now");
@@ -136,9 +154,8 @@ class ReminderView extends ItemView {
     // Element IDs for aria-labelledby: Obsidian shows any aria-label, including a container's, as a hover tooltip.
     this.uid = `orbit-notify-${Math.random().toString(36).slice(2, 8)}`;
     this.excerpts = new Map(); this.bodies = new WeakMap(); this.texts = new Map(); this.expanded = new Set(); this.limits = {};
-    // Motion between renders: the section each shown row was in, the fold-away in progress, and completed to-dos that stay
-    // hidden until their reminder is gone.
-    this.shown = null; this.leaving = Promise.resolve(); this.settled = new Map();
+    // Motion between renders: the section each shown row was in and the fold-away in progress.
+    this.shown = null; this.leaving = Promise.resolve(); this.viewNote = "";
   }
   getViewType() { return VIEW; }
   getDisplayText() { return t("Orbit notifications"); }
@@ -147,7 +164,7 @@ class ReminderView extends ItemView {
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     // Clamps are measured from the rendered height, again whenever wrapping or math changes it.
     if (typeof ResizeObserver === "function") this.observer = new ResizeObserver(entries => { for (const entry of entries) this.measure(this.bodies.get(entry.target)); });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-reviews:changed", "orbit-notify:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
     await this.render();
   }
   queue() { if (!this.alive) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.render(); }, 60); }
@@ -163,12 +180,13 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    for (const [id, until] of this.settled) if (until <= now) this.settled.delete(id);
     const activity = error ? [] : (plugin.delivery?.inbox(actor) || []).sort((a, b) => b.at - a.at);
-    const todo = error ? [] : plugin.todos(rows, api).filter(row => !this.settled.has(row.id)).sort(urgency);
-    if (!error) plugin.pruneReadMarks(rows);
-    const data = { actor, api, error, activity, todo, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length, todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length,
-      roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
+    const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
+    if (!error) plugin.pruneReadMarks([...lists.open, ...lists.archived]);
+    const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
+    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length,
+      todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     await this.depart(shell.list, data);
     if (!this.alive || generation !== this.generation) return;
@@ -259,6 +277,8 @@ class ReminderView extends ItemView {
     const settings = (primary = false) => (SETTINGS_URL[os] ? [action("Open System Settings", () => plugin.openSystemSettings(), primary)] : []);
     if (data.error) return [{ tone: "error", lines: [t(data.error)] }];
     if (this.viewError) list.push({ tone: "error", lines: [t(this.viewError)], dismiss: () => { this.viewError = ""; this.queue(); } });
+    // A navigation that could not land on the exact place says where it went instead, in one line.
+    if (this.viewNote) list.push({ tone: "info", lines: [this.viewNote], dismiss: () => { this.viewNote = ""; this.queue(); } });
     if (plugin.lastError && plugin.lastError !== this.viewError) list.push({ tone: "error", lines: [t(plugin.lastError)], dismiss: () => { plugin.lastError = ""; this.queue(); } });
     if (state === "default") list.push({ tone: "info", lines: [t("System notifications are not on yet. Turn them on to get a banner when someone mentions or replies to you.")], actions: [action("Enable system notifications", () => plugin.permission(), true)] });
     else if (state === "denied") list.push({ tone: "warning", lines: [t("Obsidian is not allowed to send notifications."), t(STEPS[os])], actions: settings(true) });
@@ -290,7 +310,9 @@ class ReminderView extends ItemView {
       void (async () => {
         try {
           if (!this.plugin.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-          await callback(control); this.plugin.changed();
+          const result = await callback(control);
+          if (typeof result?.note === "string" && this.alive) this.viewNote = result.note;
+          this.plugin.changed();
         } catch (failure) { if (this.alive) this.live(error, ".orbit-notify-row-error").textContent = t(failure?.message || "Orbit notifications are unavailable."); }
         finally { if (control) { control.removeAttribute("aria-busy"); if ("disabled" in control) control.disabled = false; } }
       })();
@@ -324,7 +346,8 @@ class ReminderView extends ItemView {
   // The section each row belongs to in this render: unread or read.
   sections(data) {
     const map = new Map();
-    if (data.tab === "todo") for (const row of data.todo) map.set(row.id, this.plugin.todoRead(row.id) ? "read" : "unread");
+    // A to-do keeps its place when it is read; only archiving and restoring move it.
+    if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, "open"); for (const row of data.archived) map.set(row.id, "archived"); }
     else for (const row of data.activity) map.set(row.id, row.read ? "read" : "unread");
     return map;
   }
@@ -392,12 +415,12 @@ class ReminderView extends ItemView {
     const rows = node(section, "div", undefined, "orbit-notify-rows"); rows.setAttribute("role", "list"); rows.setAttribute("aria-labelledby", header.id);
     return rows;
   }
-  // Read rows fold into one group below the unread ones, collapsed by default; its open state is remembered per device,
-  // like the tab. Its rows render when it opens.
-  readGroup(parent, tab, rows, draw) {
+  // Read activity (and archived to-dos) fold into one group below the others, collapsed by default; its open state is
+  // remembered per device, like the tab. Its rows render when it opens.
+  readGroup(parent, tab, rows, draw, label = "Read") {
     const plugin = this.plugin, group = node(parent, "details", undefined, "orbit-ui-section orbit-notify-read"); group.dataset.group = tab;
     const summary = node(group, "summary", undefined, "orbit-ui-section-header orbit-notify-read-header"); summary.dataset.action = "read-group"; summary.id = `${this.uid}-read-${tab}`;
-    node(summary, "span", t("Read"), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
+    node(summary, "span", t(label), "orbit-ui-section-title"); node(summary, "span", String(rows.length), "orbit-ui-count");
     const list = node(group, "div", undefined, "orbit-notify-rows"); list.setAttribute("role", "list"); list.setAttribute("aria-labelledby", summary.id);
     const key = `${tab}-read`;
     const fill = lazy => {
@@ -454,7 +477,8 @@ class ReminderView extends ItemView {
     const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    const openTopic = this.rowAction(actor, api, error, () => plugin.openTopic(actor, row.id, target, api));
+    // The row and its headline item go to the same place (the navigation matrix); a notice has nothing to open.
+    const openTopic = this.rowAction(actor, api, error, () => plugin.openActivity(actor, row.id, api));
     const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, facts.item ? ITEM : "", facts), name, facts.item, target.unavailable || target.gone ? null : openTopic);
     this.label(item, line);
@@ -467,7 +491,7 @@ class ReminderView extends ItemView {
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
     const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => (row.read ? plugin.delivery.markUnread(actor, [row.id], api) : plugin.delivery.markRead(actor, [row.id], api))), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
-    this.clickable(item, this.rowAction(actor, api, error, () => (plugin.openable(row) && !target.gone ? plugin.openActivity(actor, row.id, api) : plugin.delivery.markRead(actor, [row.id], api))));
+    this.clickable(item, openTopic);
     if (!target.gone) fills.push(this.fill(slot, row, data));
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
@@ -486,21 +510,23 @@ class ReminderView extends ItemView {
     } else { node(link, "span", plainTitle(target.title, 120), "orbit-notify-crumb-page"); link.title = plainTitle(target.title, 300); }
     link.addEventListener("click", event => { event.stopPropagation(); open(event); });
   }
+  // To-dos stay where they are when read (their dot clears); finished ones show their state until archived. Archiving is
+  // manual, or part of the action that completes the work; archived to-dos fold below for 30 days.
   renderTodo(parent, data, fills) {
-    if (!data.todo.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
-    const plugin = this.plugin, unread = data.todo.filter(row => !plugin.todoRead(row.id)), read = data.todo.filter(row => plugin.todoRead(row.id));
-    if (!unread.length) node(parent, "p", t("No unread to-dos. Read ones stay below until their work is done."), "orbit-notify-caught-up");
+    if (!data.todo.length && !data.archived.length) return this.empty(parent, "circle-check", "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
+    if (!data.todo.length) node(parent, "p", t("Nothing to do. Archived to-dos stay below for 30 days."), "orbit-notify-caught-up");
     else {
-      const shown = unread.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
+      const shown = data.todo.slice(0, this.limit("todo")), rows = node(parent, "div", undefined, "orbit-notify-rows orbit-notify-todo"); rows.setAttribute("role", "list");
       for (const row of shown) this.todoRow(rows, row, data, fills);
-      this.more(parent, unread.length - shown.length, "todo");
+      this.more(parent, data.todo.length - shown.length, "todo");
     }
-    if (read.length) this.readGroup(parent, "todo", read, (list, row) => this.todoRow(list, row, data, fills));
+    if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
   }
   todoRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, read = plugin.todoRead(row.id), facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
-    const [chip, tone] = todoKind(row), late = overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = receipt?.status === "snoozed" && receipt.until > Date.now();
-    const { item, lead, main } = this.row(parent, row.id, `is-todo${read ? " is-read" : ""}${snoozed ? " is-snoozed" : ""}`, read ? "read" : "unread");
+    const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
+    const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
+    const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
+    const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     if (person) this.avatar(lead, person, api, KIND_ICONS[row.kind]); else glyph(lead, KIND_ICONS[row.kind] || "list-todo");
     const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
@@ -509,53 +535,65 @@ class ReminderView extends ItemView {
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"), error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
     // The kind chip; a deadline shows its date there, red once it has passed. Review pages show the review state and round
-    // with the chips Board and Decisions use.
-    const state = row.kind === "page" ? facts.review?.state || row.review || "" : "";
+    // with the chips Board and Decisions use. A finished to-do adds its state.
+    const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
     if (state) { reviewUi().stateChip(meta, state); reviewUi().roundChip(meta, facts.review?.round || row.round || 1); }
-    else { const pill = node(meta, "span", row.category === "deadline" && row.due ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    else { const pill = node(meta, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
+    if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
     // A task written in a note shows that note as a folder breadcrumb on its own line; other items already name their page.
     const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
     if (path) this.topic(main.insertBefore(node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"), bar), { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
-    this.todoActions(bar, row, data, facts, error);
+    if (archived) {
+      // An acknowledged reminder (an earlier build's "Remove from To-do") is archived by Identity and has no Restore.
+      if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
+    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-primary").dataset.action = "archive";
+    else this.todoActions(bar, row, data, facts, error);
+    if (!bar.childElementCount) bar.remove();
     const toggle = iconButton(actions, "check", read ? "Mark as unread" : "Mark as read", () => plugin.markTodos([row.id], !read), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(read));
-    const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
-      const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-      for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
-      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
-    }, "mod-small");
-    later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
-    // Opening a to-do marks it read on this device.
-    this.clickable(item, this.rowAction(actor, api, error, async () => { await plugin.openReminder(actor, row.id, api); plugin.markTodos([row.id], true, { quiet: true }); }));
-    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
+    if (archived) toggle.remove();
+    if (!archived && !ended) {
+      const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
+        const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
+        for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+      }, "mod-small");
+      later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
+      iconButton(actions, "archive", "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-small").dataset.action = "archive";
+    }
+    // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
+    this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
+    if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
   // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply. Progress shows on the button and errors on the row; a completed row folds away.
+  // converted into a task, a vote, a reply, a sync conflict resolved. Progress shows on the button and errors on the row;
+  // an action that finishes the work archives the to-do in the same click.
   todoActions(bar, row, data, facts, error) {
     const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
-    const add = (id, label, task, { primary = false, icon = "", settle = false } = {}) => {
+    const add = (id, label, task, { primary = false, icon = "", archive = false } = {}) => {
       const run = this.rowAction(actor, api, error, async control => {
         if ((await task(control)) === false) return;
         plugin.markTodos([row.id], true, { quiet: true });
-        if (settle) this.settled.set(row.id, Date.now() + SETTLE_MS);
+        if (archive) plugin.archiveTodos([row.id]);
       });
       const button = icon ? iconButton(bar, icon, label, run, "mod-small") : textButton(bar, label, run, primary ? "mod-primary" : "mod-quiet");
       button.dataset.action = id; return button;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
       // The steps the reader may take now (Identity's next), through the shared review buttons: the first is primary; each
-      // updates the review decision, the page's status and its banner, guarded by the state shown here.
+      // updates the review decision, the page's status and its banner, guarded by the state shown here. A verdict archives.
       if (facts.review) reviewUi().reviewSteps(bar, facts.review, { app: this.app, report: (text, tone) => { this.live(error, ".orbit-notify-row-error").textContent = tone === "error" ? text : ""; },
-        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); this.settled.set(row.id, Date.now() + SETTLE_MS); plugin.changed(); } });
+        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id]); } });
       else error.textContent = t("Update and enable Orbit Identity first.");
-      if (category === "page-revise") add("open", "Open document", () => plugin.openPath(path, 0, api));
-    } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api), { primary: true });
+      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row));
+    } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
-      add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, settle: true });
+      add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
       // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
       if (!row.due) textButton(bar, "Set due date", event => {
         const anchor = event.currentTarget;
@@ -565,17 +603,17 @@ class ReminderView extends ItemView {
           })({ currentTarget: this.live(anchor, '[data-action="due"]') }));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
       }, "mod-quiet").dataset.action = "due";
-    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, settle: true });
-    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true });
+    } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
+    else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true });
-    else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api), { primary: true });
+    else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
+    else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     if (row.kind === "page") {
       node(bar, "span", undefined, "orbit-ui-spacer");
       add("history", "Review trajectory", () => plugin.openHistory(path), { icon: "git-graph" });
       if (typeof plugin.boardApi()?.openReviews === "function") add("board", "View on the board", () => plugin.boardApi().openReviews(path), { icon: "kanban-square" });
     }
-    if (!bar.childElementCount) bar.remove();
   }
   // The excerpt resolves live (comment text, mentioned line, outcome) and renders once per row and text.
   fill(slot, row, data, todo = false) {
@@ -583,7 +621,7 @@ class ReminderView extends ItemView {
     return this.plugin.excerptOf(row, data.api, this.texts, { todo }).then(source => {
       if (!source?.text || generation !== this.generation || !slot.isConnected) return;
       const row$ = slot.closest(".orbit-notify-row"); if (row$) row$.dataset.source = source.sourcePath || "";
-      return this.mount(slot, `${row.id}\u0000${source.sourcePath || ""}\u0000${source.text}`, source, row.id, data.api);
+      return this.mount(slot, `${row.id}\u0000${source.sourcePath || ""}\u0000${source.text}\u0000${source.removed || ""}`, source, row.id, data.api);
     }).catch(() => { /* No excerpt: the row keeps its headline and meta line. */ });
   }
   // Rendered Markdown is cached per row and text and moved between renders, so refreshes never re-render math or flicker.
@@ -592,6 +630,8 @@ class ReminderView extends ItemView {
     if (!entry) {
       const doc = slot.ownerDocument, box = doc.createElement("div"), body = doc.createElement("div"), more = doc.createElement("button"), component = new Component();
       box.className = "orbit-notify-excerpt orbit-ui-clamp"; body.className = "orbit-ui-markdown markdown-rendered"; box.appendChild(body);
+      // An edit that only removed words shows them struck through under the block, as plain text.
+      if (source.removed) { const gone = doc.createElement("p"), del = doc.createElement("del"); gone.className = "orbit-notify-removed"; del.textContent = source.removed; gone.appendChild(del); box.appendChild(gone); }
       // Plain text shows at once; the rendered Markdown replaces it when ready.
       body.textContent = plainText(source.text, 4000);
       more.type = "button"; more.className = "orbit-ui-more"; more.hidden = true;
@@ -647,7 +687,7 @@ class ReminderView extends ItemView {
   }
   forget() {
     for (const entry of this.excerpts.values()) { this.observer?.unobserve(entry.body); this.removeChild(entry.component); }
-    this.excerpts.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.shown = null; this.settled.clear();
+    this.excerpts.clear(); this.texts.clear(); this.expanded.clear(); this.limits = {}; this.viewError = ""; this.viewNote = ""; this.shown = null;
   }
   async onClose() { this.alive = false; this.generation++; clearTimeout(this.timer); this.observer?.disconnect(); this.forget(); this.shell = null; this.contentEl.replaceChildren(); }
 }
@@ -714,7 +754,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
     // Review requests live in front matter, which can change before Identity rescans the page.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule();
@@ -735,10 +775,38 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async snapshot() {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    const rows = validRows(await api.request({ operation: "reminders.list" }));
+    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)) };
+    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts] };
+  }
+  syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
+  // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
+  async conflicts() {
+    const sync = this.syncApi();
+    if (typeof sync?.conflicts !== "function") return [];
+    try { const list = await sync.conflicts(); return Array.isArray(list) ? list.filter(item => item && typeof item.id === "string" && item.id && item.id.length <= 256 && typeof item.path === "string" && safePath(item.path)) : []; }
+    catch { return []; }
+  }
+  async syncRows(actor) {
+    return (await this.conflicts()).filter(item => Array.isArray(item.logins) && item.logins.includes(actor)).slice(0, 200).map(item => {
+      const other = item.logins.find(login => login !== actor && validLogin(login));
+      return { id: rowId(actor, "sync-conflict", item.id), kind: "sync", targetId: item.id, category: "sync-conflict", reason: "Sync conflict", title: basename(item.path), sourcePath: item.path, due: "",
+        ...(other ? { sender: other } : {}) };
+    });
+  }
+  // A conflict opens at its place in the note (flashed), then in Orbit Sync's resolver. A resolved one opens the note only.
+  async openConflict(id, { reveal = false } = {}) {
+    const sync = this.syncApi(), item = (await this.conflicts()).find(entry => entry.id === id);
+    let result = null;
+    if (reveal) {
+      if (!item) throw new Error("This sync conflict was resolved.");
+      if (!this.allowed(item.path)) throw new Error("This page is no longer available.");
+      result = await revealInNote(this.app, { path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote });
+    }
+    if (item && typeof sync?.openConflict === "function") await sync.openConflict(id);
+    else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
+    return result;
   }
   changed() { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
@@ -746,16 +814,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { return await action(); }
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
-  // Device preferences (the banner test answer, the open tab, the read groups' open state and the read marks of to-dos)
-  // live in this vault's local storage on this device: data.json keeps its strict delivery schema, and nothing here is shared.
+  // Device preferences (the banner test answer, the open tab, the folded groups' open state, the read marks and archive
+  // marks of to-dos, and snapshots of shown to-dos) live in this vault's local storage on this device: data.json keeps its
+  // strict delivery schema, and nothing here is shared. Values from earlier builds load; unknown or invalid entries drop.
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
-    const open = value?.readOpen, marks = value?.todoRead && typeof value.todoRead === "object" && !Array.isArray(value.todoRead) ? value.todoRead : {};
+    const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
+    const open = value?.readOpen, stamps = field => Object.entries(map(field)).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at >= 0);
+    const snapshots = Object.entries(map("snapshots")).map(([id, item]) => snapshotOf(id, item)).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, SNAPSHOT_MAX);
     return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0, tab: value?.tab === "todo" ? "todo" : "activity",
-      readOpen: { activity: open?.activity === true, todo: open?.todo === true },
-      todoRead: Object.fromEntries(Object.entries(marks).filter(([id, at]) => /^[a-f0-9]{64}$/.test(id) && Number.isSafeInteger(at)).slice(-READ_MAX)) };
+      readOpen: { activity: open?.activity === true, archived: open?.archived === true },
+      todoRead: Object.fromEntries(stamps("todoRead").slice(-READ_MAX)), archived: Object.fromEntries(stamps("archived").slice(-SNAPSHOT_MAX)),
+      snapshots: Object.fromEntries(snapshots.map(item => [item.id, item])) };
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
@@ -775,7 +847,88 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     if (changed) this.saveDevice({ todoRead: marks }, options);
   }
-  async markAllTodosRead() { const { api, rows } = await this.snapshot(); this.markTodos(this.todos(rows, api).map(row => row.id), true); }
+  // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
+  async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor).open.map(row => row.id), true); }
+  // Archiving is a device-local mark, like reading: the work itself is untouched. It also clears the dot.
+  archiveTodos(ids) {
+    const archived = { ...this.device.archived }, now = Date.now();
+    for (const id of ids) if (HASH.test(id) && !Object.hasOwn(archived, id)) archived[id] = now;
+    this.markTodos(ids, true, { quiet: true });
+    this.saveDevice({ archived });
+  }
+  restoreTodo(id) {
+    if (!Object.hasOwn(this.device.archived, id)) return;
+    const archived = { ...this.device.archived }; delete archived[id];
+    this.saveDevice({ archived });
+  }
+  // The To-do tab's rows. Listed reminders are open unless archived. A row shown before and no longer listed (its task
+  // done or reassigned, its vote cast or closed, its review approved, its thread resolved, its record deleted) stays open
+  // with its state until it is archived, unless a new reminder about the same subject replaced it (a deadline renews
+  // daily). Acknowledged reminders read as archived. Archive marks and snapshots last 30 days; snapshots are capped.
+  todoList(rows, api, actor, now = Date.now()) {
+    const listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged), snapshots = { ...this.device.snapshots }, archived = { ...this.device.archived };
+    let dirty = false;
+    const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
+    const remember = (row, extra = {}) => {
+      const previous = snapshots[row.id], next = snapshotOf(row.id, { ...previous, ...row, ...extra, at: now });
+      if (!next) return previous;
+      if (!previous || now - previous.at > SNAPSHOT_TOUCH || SNAPSHOT_FIELDS.some(field => previous[field] !== next[field])) { snapshots[row.id] = next; dirty = true; return next; }
+      return previous;
+    };
+    const open = [], done = [];
+    for (const row of listed) {
+      remember(row);
+      if (Object.hasOwn(archived, row.id)) done.push({ ...row, archivedAt: archived[row.id] }); else open.push(row);
+    }
+    for (const row of acknowledged) {
+      const kept = remember(row, { archivedAt: snapshots[row.id]?.archivedAt || now });
+      if (kept && now - kept.archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt: kept.archivedAt });
+    }
+    for (const [id, item] of Object.entries(snapshots)) {
+      if (ids.has(id)) continue;
+      // A reminder acknowledged on this device (Identity's receipt) keeps its archive time in its snapshot.
+      const archivedAt = archived[id] ?? item.archivedAt, stale = now - (archivedAt ?? item.at) >= ARCHIVE_KEEP;
+      if (stale || subjects.has(subject(item))) { delete snapshots[id]; delete archived[id]; dirty = true; continue; }
+      if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor), ...(Object.hasOwn(archived, id) ? {} : { acknowledged: true }) });
+      else open.push({ ...item, ended: this.endState(item, api, actor) });
+    }
+    // An archive mark without a listed row or a snapshot has nothing left to show.
+    for (const id of Object.keys(archived)) if (!ids.has(id) && !snapshots[id]) { delete archived[id]; dirty = true; }
+    const kept = Object.values(snapshots).sort((a, b) => b.at - a.at);
+    if (kept.length > SNAPSHOT_MAX) { for (const item of kept.slice(SNAPSHOT_MAX)) delete snapshots[item.id]; dirty = true; }
+    if (dirty) this.saveDevice({ snapshots, archived }, { quiet: true });
+    return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
+  }
+  // Why a to-do that is no longer listed went away, from the live records.
+  endState(item, api, actor) {
+    const id = item.targetId;
+    if (item.kind === "sync") return "completed";
+    if (item.kind === "page") {
+      if (!this.app.vault.getAbstractFileByPath(id)) return "removed";
+      return "completed";
+    }
+    if (item.kind === "task") {
+      const task = record(api, "task", id);
+      if (!task) return "removed";
+      if (task.values?.status === "canceled" || task.values?.archived) return "ended";
+      if (task.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
+      return (task.assignees || [task.values?.assignee]).includes(actor) ? "completed" : "unassigned";
+    }
+    if (item.kind === "decision") {
+      const decision = record(api, "decision", id);
+      if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
+      if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";
+      if (decision.values?.status === "closed" || decision.archived) return "ended";
+      if (Array.isArray(decision.values?.eligible) && decision.values.eligible.length && !decision.values.eligible.includes(actor)) return "unassigned";
+      return "completed";
+    }
+    if (item.kind === "document") {
+      const root = record(api, "comment", id), comment = item.commentId ? record(api, "comment", item.commentId) : root;
+      if (!root || !comment || comment.values?.deleted || this.gone(api, "comment", id, false, "")) return "removed";
+      return "completed";
+    }
+    return "ended";
+  }
   // Marks of to-dos that are no longer listed fade after two weeks; at most READ_MAX stay, newest first.
   pruneReadMarks(rows) {
     const listed = new Set(rows.map(row => row.id)), now = Date.now(), entries = Object.entries(this.device.todoRead);
@@ -1016,9 +1169,18 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // files stay in the vault but are not read.
   async excerptOf(row, api, cache = null, { todo = false } = {}) {
     if (todo) {
+      // A mention candidate's block renders as in its note (a nested item, a callout, math), never as a raw line.
       if (CANDIDATES.has(row.category)) {
-        const source = record(api, "task", row.targetId)?.source, text = cleanLine(source?.text).replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "");
-        return text.trim() ? { text, sourcePath: source.path || "" } : null;
+        const source = record(api, "task", row.targetId)?.source, text = typeof source?.text === "string" ? excerpts().blockExcerpt(source.text) : null;
+        return text?.trim() ? { text, sourcePath: source.path || "" } : null;
+      }
+      if (row.kind === "sync") {
+        const item = (await this.conflicts()).find(entry => entry.id === row.targetId);
+        if (!item || !this.allowed(item.path, api)) return null;
+        const file = this.app.vault.getAbstractFileByPath(item.path);
+        if (!file || file.extension !== "md") return null;
+        const text = excerpts().lineExcerpt(await this.fileText(file, cache), { path: item.path, line: Number.isSafeInteger(item.line) ? item.line : undefined, from: item.from, to: item.to, quote: item.quote });
+        return text?.trim() ? { text, sourcePath: item.path } : null;
       }
       const comment = row.commentId ? record(api, "comment", row.commentId) : null;
       return comment && !comment.values.deleted && typeof comment.values.text === "string"
@@ -1042,9 +1204,39 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!["mention", "edit"].includes(row.kind) || !row.line || !this.allowed(row.path, api)) return null;
     const file = this.app.vault.getAbstractFileByPath(row.path);
     if (!file || file.extension !== "md") return null;
-    const lines = (await this.fileText(file, cache)).replace(/\r\n?/g, "\n").split("\n");
-    const index = row.kind === "mention" ? this.mentionIndex(row, lines, api) : row.line - 1, text = index >= 0 ? cleanLine(lines[index]) : "";
-    return text.trim() ? { text, sourcePath: row.path } : null;
+    // The whole block(s) at the row's lines as they are now, found again by content after later edits (R7): nested items,
+    // callouts, tables and math render as in the note. An edit marks what its sender changed since the row's base commit.
+    const text = await this.fileText(file, cache), target = await this.lineTarget(row, text, api);
+    if (!target) return null;
+    if (row.kind === "mention") { const markdown = excerpts().lineExcerpt(text, target); return markdown?.trim() ? { text: markdown, sourcePath: row.path } : null; }
+    const result = excerpts().editExcerpt(text, await this.baseText(row), target);
+    return result?.markdown?.trim() ? { text: result.markdown, removed: result.removed || "", sourcePath: row.path } : null;
+  }
+  // Where a mention or edit row points now (0-based lines for reveal.js): its content keys, else, for rows stored before
+  // keys existed, the mention line found by the row's ID, else the stored line while it still holds the mention.
+  async lineTarget(row, text, api) {
+    const line = row.line > 0 ? row.line - 1 : undefined, endLine = row.endLine > row.line ? row.endLine - 1 : undefined;
+    if (row.lineKey || row.blockKey || row.kind !== "mention") return { path: row.path, line, endLine, lineKey: row.lineKey || "", blockKey: row.blockKey || "" };
+    const index = this.mentionIndex(row, text.replace(/\r\n?/g, "\n").split("\n"), api);
+    return index >= 0 ? { path: row.path, line: index } : null;
+  }
+  // The page at an edit row's base commit, read from Git once per row (Git is only read). Null without Git or a base.
+  baseText(row) {
+    if (!row.base || !row.path) return Promise.resolve(null);
+    const spec = `${row.base}:${row.path}`, bases = (this.bases ||= new Map());
+    if (!bases.has(spec)) {
+      bases.set(spec, (async () => {
+        const root = this.app.vault.adapter?.getBasePath?.();
+        if (!root) return null;
+        const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
+        const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+        try { const blob = (await git.blobs([spec])).get(spec); return typeof blob?.text === "string" ? blob.text : null; }
+        finally { try { git.dispose(); } catch { /* Already closed. */ } }
+      })().catch(() => null));
+      // A bounded cache: the oldest entry leaves first.
+      if (bases.size > 200) bases.delete(bases.keys().next().value);
+    }
+    return bases.get(spec);
   }
   // The event file a feed row came from: the Git feed can run ahead of Identity's journal, so a banner preview or a
   // fresh inbox row reads the event's own patch until the journal has loaded the record.
@@ -1078,40 +1270,68 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   // Banner previews read the same live text as the inbox; notifications.js turns it into plain text.
   async previewText(row, activity, api) { return (await this.excerptOf(row, api, null, { todo: !activity }))?.text || ""; }
-  openable(row) { return row.kind === "agent" || (row.kind === "comment" ? Boolean(row.commentId) : row.kind === "decision" ? Boolean(row.decisionId || row.topicId) : Boolean(row.path || row.topicId)); }
   // A banner click: one row opens that row, several open the inbox. The identity is rechecked first.
   async openTarget(actor, id, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
-    return this.openReminder(actor, id, api);
+    const result = await this.openReminder(actor, id, api);
+    this.markTodos([id], true, { quiet: true });
+    return result;
   }
+  // One click on an activity row (or its headline item) goes to its place by the navigation matrix, then marks it read.
+  // A failure leaves it unread and throws a short message for the row; a place found only nearby resolves with a note.
   async openActivity(actor, id, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const row = this.delivery?.inbox(actor).find(item => item.id === id);
     if (!row) throw new Error("This notification is no longer in the inbox.");
-    // A deleted comment or decision has nothing to open: the row is marked read and the inbox shows why.
-    if (this.target(row, api).gone) { await this.delivery.markRead(actor, [id], api); await this.openInbox(); return; }
-    if (row.kind === "comment") {
-      if (typeof api.comments?.open !== "function") throw new Error("Enable Orbit Comments to open this comment.");
-      // Board opens a task thread only beside a card on screen; otherwise the task's or decision's own dialog shows it.
-      try { await api.comments.open(row.commentId); }
-      catch (error) {
-        if (row.topicKind === "task") await this.openTask(row.topicId);
-        else if (row.topicKind === "decision") await this.openDecision(row.topicId);
-        else throw error;
-      }
-    } else if (row.kind === "decision") await this.openDecision(row.decisionId || row.topicId);
-    else if (row.kind === "agent") {
-      if (row.paths?.length) await this.openPath(row.paths[0], 0, api);
-      else if (row.decisions?.length) await this.openDecision(row.decisions[0]);
-      else if (row.tasks?.length) await this.openTask(row.tasks[0]);
-      else await this.openInbox();
-    } else if (row.kind === "assignment" && row.topicKind === "task") await this.openTask(row.topicId);
-    else if (row.path) await this.openPath(row.path, row.line || 0, api);
-    else await this.openInbox();
+    const result = row.kind === "notice" ? null : await this.goActivity(row, api);
+    if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     await this.delivery.markRead(actor, [id], api);
+    return result;
   }
+  async goActivity(row, api) {
+    const nav = navigation(), target = this.target(row, api), gone = Boolean(target.gone), line = row.line > 0 ? row.line - 1 : undefined;
+    const page = path => { if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
+    if (row.kind === "comment") {
+      const options = gone ? undefined : { commentId: row.commentId };
+      if (row.topicKind === "task") return this.noted(await this.openTask(row.topicId, options), gone && t("That comment was deleted; the task opened instead."));
+      if (row.topicKind === "decision") {
+        if (this.gone(api, "decision", row.topicId, !record(api, "decision", row.topicId), "")) throw new Error("This decision was deleted.");
+        return this.noted(await this.openDecision(row.topicId, options), gone && t("That comment was deleted; the decision opened instead."));
+      }
+      const path = this.topicPath(row, api);
+      if (gone) return this.noted(await revealInNote(this.app, { path: page(path), line }), t("That comment was deleted; the page opened where it was."));
+      return this.landed(await nav.revealThread(this.app, { topicId: row.topicId, commentId: row.commentId, comments: api.comments, path: path && this.allowed(path, api) ? path : "", line }), path);
+    }
+    if (row.kind === "decision") {
+      if (gone) throw new Error("This decision was deleted.");
+      return this.openDecision(row.decisionId || row.topicId);
+    }
+    if (row.kind === "agent") {
+      if (row.paths?.length) return nav.revealPage(this.app, page(row.paths[0]));
+      if (row.decisions?.length) return this.openDecision(row.decisions[0]);
+      if (row.tasks?.length) return this.openTask(row.tasks[0]);
+      return null;
+    }
+    if (row.kind === "assignment" && row.topicKind === "task") return this.openTask(row.topicId);
+    if (row.kind === "assignment") return nav.revealPage(this.app, page(row.path));
+    const path = page(row.path);
+    if (row.kind === "summary") return revealInNote(this.app, { path });
+    const file = this.app.vault.getAbstractFileByPath(path), text = await this.app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
+    // A mention that is no longer on the page still opens the page where it was.
+    if (!at) return this.noted(await revealInNote(this.app, { path, line }), this.nearNote(path));
+    return this.landed(await revealInNote(this.app, at), path);
+  }
+  // A note when the exact place was not found again and the page opened at the nearest place there is. Orbit Comments
+  // reports a passage it lost as "detached"; reveal.js reports how it found its target.
+  landed(result, path) {
+    if (!result || typeof result !== "object") return result;
+    const near = typeof result.status === "string" ? result.status === "detached" : !result.exact && !["range", "key", "blockId", "quote"].includes(result.found);
+    return near ? this.noted(result, this.nearNote(path)) : result;
+  }
+  nearNote(path) { return t("{page} opened near where it was: that text has changed since.", { page: basename(path || "") || t("The page") }); }
+  noted(result, note) { return note ? { ...(result && typeof result === "object" ? result : {}), note } : result; }
   // The headline's item or the meta line's page; an activity row it belongs to is marked read.
   async openTopic(actor, id, target, api) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
@@ -1120,21 +1340,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api);
     if (id && this.delivery?.inbox(actor).some(row => row.id === id && !row.read)) await this.delivery.markRead(actor, [id], api);
   }
+  // A page at a 1-based line, or at its top (no line).
   async openPath(path, line, api) {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
-    const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file === file) || this.app.workspace.getLeaf(false);
-    await leaf.openFile(file, line > 0 ? { eState: { line: line - 1 } } : {});
+    return revealInNote(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) });
   }
   async openDecision(id, options) {
     const decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     if (decisions?.version !== 1 || typeof decisions.openDecision !== "function") throw new Error("Enable Orbit Decisions to open this decision.");
-    await decisions.openDecision(id, options);
+    return decisions.openDecision(id, options);
   }
-  async openTask(id) {
+  async openTask(id, options) {
     const board = this.boardApi();
     if (typeof board?.openTask !== "function") throw new Error("Enable Orbit Board to open this task.");
-    await board.openTask(id);
+    return board.openTask(id, options);
   }
   async openHistory(path) { await reviewUi().openTrajectory(this.app, path); }
   // Task to-dos change the task through the Board, guarded by the heads of the task as it is now.
@@ -1156,12 +1376,21 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!source) throw new Error("This mention is no longer available.");
     return board.promote(source);
   }
-  async openReminder(actor, id, api) {
+  // A to-do opens by the navigation matrix: a listed reminder as it is now, a finished one (shown) from its snapshot, so a
+  // completed task or a closed vote still opens its details. A page is opened only while it is in scope.
+  async openReminder(actor, id, api, shown = null) {
     if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     const current = await this.snapshot();
-    if (current.api !== api || current.actor !== actor || !current.rows.some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
-    await api.request({ operation: "reminders.open", id });
+    if (current.api !== api || current.actor !== actor) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.device.snapshots[id];
+    if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true });
+    const path = row.kind === "page" ? row.targetId : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
+    if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
+    if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
+    const result = await navigation().openReminderTarget(this.app, row, { get: (kind, key) => api.get(kind, key), comments: api.comments });
+    return row.kind === "document" ? this.landed(result, row.sourcePath || path) : result;
   }
   async openInbox() {
     if (!this.active) return;
@@ -1218,10 +1447,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const strip = ({ title, summary, ...row }) => row;
     const status = this.feed?.status || {};
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id) })) };
+      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: Object.hasOwn(this.device.archived, row.id) })) };
   }
   onunload() {
-    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined;
+    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
     this.app.workspace.detachLeavesOfType(VIEW);
   }
 };

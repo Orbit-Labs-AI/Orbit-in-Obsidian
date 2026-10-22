@@ -185,15 +185,15 @@ function decisionFixture() {
   return { child, record, api, plugin };
 }
 
-test("Decision essentials stay visible; properties sit beside them, the outcome form waits and references stay collapsed, without IDs", () => {
+test("Decision essentials stay visible; properties sit beside them, the tie choice and context editor wait and references stay collapsed, without IDs", () => {
   const { child, record } = decisionFixture();
   assert.equal(child.bannerEl.hidden, true);
   assert.equal(child.advanced.open, false);
   assert.equal(child.sideEl.contains(child.factsEl), true);
   for (const control of [child.referenceButton, child.resolveCheck]) assert.equal(child.advanced.contains(control), true);
-  // The owner's outcome form opens only when voting ends.
+  // Ending sets the result from the votes: the owner's tie choice and the context editor stay folded.
   assert.equal(child.ownerEl.hidden, true);
-  for (const control of [child.outcomeInput, child.rationaleInput]) assert.equal(child.ownerEl.contains(control), true);
+  assert.equal(child.contextEditor.hidden, true); assert.equal(child.contextEl.contains(child.rationaleInput.el), true);
   assert.equal(child.statusEl.textContent, "Voting");
   const text = visibleText(child.root);
   for (const required of ["Which approach?", "First approach", "Second approach", "1 voted", "You have not voted yet."]) assert.ok(text.includes(required), required);
@@ -206,10 +206,12 @@ test("Decision essentials stay visible; properties sit beside them, the outcome 
 test("Opening Advanced and refreshing preserves ballot text and owner drafts", () => {
   const { child } = decisionFixture();
   child.optionElements.get("other").control.emit("click");
-  child.otherInput.value = "A written alternative"; child.otherInput.emit("input");
+  // Live Preview editors fall back to a text area in this host; typing goes through it.
+  const type = (field, text) => { field.editor.input.value = text; field.editor.input.emit("input"); };
+  type(child.otherInput, "A written alternative");
   const input = child.otherInput;
   child.advanced.open = true;
-  child.rationaleInput.value = "Draft rationale"; child.rationaleInput.emit("input");
+  type(child.rationaleInput, "Draft rationale");
   child.refresh();
   assert.equal(child.advanced.open, true);
   assert.equal(child.otherInput, input);
@@ -225,10 +227,10 @@ test("Decision read failures disable Advanced writes while leaving refresh and c
   const { child, api } = decisionFixture(); const get = api.get;
   api.get = () => { throw new Error("Read failed"); }; child.refresh();
   assert.equal(child.bannerEl.hidden, false); assert.equal(child.statusEl.dataset.state, "unavailable");
-  for (const control of [child.saveButton, child.closeButton, child.outcomeInput, child.ownerSaveButton]) assert.equal(control.disabled, true);
+  for (const control of [child.saveButton, child.closeButton, child.rationaleInput, child.contextSave]) assert.equal(control.disabled, true);
   assert.equal(child.refreshButton.disabled, false); assert.equal(child.referenceButton.disabled, false);
   api.get = get; child.refresh();
-  assert.equal(child.bannerEl.hidden, true); assert.equal(child.outcomeInput.disabled, false);
+  assert.equal(child.bannerEl.hidden, true); assert.equal(child.closeButton.disabled, false);
 });
 
 test("Outcome application shows the option label instead of its internal ID", () => {
@@ -250,14 +252,14 @@ test("decision modal keeps comments inline under the decision card instead of a 
   modal.onClose(); assert.equal(plugin.modals.has(modal), false);
 });
 
-test("Decision creation shows question, option rows and voting rules; rarely used settings stay under More settings", () => {
+test("Decision creation shows the question and option rows; every other setting stays under More settings", () => {
   const { plugin } = decisionFixture();
   const modal = new Decisions.test.CreateDecisionModal(plugin, null, "alice", { title: "New question?", draft: true });
   modal.onOpen();
   const advanced = modal.contentEl.querySelectorAll("details")[0];
   assert.equal(advanced.open, false);
-  for (const control of [modal.titleInput, modal.modeInput, modal.deadlineInput, modal.priorityInput, modal.rationaleInput, ...modal.rows]) assert.equal(advanced.contains(control), false);
-  for (const control of [modal.otherInput, modal.quorumInput, modal.taskInput, modal.permissionInput]) assert.equal(advanced.contains(control), true);
+  for (const control of [modal.titleInput, ...modal.rows]) assert.equal(advanced.contains(control), false);
+  for (const control of [modal.modeInput, modal.deadlineInput, modal.priorityInput, modal.rationaleInput.el, modal.otherInput, modal.quorumInput, modal.taskBox, modal.permissionInput]) assert.equal(advanced.contains(control), true);
   assert.equal(modal.definition().status, "draft");
   assert.deepEqual(modal.definition().options.map(item => item.id), ["yes", "no"]);
 });

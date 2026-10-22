@@ -4,6 +4,72 @@ This is an acceptance record, **not a release or deployment approval**. Unless a
 section says otherwise, no live shared vault was changed, and no commit, push,
 release or publication was made.
 
+## 2026-10-22 (fourth round): Orbit Decisions that can be edited, linked, ended and driven by agents
+
+`yhyfhgs` asked (relayed from session teamhub-63) for votes that are quick to
+create, editable, linkable and changeable, with a Git-style change history
+shared with the review module, a direct interface for agents, and results set
+by the votes instead of a manual "Record outcome" step. Their choices are in
+TeamHub's decision records D-20261021-2 to D-20261021-4. The behavior is
+described in [CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md) ("Team
+settings and decision format 2", "Computed vote state", the Decisions sections)
+and in the Decisions, Board and Identity READMEs. Not installed anywhere yet.
+
+### Design changes during the round
+
+- Format-2 data (definition edits, links, tie-break records) is accepted by
+  every round-4 build and written only after the tie-breaker switches it on in
+  `Agent/collaboration/team.json`; round-3 builds reject it, which a scratch
+  check proves with the round-3 core. Devices record their build in
+  `Agent/collaboration/devices/` so the switch can list who is ready.
+- The first implementation ended, extended and repaired votes automatically on
+  the owner's device at the deadline. Two independent reviews showed that this
+  cannot be made safe: no Git signal proves a device's journal is complete
+  (`FETCH_HEAD` moves on every fetch, merges can fail silently, other tools
+  fetch), owners have several devices, and repair interacted with tie-breaks.
+  The automatic writes were removed. Every device now computes a vote's phase,
+  effective deadline (format 2: 3-day steps while nobody or too few voted),
+  result and tie state from the records it has (`decisionState`); only explicit
+  actions write.
+
+### Offline checks (integrated tree of the fourth round)
+
+- `build.mjs` and `build.mjs --check`: all six bundles fresh (the five suite
+  plugins and Orbit Sync); `npm run check` in orbit-collab-core passes.
+- `node --test` over orbit-collab-core, orbit-identity and orbit-notify:
+  251 of 251 pass on the combined tree, after the other session (Orbit Sync and
+  its Comments, Notify and Board work, built in parallel) fixed its two failing
+  checks (Identity strings catalogued elsewhere; a `crypto` require without the
+  `node:` prefix in the Comments bundle). Tests adapted on purpose by this
+  round: `core.test.cjs` and `journal-upgrade.test.cjs` (the gate message
+  replaces "is immutable") and `ui.test.cjs` (the decision dialog).
+- Scratch checks (in memory, outside the repository): 41 files pass on the
+  integrated tree, among them the end rules, the agent operations against an
+  in-memory Identity, list parsing, the decision timeline, format-2 gates and
+  the round-3 core rejecting format-2 data, tally fields, tie-break validity,
+  team settings and readiness, reminders and feed rows, and the computed state
+  (each phase, extension steps, ties, ballots at the deadline, and 300 random
+  cases against a step-by-step model). Markdown links: 431 in 32 files, no
+  problems.
+
+### Isolated Obsidian checks
+
+One host per area, each opened once, on builds from before the computed-state
+redesign: the agent-created vote with its `@所有人` line, ending (winner,
+multiple choice, tie refused), the `/投票` popover, list → vote, the one-page
+dialog, the change history, the team switch with its confirmations, edit mode,
+ballots after an edit, links and reverse links, a tie-break and an extension.
+The computed-state screens (ended votes without a stored close, folded
+extension rows, the reopen row) were checked only with offline DOM stubs.
+
+### Not verified
+
+The computed-state screens in Obsidian; two real devices synced by Git;
+installed round-3 builds meeting format-2 data after the switch; IME input in
+the popover and the edit form; Windows; the other session's changes in the
+same tree (Orbit Sync, the Comments popover, Notify excerpts), which this
+record does not cover.
+
 ## 2026-10-21 (third round): storage without a wall, folding margin and alignment
 
 A note in the same session warned that Orbit's shared journal refused new

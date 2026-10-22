@@ -28,7 +28,7 @@ const __orbitModules = {
 "use strict";
 
 const { Plugin, PluginSettingTab, Setting, Modal, Notice, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
-const { Journal, readIdentity, validLogin, safeNotePath } = __orbitUse("orbit-collab-core/core.js");
+const { Journal, readIdentity, validLogin, safeNotePath, newId, validateTeam, validateDevice, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, DECISION_FORMAT } = __orbitUse("orbit-collab-core/core.js");
 const { WorkspaceService, localDate } = __orbitUse("orbit-collab-core/workspace.js");
 const { IdentityExtension } = __orbitUse("orbit-collab-core/identity-extension.js");
 const { ReminderService } = __orbitUse("orbit-collab-core/reminders.js");
@@ -51,6 +51,16 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
+// This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
+// so each device announces a new build once.
+const BUILD = "2026.10.22";
+// The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
+// settings), Git or sync, so two devices never share it.
+const DEVICE_KEY = "orbit-identity-device";
+// The last valid tie-breaker this device read from team.json, kept (device-local) while the file is invalid or mid-merge.
+const TEAM_KEY = "orbit-identity-team";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const TEAM_BYTES = 16384, DEVICE_BYTES = 4096;
 // Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
 function topicSpec(args) {
   const spec = {};
@@ -212,8 +222,13 @@ class OrbitIdentityPlugin extends Plugin {
     this.workspaceService = new WorkspaceService(this);
     this.commentsService = null;
     this.extension = new IdentityExtension(this);
+    // Team settings (team.json, defaults while it is missing or invalid) and the devices' readiness records, each cached
+    // by the file's stat in Obsidian's index.
+    this.teamState = { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" };
+    this.devices = new Map();
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
+      team: () => this.team(),
       // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
@@ -266,6 +281,15 @@ class OrbitIdentityPlugin extends Plugin {
       capacity: () => { this.assertActive(); return this.journal.capacity(); },
       // The packed copy of an event (or null): the Git activity feed skips event files written back from a pack.
       packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
+      // Team settings ({tieBreaker, decisionFormat, decisionFormatBy, decisionFormatAt}; defaults while team.json is
+      // missing or invalid), their writer, which members run a build that reads decision format 2, and the tie-breaker's
+      // choice for a tied vote (format 2).
+      team: () => this.team(),
+      setTeam: patch => this.setTeam(patch),
+      readiness: () => { this.assertActive(); return this.readiness(); },
+      // This device's ID as written in its readiness record (null when local storage cannot keep one).
+      deviceId: () => { this.assertActive(); return this.deviceId(); },
+      tiebreak: (id, choice) => this.tiebreak(id, choice),
     };
     // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
@@ -313,6 +337,9 @@ class OrbitIdentityPlugin extends Plugin {
       if (this.disposed || this.layoutStarted) return;
       this.layoutStarted = true;
       this.startDocumentUi();
+      this.watchTeamFiles();
+      void this.bootstrapSync();
+      void this.announceDevice();
       // Startup failures stay in the status bar and overview; background work never pops up.
       void this.extension.start().then(async () => {
         if (this.disposed) return;
@@ -465,6 +492,11 @@ class OrbitIdentityPlugin extends Plugin {
           }
         }
         this.assertActive();
+        // Team settings first: the journal applies them (the decision format, the tie-breaker) as it loads. Neither
+        // read throws; problems become status issues.
+        await this.readTeam();
+        await this.readDevices();
+        this.assertActive();
         try {
           await this.withJournal(() => this.journal.refresh());
           this.assertActive();
@@ -479,6 +511,7 @@ class OrbitIdentityPlugin extends Plugin {
           failure = failure || error;
         }
         this.changed(readGit);
+        if (this.layoutStarted && this.actor) void this.announceDevice();
         if (failure) throw failure;
       } while (this.identityRequested && !this.disposed);
     }).finally(() => {
@@ -562,6 +595,259 @@ class OrbitIdentityPlugin extends Plugin {
 
   // Loads packed topics for this session; resolves with how many became warm.
   thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
+
+  // Team settings as the journal and the plugins apply them.
+  team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
+
+  teamChanged() {
+    if (this.disposed) return;
+    this.app.workspace.trigger("orbit-team:changed");
+    this.app.workspace.trigger("orbit-collab:changed");
+  }
+
+  // Reads team.json when its stat in Obsidian's index changed. An invalid file (also one that resolves outside the vault,
+  // or a Git conflict mid-merge) is a status issue and never blocks the journal: decision format 1 applies, and the last
+  // valid tie-breaker this device read stays, so nobody else ends a tie meanwhile. A missing file means the defaults; on a
+  // device that read a valid file with a tie-breaker before, it means format 1 with that tie-breaker and a status issue
+  // until the file is back. A failed read keeps the last settings and is tried again on the next refresh.
+  async readTeam() {
+    if (this.disposed) return;
+    const file = this.app.vault.getAbstractFileByPath?.(TEAM_PATH) || null, stat = file ? file.stat ? `${file.stat.size}:${file.stat.mtime}` : null : "";
+    if (stat !== null && stat === this.teamState.stat) return;
+    let settings = { ...TEAM_DEFAULTS }, problem = "";
+    if (file) {
+      try {
+        if (Array.isArray(file.children) || file.stat?.size > TEAM_BYTES) throw new Error(t("Team settings must be one small JSON file."));
+        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), TEAM_PATH);
+        let text;
+        try { text = await this.app.vault.adapter.read(TEAM_PATH); } catch { return; }
+        settings = validateTeam(JSON.parse(text));
+      } catch (error) { problem = messageOf(error); }
+    }
+    if (this.disposed) return;
+    const kept = this.keptTieBreaker();
+    // `problem` names an invalid file only; a missing one is not invalid, so the tie-breaker can still restore it.
+    if (problem || !file) settings = { ...TEAM_DEFAULTS, tieBreaker: kept };
+    else if (this.localValue(TEAM_KEY)?.tieBreaker !== settings.tieBreaker) this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
+    const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
+    this.teamState = { settings, stat, problem };
+    this.setIssue("team", problem ? new Error(settings.tieBreaker
+      ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: settings.tieBreaker, error: problem })
+      : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }))
+      : !file && kept ? new Error(t("The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.", { path: TEAM_PATH, login: kept }))
+        : null);
+    if (JSON.stringify([settings, problem]) !== before) this.teamChanged();
+  }
+  // The last valid tie-breaker this device read from team.json ("" for none), kept in Obsidian's local storage.
+  keptTieBreaker() {
+    const kept = this.localValue(TEAM_KEY)?.tieBreaker;
+    return typeof kept === "string" && validLogin(kept) ? kept : "";
+  }
+
+  // Reads the devices' readiness records whose stat changed; an invalid one is ignored and becomes a status issue.
+  async readDevices() {
+    if (this.disposed) return;
+    const folder = this.app.vault.getAbstractFileByPath?.(DEVICES_ROOT), seen = new Set(), problems = [];
+    let changed = false;
+    for (const child of Array.isArray(folder?.children) ? folder.children : []) {
+      const path = child.path, name = path.slice(DEVICES_ROOT.length + 1);
+      if (name === "README.md" || name === ".DS_Store") continue;
+      seen.add(path);
+      const stat = child.stat ? `${child.stat.size}:${child.stat.mtime}` : null, cached = this.devices.get(path);
+      if (cached && stat !== null && cached.stat === stat) { if (cached.problem) problems.push(cached.problem); continue; }
+      let record = null, problem = "";
+      try {
+        if (Array.isArray(child.children) || child.stat?.size > DEVICE_BYTES) throw new Error(t("A device readiness record must be one small JSON file."));
+        assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+        let text;
+        try { text = await this.app.vault.adapter.read(path); } catch { continue; }
+        record = validateDevice(JSON.parse(text), name);
+      } catch (error) { problem = `${messageOf(error)} (${path})`; }
+      this.devices.set(path, { stat, record, problem });
+      changed = true;
+      if (problem) problems.push(problem);
+    }
+    for (const path of [...this.devices.keys()]) if (!seen.has(path)) { this.devices.delete(path); changed = true; }
+    if (this.disposed) return;
+    this.setIssue("devices", problems.length ? new Error(t("{count} device readiness record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).join(" ") })) : null);
+    if (changed) this.app.workspace.trigger("orbit-team:changed");
+  }
+
+  // The members (roster and member cards) with a device whose build reads decision format 2, those still waiting, every
+  // valid readiness record (by member, newest first), and per member their recorded devices with `recordedAt`, when the
+  // device first recorded itself with that build. Devices on builds before decision format 2 never record themselves, so
+  // a ready member may still have another device that would reject format-2 data.
+  readiness() {
+    const devices = [...this.devices.values()].map(entry => entry.record).filter(Boolean)
+      .map(({ login, device, build, decisionFormat, at }) => ({ login, device, build, decisionFormat, at }))
+      .sort((a, b) => a.login.localeCompare(b.login) || b.at.localeCompare(a.at));
+    const members = this.getMembers().map(member => member.id), ready = new Set(devices.filter(item => item.decisionFormat >= DECISION_FORMAT).map(item => item.login));
+    return { ready: members.filter(login => ready.has(login)), waiting: members.filter(login => !ready.has(login)), devices,
+      members: members.map(login => ({ login, ready: ready.has(login), devices: devices.filter(item => item.login === login)
+        .map(({ device, build, decisionFormat, at }) => ({ device, build, decisionFormat, recordedAt: at })) })) };
+  }
+
+  // Writes team.json whole: the tie-breaker, or switching the team to decision format 2 (recorded with the current actor
+  // and time), and who changed the file last (changedBy, changedAt). When the file names a tie-breaker, only that member
+  // changes it; without one anyone may, and the first tie-breaker named then guards it. A missing file is guarded by the
+  // last valid tie-breaker this device read (keptTieBreaker), who stays the tie-breaker when restoring it. The format
+  // never goes back, and switching waits until every member has a device whose build reads format 2, unless `force:
+  // true`; it never happens while Orbit knows no members or the journal has diagnostics. A collaboration guard, not access
+  // control: anyone who can write to the vault can still edit the file.
+  async setTeam(patch) {
+    this.assertActive();
+    if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["tieBreaker", "decisionFormat", "force"].includes(key))
+      || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
+      || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2) || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
+      throw new Error(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."));
+    }
+    if (this.teamSaving) throw new Error(t("Team settings are already being saved. Please wait."));
+    this.teamSaving = true;
+    try {
+      const actor = this.getActor(), adapter = this.app.vault.adapter, at = new Date().toISOString();
+      if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
+      const exists = await adapter.exists(TEAM_PATH);
+      let current = { ...TEAM_DEFAULTS, tieBreaker: exists ? "" : this.keptTieBreaker() };
+      if (exists) {
+        try { current = validateTeam(JSON.parse(await adapter.read(TEAM_PATH))); }
+        catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: TEAM_PATH, error: messageOf(error) })); }
+      }
+      if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
+      const next = { ...current };
+      if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
+      if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
+        if (patch.decisionFormat < current.decisionFormat) throw new Error(t("Decision editing stays on once the team uses decision format 2."));
+        // Not even `force` switches blind: without members nobody is known to be ready, and diagnostics hide records.
+        if (!this.getMembers().length) throw new Error(t("Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off."));
+        if (this.journal.errors().length) throw new Error(t("Fix the collaboration journal's diagnostics before switching the decision format."));
+        await this.readDevices();
+        const { waiting } = this.readiness();
+        if (waiting.length && patch.force !== true) throw new Error(t("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
+        Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
+      }
+      if (exists && JSON.stringify(next) === JSON.stringify(current)) return this.team();
+      const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
+        ...(next.decisionFormatBy ? { decisionFormatBy: next.decisionFormatBy, decisionFormatAt: next.decisionFormatAt } : {}), changedBy: actor, changedAt: at };
+      const settings = validateTeam(value);
+      await this.ensureFolders(["Agent", "Agent/collaboration"]);
+      assertPhysicalPath(adapter.getBasePath?.(), TEAM_PATH);
+      if (this.disposed || this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
+      await adapter.write(TEAM_PATH, `${JSON.stringify(value, null, 2)}\n`);
+      const before = JSON.stringify([this.teamState.settings, this.teamState.problem]);
+      this.teamState = { settings, stat: null, problem: "" };
+      this.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
+      this.setIssue("team", null);
+      if (JSON.stringify([settings, ""]) !== before) this.teamChanged();
+      // The journal applies the new settings at once: the format gate and which tie-break flags count.
+      try { await this.withJournal(() => this.journal.refresh()); } catch { /* Diagnostics stay visible as before. */ }
+      return this.team();
+    } finally {
+      this.teamSaving = false;
+      if (!this.disposed) this.changed();
+    }
+  }
+
+  async ensureFolders(folders) {
+    const adapter = this.app.vault.adapter;
+    for (const folder of folders) {
+      if (await adapter.exists(folder)) continue;
+      try { await adapter.mkdir(folder); } catch (error) { if (!await adapter.exists(folder)) throw error; }
+    }
+  }
+
+  // A value in Obsidian's local storage for this vault (never data.json, Git or sync); null when it is missing or unreadable.
+  localValue(name) {
+    const app = this.app;
+    try { return typeof app.loadLocalStorage === "function" ? app.loadLocalStorage(name) : JSON.parse(globalThis.localStorage?.getItem(`${app.appId}-${name}`) || "null"); }
+    catch { return null; }
+  }
+  saveLocalValue(name, value) {
+    const app = this.app;
+    try {
+      if (typeof app.saveLocalStorage === "function") app.saveLocalStorage(name, value);
+      else globalThis.localStorage?.setItem(`${app.appId}-${name}`, JSON.stringify(value));
+    } catch { /* Local storage is a convenience; nothing shared depends on it. */ }
+  }
+
+  // This device's random ID, created once; null when local storage cannot keep it, so no record is written that the next
+  // session would repeat under another ID.
+  deviceId() {
+    const stored = this.localValue(DEVICE_KEY);
+    if (typeof stored === "string" && UUID.test(stored)) return stored;
+    const id = newId();
+    this.saveLocalValue(DEVICE_KEY, id);
+    return this.localValue(DEVICE_KEY) === id ? id : null;
+  }
+
+  // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
+  // most once per session, login and build. The maintainer reads these records before switching on decision format 2.
+  async announceDevice() {
+    const actor = this.getActor();
+    if (this.disposed || !actor || !this.layoutStarted) return;
+    const device = this.deviceId(), build = `${this.manifest?.version || "0.0.0"}+${BUILD}`;
+    if (!device || this.deviceAnnounced === `${actor}:${device}:${build}`) return;
+    this.deviceAnnounced = `${actor}:${device}:${build}`;
+    const file = `${actor}--${device}.json`, path = `${DEVICES_ROOT}/${file}`, adapter = this.app.vault.adapter;
+    try {
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (await adapter.exists(path)) {
+        let current = null;
+        try { current = validateDevice(JSON.parse(await adapter.read(path)), file); } catch { /* An unreadable record of this device is replaced. */ }
+        if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.setIssue("device", null); return; }
+      }
+      const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
+      await this.ensureFolders(["Agent", "Agent/collaboration", DEVICES_ROOT]);
+      assertPhysicalPath(adapter.getBasePath?.(), path);
+      if (this.disposed || this.getActor() !== actor) { this.deviceAnnounced = null; return; }
+      await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
+      this.setIssue("device", null);
+    } catch (error) {
+      this.setIssue("device", new Error(t("Orbit could not record which build this device runs: {error}", { error: messageOf(error) })));
+    }
+  }
+
+  // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
+  watchTeamFiles() {
+    const relevant = path => typeof path === "string" && (path === TEAM_PATH || path === DEVICES_ROOT || path.startsWith(`${DEVICES_ROOT}/`));
+    const changed = (file, oldPath) => {
+      if (!relevant(file?.path) && !relevant(oldPath)) return;
+      window.clearTimeout(this.teamTimer);
+      this.teamTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, 300);
+    };
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+  }
+
+  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2); every device then
+  // computes the outcome from it (decisionState).
+  async tiebreak(id, choice) {
+    this.assertActive();
+    await this.refresh();
+    this.assertActive();
+    if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    try { return await this.withJournal(() => this.journal.tiebreak(id, choice)); }
+    finally { if (!this.disposed) this.changed(); }
+  }
+
+  // Orbit Sync arrives through Git like every plugin build, but Obsidian turns on only the plugins it read at startup.
+  // Once per session, turn it on when its files are here and it is off; from then on the shared plugin list does it.
+  // Only a vault that shares its Obsidian settings (tools/obsidian/sync.json, Orbit Sync's team file) opts in, so other
+  // vaults and test vaults that merely contain the build never get it.
+  async bootstrapSync() {
+    const plugins = this.app.plugins;
+    if (this.syncBootstrapped || typeof plugins?.enablePluginAndSave !== "function") return;
+    this.syncBootstrapped = true;
+    try {
+      const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
+      if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists("tools/obsidian/sync.json"))) return;
+      await plugins.loadManifests();
+      if (this.disposed || !plugins.manifests?.["orbit-sync"]) return;
+      if (!(await plugins.enablePluginAndSave("orbit-sync"))) throw new Error(t("Obsidian did not load it."));
+      this.setIssue("sync-bootstrap", null);
+    } catch (error) {
+      this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Orbit Sync: {error}", { error: messageOf(error) })));
+    }
+  }
 
   // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
   setIssue(key, error) {
@@ -750,6 +1036,12 @@ class OrbitIdentityPlugin extends Plugin {
       case "journal.cold": return this.journal.coldTopics(topicSpec(args));
       case "journal.thaw": return this.thaw(topicSpec(args));
       case "journal.compact": return this.compact();
+      // Team settings with readiness (which members run a build that reads decision format 2); team.set writes them, and
+      // switching to format 2 waits for every member unless force: true.
+      case "team.get":
+        await this.readTeam(); await this.readDevices();
+        return { ...this.team(), problem: this.teamState.problem, readiness: this.readiness() };
+      case "team.set": return this.setTeam(args);
       case "reminders.ack": return this.reminderService.acknowledge(args.id);
       case "reminders.open": {
         const row = this.reminderService.list().find(item => item.id === args.id);
@@ -935,6 +1227,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.api = undefined;
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
+    if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
     for (const dialog of [...(this.dialogs || [])]) dialog.close();
     this.listeners?.clear();
     this.statusEl?.remove();
@@ -1620,7 +1913,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     container.addClass("orbit-identity-settings");
     this.stateEl = container.createDiv({ cls: "orbit-identity-settings-state", attr: { "aria-live": "polite" } });
     this.stateRevision = null;
-    this.unsubscribe = this.plugin.subscribe(() => this.renderState());
+    this.unsubscribe = this.plugin.subscribe(() => { this.renderState(); this.renderTeam(); });
     this.renderState();
     const draft = { ...this.plugin.settings, excludedFolders: [...this.plugin.settings.excludedFolders] };
     let exclusions = draft.excludedFolders.join("\n");
@@ -1678,7 +1971,153 @@ class IdentitySettingsTab extends PluginSettingTab {
     // Inline confirmation survives the re-render after saving; no toast.
     statusEl = save.infoEl.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
     if (this.saved) { statusEl.setText(t("Settings saved on this device.")); statusEl.dataset.state = "saved"; this.saved = false; }
+
+    // The team's decision settings are shared by every member (Agent/collaboration/team.json), not this device's: they
+    // save at once. ("Team settings" is Orbit Sync's shared Obsidian configuration.)
+    heading(t("Team decisions")).setDesc(t(this.plugin.getActor() ? "Shared with every member through {path}, and saved at once."
+      : "Shared with every member through {path}. Refresh your GitHub identity to change them.", { path: TEAM_PATH }));
+    this.teamEl = container.createDiv({ cls: "orbit-identity-team" });
+    this.teamRevision = null;
+    this.teamConfirm = 0;
+    this.teamRef = this.app.workspace.on("orbit-team:changed", () => this.renderTeam());
+    this.renderTeam();
     container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+  }
+
+  // The team's tie-breaker, and decision format 2 (editing and links) with each member's recorded devices. Once a
+  // tie-breaker is named only they change these settings (setTeam refuses anyone else), so for everyone else the section
+  // says so and stays read-only. Turning format 2 on asks once; when a member still waits for an update it names them
+  // and asks a second time before going ahead without them (setTeam's force). The last step says what happens to devices
+  // still on an older build and asks the maintainer to confirm that members who use several devices updated each of them
+  // (devices on older builds never record themselves). Once on it only says who switched it on and when.
+  renderTeam() {
+    const plugin = this.plugin, box = this.teamEl;
+    if (!box || plugin.disposed) return;
+    let readiness = { ready: [], waiting: [], devices: [], members: [] };
+    try { readiness = plugin.readiness(); } catch { /* Identity is unloading. */ }
+    const team = plugin.team(), problem = plugin.teamState?.problem || "", actor = plugin.getActor(), members = plugin.getMembers(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
+    if (team.decisionFormat >= 2 || !this.teamConfirm) { this.teamConfirm = 0; this.teamChecked = false; }
+    const revision = JSON.stringify([team, problem, actor, readiness, members.map(member => [member.id, member.label]), this.teamConfirm, this.teamChecked, this.teamBusy, this.teamError, this.teamNotice, locale]);
+    if (this.teamRevision === revision) return;
+    this.teamRevision = revision;
+    box.empty();
+    const label = login => members.find(member => member.id === login)?.label || login;
+    // "Bob and Carol" / "Bob 和 Carol": the locale's list, with a space between Chinese and Latin words as the catalogs write.
+    const people = logins => {
+      let list = logins.map(label).join(", ");
+      try { list = new Intl.ListFormat(locale, { type: "conjunction" }).format(logins.map(label)); } catch { /* Keep the plain list. */ }
+      return list.replace(/([一-鿿])([A-Za-z0-9@])/g, "$1 $2").replace(/([A-Za-z0-9])([一-鿿])/g, "$1 $2");
+    };
+    const when = iso => { const date = new Date(iso || ""); return Number.isFinite(date.getTime()) ? date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
+    // Once team.json names a tie-breaker, only they change it.
+    const guard = !problem && team.tieBreaker && actor && actor !== team.tieBreaker ? team.tieBreaker : "";
+    const locked = !actor || Boolean(problem) || Boolean(this.teamBusy) || Boolean(guard);
+    if (problem) {
+      banner(box, "warning", team.tieBreaker
+        ? t("The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}", { path: TEAM_PATH, login: team.tieBreaker, error: problem })
+        : t("The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}", { path: TEAM_PATH, error: problem }), t("Repair or remove the file, then change the settings here."));
+    } else if (guard) box.createDiv({ cls: "orbit-identity-team-guard", text: t("Only the tie-breaker @{login} can change the team settings.", { login: guard }) });
+    // Each member with their recorded devices (Identity's readiness records), ready members first.
+    const roster = Array.isArray(readiness.members) ? readiness.members : [...readiness.ready, ...readiness.waiting].map(login => ({ login, ready: readiness.ready.includes(login),
+      devices: readiness.devices.filter(device => device.login === login).map(device => ({ ...device, recordedAt: device.at })) }));
+    const readyDevices = member => (member.devices || []).filter(device => device.decisionFormat >= 2);
+
+    // Only the current tie-breaker's choices count (Identity reads tie-breaks by team.json's tie-breaker), so changing it
+    // says what happens to the ties already broken.
+    const breaker = new Setting(box).setName(t("Tie-breaker"))
+      .setDesc(t("Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties."));
+    breaker.settingEl.addClass("orbit-identity-team-breaker");
+    breaker.descEl.createDiv({ cls: "orbit-identity-team-warning", text: t("When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again.") });
+    const current = breaker.controlEl.createDiv({ cls: "orbit-identity-team-current" });
+    if (team.tieBreaker) personTag(current, team.tieBreaker, members, { remove: locked ? null : () => { void this.saveTeam({ tieBreaker: "" }).catch(() => {}); } });
+    else current.createSpan({ cls: "orbit-identity-team-none", text: t("Not chosen") });
+    breaker.addButton(control => control.setButtonText(t(team.tieBreaker ? "Change tie-breaker" : "Choose tie-breaker")).setDisabled(locked)
+      .onClick(() => pickMember(this.app, login => this.saveTeam({ tieBreaker: login }))));
+
+    const format = new Setting(box).setName(t("Decision format 2 (editing and links)"));
+    format.settingEl.addClass("orbit-identity-team-format");
+    if (team.decisionFormat >= 2) {
+      format.setDesc(t("On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.",
+        { date: when(team.decisionFormatAt), name: label(team.decisionFormatBy) }));
+      chip(format.controlEl, t("On"), "green", "check");
+    } else {
+      format.setDesc(t("Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on."));
+      format.addButton(control => {
+        // Switching needs known members: without them nobody is known to be ready (setTeam refuses it too).
+        control.setButtonText(t("Turn on")).setDisabled(locked || !roster.length || this.teamConfirm > 0).onClick(() => {
+          Object.assign(this, { teamConfirm: 1, teamChecked: false, teamError: "", teamNotice: "", teamFocus: true }); this.renderTeam();
+        });
+        control.buttonEl.setAttribute("aria-expanded", String(this.teamConfirm > 0));
+      });
+    }
+
+    // Before switching: each member's devices that record a build reading format 2 (when each recorded itself with that
+    // build), and who still waits for an update.
+    const list = box.createDiv({ cls: "orbit-identity-readiness" });
+    list.createDiv({ cls: "orbit-identity-readiness-title", text: t("Members' Orbit builds") });
+    for (const member of [...roster.filter(item => item.ready), ...roster.filter(item => !item.ready)]) {
+      const row = list.createDiv({ cls: "orbit-identity-readiness-row", attr: { "data-ready": String(Boolean(member.ready)) } });
+      const head = row.createDiv({ cls: "orbit-identity-readiness-head" });
+      personTag(head, member.login, members);
+      chip(head, t(member.ready ? "Ready" : "Needs an update"), member.ready ? "green" : "orange");
+      const devices = readyDevices(member);
+      if (!devices.length) row.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No device runs a build that reads format 2 yet.") });
+      for (const device of devices) row.createDiv({ cls: "orbit-identity-readiness-meta", text: `${device.build} · ${t("Recorded with this build")} ${when(device.recordedAt)}`.trim() });
+    }
+    if (!roster.length) list.createDiv({ cls: "orbit-identity-readiness-meta", text: t("No members yet. Teammates appear here after they join and sync.") });
+
+    if (this.teamConfirm && team.decisionFormat < 2) {
+      const panel = box.createDiv({ cls: "orbit-identity-team-confirm" }), waiting = people(readiness.waiting);
+      // Step 1 names who still waits; step 2 confirms going ahead without them. The last step says what happens to
+      // devices on older builds and needs the maintainer's check, with every member, of all their devices.
+      let label = "Turn on", run = () => { void this.saveTeam({ decisionFormat: 2 }).catch(() => {}); }, tone = "primary", last = true;
+      if (this.teamConfirm === 1 && readiness.waiting.length) {
+        banner(panel, "warning", t("{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.", { members: waiting }),
+          t("Ask them to update Orbit first; each name leaves this list once its device runs the new build."));
+        label = "Turn on anyway"; tone = ""; last = false;
+        run = () => { this.teamConfirm = 2; this.teamFocus = true; this.renderTeam(); };
+      } else if (this.teamConfirm === 1) {
+        banner(panel, "info", t("Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off."));
+      } else {
+        banner(panel, "error", t("Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.", { members: waiting }));
+        label = "Turn on now"; tone = "danger";
+        run = () => { void this.saveTeam({ decisionFormat: 2, force: true }).catch(() => {}); };
+      }
+      let go = null, tick = null;
+      if (last) {
+        // Orbit sees only devices that recorded a new build (older builds never record themselves): the maintainer checks
+        // every member's devices.
+        panel.createDiv({ cls: "orbit-identity-team-several", text: t("Check with every member that each device they use Orbit on runs the new build: {members}.", { members: people(roster.map(member => member.login)) }) });
+        const check = panel.createEl("label", { cls: "orbit-identity-team-check" });
+        tick = check.createEl("input", { type: "checkbox" });
+        tick.checked = Boolean(this.teamChecked);
+        tick.disabled = locked;
+        check.createSpan({ text: t("I checked with every member that each of their devices runs the new build.") });
+        tick.addEventListener("change", () => { this.teamChecked = tick.checked; if (go) go.disabled = locked || !tick.checked; });
+      }
+      const actions = panel.createDiv({ cls: "orbit-identity-team-actions" });
+      button(actions, t("Cancel"), () => { this.teamConfirm = 0; this.renderTeam(); }, { quiet: true }).disabled = Boolean(this.teamBusy);
+      go = button(actions, t(label), run, { primary: tone === "primary" });
+      if (tone === "danger") go.addClass("mod-danger");
+      go.disabled = locked || (last && !this.teamChecked);
+      (tick || go).dataset.teamFocus = "true";
+    }
+    const status = box.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
+    if (this.teamError) { status.setText(this.teamError); status.dataset.state = "error"; }
+    else if (this.teamNotice) { status.setText(this.teamNotice); status.dataset.state = "saved"; }
+    if (this.teamFocus) { this.teamFocus = false; box.querySelector("[data-team-focus]")?.focus(); }
+  }
+
+  // Writes the team settings; the outcome shows under the section (and a refusal also in the member picker).
+  async saveTeam(patch) {
+    this.teamBusy = true; this.teamError = ""; this.teamNotice = "";
+    this.renderTeam();
+    try {
+      await this.plugin.setTeam(patch);
+      this.teamConfirm = 0;
+      this.teamNotice = t(Object.hasOwn(patch, "decisionFormat") ? "Decision format 2 is on for the team." : "Saved for the team.");
+    } catch (error) { this.teamError = messageOf(error); throw error; }
+    finally { this.teamBusy = false; this.renderTeam(); }
   }
 
   renderState() {
@@ -1696,6 +2135,8 @@ class IdentitySettingsTab extends PluginSettingTab {
   hide() {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    if (this.teamRef) this.app.workspace.offref(this.teamRef);
+    this.teamRef = null;
   }
 }
 
@@ -2033,7 +2474,7 @@ module.exports = { MemberFolders, folderPaths, documentPermission, ROOTS, MAP_RO
 // The first catalog that has a key wins; each key lives in exactly one catalog.
 const catalogs = [__orbitUse("orbit-collab-core/locales/ui-dialogs.js"), __orbitUse("orbit-collab-core/locales/common.js"), __orbitUse("orbit-collab-core/locales/board.js"), __orbitUse("orbit-collab-core/locales/identity.js"), __orbitUse("orbit-collab-core/locales/decisions.js"), __orbitUse("orbit-collab-core/locales/comments.js"),
   __orbitUse("orbit-collab-core/locales/discussion.js"), __orbitUse("orbit-collab-core/locales/store.js"), __orbitUse("orbit-collab-core/locales/board-tasks.js"), __orbitUse("orbit-collab-core/locales/board-panels.js"), __orbitUse("orbit-collab-core/locales/board-posts.js"), __orbitUse("orbit-collab-core/locales/reviews.js"),
-  __orbitUse("orbit-collab-core/locales/notify.js")];
+  __orbitUse("orbit-collab-core/locales/notify.js"), __orbitUse("orbit-collab-core/locales/sync.js"), __orbitUse("orbit-collab-core/locales/sync-config.js")];
 let localeProvider = () => "zh-CN";
 function configureI18n(provider) { localeProvider = provider; }
 function language() { return localeProvider() === "en" ? "en" : "zh-CN"; }
@@ -2045,6 +2486,135 @@ function t(source, values = {}) {
   return result.replace(/\{(\w+)\}/g, (match, key) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 module.exports = { t, language, configureI18n };
+
+},
+"orbit-collab-core/locales/sync-config.js": (module, exports) => {
+"use strict";
+
+// Orbit Sync's shared Obsidian configuration (team settings) and Orbit Identity's Orbit Sync bootstrap.
+module.exports = {
+  // Status and settings section
+  "Team settings": "团队设置",
+  "Team settings are not running.": "团队设置同步未运行。",
+  "This vault shares no Obsidian settings ({path} is missing).": "此仓库不共享 Obsidian 设置（缺少 {path}）。",
+  "Update Orbit Sync to read the team settings (format {schema}).": "请更新 Orbit Sync 以读取团队设置（格式 {schema}）。",
+  "The team settings cannot be read.": "无法读取团队设置。",
+  "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
+  "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
+  "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
+  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
+    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Apply team settings now": "立即应用团队设置",
+  "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
+  "Share this device's plugin settings now": "立即共享本设备的插件设置",
+  "Writes the shared part of each plugin's settings to {path}.": "把各插件设置中的共享部分写入 {path}。",
+  "Share": "共享",
+  // Notices, problems and pending work
+  "Team settings are managed by {maintainers}; your change was undone.": "团队设置由 {maintainers} 维护；你的更改已撤销。",
+  "Could not read {path}: {error}": "无法读取 {path}：{error}",
+  "{path} is invalid ({detail}); team settings are not applied until it is fixed.": "{path} 无效（{detail}）；修复前不会应用团队设置。",
+  "Update Obsidian to {version} to use {plugin}.": "请将 Obsidian 更新到 {version} 以使用 {plugin}。",
+  "Waiting for the files of {plugins}; they turn on when they arrive.": "正在等待 {plugins} 的文件；同步到后会自动开启。",
+  "Could not turn on {plugins}.": "无法开启 {plugins}。",
+  "Restart Obsidian to apply the shared app and appearance settings.": "请重启 Obsidian 以应用共享的应用和外观设置。",
+  "{path} is not valid JSON; the shared settings of {plugin} are not applied.": "{path} 不是有效的 JSON；未应用 {plugin} 的共享设置。",
+  "This device's settings file of {plugin} is not valid JSON; it was left as it is.": "本设备上 {plugin} 的设置文件不是有效的 JSON；已保持原样。",
+  "Not shared from {plugin}: {keys} look like a device path or a secret.": "{plugin} 的 {keys} 看起来是本机路径或密钥，未共享。",
+  "Could not reload {plugin}: {error}": "无法重新加载 {plugin}：{error}",
+  "Reloading {plugins} when you pause.": "将在你停下操作时重新加载 {plugins}。",
+  // Orbit Identity: turning on Orbit Sync
+};
+
+},
+"orbit-collab-core/locales/sync.js": (module, exports) => {
+"use strict";
+
+// Orbit Sync: the Git sync engine, its status bar item and panel, settings, and the conflict resolver.
+module.exports = {
+  // Status bar and panel.
+  "Orbit Sync": "Orbit 同步",
+  "Sync starting": "正在启动同步",
+  "Syncing…": "正在同步…",
+  "Synced {time}": "已同步 {time}",
+  "Offline": "离线",
+  "Offline · {count} unpushed": "离线 · {count} 个提交待推送",
+  "Sync paused": "同步已暂停",
+  "Paused": "已暂停",
+  "Sign in to GitHub again": "请重新登录 GitHub",
+  "Git unavailable": "Git 不可用",
+  "Sync stopped": "同步已停止",
+  "Sync failed": "同步失败",
+  "Waiting for Git": "正在等待 Git",
+  "Waiting for another Git process": "正在等待另一个 Git 进程",
+  "Sync off": "同步已关闭",
+  "{count} files not synced": "{count} 个文件未同步",
+  "{count} conflicts kept": "保留了 {count} 处冲突",
+  "Branch": "分支",
+  "Last synced": "上次同步",
+  "Not yet": "尚未同步",
+  "Unpushed commits": "待推送的提交",
+  "Paused until": "暂停到",
+  "Resumed by hand": "手动恢复前一直暂停",
+  "Last error": "最近的错误",
+  "Not synced": "未同步的文件",
+  "Conflicts kept ({count})": "保留的冲突（{count}）",
+  "Resolve the conflict in {path}": "处理 {path} 中的冲突",
+  "Resume": "恢复",
+  "Pause 1 hour": "暂停 1 小时",
+  "Sync now": "立即同步",
+  "Pause sync": "暂停同步",
+  "Resume sync": "恢复同步",
+  "Show sync status": "查看同步状态",
+  // Why the engine stopped or skipped files.
+  "This vault is not a Git repository": "这个库不是 Git 仓库",
+  "No branch is checked out": "当前没有检出分支",
+  "The branch has no upstream branch": "当前分支没有上游分支",
+  "A rebase is in progress. Finish or abort it, then sync again.": "正在进行 rebase。请先完成或中止，再同步。",
+  "A cherry-pick is in progress. Finish or abort it, then sync again.": "正在进行 cherry-pick。请先完成或中止，再同步。",
+  "A revert is in progress. Finish or abort it, then sync again.": "正在进行 revert。请先完成或中止，再同步。",
+  "A bisect is in progress. Run git bisect reset, then sync again.": "正在进行 bisect。请先运行 git bisect reset，再同步。",
+  "A merge is in progress outside Orbit Sync. Finish or abort it, then sync again.": "有一个不是 Orbit 同步发起的合并正在进行。请先完成或中止，再同步。",
+  "name has characters Windows does not allow": "文件名含有 Windows 不允许的字符",
+  "name ends with a dot or space": "文件名以句点或空格结尾",
+  "name is reserved on Windows": "文件名是 Windows 保留名称",
+  "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
+  "larger than 50 MB": "大于 50 MB",
+  // Settings.
+  "Git sync": "Git 同步",
+  "Sync this vault with Git": "用 Git 同步这个库",
+  "Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device.":
+    "每隔几秒提交你的修改、拉取并推送，并合并同时进行的编辑。关闭后，这台设备上不再自动执行任何 Git 操作。",
+  "Check for changes every (seconds)": "检查远程更新的间隔（秒）",
+  "Your own edits sync three seconds after you stop typing, whatever this says.": "无论这里设为多少，你停止输入三秒后自己的修改都会同步。",
+  "Git program": "Git 程序",
+  "Leave empty to use git from the system path. On Windows, Git for Windows is found automatically.": "留空则使用系统路径中的 git。在 Windows 上会自动找到 Git for Windows。",
+  "Let Obsidian Git sync this device": "让 Obsidian Git 同步这台设备",
+  "Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops.":
+    "关闭：Orbit 同步在这台设备上关掉 Obsidian Git 的自动提交、拉取和推送，保留它的视图。开启：恢复 Obsidian Git 原来的定时设置，Orbit 同步停止。",
+  "Team settings are unavailable.": "团队设置不可用。",
+  "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
+  "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
+  // The conflict resolver.
+  "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.": "{name} 同时修改了 {path} 的同一处。在你选择之前，笔记中保留你的内容。",
+  "another member": "另一位成员",
+  "Kept in the note": "笔记中保留的内容",
+  "{name}'s version": "{name} 的版本",
+  "(removed here)": "（这里已删除）",
+  "(removed in this version)": "（这个版本中已删除）",
+  "The full version is in {path}.": "完整版本在 {path}。",
+  "Open the note": "打开笔记",
+  "Keep current": "保留当前内容",
+  "Keep both": "两者都保留",
+  "Use {name}'s version": "使用 {name} 的版本",
+  "This conflict was already resolved.": "这处冲突已经处理过了。",
+  "Choose keep, theirs or both.": "请选择保留当前、使用对方版本或两者都保留。",
+  "The other version's copy is gone.": "对方版本的副本已不存在。",
+  "Only one version of a setting can stay.": "一项设置只能保留一个版本。",
+  "The changed value is no longer in the file. Open it and edit it by hand.": "改动的值已不在文件中。请打开文件手动编辑。",
+  "The other version is empty.": "对方的版本是空的。",
+  "The other version is too long to insert here. Compare it with the copy {path}.": "对方的版本太长，无法插入这里。请与副本 {path} 对照。",
+  "The passage changed since the conflict. Open the note and edit it by hand.": "冲突之后这段内容又被修改了。请打开笔记手动编辑。",
+};
 
 },
 "orbit-collab-core/locales/notify.js": (module, exports) => {
@@ -2087,6 +2657,10 @@ module.exports = {
   "{name} commented on your decision": "{name} 评论了你的决策",
   "{name} replied in a thread you joined on {item}": "{name} 在{item}回复了你参与的讨论",
   "{name} replied in a thread you joined": "{name} 回复了你参与的讨论",
+  "{name} edited the decision {item}: please review it and vote again": "{name} 修改了决策{item}，请重新查看并投票",
+  "{name} edited this decision: please review it and vote again": "{name} 修改了这个决策，请重新查看并投票",
+  "Voting on {item} has ended: open it to see the result": "决策{item}已截止，点击查看结果",
+  "This vote has ended: open it to see the result": "该投票已截止，点击查看结果",
   "Decision {item} closed: {outcome}": "决策{item}已结束：{outcome}",
   "Decision closed: {outcome}": "决策已结束：{outcome}",
   "Decision {item} closed": "决策{item}已结束",
@@ -2123,8 +2697,8 @@ module.exports = {
   "This decision awaits your vote": "决策等你投票",
   "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
   "Your draft decision has not started voting": "你的决策草稿还未开始投票",
-  "Decision {item} reached its deadline: close the vote": "决策{item}已到截止时间，请结束投票",
-  "Your decision reached its deadline: close the vote": "决策已到截止时间，请结束投票",
+  // A decision reminder that says why (a tie, too few votes, an edit): the decision, then the reason.
+  "Decision {item}: {reason}": "决策{item}：{reason}",
   "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
   "You were mentioned in a comment": "评论中提到了你",
   // Context after the action, and the banner's assembly.
@@ -2198,7 +2772,6 @@ module.exports = {
   "Unread": "未读",
   "Read": "已读",
   "No unread activity.": "没有未读动态。",
-  "No unread to-dos. Read ones stay below until their work is done.": "没有未读待办。已读的待办会留在下方，直到相关工作完成。",
   "Mark as read": "标为已读",
   "Mark as unread": "标为未读",
   "+{count} more": "另有 {count} 条",
@@ -2299,6 +2872,28 @@ module.exports = {
   "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
   "Could not close the host notification.": "无法关闭系统通知。",
   "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
+  // reveal.js, shared by every plugin that opens a note at a place.
+  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
+  // To-dos: manual archive, finished states, sync conflicts and navigation notes (round 4).
+  "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
+  "Archived {time}": "{time}归档",
+  "Completed": "已完成",
+  "Ended": "已结束",
+  "No longer assigned": "已不再分配给你",
+  "Removed": "已删除",
+  "Sync conflict": "同步冲突",
+  "Resolve": "解决",
+  "Sync conflict in {item} with {name}": "{item}中与 {name} 的同步冲突",
+  "Sync conflict with {name}": "与 {name} 的同步冲突",
+  "Sync conflict in {item}": "{item}中有同步冲突",
+  "Sync conflict on a page": "页面上有同步冲突",
+  "This sync conflict was resolved.": "这个同步冲突已解决。",
+  "Update Orbit Sync to resolve this conflict.": "请更新 Orbit Sync 以解决这个冲突。",
+  "That comment was deleted; the task opened instead.": "那条评论已删除，已改为打开任务。",
+  "That comment was deleted; the decision opened instead.": "那条评论已删除，已改为打开决策。",
+  "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
+  "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
+  "The page": "该页面",
 };
 
 },
@@ -2382,6 +2977,16 @@ module.exports = {
   "No discussions of this kind.": "没有这类讨论。",
   "Open source document": "打开原文",
   "Unavailable topic": "不可用的主题",
+  // Discussions as the home of comments: grouped by document, state and note filters (2026-10-22)
+  "Thread state": "讨论状态",
+  "This note": "当前笔记",
+  "This note: {name}": "当前笔记：{name}",
+  "Open a note first.": "请先打开一篇笔记。",
+  "No discussions match these filters.": "没有符合这些筛选条件的讨论。",
+  "Passage": "段落",
+  "Passage not found": "找不到原段落",
+  "Open discussion": "打开讨论",
+  "This discussion is unavailable.": "这条讨论不可用。",
 };
 
 },
@@ -2418,7 +3023,10 @@ module.exports = {
   "Show older discussions": "显示更早的讨论",
   "Loading…": "正在加载…",
   "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
-  "Could not load this decision": "无法加载这项决策"
+  "Could not load this decision": "无法加载这项决策",
+  // Every decision linked to a task (task details and the card menu; decision format 2 links)
+  "Linked decisions": "关联决策",
+  "Decision: {title}": "决策：{title}"
 };
 
 },
@@ -2474,6 +3082,24 @@ module.exports = {
   "Unarchive": "取消归档",
   "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
   "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
+  // Task editor and details: each field is its own control (2026-10-22)
+  "Related documents": "关联文档",
+  "No related documents yet.": "还没有关联文档。",
+  "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
+  "Add a label…": "添加标签…",
+  "Choose a project": "选择项目",
+  "New project “{name}”": "新建项目“{name}”",
+  "Choose parent task": "选择父任务",
+  "Link decision": "关联决策",
+  "Add prerequisites": "添加前置任务",
+  "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "行内任务保留原文 Markdown：这里可修改标题、完成状态和负责人，其余内容请在原文中修改。",
+  "Change labels": "更改标签",
+  "Change project": "更改项目",
+  "Change cycle": "更改周期",
+  "Change parent task": "更改父任务",
+  "Change linked decision": "更改关联决策",
+  "Change prerequisites": "更改前置任务",
+  "Change permissions": "更改编辑权限",
 };
 
 },
@@ -2782,13 +3408,13 @@ module.exports = {
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
   "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
-  // Restore and archive
-  "Invalid record flag.": "归档标记无效。",
-  "A flag must name exactly one record of a supported kind.": "归档标记必须只指向一条可归档的记录。",
-  "Unexpected nested flag folder. Preserve it and inspect before writing.": "归档标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
-  "Unexpected flag filename; keep it for review.": "归档标记的文件名不符合规范，请保留该文件以便检查。",
-  "Flag is too large.": "归档标记过大。",
-  "Flag ID does not match filename.": "归档标记的 ID 与文件名不一致。",
+  // Restore, archive and other record flags (archive marks and tie-break records)
+  "Invalid record flag.": "记录标记无效。",
+  "A flag must name exactly one record of a supported kind.": "记录标记必须只指向一条支持标记的记录。",
+  "Unexpected nested flag folder. Preserve it and inspect before writing.": "记录标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
+  "Unexpected flag filename; keep it for review.": "记录标记的文件名不符合规范，请保留该文件以便检查。",
+  "Flag is too large.": "记录标记过大。",
+  "Flag ID does not match filename.": "记录标记的 ID 与文件名不一致。",
   "This decision is archived. Restore it before changing it, voting or commenting.": "该决策已归档。请先恢复，再修改、投票或评论。",
   "This deletion no longer exists. Refresh to see the current list.": "这条删除记录已不存在。请刷新查看最新列表。",
   "Only the member who deleted these items can restore them.": "只有删除这些内容的成员可以恢复它们。",
@@ -2801,7 +3427,28 @@ module.exports = {
   "Identity changed before archiving.": "归档前你的身份发生了变化，未执行归档。",
   "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
   "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
-  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。"
+  "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。",
+  // Decision format 2: definition edits, links and tie-breaks (core.js), team settings and device readiness
+  "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
+  "A new option needs a new ID: the IDs of removed options cannot be used again.": "新选项需要新的 ID：已删除选项的 ID 不能再用。",
+  "Invalid links.": "关联的格式无效。",
+  "Link each task, page or decision only once.": "每个任务、页面或决策只能关联一次。",
+  "A decision cannot link to itself.": "决策不能关联到自身。",
+  "Invalid tie-break.": "拍板记录无效。",
+  "Only the tie-breaker can break this tie.": "只有指定的拍板成员可以对这次平票拍板。",
+  "Its owner has already ended this vote.": "所有者已经结束了这次投票。",
+  "Voting has not ended yet, so there is no tie to break.": "投票尚未截止，还没有需要拍板的平票。",
+  "Only a tied single-choice vote can be broken, with one of its tied options.": "只能对平票的单选投票拍板，并且要从并列最高的选项中选择。",
+  "This tie is already broken.": "这次平票已经拍板。",
+  "Identity changed before the tie-break.": "拍板前你的身份发生了变化，未执行拍板。",
+  "A tie-break record from someone other than the tie-breaker was ignored.": "有一条拍板记录不是指定的拍板成员写入的，已忽略。",
+  "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.": "团队设置需要包含 schema 1、tieBreaker 和 decisionFormat，且不能有其他字段。",
+  "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.": "tieBreaker 须为小写 GitHub 用户名或空文本，decisionFormat 须为 1 或 2。",
+  "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).": "决策格式 2 需要记录开启人和开启时间（decisionFormatBy、decisionFormatAt）。",
+  "Invalid device readiness record.": "设备就绪记录无效。",
+  "A device readiness file must be named <login>--<device>.json.": "设备就绪记录的文件名须为 <login>--<device>.json。",
+  "Team settings name who changed them last and when together (changedBy, changedAt).": "团队设置需要同时记录最后修改人和修改时间（changedBy、changedAt）。",
+  "Invalid write time.": "写入时间无效。"
 };
 
 },
@@ -2883,20 +3530,17 @@ module.exports = {
   "Invalid reaction value.": "回应值无效。",
   "Invalid commentId.": "评论 ID 无效。",
   // Commands, the source bubble and Reading passages.
-  "Open document comments": "打开文档评论",
   "Comment on active document": "评论当前文档",
   "Comment on selected source text": "评论选中的文字",
   "Comment on this passage": "评论这段文字",
   "Comments ({count})": "评论（{count}）",
   "Whole document": "整篇文档",
-  "Enable matching Orbit Identity to read and write comments. Drafts are kept while this view stays open.": "请启用与之匹配的 Orbit Identity 版本，才能读写评论。此页面打开期间草稿会保留。",
   "Comments need attention. Refresh Identity and review diagnostics.": "评论暂时无法显示。请刷新身份并查看诊断信息。",
   "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.": "未保存，草稿已保留。请检查身份、原文和讨论是否有变化，再重试。",
   "Identity or view changed. Recapture the passage; your text is kept.": "身份或视图已改变。请重新选择文字，你写的内容已保留。",
   "Enable matching Orbit Identity before using document comments.": "请先启用与之匹配的 Orbit Identity 版本，再使用文档评论。",
   "Orbit Comments is disabled.": "Orbit Comments 已停用。",
   "Document thread is unavailable.": "文档讨论不可用。",
-  "Right sidebar is unavailable.": "右侧边栏不可用。",
   "Open a Markdown source editor first.": "请先打开 Markdown 编辑器。",
   "Save and reindex the document before capturing a comment.": "请先保存文档并等待重新索引，再添加评论。",
   "Save the source before capturing a comment.": "请先保存原文，再添加评论。",
@@ -2907,26 +3551,15 @@ module.exports = {
   // Comments page (sidebar).
   "New comment": "新评论",
   "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
-  "Document order": "文中顺序",
   "Newest": "最新",
-  "No document open": "未打开文档",
-  "Open a document to see its comments.": "打开一篇文档即可查看它的评论。",
-  "No comments in this document yet. Select some text and click “Comment” to start.": "这篇文档还没有评论。选中文字后点击“评论”即可开始。",
-  "No unresolved comments.": "没有未解决的评论。",
-  "No resolved comments.": "没有已解决的评论。",
   "Show in the document": "在文档中查看",
-  "Checking the source…": "正在核对原文…",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
   "Reattach": "重新关联",
-  "Select the new passage in the document, then click “Comment”.": "请在文档中选中新的位置，然后点击“评论”。",
-  "Attach here": "关联到这里",
-  "Attach the thread to this passage": "把讨论关联到这段文字",
   // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
   "{count} replies": "{count} 条回复",
-  "Open comments in the sidebar": "在侧边栏中打开评论",
   "{count} need attention": "{count} 条无法定位原文",
   // Folding margin: the command (a toggle) and the folded count chip.
   "Show comments in the margin": "展开或收起页边评论",
@@ -2936,15 +3569,22 @@ module.exports = {
   "Loading older threads…": "正在加载更早的讨论…",
   // Settings.
   "Comments in the margin": "在页边显示评论",
-  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, the floating Comments button and the sidebar remain.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后仍保留浮动的“评论”按钮和侧边栏。",
+  "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, threads open in a popover beside their passage and the Comments button lists them on the Board.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后，讨论会在所评论文字旁的浮动卡片中打开，“评论”按钮会在看板中列出全部讨论。",
   "Fold comments when not in use": "不用时自动收起评论",
   "Comments shrink to small markers at the right edge, so the text stays centered. They open when the pointer nears the right edge, the cursor enters commented text or you start a comment.": "评论平时收起为右侧边缘的小标记，正文保持居中。指针靠近右侧边缘、光标进入有评论的文字或开始写评论时，评论会自动展开。",
   "Margin width": "页边宽度",
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
-  "Keep resolved threads as notes in the margin. The comments sidebar can still list them with its filter.": "在页边保留已解决的讨论。评论侧边栏仍可通过筛选查看它们。",
+  "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
   "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
-  "Comments settings were not saved.": "评论设置未保存。"
+  "Comments settings were not saved.": "评论设置未保存。",
+  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
+  "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
+  "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
+  "Show all comments on the Board": "在看板中查看全部评论",
+  "The commented text was deleted.": "被评论的文字已删除。",
+  "Attach the thread here": "将讨论关联到这里",
+  "Select the new passage in the document, then click “Attach the thread here”.": "请在文档中选中新的文字，然后点击“将讨论关联到这里”。"
 };
 
 },
@@ -2963,7 +3603,6 @@ module.exports = {
   "Decision unavailable": "决策不可用",
   "Loading decision": "正在加载决策",
   "Unavailable": "不可用",
-  "Deadline reached": "已到截止时间",
   "Eligible voters": "可投票成员",
   "All identified members": "所有成员",
   " · Other allowed": " · 可填写“其他”",
@@ -3015,7 +3654,6 @@ module.exports = {
   "Created the decision": "创建了决策",
   "Started voting": "开始了投票",
   "Ended voting": "结束了投票",
-  "Ended voting and recorded the outcome": "结束了投票并记录了结果",
   "Recorded the outcome": "记录了结果",
   "Changed the settings": "修改了设置",
   "Copy reference": "复制引用",
@@ -3036,24 +3674,13 @@ module.exports = {
 
   // Owner actions
   "Start voting": "开始投票",
-  "End voting and record the outcome": "结束并记录结果",
-  "Record the outcome": "记录结果",
-  "Counts never choose the outcome. Pick it yourself; quorum is advisory.": "票数不会自动决定结果，请你自己选择；最低投票人数仅供参考。",
-  "Most votes: {options}": "得票最多：{options}",
   "No recorded outcome": "未记录结果",
-  "Rationale": "理由",
-  "Optional. Markdown is supported.": "可选，支持 Markdown。",
   "End voting": "结束投票",
-  "Edit outcome": "修改结果",
-  "Save outcome": "保存结果",
   "Reopen voting": "重新开始投票",
   "Apply to task": "应用到任务",
   "Unsaved changes kept. The decision changed elsewhere; review it before saving.": "未保存的修改已保留。决策在别处有变化，保存前请先查看。",
-  "No owner changes to save.": "没有需要保存的修改。",
   "Voting started.": "投票已开始。",
-  "Voting ended.": "投票已结束。",
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
-  "Outcome saved.": "结果已保存。",
   "Saved.": "已保存。",
   // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
   "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
@@ -3108,12 +3735,9 @@ module.exports = {
   "Optional. Background that helps people vote; Markdown is supported.": "可选。补充背景，帮助大家投票；支持 Markdown。",
   "Why this decision, and what each option means": "为什么要做这个决定，各选项分别意味着什么",
   "More settings": "更多设置",
-  "Minimum counted voters. Zero means no minimum; it never decides the outcome.": "最少需要多少人投票。0 表示不限；它只供参考，不会自动决定结果。",
   "Linking does not change the task.": "关联不会修改任务。",
   "Allow Other with a written answer": "允许投“其他”并填写回答",
   "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
-  "Create and start voting": "创建并开始投票",
-  "Create draft": "创建草稿",
   "No linked task": "不关联任务",
   "Linked task unavailable": "关联任务不可用",
   "Decision created": "决策已创建",
@@ -3130,9 +3754,96 @@ module.exports = {
   "Update the task": "修改任务",
   "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用。",
 
+  // Ending a vote: the result follows from the votes (single choice: the top option; multiple choice: the counts).
+  "No votes yet": "还没有人投票",
+  "Quorum not reached": "未达到最少投票人数",
+  "Tied: {name} decides": "平票，由 {name} 拍板",
+  "Tied": "平票",
+  "Tied: choose the result": "平票：请选择结果",
+  "These options have the most votes. You break the tie: the option you choose becomes the result.": "这些选项票数相同且最多。由你拍板：你选的选项就是结果。",
+  "Voting ended. Result: {label}": "投票已结束，结果：{label}",
+  "Voting ended. The final counts are the result.": "投票已结束，最终票数即为结果。",
+  "Multiple choices · final counts": "多选 · 最终票数",
+  "1 vote": "1 票",
+  "{count} votes": "{count} 票",
+  "Result: {counts}": "结果：{counts}",
+  "Resolve the decision's conflicts first.": "请先解决这项决策的冲突。",
+  "This decision is archived. Unarchive it before ending the vote.": "这项决策已归档。取消归档后才能结束投票。",
+  "A review decision ends through its page's review.": "审阅决策随页面的审阅一起结束。",
+  "Only the decision owner can end the vote.": "只有决策所有者可以结束投票。",
+  "Only an open vote can end.": "只有投票中的决策才能结束投票。",
+  "No one has voted yet, so the vote cannot end.": "还没有人投票，暂时不能结束投票。",
+  "Fewer people voted than the quorum, so the vote cannot end.": "投票人数未达到最少投票人数，暂时不能结束投票。",
+  "The vote is tied; {name} breaks the tie.": "平票，由 {name} 拍板。",
+  "The vote is tied. Choose one of the tied options: {options}.": "平票。请从平票的选项中选一个：{options}。",
+  "Choose one of the tied options: {options}.": "请从平票的选项中选一个：{options}。",
+  "The vote cannot end now.": "现在不能结束投票。",
+  "The votes changed while you chose. Review them and end the vote again.": "你选择时票数有了变化。请查看后重新结束投票。",
+  // The owner's device ends its votes at the deadline; a failure shows on the vote, never as a popup.
+  // Context (the background voters read), edited in place by the owner.
+  "Edit context": "编辑背景",
+  "Add context": "添加背景",
+  "Context saved.": "背景已保存。",
+  "Context removed.": "背景已清空。",
+  // Older (packed) decisions load on request.
+  "Loading this decision from older history…": "正在从较早的记录中加载这项决策…",
+  "This decision's older history could not be loaded: {message}": "无法从较早的记录中加载这项决策：{message}",
+  "Update Orbit Identity to load older decisions.": "请更新 Orbit Identity 后再加载较早的决策。",
+  // Quick creation: /投票 in place, a selected list as a vote, and the one-page dialog.
+  "Start a vote": "发起投票",
+  "Question and options, right here": "就地填写问题和选项",
+  "New decision…": "新建决策…",
+  "Every setting in one dialog": "在对话框中完成全部设置",
+  "Start a vote at the cursor": "在光标处发起投票",
+  "Turn the list into a vote": "把列表转为投票",
+  "One option per line": "每行一个选项",
+  "1 option": "1 个选项",
+  "{count} options": "{count} 个选项",
+  "More settings…": "更多设置…",
+  "Add at least two options.": "请至少填写两个选项。",
+  "Keep the question under 300 characters.": "问题最多 300 个字符。",
+  "Keep each option under 200 characters.": "每个选项最多 200 个字符。",
+  "Each option needs its own wording.": "选项不能重复。",
+  "Choose a deadline in the future.": "请选择晚于现在的截止时间。",
+  "Choose a valid deadline.": "请选择有效的截止时间。",
+  "Turn into a vote": "转为投票",
+  "Turn into a vote: {reason}": "转为投票：{reason}",
+  "it needs at least two items": "至少需要两项",
+  "the list levels are unclear": "列表层级不明确",
+  "other text is selected": "选区含有列表以外的内容",
+  "the list cannot become options": "列表无法转为选项",
+  "Replaces the selected list in {path}": "将替换 {path} 中选中的列表",
+  "Save as draft": "存为草稿",
+  "Minimum counted voters before the vote can end. Zero means no minimum.": "结束投票前至少需要多少人投票。0 表示不限。",
+  "{count} can vote": "{count} 人可投票",
+  "No Other": "不可填写“其他”",
+  // Change history (the Git-style graph shared with reviews).
+  "Change history": "变更历史",
+  "Loading history…": "正在读取记录…",
+  "No history yet. Votes, comments and changes to this decision appear here.": "还没有记录。这项决策的投票、评论和修改会显示在这里。",
+  "Created and started voting": "创建并开始了投票",
+  "Reopened voting": "重新开始了投票",
+  "Archived the decision": "归档了决策",
+  "Changed the context": "修改了背景",
+  "Changed the vote": "修改了投票内容",
+  "Changed the links": "修改了关联",
+  "Changed their vote": "改投了",
+  "Links": "关联",
+  "Cleared": "已清空",
+  "{field}: {from} → {to}": "{field}：{from} → {to}",
+  "{field}: {changes}": "{field}：{changes}",
+  // The history's tie-breaker record and its computed steps (written by nobody): a deadline step nobody or too few had
+  // answered by (decision format 2; consecutive steps fold into one row), the end at the effective deadline, and their
+  // legend item.
+  "Broke the tie: {option}": "拍板：{option}",
+  "No votes by the deadline: extended to {date}": "截止时无人投票，延长到 {date}",
+  "Too few voters by the deadline: extended to {date}": "截止时投票人数未达到最少人数，延长到 {date}",
+  "No votes by the deadline: extended {count} times, to {date}": "截止时无人投票，已延长 {count} 次，到 {date}",
+  "Too few voters by the deadline: extended {count} times, to {date}": "截止时投票人数未达到最少人数，已延长 {count} 次，到 {date}",
+  "Voting ended at the deadline": "投票已截止",
+  "Computed": "按规则计算",
+
   // Commands and slash suggestion
-  "Insert decision / vote": "插入决策投票",
-  "A named team vote with a recorded outcome": "团队记名投票，并记录结果",
   "Insert a new decision": "插入新决策",
   "Browse decisions or open the selected reference": "浏览决策或打开选中的引用",
   "Invalid orbit-decision block: {message}": "无效的 orbit-decision 代码块：{message}",
@@ -3177,13 +3888,129 @@ module.exports = {
   "The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.": "草稿已保存，但无法创建笔记：{message}。可在“浏览决策”中找到它，不要重复创建。",
   "Only the decision owner can perform this action on a conflict-free record.": "只有决策所有者可以执行此操作，且决策不能有未解决的冲突。",
   "Provide the current decision expectedHeads after reviewing it.": "请先查看当前决策，再提供它的 expectedHeads。",
-  "Explicit confirmation, a recorded closed outcome and a linked task are required.": "需要明确确认、已结束并记录的结果，以及关联任务。",
   "Supply only the reviewed task status/people patch and current expectedTaskHeads.": "只能提供已确认的任务状态／人员修改及当前 expectedTaskHeads。",
   "Decision or Identity provider changed before application.": "应用前 Decisions 或 Identity 服务发生了变化。",
   "Decision changed before task application. Review the current outcome again.": "应用到任务前决策已变化，请重新查看当前结果。",
   "Unknown Decisions request operation.": "未知的 Decisions 请求操作。",
   "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已停用，请启用后重试。",
   "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请手动选中并复制引用。",
+  // The linked task uses the shared task picker (2026-10-22).
+  "Link task": "关联任务",
+
+  // Decision format 2 (2026-10-22): editing a vote in place, ballots after an edit, links, the tie-breaker and the
+  // automatic extension. 拍板 is the tie-breaker's word (团队决策 settings in Orbit Identity).
+  "Save changes": "保存修改",
+  "Drag to reorder": "拖动调整顺序",
+  "Drag to reorder, or press Alt+↑/↓": "拖动或按 Alt+↑/↓ 调整顺序",
+  "When you save": "保存后",
+  "Nothing has changed yet.": "还没有修改。",
+  "Votes already cast stay as they are.": "已投的票不受影响。",
+  "The question, options, voting mode or Other change: everyone who voted ({count}) is asked to check their vote again.": "问题、选项、投票方式或“其他”有改动：已投票的 {count} 人都会被提醒重新查看并投票。",
+  "{names} voted for an option you removed: their votes become void, and they are asked to vote again.": "{names} 投给了被删除的选项：他们的票会作废，并会被提醒重新投票。",
+  "{names} chose Other: without Other their votes become void.": "{names} 选了“其他”：不再允许“其他”后，他们的票会作废。",
+  "{names} chose several options: in a single-choice vote their votes become void.": "{names} 选了多个选项：改为单选后，他们的票会作废。",
+  "{names} can no longer vote: their votes become void.": "{names} 不再是可投票成员：他们的票会作废。",
+  "{names} voted after the new deadline: their votes become void.": "{names} 在新的截止时间之后投票：他们的票会作废。",
+  "{names}: their votes count again.": "{names} 的票将重新计入。",
+  "{names} and {count} more": "{names} 及另外 {count} 人",
+  "This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version.": "开始编辑后，这项投票已在别处被修改。请取消后重新编辑，以免覆盖较新的版本。",
+  "Editing stopped: this vote can no longer be edited.": "编辑已停止：这项投票现在不能修改。",
+  "Only a draft or an open vote can change. Reopen voting first.": "只有草稿或投票中的决策可以修改。请先重新开始投票。",
+  "Saved. Everyone who voted is asked to check their vote again.": "已保存。已投票的成员会被提醒重新查看并投票。",
+  "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).": "开启决策格式 2 后，才能修改问题、选项和投票规则（Orbit Identity 设置 → 团队决策）。",
+  "You can change the question, options and voting rules later; voters are then asked to check their vote.": "之后仍可修改问题、选项和投票规则；修改后会提醒已投票的成员重新查看。",
+  // Ballots after an edit
+  "Votes to check": "待确认的选票",
+  "The vote changed after these were cast.": "这些票投出后，投票内容有修改。",
+  "Cast before the edit": "修改前投出",
+  "{name} · cast before the edit": "{name} · 修改前投出",
+  "Void": "已作废",
+  "the option was removed": "所选选项已删除",
+  "Other is no longer allowed": "已不再允许填写“其他”",
+  "the vote is now single choice": "投票已改为单选",
+  "not an eligible voter anymore": "已不在可投票成员之列",
+  "cast after the deadline": "在截止时间之后投出",
+  "it no longer fits the vote": "与当前投票设置不符",
+  "Your vote is void: {reason}. Please vote again.": "你的票已作废：{reason}，请重新投票。",
+  "Your vote is void: {reason}.": "你的票已作废：{reason}。",
+  "You voted before the edit: {choices}": "你在修改前投了：{choices}",
+  "Keep my choice": "确认原选择",
+  "Check your vote": "重新确认投票",
+  // Links
+  "Add link": "添加关联",
+  "No links yet. Link the tasks, pages and decisions this vote belongs with.": "还没有关联。可关联与这项投票相关的任务、页面和决策。",
+  "Page": "页面",
+  "Supersedes": "取代",
+  "Follows": "接续",
+  "Related": "相关",
+  "Superseded by": "被取代",
+  "Follow-up": "后续",
+  "Task…": "任务…",
+  "Page…": "页面…",
+  "Supersedes a decision…": "取代另一项决策…",
+  "Follows a decision…": "接续另一项决策…",
+  "Related decision…": "相关决策…",
+  "Link tasks": "关联任务",
+  "Link pages": "关联页面",
+  "Choose the decision this one supersedes": "选择被本决策取代的决策",
+  "Choose the decision this one follows": "选择本决策所接续的决策",
+  "Choose a related decision": "选择相关决策",
+  "Linked.": "已关联。",
+  "Link removed.": "已移除关联。",
+  "A decision links at most 50 tasks, pages and decisions.": "一项决策最多关联 50 个任务、页面和决策。",
+  "Superseded by {title}": "已被 {title} 取代",
+  "Superseded by {title} and {count} more": "已被 {title} 及另外 {count} 项决策取代",
+  // The tie-breaker and stopping a tie
+  "Tied: break the tie": "平票：请拍板",
+  "{name} broke the tie": "已由 {name} 拍板",
+  "Voting stopped. {name} breaks the tie, and the vote ends with that choice.": "投票已停止。由 {name} 拍板，投票随后以其选择结束。",
+  "Update Orbit Identity to break ties.": "请更新 Orbit Identity 后再拍板。",
+  "The decision view closed before saving. Nothing was recorded.": "保存前决策窗口已关闭，没有记录任何内容。",
+  // The tie-breaker's wait after voting stopped
+  "Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.": "投票刚刚停止，其他设备上投出的票可能还在同步。你可以从 {time} 起拍板。",
+  // Resolve conflicts: two of the owner's devices changed a vote's status, result or deadline at once
+  "Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.": "你的两台设备同时修改了这项投票。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
+  "Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.": "{name} 的两台设备同时修改了这项投票。将由 {name} 解决；在此之前，任何人都不能投票或修改它。",
+  "Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.": "你的设备保存了不同版本的：{fields}。请选择要保留的版本，或根据投票重新计算。",
+  "No result": "无结果",
+  "final counts": "最终计数",
+  "From the votes: {state}": "根据投票：{state}",
+  "Recompute from the votes": "根据投票重新计算",
+  "Choose a result for a closed vote.": "请为已结束的投票选择结果。",
+  "Conflict resolved.": "冲突已解决。",
+  "Only the decision owner can resolve its conflict.": "只有决策所有者可以解决它的冲突。",
+  "Only a conflict in the status, result or deadline can be resolved here.": "这里只能解决状态、结果或截止时间的冲突。",
+  "Choose a value for every conflicting field: {fields}.": "请为每个冲突字段选择一个值：{fields}。",
+  // Undo after a quick vote or a list turned into a vote; where the commands put a vote; the quorum's limit
+  "Vote started": "已开始投票",
+  "Undo: delete this vote and take it out of the note": "撤销：删除这项投票，并把它从笔记中移除",
+  "Vote removed.": "投票已移除。",
+  "The vote was deleted, but its block could not be taken out of the note: {message}": "投票已删除，但未能把它的块从笔记中移除：{message}",
+  "This vote is no longer available.": "这项投票已不存在。",
+  "The vote's block is no longer in the note.": "投票的块已不在笔记中。",
+  "The note is no longer there.": "笔记已不存在。",
+  "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.": "投票不能放在属性区、代码块或注释中。请移动光标后再试。",
+  "The quorum ({quorum}) is more than the {count} people who can vote.": "最低投票人数（{quorum}）多于可投票的 {count} 人。",
+  // The vote as every device computes it (nothing is written at a deadline): what an ended or extended vote waits for
+  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
+  "No votes by the deadline": "截止时无人投票",
+  "Too few voters by the deadline": "截止时投票人数不足",
+  "No votes by the deadline, extended to {date}": "截止时无人投票，已延长到 {date}",
+  "Too few voters by the deadline, extended to {date}": "截止时投票人数不足，已延长到 {date}",
+  "Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.": "投票结束时票数不足，因此没有结果。团队开启决策格式 2 后，这类投票会再延长 3 天。",
+  "Voting has ended at its deadline: the votes decide the result, so there is nothing to end.": "投票已在截止时间结束：结果由投票决定，无需再结束。",
+  "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.": "投票刚停止不到两分钟，其他设备上投出的票可能还在同步。请从 {time} 起拍板。",
+  "Tied at the deadline": "截止时平票",
+  "These options have the most votes. {name} breaks the tie, and the vote's result is their choice.": "这些选项票数最多且相同。由 {name} 拍板，其选择即为投票结果。",
+  "You break this tie once the team uses decision format 2 (Orbit Identity settings → Team decisions).": "团队开启决策格式 2 后，你才能为这次平票拍板（Orbit Identity 设置 → 团队决策）。",
+  "These options have the most votes. As the team's tie-breaker you choose the result.": "这些选项票数最多且相同。你是团队的拍板成员，由你选择结果。",
+  "Recorded: {label}. It is the vote's result.": "已记录：{label}。这就是投票的结果。",
+  // Reopening after the deadline: a new deadline (decision format 2), or ballots that stay closed (format 1)
+  "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result.": "投票已重新开始，但截止时间已过：不能再投新票，结果由已投的票决定。",
+  "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.": "截止时间已过。请选择新的截止时间：在此之前投的票都会计入，结果再次由投票决定。",
+  "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
+  "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
+  "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
 };
 
 },
@@ -3220,6 +4047,17 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
+  // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
+  // edit of the decision affected.
+  "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
+  "Tied at the deadline: break the tie": "截止时平票，请你拍板",
+  "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
+  "No votes by the deadline: the vote now runs until {date}": "截止时无人投票，投票已延长到 {date}",
+  "Too few voters by the deadline: the vote now runs until {date}": "截止时投票人数未达到最少人数，投票已延长到 {date}",
+  "No votes by the deadline: the vote waits until decision editing is switched on": "截止时无人投票；团队开启决策编辑后才会自动延长",
+  "Too few voters by the deadline: the vote waits until decision editing is switched on": "截止时投票人数未达到最少人数；团队开启决策编辑后才会自动延长",
+  "Edited after your vote: review it and vote again": "你投票后已修改，请重新查看并投票",
+  "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
   "Acknowledge on this device": "在本机标为已读",
@@ -3470,6 +4308,56 @@ module.exports = {
   "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
   "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
   "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
+  // Team settings (team.json) and device readiness
+  "Team settings must be one small JSON file.": "团队设置必须是一个较小的 JSON 文件。",
+  "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
+  "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
+  "{count} device readiness record(s) could not be read and are ignored: {files}": "{count} 条设备就绪记录无法读取，已忽略：{files}",
+  "Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false).": "团队设置只接受 tieBreaker（小写 GitHub 用户名或空文本）、decisionFormat（1 或 2）和 force（true 或 false）。",
+  "Team settings are already being saved. Please wait.": "正在保存团队设置，请稍候。",
+  "The team settings in {path} are invalid. Repair or remove the file before changing them: {error}": "{path} 中的团队设置无效。请先修复或删除该文件，再修改团队设置：{error}",
+  "Decision editing stays on once the team uses decision format 2.": "团队开始使用决策格式 2 后，决策编辑无法再关闭。",
+  "Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.": "以下成员还没有能读取决策格式 2 的 Orbit 版本：{members}。请等他们更新 Orbit，或传入 force: true。",
+  "Orbit could not record which build this device runs: {error}": "Orbit 未能记录本设备运行的版本：{error}",
+  "The team settings in {path} are invalid, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is repaired: {error}": "{path} 中的团队设置无效，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件修复前关闭决策编辑：{error}",
+  "Only the tie-breaker @{login} can change the team settings.": "只有拍板成员 @{login} 可以修改团队设置。",
+  "Orbit knows no team members yet, so it cannot check that everyone is ready. Decision format 2 stays off.": "Orbit 还不知道团队有哪些成员，无法确认每个人都已就绪，因此不开启决策格式 2。",
+  "Fix the collaboration journal's diagnostics before switching the decision format.": "请先修复协作日志中的问题，再切换决策格式。",
+  "Recorded with this build": "使用此版本记录",
+  "The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.": "团队设置文件 {path} 不存在，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件恢复前关闭决策编辑。",
+  // Settings tab: Team decisions (the tie-breaker and decision format 2; 团队设置 is Orbit Sync's shared configuration)
+  "Team decisions": "团队决策",
+  "Shared with every member through {path}, and saved at once.": "通过 {path} 与全体成员共享，修改会立即保存。",
+  "Shared with every member through {path}. Refresh your GitHub identity to change them.": "通过 {path} 与全体成员共享。刷新你的 GitHub 身份后才能修改。",
+  "Repair or remove the file, then change the settings here.": "请先修复或删除该文件，再在这里修改。",
+  "Tie-breaker": "拍板成员",
+  "Breaks ties in single-choice votes, also on other members' votes. With nobody chosen, each vote's owner breaks its ties.": "单选投票平票时由此成员拍板，也包括其他成员发起的投票。未指定时，由每项投票的所有者拍板。",
+  "Not chosen": "未指定",
+  "Choose tie-breaker": "选择拍板成员",
+  "Change tie-breaker": "更换拍板成员",
+  "Decision format 2 (editing and links)": "决策格式 2（修改与关联）",
+  "Lets owners edit their votes in place (question, options, rules, voters and deadline) and link decisions to tasks, pages and other decisions, and lets the tie-breaker break ties on other members' votes. Once on, it stays on.": "开启后，所有者可以直接修改投票（问题、选项、规则、可投票成员和截止时间），决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。开启后无法关闭。",
+  "On since {date}, switched on by {name}. Owners edit their votes in place, decisions link tasks, pages and other decisions, and the tie-breaker breaks ties on other members' votes.": "{name} 于 {date} 开启。所有者可以直接修改投票，决策可以关联任务、页面和其他决策，拍板成员也可以为其他成员的投票拍板。",
+  "On": "已开启",
+  "Turn on": "开启",
+  "Turn on anyway": "仍要开启",
+  "Turn on now": "立即开启",
+  "Members' Orbit builds": "成员的 Orbit 版本",
+  "Ready": "已就绪",
+  "Needs an update": "需要更新",
+  "No device runs a build that reads format 2 yet.": "还没有设备运行能读取格式 2 的版本。",
+  "{members} still run an older Orbit build. Until they update, their Orbit stops syncing the shared log: it shows an error and cannot comment, vote or change tasks and decisions.": "{members} 仍在使用旧版 Orbit。更新之前，他们的 Orbit 会停止同步共享日志：会显示错误，并且无法评论、投票或修改任务和决策。",
+  "Ask them to update Orbit first; each name leaves this list once its device runs the new build.": "请先让他们更新 Orbit；设备运行新版本后，名字就不再列在这里。",
+  "Every member has at least one device on a build that reads decision format 2. Any other device still on an older build stops syncing the shared log until it updates. Once on, it cannot be switched off.": "每位成员至少有一台设备运行能读取决策格式 2 的版本。其他仍使用旧版本的设备在更新前会停止同步共享日志。开启后无法关闭。",
+  "Check with every member that each device they use Orbit on runs the new build: {members}.": "请与每位成员确认，他们使用 Orbit 的每台设备都已运行新版本：{members}。",
+  "I checked with every member that each of their devices runs the new build.": "我已与每位成员确认：他们的每台设备都已运行新版本。",
+  "When you change the tie-breaker, the ties the previous tie-breaker broke no longer count: the new tie-breaker breaks them again.": "更换拍板成员后，前一位拍板成员的拍板不再有效，需要由新的拍板成员重新拍板。",
+  "Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.": "要在 {members} 更新之前开启决策格式 2 吗？在他们更新之前，他们的 Orbit 会停止同步共享日志。",
+  "Decision format 2 is on for the team.": "已为团队开启决策格式 2。",
+  "Saved for the team.": "已为团队保存。",
+  // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
+  "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
+  "Obsidian did not load it.": "Obsidian 未能加载它。",
 };
 
 },
@@ -3767,6 +4655,15 @@ module.exports = {
   "Post comment": "发表评论", "Apply": "应用", "Advanced": "更多选项", "All": "全部", "My tasks": "我的任务", "Filters": "筛选", "New task": "新建任务",
   "Open details": "打开详情", "Open source": "打开原文", "Open linked task": "打开关联任务", "Show more": "展开", "Show less": "收起", "Copied": "已复制",
   "Click again to delete": "再次点击确认删除", "{count} comments": "{count} 条评论",
+  // Field pickers (pickers.js): searchable lists, chips, labels, projects, recurrence and date-time fields
+  "Choose": "选择", "Search…": "搜索…", "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
+  "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。", "Nothing to choose yet.": "暂时没有可选内容。", "Untitled decision": "未命名决策",
+  "Choose tasks": "选择任务", "Choose a task": "选择任务", "Find a task…": "查找任务…", "No other tasks yet.": "还没有其他任务。",
+  "Choose a decision": "选择决策", "Find a decision…": "查找决策…", "No decisions yet.": "还没有决策。",
+  "Link documents": "关联文档", "Link": "关联", "No notes to link.": "没有可关联的笔记。", "Create “{name}”": "新建“{name}”", "New “{name}”": "新建“{name}”",
+  "Does not repeat": "不重复", "Every day": "每天", "Every weekday": "每个工作日", "Every week": "每周", "Every two weeks": "每两周", "Every month": "每月",
+  "Every {count} days": "每 {count} 天", "Every {count} weeks": "每 {count} 周", "Every {count} months": "每 {count} 个月", "Custom interval…": "自定义间隔…",
+  "{count} chosen": "已选 {count} 项", "Interval": "间隔", "Unit": "单位", "days": "天", "weeks": "周", "months": "个月", "Time": "时间",
   // Messages
   "Enter a title.": "请输入标题。",
   "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
@@ -4171,9 +5068,19 @@ const LEGACY_ROOT = ".orbit-collab/events";
 const PURGED_ROOT = "Agent/collaboration/purged";
 const PURGEABLE = ["comment", "decision"];
 // Flag files: content-free marks on single records; "archived" freezes a decision and lists it apart. Builds that
-// predate flags never read this folder and show the record as before.
+// predate flags never read this folder and show the record as before. A "tiebreak" flag (decision format 2) also
+// carries the tie-breaker's `choice`; the owner's device then closes the vote with it.
 const FLAGS_ROOT = "Agent/collaboration/flags";
-const FLAGGABLE = Object.freeze({ archived: ["decision"] });
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+// Team settings and device readiness (Identity reads and writes both). Builds before decision format 2 never read them.
+const TEAM_PATH = "Agent/collaboration/team.json";
+const DEVICES_ROOT = "Agent/collaboration/devices";
+// The highest decision format this build reads. Format 2 adds definition edits, decision links and tie-break flags;
+// every build of this core accepts them, and writes them only once team.json switches the team to format 2.
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
 // History packs: settled topics (decisions that are not open, resolved threads, old deletions) leave `events/` for
 // immutable pairs of a body (the events exactly as their loose files held them) and a small index. Startup reads only
 // the indexes; a body is read when something needs its records. Builds that predate packs never read this folder.
@@ -4206,7 +5113,7 @@ const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
 const FIELDS = {
   member: ["label", "aliases"],
   task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
   ballot: ["decisionId", "choices", "otherText", "withdrawn"],
   reaction: ["commentId", "value"],
   comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
@@ -4215,10 +5122,27 @@ const FIELDS = {
 // Optional additive fields keep every pre-upgrade event valid and byte-exact.
 const OPTIONAL = {
   member: { aliases: [] }, task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+  decision: { priority: "none", permission: "team", editors: [], links: [] }, comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
 };
-const DEFINITION = ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"];
-const frozenFields = kind => kind === "decision" ? DEFINITION : kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+// A decision's definition: its owner may change it in place under decision format 2 (later events may set these fields;
+// kept option IDs never change). Older builds treat these fields as immutable and reject such events.
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// The fields whose change marks earlier ballots pre-edit and asks the voters to look again and vote (the tally, the
+// decision-edited reminder and feed row): what was voted on. A new deadline, quorum or voter list asks nobody to vote
+// again; a ballot that an eligibility or deadline change rejects is void instead.
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+// The definition fields that decide which ballots count and when voting ends (all but the question): a vote changed in
+// them after a deadline step ends at that change at the earliest (voteDeadline).
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+// Decision format 2 (rule 7): a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in
+// steps of 3 days. Every device computes the steps; nothing is written for them.
+const EXTENSION_DAYS = 3;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
+// Option IDs, ballot choices and outcomes share one shape.
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Decision links: tasks and pages are plain links; another decision is superseded, followed or related.
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
 const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -4264,6 +5188,17 @@ function array(value, max, check, name) {
 function iso(value) {
   try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
   catch { return false; }
+}
+// Now, or 1 ms after the latest of `times` (ISO times or epoch milliseconds) when that is later. A time more than a day
+// ahead (a device whose clock is far off) is ignored rather than followed.
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
 }
 function date(value) {
   try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
@@ -4318,6 +5253,12 @@ function validateFields(kind, values, full = false) {
     else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
     else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
     else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      // Task and decision targets are UUIDs (the scanner's candidate IDs share the shape); pages are note paths.
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
     else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
     else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
     else if (key === "filters") {
@@ -4331,6 +5272,10 @@ function validateFields(kind, values, full = false) {
     ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
     ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
   }
+}
+// Rules of a complete record that need its ID.
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
 }
 function envelope(event) {
   ensure(plain(event) && Object.keys(event).sort().join(",") === "actor,at,entity,entityId,id,parents,patch,schema", "Invalid event envelope.");
@@ -4348,11 +5293,46 @@ function receiptEnvelope(receipt) {
   array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
   ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
 }
+// A tiebreak flag alone carries `choice` (an option ID or "other").
 function flagEnvelope(flag) {
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === "actor,at,entities,flag,id,schema", "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
   ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
     && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+// Team settings (`team.json`): validated and normalized, or an error that names the problem. Unknown keys are refused.
+// `changedBy` and `changedAt` name who wrote the file last and when (both or neither).
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+// The settings the journal applies (from Identity's `team()`): an invalid value means no tie-breaker and format 1.
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+// A device's readiness record (`devices/<login>--<device>.json`), written by builds that read decision format 2.
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
 }
 function project(kind, id, events) {
   ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
@@ -4421,14 +5401,15 @@ function project(kind, id, events) {
   for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
   // Fieldwise convergence may create combinations that never existed in one edit.
   // Leave them visible but block appending/tallying until an explicit full repair.
-  if (!Object.keys(conflicts).length) validateFields(kind, values, true);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
   return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
 }
-function validateBallot(decision, ballot, actor, at) {
+// `deadline` is when voting ends (voteDeadline: the stored one, or under decision format 2 a later step).
+function validateBallot(decision, ballot, actor, at, deadline = decision.values.closesAt) {
   const values = decision.values;
   ensure(!Object.keys(decision.conflicts).length, "Decision has unresolved conflicts.");
   ensure(!values.eligible.length || values.eligible.includes(actor), "This identity is not eligible for this decision.");
-  ensure(!values.closesAt || Date.parse(at) <= Date.parse(values.closesAt), "The decision deadline has passed.");
+  ensure(!deadline || Date.parse(at) <= Date.parse(deadline), "The decision deadline has passed.");
   ensure(ballot.decisionId === decision.id, "Ballot references another decision.");
   if (ballot.withdrawn) {
     ensure(ballot.choices.length === 0 && ballot.otherText === "", "A withdrawn ballot must have no choices or input.");
@@ -4439,33 +5420,197 @@ function validateBallot(decision, ballot, actor, at) {
   ensure(ballot.choices.every((item) => allowed.has(item)), "Unknown ballot option.");
   ensure(ballot.choices.includes("other") ? ballot.otherText.trim().length > 0 : ballot.otherText === "", "Other requires your own text; remove it when not selected.");
 }
-function tallyDecision(decision, ballots, now = Date.now()) {
+// The time of the latest change of `fields` (by default what a decision asks), or "" when they never changed: the
+// latest event (in causal order) that set one of them to a value its parents did not hold. A patch that repeats a value
+// changes nothing.
+function definitionChangedAt(decision, fields = RECHECK_FIELDS) {
+  const events = decision?.history || [], states = new Map(), CONFLICT = {};
+  let latest = "";
+  if (events.length < 2) return latest;
+  for (const event of causalOrder(events)) {
+    const parents = event.parents.map((id) => states.get(id)).filter(Boolean), state = {};
+    let changed = false;
+    for (const field of fields) {
+      const before = !parents.length ? undefined : parents.every((parent) => parent[field] === parents[0][field]) ? parents[0][field] : CONFLICT;
+      state[field] = has(event.patch, field) ? stable(event.patch[field]) : before;
+      if (parents.length && has(event.patch, field) && state[field] !== before) changed = true;
+    }
+    states.set(event.id, state);
+    if (changed && event.at > latest) latest = event.at;
+  }
+  return latest;
+}
+// Why the current definition rejects a well-formed ballot ("" when it does not). The ballot stays in the journal; it is
+// left out of the counts with this reason until its voter casts it again. A ballot later than `deadline` (when voting
+// ended) is void.
+function voidReason(values, actor, choices, at, deadline = values.closesAt) {
+  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
+  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
+  const options = new Set(values.options.map((item) => item.id));
+  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
+  if (choices.includes("other") && !values.allowOther) return "other-disabled";
+  if (values.mode !== "multiple" && choices.length > 1) return "mode";
+  return "";
+}
+// Counts the valid ballots under the current definition. `ballots` lists the counted ones with their latest time and
+// whether they predate the latest definition change (`preEdit`); `void` lists ballots the definition now rejects, with
+// the reason; `excluded` counts everything not counted (void, withdrawn, conflicted or invalid). `result` is what ending
+// the vote yields: a single-choice vote's unique top option (`winner`) or its top options (`tied`), only when someone
+// voted (`empty`) and the quorum is met (`belowQuorum`); a multiple-choice vote's result is its counts. `deadline` is
+// when voting ends ("" for never), by default the stored one; decisionState passes the computed one (voteDeadline).
+function tallyDecision(decision, ballots, now = Date.now(), { deadline } = {}) {
   const values = decision.values;
-  const result = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true };
-  if (Object.keys(decision.conflicts).length) return result;
-  for (const item of values.options) result.counts[item.id] = 0;
-  if (values.allowOther) result.counts.other = 0;
-  result.closed = values.status !== "open" || Boolean(values.closesAt && now >= Date.parse(values.closesAt));
+  const tally = { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [], editedAt: "",
+    result: { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false } };
+  if (Object.keys(decision.conflicts).length) return tally;
+  const ends = deadline === undefined ? values.closesAt : deadline;
+  for (const item of values.options) tally.counts[item.id] = 0;
+  if (values.allowOther) tally.counts.other = 0;
+  tally.closed = values.status !== "open" || Boolean(ends && now >= Date.parse(ends));
+  tally.editedAt = definitionChangedAt(decision);
   const seen = new Set();
   for (const ballot of ballots) {
     if (ballot.values.decisionId !== decision.id && !ballot.id.startsWith(`${decision.id}--`)) continue;
+    let actor, at;
     try {
       ensure(!Object.keys(ballot.conflicts).length, "Conflicting ballot.");
-      const actor = ballot.values.owner;
+      actor = ballot.values.owner;
       ensure(validLogin(actor) && ballot.id === `${decision.id}--${actor}` && !seen.has(actor), "Invalid ballot owner.");
       validateFields("ballot", ballot.values, true);
-      const latestTime = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
-      validateBallot(decision, ballot.values, actor, latestTime);
-      seen.add(actor);
-      if (ballot.values.withdrawn) { result.excluded++; continue; }
-      result.voters++;
-      for (const choice of ballot.values.choices) result.counts[choice]++;
-      result.ballots.push({ actor, choices: [...ballot.values.choices], otherText: ballot.values.otherText });
-    } catch { result.excluded++; }
+      ensure(ballot.values.decisionId === decision.id, "Ballot references another decision.");
+      at = ballot.history.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+    } catch { tally.excluded++; continue; }
+    seen.add(actor);
+    const { choices, otherText, withdrawn } = ballot.values;
+    // Withdrawn and malformed ballots count nothing, whatever the definition says.
+    if (withdrawn || !choices.length || (choices.includes("other") ? !otherText.trim() : otherText !== "")) { tally.excluded++; continue; }
+    const reason = voidReason(values, actor, choices, at, ends);
+    if (reason) { tally.excluded++; tally.void.push({ actor, choices: [...choices], otherText, at, reason }); continue; }
+    tally.voters++;
+    for (const choice of choices) tally.counts[choice]++;
+    tally.ballots.push({ actor, choices: [...choices], otherText, at, preEdit: Boolean(tally.editedAt) && at < tally.editedAt });
   }
-  result.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
-  result.quorumMet = result.voters >= values.quorum;
-  return result;
+  tally.ballots.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.void.sort((a, b) => a.actor.localeCompare(b.actor));
+  tally.quorumMet = tally.voters >= values.quorum;
+  const result = tally.result;
+  result.empty = tally.voters === 0; result.belowQuorum = tally.voters < values.quorum;
+  if (result.kind === "single" && !result.empty && !result.belowQuorum) {
+    // Explicit order (options, then Other): object keys would put numeric option IDs first.
+    const order = [...values.options.map((item) => item.id), ...(values.allowOther ? ["other"] : [])];
+    const top = Math.max(...order.map((id) => tally.counts[id])), leaders = order.filter((id) => tally.counts[id] === top);
+    if (leaders.length === 1) result.winner = leaders[0]; else result.tied = leaders;
+  }
+  return tally;
+}
+// When voting ends, as every device computes it from the records it has: the stored deadline; under decision format 2,
+// while nobody or fewer voters than the quorum had voted by a deadline step (each valid ballot counted at its latest
+// change), the next step 3 days later, up to the first step after `now`. A vote whose owner changed what it counts
+// (TALLY_FIELDS) after the step that ends it ends at that change instead, so the ballots cast until then count. Returns
+// `deadline` ("" for none), the number of steps taken (`extensions`) and why the last one was taken (`unanswered`:
+// "empty", "quorum" or "").
+function voteDeadline(record, ballots, format, now) {
+  const values = record.values, closesAt = values.closesAt;
+  if (!closesAt || format < DECISION_FORMAT) return { deadline: closesAt || "", extensions: 0, unanswered: "" };
+  const times = tallyDecision(record, ballots, now, { deadline: "" }).ballots.map((ballot) => Date.parse(ballot.at)).sort((a, b) => a - b);
+  const changed = Date.parse(definitionChangedAt(record, TALLY_FIELDS)), last = times.length ? times[times.length - 1] : -Infinity, length = EXTENSION_DAYS * DAY;
+  let at = Date.parse(closesAt), extensions = 0, unanswered = "", counted = 0;
+  while (at <= now) {
+    while (counted < times.length && times[counted] <= at) counted++;
+    if (counted > 0 && counted >= values.quorum) break;
+    unanswered = counted ? "quorum" : "empty";
+    // After the last ballot nothing changes any more: straight on to the first step after now.
+    const steps = at >= last ? Math.floor((now - at) / length) + 1 : 1;
+    at += steps * length; extensions += steps;
+  }
+  return { deadline: new Date(changed > at ? changed : at).toISOString(), extensions, unanswered };
+}
+// A decision's vote as every device computes it from the records it has (`ballots`: any list that holds its ballots);
+// nothing in it is ever written by itself. `phase` is "draft", "voting" (before `deadline`, or without one until the owner
+// ends it), "ended" (from `deadline` on) or "closed" (ended by its owner). `deadline` and `extensions` come from
+// voteDeadline, for a closed vote as it stood when its owner ended it. `tally` counts the ballots up to the deadline, and
+// `result` is its result. `outcome` is the owner's for a closed vote; for an ended one the top option of a single-choice
+// vote, or for a tie the choice of the tie-break that counts (`record.tiebreak`); a multiple-choice vote's result is its
+// counts (`outcome` ""). `decidedBy` says where the result came from: "votes", "tiebreak", "owner" or "" (none yet).
+// `waiting` names who has to act: "tiebreak" (the tie-breaker, for a tie without a tie-break that counts) or "owner" (for
+// a vote that nobody or too few answered by its deadline under decision format 1, which never moves its deadline, or for
+// a record with unresolved conflicts, `conflicted`). `team` is Identity's `team()` (format 1 without one); `now` is a time
+// in milliseconds or a Date.
+function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
+  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
+    outcome: "", decidedBy: "", waiting: "", conflicted: Object.keys(record.conflicts || {}).length > 0 };
+  if (state.conflicted || values.status === "draft") {
+    state.tally = tallyDecision(record, ballots, time); state.result = state.tally.result;
+    if (values.status === "draft") state.phase = "draft";
+    else if (values.status === "closed") state.phase = "closed";
+    else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
+    if (state.conflicted) state.waiting = "owner";
+    return state;
+  }
+  // A closed vote counts as it stood when its owner ended it, also the ballots of a step then running.
+  const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
+  Object.assign(state, voteDeadline(record, ballots, settings.decisionFormat, closedAt < time ? closedAt : time));
+  state.tally = tallyDecision(record, ballots, time, { deadline: state.deadline });
+  const result = state.result = state.tally.result;
+  if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
+  else if (state.deadline && time >= Date.parse(state.deadline)) {
+    state.phase = "ended";
+    if (result.empty || result.belowQuorum) state.waiting = "owner";
+    else if (result.kind === "multiple") state.decidedBy = "votes";
+    else if (result.winner) Object.assign(state, { outcome: result.winner, decidedBy: "votes" });
+    else if (record.tiebreak && (result.tied || []).includes(record.tiebreak.choice)) Object.assign(state, { outcome: record.tiebreak.choice, decidedBy: "tiebreak" });
+    else state.waiting = "tiebreak";
+  }
+  return state;
+}
+// The options tied when voting ended, if it had ended by `time` (voteDeadline at that time); none otherwise.
+function tiedAt(record, ballots, team, time) {
+  const { deadline } = voteDeadline(record, ballots, teamOf(team).decisionFormat, time);
+  if (!deadline || time < Date.parse(deadline)) return [];
+  return tallyDecision(record, ballots, time, { deadline }).result.tied || [];
+}
+// When the current round of voting started: the latest event that set the status to open ("" when none did).
+function openedAt(record) {
+  let latest = "";
+  for (const event of record.history || []) if (event.patch.status === "open" && event.at > latest) latest = event.at;
+  return latest;
+}
+// A tie-break answers the vote as it stood after its last opening and its last definition change (any definition field:
+// a new deadline, quorum or voter list can change the tie too); a tiebreak flag counts only when written after both.
+function tiebreakSince(record) {
+  const opened = openedAt(record), changed = definitionChangedAt(record, DEFINITION);
+  return opened > changed ? opened : changed;
+}
+// The latest event of a history that wrote `field`, in causal order (an event after its parents; equal depths by
+// time), so events written in the same millisecond or by devices with different clocks never swap; null when none did.
+function latestWith(history, field) {
+  const byEvent = new Map((history || []).map((event) => [event.id, event])), depth = new Map();
+  for (const event of causalOrder(history || [])) depth.set(event.id, Math.max(-1, ...event.parents.map((parent) => byEvent.has(parent) ? depth.get(parent) ?? -1 : -1)) + 1);
+  let latest = null;
+  for (const event of history || []) {
+    if (!has(event.patch || {}, field)) continue;
+    const order = (depth.get(event.id) ?? 0) - (latest ? depth.get(latest.id) ?? 0 : 0);
+    if (!latest || order > 0 || (order === 0 && (event.at > latest.at || (event.at === latest.at && event.id > latest.id)))) latest = event;
+  }
+  return latest;
+}
+// The tie-break that counts for a decision: the latest tiebreak flag by its tie-breaker (team.json's, else the
+// decision's owner) written after `tiebreakSince`, once voting had ended by the flag's own time, with one of the options
+// tied then. Each flag is checked at its own time, so the answer never depends on when a device loads. A flag that no
+// longer counts lets the tie-breaker record a new one. While the vote is open, a flag by anyone else is ignored with a
+// notice.
+function tiebreakOf(record, flags, team, notes, ballots = []) {
+  if (record.kind !== "decision") return null;
+  const breaker = team.tieBreaker || record.values.owner, since = tiebreakSince(record);
+  let found = null;
+  for (const flag of flags) {
+    if (flag.flag !== "tiebreak" || flag.at <= since) continue;
+    if (flag.actor !== breaker) { if (record.values.status === "open") notes.push({ path: `${FLAGS_ROOT}/${flag.id}.json`, message: TIEBREAK_IGNORED }); continue; }
+    // Flags arrive earliest first, so the last valid one wins.
+    if (tiedAt(record, ballots, team, Date.parse(flag.at)).includes(flag.choice)) found = { choice: flag.choice, actor: flag.actor, at: flag.at, flag: flag.id };
+  }
+  return found;
 }
 function parseDecisionBlock(source) {
   ensure(typeof source === "string" && source.length <= 1024, "Decision reference is too large.");
@@ -4600,9 +5745,12 @@ function gitIgnores(base, paths) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null }) {
+  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null }) {
     this.adapter = adapter;
     this.actor = actor;
+    // Team settings from Identity (`team.json`): the tie-breaker and the decision format. Without them: no tie-breaker,
+    // format 1, so format-2 data is read but never written.
+    this.team = typeof team === "function" ? team : () => null;
     this.onChange = onChange;
     this.externalTask = externalTask;
     this.externalDocument = externalDocument;
@@ -4646,6 +5794,7 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  teamSettings() { try { return teamOf(this.team()); } catch { return teamOf(null); } }
   // Non-blocking notices ({path, message, detail?}): skipped pack files, oversized records and packing stops.
   notices() { return clone([...this.notes, ...this.passNotes]); }
   list(kind) { return [...this.records.values()].filter((record) => record.kind === kind).map(clone); }
@@ -4694,6 +5843,8 @@ class Journal {
   async loadOnce() {
     const errors = [], load = ++this.loads;
     const purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), notes = [];
+    // The team settings decide which tie-break flags count, so a change of them projects the flags again.
+    const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
     let loose = null, next = null;
     try {
       await this.readReceipts(errors, load, receipts, purged, hiddenBy);
@@ -4702,23 +5853,24 @@ class Journal {
       this.sweep(this.metaFiles, load, "meta");
       loose = await this.readLoose(errors, load);
       const snapshot = this.snapshot;
-      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed) {
+      if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
+        && snapshot.team === teamKey) {
         // Nothing changed on disk or in this session: the last complete projection stands.
         this.diagnostics = [];
         this.notes = [...notes, ...snapshot.notes];
         if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
         return;
       }
-      next = await this.assemble({ purged, flagged, packs, loose }, errors);
+      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT, message: error.message }); }
     // The change signature: event IDs (compared as a set, not stringified), error messages, receipt, flag and pack IDs,
-    // warm topics, and a counter for an event file whose content changed in place.
+    // warm topics, the team settings, and a counter for an event file whose content changed in place.
     const ids = next?.events || new Map();
     let same = ids.size === this.lastIds.size;
     if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
     if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
     const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : []])}`;
+      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey])}`;
     this.diagnostics = errors;
     this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     // Retain the last complete snapshot on a partial Git checkout or corruption.
@@ -4728,7 +5880,7 @@ class Journal {
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, signature, notes: next.notes };
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
     }
     if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
@@ -4926,7 +6078,7 @@ class Journal {
   }
   // Warm topics, their pack events merged with the loose events by ID, and projections (reused while a record's events
   // are the same objects).
-  async assemble({ purged, flagged, packs, loose }, errors) {
+  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
     const cold = this.coldMaps(packs), warm = new Set();
     for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
     if (cold.byRecord.size) {
@@ -5002,10 +6154,18 @@ class Journal {
       else if (target === records) errors.push({ path: ROOT, message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
+    // A tie-break counts only while its choice is still tied, so its decision's ballots are tallied (rare: tied votes).
+    let ballots = null;
+    const ballotsOf = (id) => {
+      if (!ballots) { ballots = new Map(); for (const [ballotKey, ballot] of records) if (ballot.kind === "ballot") { const owner = ballotKey.slice(7, 43); if (!ballots.has(owner)) ballots.set(owner, []); ballots.get(owner).push(ballot); } }
+      return ballots.get(id) || [];
+    };
     for (const [key, flags] of flagged) {
       const record = records.get(key);
+      if (!record) continue;
+      const archived = flags.find((flag) => flag.flag === "archived"), tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(record, flags, team, notes, ballotsOf(record.id)) : null;
       // Cached projections are shared across loads: per-load fields go on a shallow copy.
-      if (record && flags[0].flag === "archived") records.set(key, { ...record, archived: { flag: flags[0].id, actor: flags[0].actor, at: flags[0].at } });
+      if (archived || tiebreak) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}) });
     }
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
@@ -5171,7 +6331,48 @@ class Journal {
     return { active, limit, hidden, loose, packs, coldTopics, settleDays: settleTimes(active, limit).days,
       warning: active >= limit ? "full" : active >= limit * 0.6 ? "near" : loose > 100000 ? "files" : "" };
   }
-  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite } = {}) {
+  // A decision patch as the team's decision format allows it. Under format 1 a definition change or a nonempty link list
+  // is refused, and an empty `links` that changes nothing is left out of the event, so builds that predate format 2
+  // keep loading it. A new option never reuses the ID of an option the decision had before, so a ballot for a removed
+  // option stays void instead of counting for a different answer.
+  decisionPatch(patch, previous) {
+    const format = this.teamSettings().decisionFormat, current = previous?.values || {};
+    let result = patch;
+    if (has(patch, "links") && format < DECISION_FORMAT) {
+      ensure(!patch.links.length && !fieldValue("decision", current, "links").length, EDITING_OFF);
+      result = { ...patch };
+      delete result.links;
+    }
+    if (!previous) return result;
+    // Resolving a conflict with one of its versions (for example two owner devices that ended a vote differently)
+    // writes no new definition, so it needs no format 2.
+    const versions = (field) => has(previous.conflicts, field) ? previous.conflicts[field].map((entry) => stable(entry.value)) : [stable(fieldValue("decision", current, field))];
+    const edits = DEFINITION.filter((field) => has(patch, field) && !versions(field).includes(stable(patch[field])));
+    if (edits.length) ensure(format >= DECISION_FORMAT, EDITING_OFF);
+    if (edits.includes("options")) {
+      const versions = has(previous.conflicts, "options") ? previous.conflicts.options.map((entry) => entry.value) : [current.options || []];
+      const kept = new Set(versions.flat().map((item) => item.id)), used = new Set(previous.history.flatMap((event) => Array.isArray(event.patch.options) ? event.patch.options.map((item) => item.id) : []));
+      ensure(patch.options.every((item) => kept.has(item.id) || !used.has(item.id)), "A new option needs a new ID: the IDs of removed options cannot be used again.");
+    }
+    return result;
+  }
+  // The time of the latest tiebreak flag that could count for a decision ("" when none): one by its tie-breaker, written
+  // after `tiebreakSince`. A flag by anyone else never moves the time of the owner's next event.
+  latestTiebreakAt(id) {
+    const record = this.records.get(`decision/${id}`);
+    if (!record) return "";
+    const breaker = this.teamSettings().tieBreaker || record.values.owner, since = tiebreakSince(record);
+    let latest = "";
+    for (const flag of this.flagged.get(`decision/${id}`) || []) if (flag.flag === "tiebreak" && flag.actor === breaker && flag.at > since && flag.at > latest) latest = flag.at;
+    return latest;
+  }
+  // The loaded ballots of a decision, not copied, for the tallies inside the journal.
+  decisionBallots(id) {
+    const ballots = [];
+    for (const record of this.records.values()) if (record.kind === "ballot" && (record.values.decisionId === id || record.id.startsWith(`${id}--`))) ballots.push(record);
+    return ballots;
+  }
+  mutate(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}) {
     return this.serialize(async () => {
       await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
       const actor = this.actor();
@@ -5181,6 +6382,8 @@ class Journal {
       ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       const previous = this.get(kind, id);
       ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
+      if (kind === "decision") patch = this.decisionPatch(patch, previous);
+      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
       if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
       if (expectedHeads !== undefined) {
         ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
@@ -5191,9 +6394,9 @@ class Journal {
       if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
       const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
       validateFields(kind, values, true);
+      validateRecord(kind, id, values);
       // An archived decision is read-only, with its ballots and discussion, until its owner restores it.
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)),
-        "This decision is archived. Restore it before changing it, voting or commenting.");
+      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
       if (previous) {
         for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
         if (kind === "task") assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
@@ -5211,12 +6414,22 @@ class Journal {
         : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
       ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
       ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      const at = new Date().toISOString();
+      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
+      // The event's time comes after the newest event it answers, also when this device's clock is behind (and after
+      // `notBefore`): a reopening or a definition change after every tie-break of the vote that could count, so those
+      // stop counting, and a ballot after the vote's latest change of what it asks, so it is not pre-edit, though never
+      // as late as the end of voting (a change stamped that late by a clock ahead leaves the ballot pre-edit, not void).
+      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
+      const ends = (time) => decision && !Object.keys(decision.conflicts).length ? voteDeadline(decision, this.decisionBallots(decision.id), format, time).deadline : undefined;
+      let ballotFloor = decision ? definitionChangedAt(decision) : "";
+      const deadline = ballotFloor ? ends(Date.now()) : "";
+      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
+      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
       if (kind === "ballot") {
         ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        const decision = this.get("decision", values.decisionId);
         ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        validateBallot(decision, values, actor, at);
+        // Under decision format 2 voting can run past the stored deadline (voteDeadline), as of the ballot's time.
+        validateBallot(decision, values, actor, at, ends(Date.parse(at)));
       }
       const requireRecord = (type, target) => {
         const record = this.get(type, target);
@@ -5445,6 +6658,43 @@ class Journal {
       return this.get(kind, id);
     });
   }
+  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2): a content-free flag
+  // naming the decision and one of the tied options, since only the owner writes the decision itself. Every device then
+  // computes the outcome from it (`record.tiebreak`, decisionState); nothing else is written. A recorded one that no
+  // longer counts (its choice is no longer tied, or the vote opened again or changed after it) leaves room for a new one.
+  // Its time follows the end of voting, the vote's last opening and definition change and every earlier tie-break that
+  // could count, also when this device's clock is behind.
+  tiebreak(id, choice, { beforeWrite } = {}) {
+    return this.serialize(async () => {
+      await this.prepare(() => refKeys("decision", id, this.records.get(`decision/${id}`)?.values));
+      const actor = this.actor();
+      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
+      const team = this.teamSettings();
+      ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
+      const record = this.get("decision", id);
+      ensure(record, "This item no longer exists. Refresh to see the current list.");
+      ensure(!record.archived, ARCHIVED);
+      ensure(!Object.keys(record.conflicts).length, "Decision has unresolved conflicts.");
+      ensure(actor === (team.tieBreaker || record.values.owner), "Only the tie-breaker can break this tie.");
+      const state = decisionState(record, this.decisionBallots(id), { team });
+      ensure(state.phase !== "closed", "Its owner has already ended this vote.");
+      ensure(state.phase === "ended", "Voting has not ended yet, so there is no tie to break.");
+      ensure(state.result.kind === "single" && (state.result.tied || []).includes(choice), "Only a tied single-choice vote can be broken, with one of its tied options.");
+      ensure(state.waiting === "tiebreak", "This tie is already broken.");
+      const flag = { schema: VERSION, id: newId(), actor, at: stampAfter(tiebreakSince(record), this.latestTiebreakAt(id), Date.parse(state.deadline) - 1), flag: "tiebreak", entities: [["decision", id]], choice };
+      flagEnvelope(flag);
+      await beforeWrite?.();
+      ensure(this.actor() === actor, "Identity changed before the tie-break.");
+      await this.ensureFolder(FLAGS_ROOT);
+      const path = `${FLAGS_ROOT}/${flag.id}.json`;
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
+      await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
+      await this.load();
+      return this.get("decision", id);
+    });
+  }
   // Deletion of the actor's own comment or decision from every view: a content-free receipt hides the records; their
   // events stay in `events/` (or a pack) and Git, so `restore(receiptId)` brings them back. Returns the hidden keys.
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
@@ -5522,19 +6772,29 @@ class Journal {
     }
     return topics;
   }
-  // Loaded topics that may leave the loose files now, with their pack entry: a decision that is not open, a thread whose
-  // root is resolved or soft-deleted (both without conflicts and untouched for the settle time) and a deletion older
-  // than its settle time that hides no open decision. A topic with an event under the legacy root never qualifies.
+  // Loaded topics that may leave the loose files now, with their pack entry: a settled decision (a draft, one its owner
+  // ended, or one whose voting ended with a result or with counts, by decisionState), a thread whose root is resolved or
+  // soft-deleted (both without conflicts and untouched for the settle time) and a deletion older than its settle time that
+  // hides no unsettled decision. A decision whose voting ended by its deadline settles then (or when the tie-break that
+  // decided it was written), unless its last event is later. A topic with an event under the legacy root never qualifies.
   settledTopics(now, settle) {
-    const result = [];
+    const result = [], team = this.teamSettings();
     for (const [name, topic] of this.topicMap()) {
       const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
       if (events.some((event) => this.legacyIds.has(event.id))) continue;
       const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
+      // When a decision of the topic settled: "" for a draft or a closed vote (its last event counts), null while it is
+      // still voting or waits for someone.
+      const settled = (decision) => {
+        const state = decisionState(decision, records.filter((record) => record.kind === "ballot"), { team, now });
+        if (state.phase === "draft" || state.phase === "closed") return "";
+        if (state.phase !== "ended" || state.waiting) return null;
+        return state.decidedBy === "tiebreak" && decision.tiebreak.at > state.deadline ? decision.tiebreak.at : state.deadline;
+      };
       let owner, since = last, threshold = settle.topics, entry;
       if (topic.kind === "hidden") {
         const receipt = this.receipts.get(topic.id);
-        if (!receipt || records.some((record) => record.kind === "decision" && record.values.status === "open")) continue;
+        if (!receipt || records.some((record) => record.kind === "decision" && settled(record) === null)) continue;
         owner = receipt.actor; since = receipt.at; threshold = settle.hidden;
         entry = { kind: "hidden", id: topic.id, last, records: [] };
       } else {
@@ -5542,7 +6802,9 @@ class Journal {
         const head = this.records.get(`${topic.kind === "decision" ? "decision" : "comment"}/${topic.id}`).values;
         // A task's threads never leave the loose files: every device projects them into member task documents.
         if (topic.kind === "thread" && head.taskId) continue;
-        if (topic.kind === "decision" ? head.status === "open" : head.resolved !== true && head.deleted !== true) continue;
+        const ended = topic.kind === "decision" ? settled(this.records.get(`decision/${topic.id}`)) : "";
+        if (topic.kind === "decision" ? ended === null : head.resolved !== true && head.deleted !== true) continue;
+        if (ended > since) since = ended;
         owner = head.owner;
         entry = topic.kind === "decision" ? { kind: "decision", id: topic.id, last, records: [], status: head.status, ...(isReviewDecision(head) ? { review: true } : {}) }
           : { kind: "thread", id: topic.id, last, records: [], path: head.documentId ? head.anchor?.path || "" : "", taskId: head.taskId || "" };
@@ -5755,9 +7017,10 @@ class Journal {
   }
 }
 
-module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision,
+module.exports = { Journal, newId, validLogin, loginFromEmail, readIdentity, safeNotePath, parseDecisionBlock, tallyDecision, definitionChangedAt,
   STATUSES, PRIORITIES, project, validateFields, receiptEnvelope, flagEnvelope, ROOT, LEGACY_ROOT, PURGED_ROOT, PURGEABLE, FLAGS_ROOT, FLAGGABLE,
-  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores };
+  PACKS_ROOT, MAX_ACTIVE_EVENTS, gitIgnores, DEFINITION, RECHECK_FIELDS, LINK_RELATIONS, DECISION_FORMAT, TEAM_PATH, DEVICES_ROOT, TEAM_DEFAULTS, validateTeam, validateDevice,
+  tiebreakSince, latestWith, stampAfter, decisionState, voteDeadline, TALLY_FIELDS, EXTENSION_DAYS };
 
 },
 "orbit-collab-core/review-state.js": (module, exports) => {
@@ -6586,7 +7849,7 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, isPersonalTaskPath, sta
 const { digest, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const HASH = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const normalized = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+const normalized = text => text.replace(/\r\n/g, "\n").replace(/^﻿/, "");
 function validateAnchor(anchor) {
   if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
     || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
@@ -6607,26 +7870,175 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
     quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
     suffix: kind === "range" ? text.slice(to, to + 64) : "" });
 }
-function resolveAnchor(anchor, raw) {
-  validateAnchor(anchor);
-  const text = normalized(raw);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0 };
-  if (digest(text) === anchor.textHash && text.slice(anchor.from, anchor.to) === anchor.quote) {
-    return { status: "attached", from: anchor.from, to: anchor.to, line: text.slice(0, anchor.from).split("\n").length - 1 };
+
+// Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
+// note costs a few linear scans per thread, never a quadratic one.
+const MAX_HITS = 1000, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, NEAR_SCORE = 4, SIMILAR = 0.5;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+// Words, and single CJK characters (CJK text has no spaces between words).
+const TOKEN = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+// One refresh resolves every thread of a note against the same text: keep its normalized form and hash.
+let cache = { raw: null, text: "", hash: "" };
+function textOf(raw) {
+  if (cache.raw !== raw) { const text = normalized(raw); cache = { raw, text, hash: digest(text) }; }
+  return cache;
+}
+function lineAt(text, offset) { let line = 0; for (let at = text.indexOf("\n"); at !== -1 && at < offset; at = text.indexOf("\n", at + 1)) line++; return line; }
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
+// The end of front matter, so a recovered passage never spans the properties and the body.
+function frontMatterEnd(text) {
+  if (!text.startsWith("---\n")) return 0;
+  const close = text.indexOf("\n---", 3);
+  return close === -1 ? 0 : close + 4;
+}
+// A passage found again must not run across a heading or the front matter edge, unless the original did.
+function plausibleGap(text, from, to, basis, matterEnd) {
+  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
+  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
+  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
+}
+function lastHeadingEnd(region) {
+  let end = -1;
+  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
+  return end;
+}
+const nearness = (at, expected, length) => NEAR_SCORE * Math.max(0, 1 - Math.abs(at - expected) / Math.max(2000, length * 0.1));
+function attached(text, from, to, exact) {
+  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to) };
+  if (to === from) result.deleted = true;
+  return result;
+}
+function validBasis(basis) {
+  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length;
+}
+
+// 1. Exact quote occurrences: a unique one attaches; several are scored by context and closeness.
+function byQuote(text, basis) {
+  const quote = basis.quote, hits = [];
+  for (let at = text.indexOf(quote); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(quote, at + 1)) hits.push(at);
+  if (!hits.length) return null;
+  const scored = hits.map(at => {
+    const before = text.slice(Math.max(0, at - basis.prefix.length), at), after = text.slice(at + quote.length, at + quote.length + basis.suffix.length);
+    const context = commonSuffix(basis.prefix, before) + commonPrefix(basis.suffix, after);
+    return { at, context, score: context + nearness(at, basis.from, text.length) };
+  }).sort((a, b) => b.score - a.score || a.at - b.at);
+  const [best, second] = scored, short = quote.trim().length < SHORT_QUOTE;
+  // A short quote occurs by chance: it needs some of its context, even when it is unique.
+  if (hits.length === 1) return !short || best.context >= MIN_CONTEXT ? attached(text, best.at, best.at + quote.length, false) : null;
+  if (best.context >= MIN_CONTEXT && best.score - second.score >= CLEAR_LEAD) return attached(text, best.at, best.at + quote.length, false);
+  return { status: "ambiguous" };
+}
+// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), nearest to `expected`
+// first. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits there are
+// tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
+function contextEnds(text, prefix, expected) {
+  if (!prefix) return [0];
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > prefix.length) continue;
+    const tail = prefix.slice(prefix.length - size - skip, prefix.length - skip), hits = [];
+    for (let at = text.indexOf(tail); at !== -1 && hits.length < 200; at = text.indexOf(tail, at + 1)) hits.push(at);
+    // In repetitive text (a run of one character) only the last hit of a run touches the passage.
+    const found = hits.filter((at, i) => hits[i + 1] !== at + 1).map(at => at + size + skip);
+    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
   }
-  // Never pick the closest duplicate. Context must still match exactly after drift.
-  const hits = []; let at = text.indexOf(anchor.quote);
-  while (at !== -1 && hits.length < 2) { hits.push(at); at = text.indexOf(anchor.quote, at + 1); }
-  if (hits.length > 1) return { status: "ambiguous" };
-  if (!hits.length) return { status: "detached" };
-  const from = hits[0], to = from + anchor.quote.length;
-  if (text.slice(Math.max(0, from - anchor.prefix.length), from) !== anchor.prefix || text.slice(to, to + anchor.suffix.length) !== anchor.suffix) return { status: "detached" };
-  return { status: "attached", from, to, line: text.slice(0, from).split("\n").length - 1 };
+  return prefix.length < TAILS.at(-1) && text.startsWith(prefix) ? [prefix.length] : [];
+}
+function contextStarts(text, suffix, expected) {
+  if (!suffix) return [text.length];
+  for (const skip of SKIPS) for (const size of TAILS) {
+    if (size + skip > suffix.length) continue;
+    const head = suffix.slice(skip, skip + size), hits = [];
+    for (let at = text.indexOf(head); at !== -1 && hits.length < 200; at = text.indexOf(head, at + 1)) hits.push(at);
+    const found = hits.filter((at, i) => hits[i - 1] !== at - 1).map(at => Math.max(0, at - skip));
+    if (found.length) return found.sort((a, b) => Math.abs(a - expected) - Math.abs(b - expected));
+  }
+  return suffix.length < TAILS.at(-1) && text.endsWith(suffix) ? [text.length - suffix.length] : [];
+}
+function tokensOf(text) {
+  const counts = new Map(); let size = 0;
+  for (const match of text.matchAll(TOKEN)) { counts.set(match[0], (counts.get(match[0]) || 0) + 1); size++; }
+  return { counts, size };
+}
+// The window beside one surviving context whose tokens best match the old quote (Dice coefficient, grown one token at
+// a time, so the cost stays linear in the bounded window).
+function approximate(text, basis, edge, forward) {
+  const quote = tokensOf(basis.quote);
+  if (!quote.size) return null;
+  const reach = 2 * basis.quote.length + 200;
+  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
+  // A passage never continues into another section.
+  if (!HEADING_LINE.test(basis.quote)) {
+    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
+    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
+  }
+  const tokens = [...region.matchAll(TOKEN)].map(match => ({ value: match[0], from: base + match.index, to: base + match.index + match[0].length }));
+  if (!forward) tokens.reverse();
+  const seen = new Map(); let shared = 0, best = null;
+  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
+    const value = tokens[i].value, count = seen.get(value) || 0;
+    if (count < (quote.counts.get(value) || 0)) shared++;
+    seen.set(value, count + 1);
+    const dice = 2 * shared / (quote.size + i + 1);
+    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
+  }
+  if (!best || best.dice < SIMILAR) return null;
+  return forward ? { from: edge, to: best.at } : { from: best.at, to: edge };
+}
+// 2. The quote changed: the text between the surviving prefix and suffix contexts, or an approximate match beside one.
+function byContext(text, basis) {
+  const matterEnd = frontMatterEnd(text), maxGap = 4 * basis.quote.length + 200;
+  const ends = contextEnds(text, basis.prefix, basis.from), starts = contextStarts(text, basis.suffix, basis.from + basis.quote.length);
+  let best = null;
+  for (const from of ends.slice(0, 20)) for (const to of starts.slice(0, 20)) {
+    // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
+    if (to < from ? from - to > 8 : to - from > maxGap || !plausibleGap(text, from, to, basis, matterEnd)) continue;
+    const cost = Math.abs((to - from) - basis.quote.length) + Math.abs(from - basis.from) / 64;
+    if (!best || cost < best.cost) best = to < from ? { from: to, to, cost } : { from, to, cost };
+  }
+  // Both contexts meet: the passage between them (empty when it was deleted).
+  if (best) return attached(text, best.from, best.to, false);
+  if (!basis.quote) return null;
+  for (const edge of ends.slice(0, 5)) {
+    const found = approximate(text, basis, edge, true);
+    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  }
+  for (const edge of starts.slice(0, 5)) {
+    const found = approximate(text, basis, edge, false);
+    if (found && found.to > found.from && plausibleGap(text, found.from, found.to, basis, matterEnd)) return attached(text, found.from, found.to, false);
+  }
+  return null;
+}
+// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints, newest
+// first (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`); otherwise the
+// passage is found again by its quote, then by its surrounding context. Returns { status: "attached" | "ambiguous" |
+// "detached", from, to, line, exact, quote }, with `deleted` when only the place of a deleted passage is known.
+// Nothing plausible stays detached: a passage is never guessed far away. Pure and deterministic.
+function resolveAnchor(anchor, raw, hints = []) {
+  validateAnchor(anchor);
+  const { text, hash } = textOf(raw);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "" };
+  const bases = [...(Array.isArray(hints) ? hints : []).filter(validBasis).sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))), anchor];
+  for (const basis of bases) if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return attached(text, basis.from, basis.to, true);
+  let ambiguous = false;
+  for (const basis of bases) {
+    if (basis.quote) {
+      const found = byQuote(text, basis);
+      if (found?.status === "attached") return found;
+      if (found) { ambiguous = true; continue; }
+    }
+    const found = byContext(text, basis);
+    if (found) return found;
+  }
+  return { status: ambiguous ? "ambiguous" : "detached" };
 }
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic };
+module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt };
 
 },
 "orbit-collab-core/review.js": (module, exports) => {
@@ -7205,12 +8617,26 @@ const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-const { reviewState, OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
+const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitUse("orbit-collab-core/review-state.js");
+const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
+const { decisionState } = __orbitUse("orbit-collab-core/core.js");
+const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+// Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
+// Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
+// of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
+// them (they can break it only under format 2, unless they own the vote) and, under format 1, about a vote nobody or too
+// few answered; everyone else eligible, and the owner, hears that voting ended, never who won.
+const TIE = "Tied at the deadline: break the tie", TIE_LATER = "Tied at the deadline: you can break the tie once decision editing is switched on";
+const UNANSWERED = Object.freeze({ empty: "No votes by the deadline: the vote waits until decision editing is switched on", quorum: "Too few voters by the deadline: the vote waits until decision editing is switched on" });
+const EXTENDED = Object.freeze({ empty: "No votes by the deadline: the vote now runs until {date}", quorum: "Too few voters by the deadline: the vote now runs until {date}" });
+const ENDED = "Voting has ended: open it to see the result";
+const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
 // Deterministic local inbox. Never sends watched note text to a network service.
 // Reminder IDs are stable per subject (one per task assignment, vote, comment mention or review page), so a status,
-// due-date or co-assignee change never repeats a banner. Deadline and expiry keys renew daily on purpose.
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], now = new Date() }) {
+// due-date or co-assignee change never repeats a banner. Task deadline keys renew daily on purpose; a vote's end, tie,
+// unanswered deadline and deadline step are keyed by the deadline they concern.
+function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, now = new Date() }) {
   if (!actor) return [];
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const rows = [], assignedDocuments = new Set(tasks.filter(r => r.source?.structure === "document" && r.assignees?.includes(actor)).map(r => r.source.path));
@@ -7251,14 +8677,30 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     const value = record.values;
     if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
     if (value.status !== "open") continue;
-    const deadlinePassed = value.closesAt && Date.parse(value.closesAt) <= now.getTime();
-    if (deadlinePassed) {
-      if (value.owner === actor) add("decision", record, "Decision deadline reached; owner review required", [record.id, "expired", today], "expired");
-      continue; // Never close, conclude or apply an outcome automatically.
+    // The tie-breaker is team.json's, else the owner; `due` is when voting ends (the effective deadline).
+    const state = decisionState(record, ballots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    const eligible = !value.eligible?.length || value.eligible.includes(actor);
+    if (state.phase === "ended") {
+      // One reminder per member and end (a new end after an edit is announced again).
+      if (state.waiting && breaker === actor) {
+        const tie = state.waiting === "tiebreak";
+        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
+          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
+      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
+        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
+      }
+      continue;
     }
-    if (value.eligible?.length && !value.eligible.includes(actor)) continue;
+    // Each step that moved the deadline of a vote nobody (or too few) answered tells the tie-breaker (decision format 2).
+    if (state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
+    if (!eligible) continue;
     const ballot = ballots.find(r => r.id === `${record.id}--${actor}`);
-    if (!clean(ballot) || ballot.values.withdrawn) add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due: value.closesAt || "" });
+    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
+    // A ballot that an edit of the definition made void, or that predates the latest edit, asks for a new look and vote:
+    // one reminder per edit.
+    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
+    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
+      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
     if (!clean(record) || record.values.deleted || record.values.owner === actor || !mentions(record.values.text || "", members).includes(actor)) continue;
@@ -7277,6 +8719,65 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else if (info.state === "changes-requested" && info.authors.includes(actor)) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
   return rows;
+}
+
+// One click, one place (the suite's navigation matrix): a page opens at its review banner, else its top; a mention at its
+// block; a document thread at its passage with the margin card; a task or decision in its details, scrolled to the comment
+// that the reminder is about. Every path resolves after the target is on screen, or throws a short user-facing message.
+const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
+const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
+const OPEN = { "orbit-board": ["openTask", "Enable Orbit Board to open this task."], "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."] };
+async function openDetails(app, id, targetId, options) {
+  const [method, missing] = OPEN[id], api = pluginApi(app, id);
+  if (typeof api?.[method] !== "function") throw new Error(t(missing));
+  return api[method](targetId, options);
+}
+// A page at its agent review banner (a callout on its first body line), else at its first line.
+async function revealPage(app, path, options) {
+  const file = app.vault.getAbstractFileByPath(path);
+  let line;
+  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => text.startsWith(REVIEW_MARKER)); if (index >= 0) line = index; }
+  catch { line = undefined; }
+  return revealInNote(app, { path, line }, options);
+}
+// A scanned block (a mention or request candidate's source): its block ID, else its content, else its recorded line.
+function revealSource(app, source, options) {
+  const text = typeof source.text === "string" ? source.text : "", first = text.split("\n").find(line => line.trim()) || "";
+  return revealInNote(app, { path: source.path, line: source.line, endLine: source.endLine, blockId: source.blockId || "", lineKey: first ? lineKey(first) : "", blockKey: text ? blockKey(text) : "" }, options);
+}
+// A document thread: Orbit Comments reveals the passage and opens its margin card; without that API the thread's proven
+// location (Identity's CommentsService) or, failing that, the recorded page still opens.
+async function revealThread(app, { topicId, commentId = "", comments = null, path = "", line } = {}, options) {
+  const api = pluginApi(app, "orbit-comments");
+  let failure = null;
+  if (typeof api?.reveal === "function") {
+    try { const result = await api.reveal({ topicId, commentId }); if (result?.ok !== false) return result; }
+    catch (error) { failure = error; }
+  }
+  let location = null;
+  try { location = comments?.location?.(topicId) || null; } catch { location = null; }
+  const at = location?.path || path;
+  if (!at) throw failure || new Error(t("Enable Orbit Comments to open this comment."));
+  if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
+  return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
+}
+// A reminder row (collectReminders, or Notify's own rows of the same shape) opened by the matrix. get(kind, id) reads the
+// journal; comments is Identity's CommentsService for the thread fallback.
+async function openReminderTarget(app, row, { get = () => null, comments = null } = {}) {
+  const extra = row.commentId ? { commentId: row.commentId } : undefined;
+  if (row.kind === "page") return revealPage(app, row.targetId);
+  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" });
+  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
+  if (row.kind === "task") {
+    let record = null; try { record = get("task", row.targetId); } catch { record = null; }
+    if (CANDIDATE_CATEGORIES.has(row.category)) {
+      if (!record?.source?.path) throw new Error(t("This mention is no longer available."));
+      return revealSource(app, record.source);
+    }
+    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path);
+    return openDetails(app, "orbit-board", row.targetId, extra);
+  }
+  throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
 }
 
 class ReminderService {
@@ -7328,7 +8829,8 @@ class ReminderService {
       if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
-    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages() })
+    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
+      team: api.team?.() || {} })
       .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
@@ -7386,13 +8888,9 @@ class ReminderService {
       // list() just rechecked the scope, the archive and the review front matter for this path.
       const file = this.app.vault.getAbstractFileByPath(current.targetId);
       if (!file || file.extension !== "md" || file.path !== current.targetId) throw new Error(t("This page is no longer available."));
-      const leaf = this.app.workspace.getLeavesOfType?.("markdown").find(item => item.view?.file === file) || this.app.workspace.getLeaf(false);
-      return leaf.openFile(file);
     }
-    const api = this.app.plugins.plugins[current.kind === "decision" ? "orbit-decisions" : current.kind === "document" ? "orbit-comments" : "orbit-board"]?.api;
-    const method = current.kind === "decision" ? "openDecision" : current.kind === "document" ? "open" : "openTask";
-    if (typeof api?.[method] !== "function") throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
-    await api[method](current.kind === "document" ? { topicId: current.targetId } : current.targetId);
+    // The matrix never opens a sidebar: a thread opens at its passage, a task or decision in its details.
+    await openReminderTarget(this.app, current, { get: (kind, id) => this.plugin.api.get(kind, id), comments: this.plugin.commentsService });
   }
   async show() {
     // Diagnostics render inside the inbox instead of a toast; only an unloaded service refuses.
@@ -7418,7 +8916,8 @@ class ReminderModal extends Modal {
     for (const row of rows.slice(0, 200)) {
       const item = this.contentEl.createDiv({ cls: "orbit-reminder" });
       item.createEl("h3", { text: row.title });
-      item.createEl("p", { text: `${t(row.reason)}${row.due ? ` · ${row.due}` : ""}` });
+      // A decision reason may name when voting now ends ({date}, the row's due time).
+      item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
       for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
         const button = item.createEl("button", { text: t(label) });
@@ -7429,7 +8928,942 @@ class ReminderModal extends Modal {
   }
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
-module.exports = { ReminderService, collectReminders };
+module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+
+},
+"orbit-collab-core/notifications.js": (module, exports) => {
+"use strict";
+
+// Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
+// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
+const { validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { digest } = __orbitUse("orbit-collab-core/markdown.js");
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+// Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
+// (the titles that notifications name) are cut to about 40 characters.
+const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
+const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
+const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+// `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
+const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+// Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
+const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
+// Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
+const TASK_REMINDERS = new Set(["assignment", "deadline"]);
+// While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
+const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
+const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
+// The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
+// item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
+// both the activity module's spelling and the shorter one.
+const REASONS = [
+  ["bulk-change", ["{name} changed {count} pages, including {item}", "{name} changed {count} pages, including yours"]],
+  ["edited-your-page", ["{name} edited your page {item}", "{name} edited your page"]],
+  ["edited-your-text", ["{name} edited your text in {item}", "{name} edited your text"]],
+  ["replied-in-thread", ["{name} replied in a thread you joined on {item}", "{name} replied in a thread you joined"], "thread-reply"],
+  ["commented-your-decision", ["{name} commented on your decision {item}", "{name} commented on your decision"], "comment-your-decision"],
+  ["commented-your-task", ["{name} commented on your task {item}", "{name} commented on your task"], "comment-your-task"],
+  ["commented-your-document", ["{name} commented on your page {item}", "{name} commented on your page"], "comment-your-page"],
+  ["commented-your-text", ["{name} commented on your text in {item}", "{name} commented on your text"], "comment-your-text"],
+  ["replied-to-you", ["{name} replied to your comment on {item}", "{name} replied to your comment"], "reply"],
+  ["assigned-page", ["{name} assigned the page {item} to you", "{name} assigned this page to you"]],
+  ["assigned-task", ["{name} assigned you the task {item}", "{name} assigned you this task"]],
+  ["mention-all", ["{name} mentioned everyone in {item}", "{name} mentioned everyone"]],
+  ["comment-mention-all", ["{name} mentioned everyone in a comment on {item}", "{name} mentioned everyone in a comment"]],
+  ["mention", ["{name} mentioned you in {item}", "{name} mentioned you"]],
+  ["comment-mention", ["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"]],
+  ["decision-request", ["{name} asked for your decision in {item}", "{name} asked for your decision"]],
+  ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
+  ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
+  ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
+];
+const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
+const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
+// Rows that fold into one inbox row show the most specific reason among them (a later entry above ranks higher).
+const RANK = Object.fromEntries(REASONS.flatMap(([code, , alias], order) => [[code, order], ...(alias ? [[alias, order]] : [])]));
+// Reminder sentences by category: [with the person behind the reminder (author, reviewer, owner, commenter), without one].
+const REVIEW = [["{name} asked you to review {item}", "{name} asked you to review this page"], ["{item} waits for your review", "An agent page waits for your review"]];
+const REMINDERS = {
+  "page-review": REVIEW, "document-review": REVIEW,
+  "page-rereview": [["{name} revised {item}: please review it again", "{name} revised this page: please review it again"], ["{item} was revised: please review it again", "Revised page waits for your re-review"]],
+  "page-revise": [["{name} requested changes to {item}", "{name} requested changes to your page"], ["Changes were requested to {item}", "Changes were requested on your page"]],
+  assignment: [["{name} assigned you the task {item}", "{name} assigned you this task"], ["Your task {item}", "Your task"]],
+  deadline: [null, ["Task {item} is due soon", "This task is due soon"]], overdue: [null, ["Task {item} is overdue", "This task is overdue"]],
+  "mention-candidate": [null, ["You were mentioned in {item}", "You were mentioned on a page"]],
+  "decision-request-candidate": [null, ["Your decision is requested in {item}", "Your decision is requested on a page"]],
+  vote: [null, ["Decision {item} awaits your vote", "This decision awaits your vote"]],
+  draft: [null, ["Your draft decision {item} has not started voting", "Your draft decision has not started voting"]],
+  "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
+  // The member whose change met yours; Orbit Sync names the other side of the conflict.
+  "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
+  "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
+  // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
+  "decision-ended": [null, ["Voting on {item} has ended: open it to see the result", "This vote has ended: open it to see the result"]],
+};
+const rank = reason => (Object.hasOwn(RANK, reason) ? RANK[reason] : -1);
+const HEADLINE = ["kind", "reason", "line", "endLine", "lineKey", "blockKey", "base", "eventId", "commentId", "topicKind", "topicId", "decisionId", "request", "head"];
+const NOTICES = {
+  "history-rewritten": "Git history changed; activity between {from} and {to} may be incomplete",
+  "feed-unavailable": "Git activity failed three times in a row. Reminders still arrive; the status above shows the reason.",
+  "file-too-large": "A changed file is over 1 MiB, so its activity was not analyzed.",
+  "event-unreadable": "A collaboration event file could not be read, so its activity was not analyzed.",
+  "git-failed": "Git could not read a changed file, so its activity was not analyzed.",
+};
+const clone = value => JSON.parse(JSON.stringify(value));
+const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const stamp = value => Number.isSafeInteger(value) && value >= 0;
+const text = max => value => typeof value === "string" && value.length <= max;
+const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
+const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
+const receipt = (status, at, until = 0) => ({ status, at, until });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true });
+// The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
+const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
+const FIELDS = {
+  id: value => typeof value === "string" && HASH.test(value), group: value => typeof value === "string" && value.length > 0 && value.length <= 1600,
+  kind: value => ROW_KINDS.includes(value), reason: value => typeof value === "string" && REASON.test(value),
+  sender: value => value === "" || validLogin(value), senders: value => Array.isArray(value) && value.length <= 50 && value.every(validLogin),
+  path: text(1024), line: value => Number.isSafeInteger(value) && value >= 0, eventId: text(256), commentId: text(256), topicKind: text(32), topicId: text(256), decisionId: text(256),
+  agent: value => typeof value === "boolean", request: value => typeof value === "boolean", at: stamp, count: value => Number.isSafeInteger(value) && value >= 1 && value <= 1e6,
+  head: value => value === "" || (typeof value === "string" && SHA.test(value)), base: value => value === "" || (typeof value === "string" && SHA.test(value)),
+  paths: strings(1024), decisions: strings(256), tasks: strings(256), summary: text(200), read: value => typeof value === "boolean",
+  // Edit sizes: lines another member added and removed on the page (numbers, never text).
+  added: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6, removed: value => Number.isSafeInteger(value) && value >= 0 && value <= 1e6,
+  // Where a row's lines are at head and the content keys that find them again after later edits (reveal.js digests,
+  // never text); rows stored before these fields existed load as they are.
+  endLine: value => Number.isSafeInteger(value) && value >= 0, lineKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+  blockKey: value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value),
+};
+const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
+const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
+  kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
+function initialState() {
+  return { schema: 2, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+}
+function validRow(row) {
+  return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
+}
+function validCursor(value) {
+  return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
+}
+function validateState(value) {
+  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 2
+    || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
+    || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+  let count = 0;
+  for (const [actor, bucket] of Object.entries(value.actors)) {
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+      || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
+      || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
+    const folds = Object.entries(bucket.folds);
+    if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
+    for (const [id, entry] of Object.entries(bucket.receipts)) {
+      if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
+      if (++count > LIMIT) throw new Error("Notification receipt capacity reached. Review a local migration; no receipts were removed.");
+    }
+  }
+  return clone(value);
+}
+// Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
+// because reminder IDs became stable per subject in schema 2.
+function migrateState(value) {
+  if (!object(value) || value.schema !== 1) return validateState(value);
+  if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
+  const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
+  for (const [actor, receipts] of Object.entries(value.actors)) {
+    if (!validLogin(actor) || !object(receipts)) throw new Error("Invalid notification recipient receipts.");
+    next.actors[actor] = { ...emptyActor(), receipts: clone(receipts) };
+  }
+  return validateState(next);
+}
+function validRows(rows) {
+  if (!Array.isArray(rows) || rows.length > LIMIT || rows.some(row => !object(row) || !HASH.test(row.id) || !REMINDER_KINDS.includes(row.kind) || typeof row.targetId !== "string"
+    || typeof row.title !== "string" || typeof row.reason !== "string" || (row.sender !== undefined && !validLogin(row.sender)) || (row.acknowledged !== undefined && typeof row.acknowledged !== "boolean")
+    || (row.category !== undefined && !CATEGORIES.includes(row.category)) || (row.sourcePath !== undefined && typeof row.sourcePath !== "string"))) throw new Error("Invalid reminder inbox. Update matching Orbit plugins before delivery.");
+  return [...new Map(rows.map(row => [row.id, row])).values()];
+}
+function pendingRows(state, actor, rows, now) {
+  const receipts = state.actors[actor]?.receipts || {};
+  return validRows(rows).filter(row => !row.acknowledged && (!receipts[row.id] || (receipts[row.id].status === "snoozed" && receipts[row.id].until <= now)));
+}
+// Copy only known, well-typed fields: a feed row never carries comment text or quotations into data.json.
+function inboxRow(input, now) {
+  if (!object(input) || !FIELDS.id(input.id)) return null;
+  const row = { id: input.id, group: FIELDS.group(input.group) ? input.group : `row:${input.id}`, kind: FIELDS.kind(input.kind) ? input.kind : "notice",
+    reason: FIELDS.reason(input.reason) ? input.reason : "activity", at: stamp(input.at) ? input.at : now, count: FIELDS.count(input.count) ? input.count : 1, read: false };
+  for (const key of Object.keys(FIELDS)) {
+    if (Object.hasOwn(row, key) || (key === "summary" && row.kind !== "agent")) continue;
+    let value = input[key];
+    if (key === "senders" && Array.isArray(value)) value = [...new Set(value.filter(validLogin))].slice(0, 50);
+    if (value === undefined || value === null || value === "" || value === false || value === 0 || (Array.isArray(value) && !value.length) || !FIELDS[key](value)) continue;
+    row[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return row;
+}
+function merge(target, row) {
+  if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
+  target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
+  if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
+  for (const key of ["added", "removed"]) if (row[key]) target[key] = Math.min(1e6, (target[key] || 0) + row[key]);
+}
+// Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
+// expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
+function prune(bucket, rows, now) {
+  let changed = false;
+  const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!keep.has(id) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
+  return changed;
+}
+function members(context) { try { const list = context?.getMembers?.(); return Array.isArray(list) ? list : []; } catch { return []; } }
+// Plain text for OS banners: Markdown syntax goes, code and math keep their literal text ($x$ becomes x), whitespace
+// collapses and the result stays within `limit` characters. Banners cannot render Markdown, so they never show syntax.
+function plainText(markdown, limit = 160) {
+  const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
+  let text = String(markdown ?? "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
+    .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
+    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
+    .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
+    .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
+  const page = target => target.replace(/\.md(?=#|$)/i, "").split("/").at(-1).replace(/#\^?/g, " > ");
+  text = text.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, target) => page(target)).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
+    .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|?)+[ \t]*$/gm, " ")
+    .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
+    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s*$)/gm, "$1")
+    .replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]).replace(/\s+/g, " ").trim();
+  const characters = [...text];
+  return characters.length > limit ? `${characters.slice(0, Math.max(1, limit - 1)).join("").trimEnd()}…` : text;
+}
+// A title as one plain line; a separator left at its start (a candidate line "@alice ：…") is dropped.
+const plainTitle = (value, limit = 80) => plainText(value, limit).replace(/^[\s:：,，;；、·.。\-–—]+/u, "");
+// Aliases are user content: they are values of t(), never keys.
+function displayName(login, roster = [], agent = false) {
+  const label = login ? roster.find(member => member?.id === login)?.label : "";
+  const name = typeof label === "string" && label.trim() ? label.trim() : login ? `@${login}` : t("Someone");
+  return agent ? t("{name} (Agent)", { name }) : name;
+}
+// The item a notification names: a title quoted and cut to about 40 characters ("「…」" in Chinese).
+const quote = title => t("“{title}”", { title: plainTitle(title, ITEM_CHARS) });
+// A time in the reader's language, as plain text (when a vote that ran past its deadline now ends).
+function dateText(iso) {
+  try { return new Intl.DateTimeFormat(language() === "en" ? "en" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
+  catch { return String(iso || "").slice(0, 10); }
+}
+// The sentence of an activity row: with item (the quoted title, or a marker the inbox replaces) it is the inbox headline;
+// without it, the banner body under a banner title that names the item. facts.outcome names a decision's result.
+function activityText(row, name, item = "", facts = {}) {
+  const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
+  if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
+  const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "" });
+}
+// The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
+// asked for changes, the task's owner) or a comment's sender picks the personal form.
+function reminderText(row, name, item = "", facts = {}) {
+  const category = row.category === "deadline" && row.reason === "Overdue" ? "overdue" : row.category;
+  // Older Identity builds sent comment mentions without a category; only those carry a sender.
+  const pair = Object.hasOwn(REMINDERS, category) ? REMINDERS[category] : row.sender && category === undefined ? REMINDERS["comment-mention"] : null;
+  const personal = (row.sender || facts.sender) && pair?.[0];
+  // A decision reason may name when voting now ends: {date}, the row's due time.
+  const reason = t(row.reason, { date: row.due ? dateText(row.due) : "" });
+  if (DECISION_REASONS.has(category) && !personal) return item ? t("Decision {item}: {reason}", { item, reason }) : reason;
+  if (!pair) return reason;
+  const [inline, body] = personal ? pair[0] : pair[1];
+  return t(item ? inline : body, { name, item });
+}
+// One line of context after the action: due date, priority, review round, section, size or state, as plain text.
+function contextText(parts = []) {
+  return parts.map(part => (typeof part === "string" ? part : Array.isArray(part?.size) ? `+${part.size[0]} −${part.size[1]}` : part?.text || "")).filter(Boolean).join(" · ");
+}
+
+class NotificationDelivery {
+  // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
+  constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
+    facts = async () => ({}), preview = async () => "", clock = Date.now }) {
+    this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
+    this.preview = preview; this.clock = clock;
+    this.queue = Promise.resolve(); this.disposed = false;
+  }
+  serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
+  async persist(next) { validateState(next); await this.save(clone(next)); this.state = next; }
+  cursor(actor) { return this.state.actors[actor]?.cursor || null; }
+  receipt(actor, id) { return this.state.actors[actor]?.receipts[id] || null; }
+  inbox(actor) { const bucket = this.state.actors[actor]; return bucket ? bucket.inbox.map(row => ({ ...clone(row), delivery: bucket.receipts[row.id]?.status || "" })) : []; }
+  recent(state, bucket, group, now) {
+    const time = bucket.folds[group];
+    return time !== undefined && now - time < (group.startsWith("thread:") ? state.threadFoldMinutes : state.foldMinutes) * MINUTE;
+  }
+  async settings(patch) {
+    return this.serial(async () => {
+      if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
+      const next = { ...clone(this.state), ...clone(patch) };
+      if (patch.kinds) next.kinds = { ...this.state.kinds, ...patch.kinds };
+      await this.persist(next);
+    });
+  }
+  // Merges activity rows into the inbox and moves the cursor in one save. A crash before that save replays the
+  // batch; stable row IDs and their receipts make the replay silent.
+  ingest(actor, batch, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
+      const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
+      if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
+      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      let added = 0, folded = 0, duplicates = 0;
+      for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
+        const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
+        if (!row) throw new Error("Activity rows need a SHA-256 id.");
+        if (bucket.receipts[row.id]) { duplicates++; continue; }
+        if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
+        // A group that had a banner within its fold window updates its inbox row instead of raising another banner.
+        const recent = this.recent(next, bucket, row.group, now), target = created.get(row.group) || (recent ? bucket.inbox.find(item => item.group === row.group) : null);
+        if (target) { merge(target, row); bucket.receipts[row.id] = receipt("folded", now); folded++; continue; }
+        bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
+        if (recent) folded++; else added++;
+      }
+      bucket.inbox.sort((a, b) => b.at - a.at);
+      // Over the limit, the oldest rows that already had their turn leave first, and their receipts stay. A pending
+      // row leaves (folded, without a banner) only when nothing else can.
+      if (bucket.inbox.length > INBOX) {
+        const waiting = row => bucket.receipts[row.id]?.status === "pending";
+        const drop = new Set([...bucket.inbox].sort((a, b) => waiting(a) - waiting(b) || a.at - b.at).slice(0, bucket.inbox.length - INBOX).map(row => row.id));
+        for (const id of drop) if (bucket.receipts[id]?.status === "pending") bucket.receipts[id] = receipt("folded", now);
+        bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
+      }
+      if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
+      await this.persist(next);
+      return { status: "ingested", added, folded, duplicates };
+    });
+  }
+  refresh(actor, input, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
+      // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
+      const { reminders = [], feedHealthy = false, analyzed = () => true } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
+      let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
+      const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
+      // First activation per identity and the schema migration record current reminders quietly. A returning
+      // device keeps its receipts, so work that arrived while Obsidian was closed is not baselined.
+      if (bucket.rebaseline) {
+        for (const row of rows) if (!bucket.receipts[row.id]) bucket.receipts[row.id] = receipt("baseline", now);
+        bucket.rebaseline = false; dirty = baseline = true;
+      }
+      if (prune(bucket, rows, now)) dirty = true;
+      if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
+      const banner = [], quiet = [], previous = new Map();
+      const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false ? banner : quiet).push({ activity: true, row });
+      banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
+      // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
+      for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
+      const docWindow = next.foldMinutes * MINUTE;
+      for (const row of rows) {
+        const entry = bucket.receipts[row.id];
+        // A new agent page waits briefly: the agent's notify.review, sent when it finishes, then carries the one
+        // banner for it. Without such a notice the page reminder banners once the grace period ends.
+        if (row.kind === "page" && !row.acknowledged && !entry && !this.recent(next, bucket, `review:${row.targetId}`, now)) {
+          bucket.receipts[row.id] = receipt("pending", now, now + PAGE_GRACE); dirty = true; continue;
+        }
+        const waiting = row.kind === "page" && entry?.status === "pending";
+        if (waiting && entry.until > now) continue;
+        if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
+        const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
+        // An expired snooze is the member's own request, so it always fires.
+        const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
+        const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
+          || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
+          || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
+          || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
+        (silent ? quiet : banner).push({ activity: false, row });
+        if (!silent && row.kind === "page") reserve(`review:${row.targetId}`);
+        // A task reminder that banners first holds the task's group, so the Git feed's assigned-task row for it folds.
+        if (!silent && task) reserve(`task:${row.targetId}`);
+      }
+      for (const { row } of quiet) bucket.receipts[row.id] = receipt("folded", now);
+      if (!banner.length) { if (dirty || quiet.length) await this.persist(next); return { status: baseline ? "baseline" : "unchanged", count: 0 }; }
+      // Every banner names its item (the banner title) and adds one line of context; previews (off by default) add the
+      // start of the text. Both are read from the live vault before anything is reserved; an identity change meanwhile
+      // leaves every row pending for the next cycle.
+      const lead = banner[0];
+      let facts = {}, excerpt = "", item = "";
+      try { facts = (await this.facts(lead.row, lead.activity, context)) || {}; } catch { facts = {}; }
+      try { item = plainTitle(String(facts.item || (await this.title(lead.row, context)) || ""), ITEM_CHARS); } catch { item = ""; }
+      if (next.previews) { try { excerpt = plainText(await this.preview(lead.row, lead.activity, context), EXCERPT_CHARS); } catch { excerpt = ""; } }
+      if (this.disposed || !this.current(actor, context)) return { status: "changed", count: 0 };
+      // Reserve BEFORE native delivery: reloads/crashes cannot produce a burst of duplicates. A crash in this
+      // small window can lose a banner, not the inbox.
+      for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
+      await this.persist(next);
+      const fail = async () => {
+        const failed = clone(next), target = failed.actors[actor];
+        for (const { row } of banner) target.receipts[row.id].status = "failed";
+        for (const [group, time] of previous) if (time === undefined) delete target.folds[group]; else target.folds[group] = time;
+        await this.persist(failed);
+      };
+      if (this.disposed || !this.current(actor, context)) { await fail(); return { status: "changed", count: 0 }; }
+      // One native banner per refresh, regardless of batch size. Every row stays in the inbox or the To do list.
+      const first = this.line(lead, next, context, facts, excerpt), id = banner.length === 1 ? lead.row.id : null;
+      const body = banner.length === 1 ? first : t("{count} new updates · {text}", { count: banner.length, text: first });
+      let result;
+      try { result = this.notify({ title: item || "Orbit", body, tag: `orbit-${actor}`, onClick: () => { if (!this.disposed && this.current(actor, context)) return this.open(actor, id, context); } }); }
+      catch { result = { ok: false, status: "error" }; }
+      if (!result?.ok) {
+        await fail();
+        this.report("Native delivery was unavailable. Your notifications stay in the inbox; grant notification permission and use Retry failed banners.");
+      }
+      return { status: result?.ok ? "submitted" : "failed", count: banner.length, ids: banner.map(({ row }) => row.id) };
+    });
+  }
+  // Banner body: who did what, then one line of context ("Bob assigned you this task · Due Oct 28 · High") under a title
+  // that names the item; previews add the start of the text. Plain text only: banners cannot render Markdown or math.
+  line({ activity, row }, state, context, facts = {}, excerpt = "") {
+    const name = displayName(row.sender || facts.sender || "", members(context), row.agent === true && row.kind !== "agent");
+    const text = [activity ? activityText(row, name, "", facts) : reminderText(row, name, "", facts), contextText(facts.context)].filter(Boolean).join(" · ");
+    return state.previews && excerpt ? t("{text}: {excerpt}", { text, excerpt }) : text;
+  }
+  snooze(actor, id, milliseconds, rows, context) {
+    return this.serial(async () => {
+      if (!this.current(actor, context) || !validLogin(actor) || !validRows(rows).some(row => row.id === id && !row.acknowledged)) throw new Error("Reminder or identity changed; refresh before snoozing.");
+      if (!Number.isSafeInteger(milliseconds) || milliseconds < 60000 || milliseconds > 30 * DAY) throw new Error("Snooze must be between one minute and 30 days.");
+      const next = clone(this.state), now = this.clock();
+      if (!Object.hasOwn(next.actors, actor)) throw new Error("Wait for the notification baseline before snoozing.");
+      next.actors[actor].receipts[id] = receipt("snoozed", now, now + milliseconds); await this.persist(next);
+    });
+  }
+  retry(actor, rows, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Refresh the current identity before retrying.");
+      const next = clone(this.state), bucket = next.actors[actor];
+      if (!bucket) return;
+      for (const row of validRows(rows)) if (!row.acknowledged && bucket.receipts[row.id]?.status === "failed") delete bucket.receipts[row.id];
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "failed") bucket.receipts[row.id] = receipt("pending", this.clock());
+      await this.persist(next);
+    });
+  }
+  // Read state is device-local, like the rest of this file; null marks every row of the actor.
+  setRead(actor, ids, read, context) {
+    return this.serial(async () => {
+      if (!validLogin(actor) || !this.current(actor, context)) throw new Error("Identity changed. Refresh before acting on notifications.");
+      if (ids !== null && (!Array.isArray(ids) || ids.length > INBOX || ids.some(id => typeof id !== "string" || !HASH.test(id)))) throw new Error("Invalid notification IDs.");
+      const next = clone(this.state), wanted = ids && new Set(ids);
+      let changed = 0;
+      for (const row of next.actors[actor]?.inbox || []) if (row.read !== read && (!wanted || wanted.has(row.id))) { row.read = read; changed++; }
+      if (changed) await this.persist(next);
+      return { changed };
+    });
+  }
+  markRead(actor, ids, context) { return this.setRead(actor, ids, true, context); }
+  markUnread(actor, ids, context) { if (!Array.isArray(ids)) return Promise.reject(new Error("Invalid notification IDs.")); return this.setRead(actor, ids, false, context); }
+  markAllRead(actor, context) { return this.markRead(actor, null, context); }
+  dispose() { this.disposed = true; }
+}
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };
+
+},
+"orbit-collab-core/reveal.js": (module, exports) => {
+"use strict";
+
+// Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
+// threads, decisions). A target is found again by content when the note changed after it was recorded, so a position
+// follows its text (R7). Lines are 0-based and offsets refer to the LF-normalized text without a BOM (excerpt.normalize),
+// like CodeMirror lines minus one and Obsidian's eState line.
+//
+// Content keys let a record find its text again without storing the text: `lineKey(line)` and `blockKey(lines)` are
+// short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
+// spaces, re-wrapped markers and moves never change them, while any edit of the words does.
+const { createHash } = require("node:crypto");
+const { normalize, blocks, widenLines } = __orbitUse("orbit-collab-core/excerpt.js");
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
+const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const KEY = /^[0-9a-f]{16}$/;
+
+// Normalized line text, the shape both keys hash; blank lines and marker-only lines give "".
+const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
+const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
+function lineKey(line) { const text = keyText(line); return text ? hash(text) : ""; }
+// A block key covers several lines (an array, or text split at line breaks); blank lines inside do not count.
+function blockKey(lines) {
+  const list = Array.isArray(lines) ? lines : String(lines ?? "").split("\n");
+  const text = list.map(keyText).filter(Boolean).join("\n");
+  return text ? hash(text) : "";
+}
+// The keys of lines start..end (inclusive) of a note: the first line's key and the key of the widened block.
+function contentKeys(text, start, end = start) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  let first = start; while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
+  const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
+  if (line) result.lineKey = line;
+  if (block) result.blockKey = block;
+  return result;
+}
+
+const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
+function lineAt(starts, offset) {
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
+  return low;
+}
+const integer = value => Number.isSafeInteger(value) && value >= 0;
+const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
+const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
+// The first line of the note body: past front matter and blank lines.
+function topLine(lines) {
+  let start = 0;
+  if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
+  while (start < lines.length - 1 && !lines[start].trim()) start++;
+  return start;
+}
+
+// Resolves a target against the note text: { from, to, line, endLine, range, exact, found } where `range` says the
+// target is a character range (flashed as marked text) and not whole lines; `found` names the rule that matched.
+function resolveTarget(text, target = {}) {
+  const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
+  const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
+  const span = (lineFrom, lineTo, found, exact) => {
+    const widened = widenLines(source, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
+    const start = Math.min(widened.start, lineFrom), end = Math.max(widened.end, lineTo);
+    return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
+  };
+  const ranged = (from, to, found, exact) => ({ from, to, line: lineAt(starts, from), endLine: lineAt(starts, Math.max(from, to - 1)), range: true, exact, found });
+  const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
+  const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
+
+  // 1. Offsets, proven by the quote when one is given.
+  // An empty range (a whole-page anchor) is no position: the rules below place it.
+  if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
+    if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
+  }
+  // 2. A block ID at a line end.
+  const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
+  if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
+    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
+    const hit = nearest(hits, hint);
+    if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
+  }
+  // 3. Content keys: the line key names the line; the block key confirms it or, alone, names the block.
+  const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
+  const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
+  if (wantLine || wantBlock) {
+    const list = blocks(source), blockOf = new Map(), blockHits = [];
+    for (const block of list) {
+      if (!wantBlock) break;
+      if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
+    }
+    // A widened block can span several parsed blocks (an item and its continuation); try the pairs too when needed.
+    if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
+      const a = list[index], b = list[index + 1];
+      if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
+    }
+    for (const block of blockHits) for (let line = block.start; line <= block.end; line++) blockOf.set(line, block);
+    if (wantLine) {
+      const hits = lines.map((line, index) => lineKey(line) === wantLine ? index : -1).filter(index => index >= 0);
+      const inBlock = hits.filter(index => blockOf.has(index)), hit = nearest(inBlock.length ? inBlock : hits, hint);
+      if (hit !== null) {
+        const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
+        return block ? span(hit, Math.max(hit, block.end), "key", exact) : span(hit, hit + Math.min(length, last - hit), "key", exact);
+      }
+    }
+    if (blockHits.length) {
+      const hit = blockHits.reduce((best, block) => Math.abs(block.start - hint) < Math.abs(best.start - hint) ? block : best);
+      return span(hit.start, hit.end, "key", hit.start === target.line);
+    }
+  }
+  // 4. The quoted text, unique or nearest to the hint.
+  if (quote) {
+    const hits = []; for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
+    if (hits.length) {
+      const at = hits.reduce((best, hit) => Math.abs(lineAt(starts, hit) - hint) < Math.abs(lineAt(starts, best) - hint) ? hit : best);
+      return ranged(at, at + quote.length, "quote", false);
+    }
+  }
+  // 5. The recorded line (clamped), unless it is blank; 6. a heading; 7. the top of the note.
+  const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
+  if (integer(target.line)) {
+    let line = Math.min(target.line, last);
+    while (line < last && !lines[line].trim()) line++;
+    while (line > 0 && !lines[line].trim()) line--;
+    if (lines[line].trim()) return span(line, Math.min(last, Math.max(line, line + length)), "line", !contentGiven && line === target.line);
+  }
+  const heading = typeof target.heading === "string" ? target.heading.replace(/^#+\s*/, "").trim() : "";
+  if (heading) {
+    const hit = lines.findIndex(line => { const match = HEADING.exec(line); return match && match[2].replace(MARKERS, "").trim() === heading; });
+    if (hit >= 0) return span(hit, hit, "heading", !contentGiven);
+  }
+  const top = topLine(lines);
+  return span(top, top, "top", false);
+}
+
+// The flash style, once per document (popout windows have their own).
+function ensureStyle(doc) {
+  if (!doc || doc.getElementById?.(STYLE_ID)) return;
+  const style = doc.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `@keyframes orbit-reveal-fade {
+  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
+  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
+}
+.${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
+.cm-line.${FLASH} { border-radius: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+  .cm-line.${FLASH} { outline: none; }
+}`;
+  (doc.head || doc.documentElement)?.appendChild(style);
+}
+
+// Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
+function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center" } = {}) {
+  if (!element?.classList) return false;
+  ensureStyle(element.ownerDocument);
+  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
+  element.classList.remove(FLASH);
+  void element.offsetWidth; // Restart the animation when the same element flashes twice.
+  element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
+  element.classList.add(FLASH);
+  clearTimeout(element.__orbitRevealTimer);
+  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(FLASH); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
+  return true;
+}
+
+// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
+// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
+let editorFlash = null;
+function flashKit() {
+  if (editorFlash) return editorFlash;
+  const { StateEffect, StateField } = require("@codemirror/state");
+  const { EditorView, Decoration } = require("@codemirror/view");
+  const set = StateEffect.define();
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      value = value.map(transaction.changes);
+      for (const effect of transaction.effects) if (effect.is(set)) value = effect.value;
+      return value;
+    },
+    provide: source => EditorView.decorations.from(source),
+  });
+  editorFlash = { set, field, EditorView, Decoration, StateEffect, installed: new WeakSet() };
+  return editorFlash;
+}
+function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
+  ensureStyle(cm.dom?.ownerDocument);
+  if (!kit.installed.has(cm)) {
+    if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
+    kit.installed.add(cm);
+  }
+  const clamp = value => Math.max(0, Math.min(doc.length, value + shift));
+  const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
+  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } };
+  if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
+  else for (let number = first; number <= lastLine; number++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(number).from));
+  const anchor = clamp(range ? from : doc.line(first).from);
+  const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
+  if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
+  cm.dispatch({ effects });
+  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; flash their widgets too.
+  const win = cm.dom?.ownerDocument?.defaultView || globalThis;
+  win.requestAnimationFrame?.(() => {
+    for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
+      let pos = -1; try { pos = cm.posAtDOM(widget); } catch { continue; }
+      if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(widget, { flashMs, scroll: false });
+    }
+  });
+  clearTimeout(cm.__orbitRevealTimer);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+}
+
+// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
+const sectionLines = section => {
+  const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
+  return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
+};
+// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
+async function flashPreview(view, { line, endLine }, flashMs) {
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
+  const started = Date.now();
+  let sections = [];
+  while (Date.now() - started < 1000) {
+    await frame();
+    const all = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, lines: sectionLines(section) })).filter(section => section.el && section.lines);
+    sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
+    if (sections.length) break;
+    if (Date.now() - started > 600 && all.length) {
+      // The nearest rendered section stands in for one that never appeared.
+      const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
+      const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
+      if (best) { sections = [best]; break; }
+    }
+  }
+  sections.forEach((section, index) => flashElement(section.el, { flashMs, scroll: index === 0, block: "center" }));
+  return sections.length > 0;
+}
+
+// A leaf for the note: one that shows it already, else the most recent main-area Markdown or empty leaf unless pinned,
+// else a new tab.
+function leafFor(app, file, newLeaf) {
+  const workspace = app.workspace;
+  if (!newLeaf) {
+    const showing = workspace.getLeavesOfType?.("markdown").find(leaf => leaf.view?.file?.path === file.path);
+    if (showing) return showing;
+    const recent = workspace.getMostRecentLeaf?.(workspace.rootSplit) || workspace.getMostRecentLeaf?.();
+    const type = recent?.view?.getViewType?.();
+    const pinned = recent && (recent.pinned === true || recent.getViewState?.().pinned === true);
+    if (recent && !pinned && ["markdown", "empty"].includes(type) && recent.getRoot?.() === workspace.rootSplit) return recent;
+  }
+  return workspace.getLeaf("tab");
+}
+
+// Opens `path` and lands on the target: reuses a leaf that shows the file, else the most recent Markdown leaf unless it
+// is pinned, else a new tab. Scrolls the target into the vertical middle, flashes it, and resolves
+// { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
+// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top").
+// Throws Error(user-facing message) only when the file itself is unavailable.
+async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
+  { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
+  const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
+  if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
+  const leaf = leafFor(app, file, newLeaf), already = leaf.view?.file?.path === file.path;
+  // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
+  // edits, decides the final place in Source and Live Preview.
+  let text;
+  try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
+  const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
+  let found = resolveTarget(text, target);
+  if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
+  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
+  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  const view = leaf.view, mode = view?.getMode?.();
+  if (mode === "source" && view.editor?.cm) {
+    const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
+    if (live !== normalize(text)) found = resolveTarget(live, target);
+    if (flash) flashEditor(cm, found, flashMs);
+    else cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.from), { y: "center" }) });
+  } else if (mode === "preview") {
+    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
+    if (flash) await flashPreview(view, found, flashMs);
+    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
+  } else if (already) {
+    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
+  }
+  return { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
+}
+
+module.exports = { revealInNote, flashElement, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH };
+
+},
+"orbit-collab-core/excerpt.js": (module, exports) => {
+"use strict";
+
+// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
+// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
+// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
+// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
+// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
+// CodeMirror and the comment anchors use. Lines are 0-based.
+
+const TAB = 4, MAX_CHARS = 4000;
+const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
+const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
+const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
+const QUOTE = /^\s{0,3}>/;
+const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+// Leading whitespace as columns: a tab moves to the next multiple of four.
+function columns(line) {
+  let width = 0;
+  for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
+  return width;
+}
+// Removes `count` columns of leading whitespace; a tab that spans the cut keeps its remaining columns as spaces.
+function dedentLine(line, count) {
+  let width = 0, index = 0;
+  while (index < line.length && width < count) {
+    const char = line[index];
+    if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break;
+    index++;
+  }
+  return " ".repeat(Math.max(0, width - count)) + line.slice(index);
+}
+const blank = line => !line.trim();
+const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
+// "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
+const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
+const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
+const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
+
+// The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
+// Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
+// items), continuation (indented lines that continue the list item above after a blank line), indented (an indented
+// code block), paragraph.
+function blocks(text) {
+  const lines = normalize(text).split("\n"), result = [], n = lines.length;
+  let i = 0, lastItemIndent = -1;
+  const push = (type, start, end, extra = {}) => { result.push({ type, start, end, ...extra }); i = end + 1; };
+  if (lines[0] === "---") {
+    let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
+    if (j < n) push("frontmatter", 0, j);
+  }
+  while (i < n) {
+    const line = lines[i];
+    if (blank(line)) { i++; continue; }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const marker = fence[2], close = new RegExp(`^\\s*(?:>\\s*)*${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`);
+      let j = i + 1; while (j < n && !close.test(lines[j])) j++;
+      push("code", i, Math.min(j, n - 1)); continue;
+    }
+    if (mathOpens(line)) {
+      if (mathClosedOnLine(line)) { push("math", i, i); continue; }
+      let j = i + 1; while (j < n && !/\$\$/.test(lines[j])) j++;
+      push("math", i, Math.min(j, n - 1)); continue;
+    }
+    if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
+    if (/^\s*%%/.test(line) && (line.match(/%%/g) || []).length % 2 === 1) { let j = i + 1; while (j < n && !/%%/.test(lines[j])) j++; push("comment", i, Math.min(j, n - 1)); continue; }
+    if (QUOTE.test(line)) { let j = i; while (j + 1 < n && QUOTE.test(lines[j + 1])) j++; lastItemIndent = -1; push("quote", i, j); continue; }
+    if (HEADING.test(line)) { lastItemIndent = -1; push("heading", i, i); continue; }
+    if (tableStart(lines, i)) { let j = i + 1; while (j + 1 < n && !blank(lines[j + 1]) && lines[j + 1].includes("|")) j++; lastItemIndent = -1; push("table", i, j); continue; }
+    const item = LIST.exec(line);
+    if (item) {
+      const indent = columns(item[1]);
+      let j = i;
+      while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      lastItemIndent = indent; push("item", i, j, { indent }); continue;
+    }
+    const indent = columns(line);
+    if (lastItemIndent >= 0 && indent > lastItemIndent) {
+      let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+      push("continuation", i, j, { indent: lastItemIndent }); continue;
+    }
+    if (indent >= TAB) { let j = i; while (j + 1 < n && (blank(lines[j + 1]) ? j + 2 < n && columns(lines[j + 2]) >= TAB : columns(lines[j + 1]) >= TAB)) j++; push("indented", i, j); continue; }
+    lastItemIndent = -1;
+    let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
+    push("paragraph", i, j);
+  }
+  return result;
+}
+
+// The lines of the blocks that meet lines `start`..`end` (inclusive); a range of blank lines widens to nothing.
+function widenLines(text, start, end = start) {
+  const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
+  if (!hit.length) return null;
+  return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
+}
+function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
+function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
+
+// Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
+// header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
+// shows as YAML code.
+function displayLines(lines, types = []) {
+  if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
+  let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
+  if (out.filter(line => !blank(line)).every(line => QUOTE.test(line))) {
+    out = out.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    out = out.map(line => line.replace(/^\[!([\w-]+)\][+-]?\s*(.*)$/, (match, kind, title) => `**${(title || kind).trim()}**`));
+  }
+  const indent = Math.min(...out.filter(line => !blank(line)).map(columns));
+  if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
+  return balance(out.join("\n").replace(/\s+$/, ""));
+}
+// Closes what a cut left open: a code fence, then a $$ math block outside code.
+function balance(markdown) {
+  let open = null, math = 0;
+  for (const line of markdown.split("\n")) {
+    const fence = FENCE.exec(line);
+    if (open) { if (fence && fence[2][0] === open[0] && fence[2].length >= open.length && !line.slice(fence[0].length).trim()) open = null; continue; }
+    if (fence) { open = fence[2]; continue; }
+    math += (line.replace(/\\\$/g, "").match(/\$\$/g) || []).length;
+  }
+  if (open) return `${markdown}\n${open}`;
+  return math % 2 ? `${markdown}\n$$` : markdown;
+}
+// Cuts long fragments at a line boundary and marks the cut.
+function cap(markdown, maxChars) {
+  if (markdown.length <= maxChars) return markdown;
+  const cut = markdown.lastIndexOf("\n", maxChars);
+  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+}
+
+// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
+// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
+function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
+  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  if (!span) return null;
+  const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
+  const from = lineStart(lines, span.start);
+  return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
+}
+// The same for a character range [from, to).
+function excerptRange(text, from, to = from, options) {
+  const source = normalize(text);
+  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
+}
+
+// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
+// and highlights. Returns the [start, end) spans of `line`.
+function inlineSpans(line) {
+  const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
+  for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
+// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
+// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
+function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
+  const source = normalize(text), lines = source.split("\n");
+  from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
+  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
+  const grow = (line, offset, side) => {
+    const base = lineStart(lines, line), column = offset - base;
+    for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
+    return offset;
+  };
+  const start = grow(first, from, -1), end = grow(last, to, 1);
+  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
+  if (owner?.type === "code" && owner.start < first && owner.end > last) {
+    const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
+    return cap(`${fence[2]}${info}\n${body.join("\n")}\n${fence[2]}`, maxChars);
+  }
+  if (owner?.type === "math" && owner.start < first && owner.end > last) return cap(`$$\n${body.join("\n").trim()}\n$$`, maxChars);
+  let rest = body.slice(1);
+  if (rest.length) {
+    if (rest.filter(line => !blank(line)).every(line => QUOTE.test(line))) rest = rest.map(line => line.replace(/^\s{0,3}>\s?/, ""));
+    const indent = Math.min(...rest.filter(line => !blank(line)).map(columns));
+    if (Number.isFinite(indent) && indent > 0) rest = rest.map(line => dedentLine(line, indent));
+  }
+  body = [body[0].replace(/^\s{0,3}>\s?/, "").replace(/^\s+/, ""), ...rest];
+  return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
+}
+
+module.exports = { normalize, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
 
 },
 "orbit-collab-core/identity-extension.js": (module, exports) => {

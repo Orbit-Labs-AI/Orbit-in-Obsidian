@@ -10,12 +10,12 @@
 const { Component, setIcon } = require("obsidian");
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
-const { renderDiscussion, relativeTime, excerpt } = require("../../orbit-collab-core/discussion");
+const { renderDiscussion, relativeTime } = require("../../orbit-collab-core/discussion");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { readingThreadsAt } = require("./reading-selection");
 
-const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, QUOTE = 160, DRAFT = "orbit-comments-draft";
+const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
 // Folding: the hot zone along the pane's right edge and how long the pointer rests there before the rail opens, how
 // long the pointer stays away before it folds, how long after a scroll the header stays hidden, and how long the text
 // column glides (the CSS transition of --orbit-comments-glide; the place is kept a little longer).
@@ -30,8 +30,10 @@ const memberList = api => { try { return api?.getMembers?.() || []; } catch { re
 const createdAt = record => String(record?.history?.[0]?.at || "");
 // Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-// Markdown markers are dropped for reading; the anchor keeps the exact source.
-const quoteOf = anchor => { if (anchor.kind === "document") return t("Whole document"); const text = excerpt(anchor.quote, 4000) || anchor.quote; return text.length > QUOTE ? `${text.slice(0, QUOTE - 1)}…` : text; };
+// What a note says about its passage when it is not simply attached; the owner can attach a lost thread again.
+const PASSAGE_STATES = Object.freeze({ deleted: "The commented text was deleted.", ambiguous: "This passage appears more than once in the document.", detached: "The commented text was changed or removed." });
+const passageState = topic => topic.record?.values.anchor?.kind !== "range" ? "" : topic.source?.status === "attached" ? (topic.source.deleted ? "deleted" : "")
+  : ["ambiguous", "detached"].includes(topic.source?.status) ? topic.source.status : "";
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -87,6 +89,11 @@ class NoteCard {
     this.time = node(head, "time", "orbit-comments-note-time");
     this.body = node(el, "div", "orbit-comments-note-body markdown-rendered");
     this.status = node(el, "p", "orbit-comments-note-status");
+    // The passage was deleted, changed beyond recognition or appears twice: one muted line, and Reattach for its owner.
+    this.passage = node(el, "div", "orbit-comments-note-passage"); this.passage.hidden = true;
+    this.passageText = node(this.passage, "span", "");
+    this.reattach = node(this.passage, "button", "orbit-ui-btn mod-small orbit-comments-note-reattach"); this.reattach.type = "button";
+    this.reattach.addEventListener("click", event => { event.stopPropagation?.(); rail.plugin.startReattach(id, rail.path); });
     this.foot = node(el, "div", "orbit-comments-note-foot");
     // Expanded: a slim bar (scope, collapse) above the whole thread, which shows every author itself.
     const bar = node(el, "div", "orbit-comments-note-bar");
@@ -103,14 +110,14 @@ class NoteCard {
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
       if (this.ghost && !this.expanded) { rail.unfold(); return; }
-      if (rail.mode === "compact") { rail.openSidebar(id); return; }
+      if (rail.mode === "compact") { rail.popover(id); return; }
       if (!this.expanded && !event.target?.closest?.("a, button, input, textarea, select")) rail.activate(id);
     });
     el.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.expanded) { event.preventDefault(); rail.collapse(id, { focus: true }); return; }
       if (event.target !== el || this.expanded || this.ghost || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
-      if (rail.mode === "compact") rail.openSidebar(id); else rail.activate(id, { focus: true });
+      if (rail.mode === "compact") rail.popover(id); else rail.activate(id, { focus: true });
     });
     // Keyboard focus on a folded marker opens the rail; a pointer opens it by click, so the click still lands here.
     el.addEventListener("focus", () => rail.noteFocused(el));
@@ -171,6 +178,11 @@ class NoteCard {
       this.barLabel.textContent = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
       relabel(this.fold, "Collapse thread");
     }
+    const lost = passageState(topic), rootOwner = topic.record?.values.owner || "", reattaching = this.rail.plugin.reattaching?.id === this.id;
+    const own = Boolean(rootOwner) && rootOwner === api?.getActor?.();
+    this.el.classList.toggle("is-lost", Boolean(lost)); this.passage.hidden = !lost;
+    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Attach the thread here”.") : lost ? t(PASSAGE_STATES[lost]) : "";
+    this.reattach.hidden = !lost || !own; this.reattach.textContent = t(reattaching ? "Cancel" : "Reattach");
     this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
     this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
   }
@@ -199,8 +211,10 @@ class DraftCard {
     const el = this.el = node(rail.list, "article", "orbit-comments-note is-draft is-expanded");
     el.setAttribute("aria-label", t("New comment"));
     el.style.setProperty("--orbit-person-hue", String(personColor(capture.actor)));
+    // The passage renders as in the note (display Markdown: inline math, code and links are never cut, R7).
     const quote = node(el, "div", `orbit-comments-note-quote${this.document ? " is-document" : ""}`);
-    node(quote, "span", "").textContent = quoteOf(capture.anchor);
+    if (this.document) node(quote, "span", "").textContent = t("Whole document");
+    else void liveMarkdown(rail.app, this.owner, node(quote, "div", "orbit-comments-quote-render"), path).update(rail.plugin.passageMarkdown(capture.anchor));
     this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(path) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(path, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
@@ -252,7 +266,7 @@ class MarginRail {
     for (const type of ["mousedown", "pointerdown", "keydown"]) el.addEventListener(type, event => event.stopPropagation());
     // Escape that no note, composer or confirmation used folds the rail and returns to the text.
     el.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && this.fold({ focusText: true })) event.preventDefault(); });
-    // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and the comments page.
+    // Header: "评论 n", the 未解决/全部 toggle (device setting showResolved), new comment and every thread on the Board.
     const header = this.header = node(el, "header", "orbit-comments-margin-header");
     this.title = node(header, "span", "orbit-comments-margin-title");
     this.titleText = node(this.title, "span", ""); this.count = node(this.title, "span", "orbit-ui-count");
@@ -264,9 +278,10 @@ class MarginRail {
     });
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
-    this.sidebar = iconButton(tools, "panel-right-open", "Open comments in the sidebar", () => this.openSidebar(""));
+    this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
+    // Threads whose passage was lost: the chip opens the first one, whose note offers Reattach.
     this.attention = node(header, "button", "orbit-ui-chip orbit-comments-margin-attention"); this.attention.type = "button"; this.attention.hidden = true;
-    this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.openSidebar(""));
+    this.attention.dataset.tone = "orange"; this.attention.addEventListener("click", () => this.showLost());
     // Folded: a count chip at the top of the marker strip; resting the pointer on it or clicking it opens the rail.
     this.chip = node(el, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false");
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
@@ -327,12 +342,12 @@ class MarginRail {
       const found = !listed.has(id) && card.topic ? pending(card.topic) : null;
       if (found) { undo.set(id, { ...found, gone: true }); topics.push(card.topic); }
     }
-    const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => ["detached", "ambiguous"].includes(topic.source?.status)).length;
+    const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => passageState(topic)).length;
     this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
     this.attention.hidden = !attention; this.attention.textContent = t("{count} need attention", { count: attention });
     for (const [value, label, segment] of this.segments) { segment.textContent = t(label); segment.setAttribute("aria-pressed", String(showResolved === value)); }
     this.filter.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
-    relabel(this.add, "Comment on the selection or the whole document"); relabel(this.sidebar, "Open comments in the sidebar");
+    relabel(this.add, "Comment on the selection or the whole document"); relabel(this.board, "Show all comments on the Board");
     this.el.setAttribute("aria-label", t("Comments"));
     // The folded chip counts unresolved threads (orange while some need attention); the header opens their list.
     this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
@@ -341,8 +356,8 @@ class MarginRail {
     if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
     this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
     this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing));
-    // Detached and ambiguous threads get no note; the header counts them and opens the sidebar list.
-    this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending"].includes(topic.source?.status));
+    // Detached and ambiguous threads keep a note where their passage was last seen (it says so); the header counts them.
+    this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending", "detached", "ambiguous"].includes(topic.source?.status));
     const members = memberList(api), keep = new Set();
     for (const topic of this.topics) {
       keep.add(topic.id);
@@ -451,7 +466,7 @@ class MarginRail {
     if (mode === "compact") {
       for (const card of this.cards.values()) card.expand(false);
       this.activeId = ""; this.unfolded = false;
-      if (this.draft) this.defer(() => this.draftToSidebar());
+      if (this.draft) this.defer(() => this.draftToPopover());
     }
     this.applyState();
     if (shown !== this.shown) this.defer(() => this.plugin.syncBubbles?.());
@@ -563,7 +578,7 @@ class MarginRail {
   // return to the text). Narrow panes open the comments sidebar instead.
   toggle() {
     if (!this.alive) return;
-    if (!this.shown) { this.openSidebar(this.cursorTopic || ""); return; }
+    if (!this.shown) { if (this.cursorTopic) this.popover(this.cursorTopic); return; }
     if (this.el.contains(this.doc.activeElement)) { if (!this.fold({ focusText: true }) && !this.foldable) this.adapter.focus?.(); return; }
     this.unfold(); this.focusInside();
   }
@@ -595,7 +610,7 @@ class MarginRail {
     if (id === this.cursorTopic) return;
     this.cursorTopic = id;
     if (!id) { this.scheduleFold(); return; }
-    // Narrow panes: an underline click opens the sidebar; the cursor alone never does.
+    // Narrow panes: an underline click opens a popover; the cursor alone never does.
     if (this.shown) this.defer(() => { if (this.cursorTopic === id && this.cards.has(id)) this.activate(id, { keep: "caret" }); });
   }
   // A click in the text outside any underline folds an open rail that is not in use (not while the text glides).
@@ -707,17 +722,21 @@ class MarginRail {
     this.plugin.composeDrafts.delete(draft.capture.anchor.path);
     this.place(); this.requestSync();
   }
-  // A pane narrowed to compact mode moves an open draft to the sidebar composer with its text.
-  draftToSidebar() {
+  // A pane narrowed to compact mode moves an open draft to a popover composer; its text is kept per note.
+  draftToPopover() {
     const draft = this.draft; if (!draft || this.shown) return;
-    const { anchor, api, actor } = draft.capture, text = this.plugin.composeDrafts.get(anchor.path) || "";
+    const capture = draft.capture, anchor = this.adapter.scroller;
     this.draft = null; draft.destroy(); this.adapter.setDraft(null); this.place();
-    void this.plugin.run(async () => {
-      const view = await this.plugin.open({ path: anchor.path }); view.stage(anchor, api, actor);
-      if (text && !view.editor.getValue().trim()) view.editor.setValue(text);
-    });
+    void this.plugin.run(async () => { this.plugin.popover.compose(capture, anchor); });
   }
-  openSidebar(topicId) { void this.plugin.run(() => this.plugin.open(topicId ? { topicId, focus: false } : { path: this.path })); }
+  // A thread in a popover beside its note (compact panes).
+  popover(topicId) { const card = this.cards.get(topicId); void this.plugin.run(async () => { this.plugin.showThread(topicId, { anchor: card?.el?.isConnected ? card.el : null }); }); }
+  // The first thread whose passage was lost, opened in place (its note offers Reattach).
+  showLost() {
+    const topic = this.topics.find(item => passageState(item) && !item.resolved);
+    if (!topic) return;
+    if (this.shown) { this.unfold(); this.activate(topic.id, { focus: true }); } else this.popover(topic.id);
+  }
   // Loads this note's packed threads for the session; Identity's reload (orbit-collab:changed) renders them here.
   showOlder() {
     if (this.thawing || !this.path || !this.alive) return;
@@ -780,7 +799,13 @@ function editorRail(plugin, cm) {
     path: () => cm.ctx?.path || "", source: () => cm.ctx?.source || null,
     content: () => view.contentDOM, extent: () => view.contentDOM.closest?.(".cm-sizer") || view.contentDOM,
     scale: () => [view.scaleX || 1, view.scaleY || 1],
-    ref: topic => cm.anchors.get(topic.id)?.from ?? null,
+    // A thread whose passage was lost sits at the line where it was last seen.
+    ref: topic => {
+      const range = cm.anchors.get(topic.id);
+      if (range) return range.from;
+      const line = topic.source?.lastLine, doc = view.state.doc;
+      return Number.isInteger(line) ? doc.line(Math.min(doc.lines, line + 1)).from : null;
+    },
     draftRef: () => cm.draftPos,
     setDraft: pos => { cm.draftPos = Number.isInteger(pos) ? pos : null; },
     // Read phase only: CM forbids lineBlockAt and coordsAtPos while it writes.
@@ -865,7 +890,7 @@ function readingRail(plugin, markdownView, scroller) {
     path: () => markdownView.file?.path || "", source: () => markdownView,
     content: sizer, extent: sizer, scale: () => [1, 1],
     ref: (topic, rail) => {
-      const attached = topic.source?.status === "attached", line = attached ? topic.source.line : rail.lines.get(topic.id);
+      const attached = topic.source?.status === "attached", line = attached ? topic.source.line : rail.lines.get(topic.id) ?? topic.source?.lastLine;
       return Number.isInteger(line) ? { line, from: attached ? topic.source.from : null } : null;
     },
     draftRef: () => draftRef,

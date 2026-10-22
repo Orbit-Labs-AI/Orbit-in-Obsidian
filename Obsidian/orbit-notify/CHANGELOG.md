@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Round 4 (2026-10-22)
+
+- **Every click lands on the content.** Activity rows, their headline items, to-dos and single-item banners go to the item by the suite's navigation matrix and mark it read only after they got there: mentions and edits open the note at the block and highlight it briefly (Live Preview, Source and Reading view), document comments open the passage with the thread's margin card, task and decision comments open the details at the comment, page assignments and reviews open the page at its review banner, and sync conflicts open the note at the conflict and then Orbit Sync's resolver. A place that changed opens nearby with a one-line note; a failure keeps the row unread with the reason. Rows no longer only mark read.
+- **To-dos are archived by you.** Reading clears a to-do's dot and leaves it in place; the **Read** group of the To-do tab is gone. Every to-do has **Archive**; archived ones fold into **Archived** (30 days, **Restore**). Completing actions archive in the same click. A to-do finished elsewhere stays with **Completed**, **Ended**, **No longer assigned** or **Removed** until archived.
+- **Positions follow the content (R7).** Mention and edit rows keep content keys and an edit's line span and base commit, so excerpts and navigation find their text after later edits. Excerpts render whole blocks as in the note, so indentation never turns a nested item into code and LaTeX renders; an edit highlights the added words where that is safe, or shows removed words struck through.
+- **Sync conflicts** from Orbit Sync that involve you appear as to-dos with **Resolve**.
+
 ### Changed
 
 - The notification inbox is redesigned. A fixed header shows **Notifications** with the unread count (activity and to-dos), the icon buttons **Mark all as read** (for the open tab), **Refresh** and **Notification settings**, an **Activity** / **To-do** switch with unread counts and one status line for banners and Git; banners appear only when something needs attention. The list scrolls on its own.

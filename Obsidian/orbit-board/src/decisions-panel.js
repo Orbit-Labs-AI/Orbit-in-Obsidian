@@ -8,7 +8,8 @@ const { Component, TFile, setIcon } = require("obsidian");
 const { t, language } = require("../../orbit-collab-core/i18n");
 const { STORE } = require("../../orbit-collab-core/markdown");
 const { openTrajectory, reviewsByDecision, stateChip } = require("../../orbit-collab-core/trajectory");
-const { PRIORITIES, tallyDecision } = require("./core");
+// computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
+const { PRIORITIES, tallyDecision, decisionState: computedState } = require("./core");
 const { element, button, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, relativeTime, openMenu, errorText } = require("./ui");
 const { BoardModal, kitButton, chip } = require("./modals");
 
@@ -96,13 +97,26 @@ const ORDER = {
 };
 const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 
-// Decision statuses read Draft / Voting / Closed (草稿 / 投票中 / 已结束). An open decision past its deadline waits for its owner.
-function decisionState(record, now = Date.now()) {
-  if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red" };
-  const { status, closesAt } = record.values;
-  if (status === "draft") return { key: "draft", label: "Draft", tone: "gray" };
-  if (status === "closed") return { key: "closed", label: "Closed", tone: "green" };
-  return closesAt && Date.parse(closesAt) <= now ? { key: "expired", label: "Deadline reached", tone: "orange" } : { key: "open", label: "Voting", tone: "accent" };
+// The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
+function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
+
+// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Closed
+// (草稿 / 投票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
+// waits for (`note`: a tie for the tie-breaker; a deadline that moved, or that passed, while nobody or too few voted) and
+// the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
+function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
+  if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
+  let vote = null;
+  try { vote = Array.isArray(record.values.options) ? computedState(record, ballots, { team, now }) : null; } catch { vote = null; }
+  const phase = vote?.phase || (record.values.status === "open" ? "voting" : record.values.status);
+  const note = !vote ? null
+    : phase === "ended" && vote.waiting === "tiebreak" ? { text: t("Tied, waiting for {name}", { name: name(team?.tieBreaker || record.values.owner) }), tone: "orange" }
+      : phase === "ended" && vote.waiting === "owner" ? { text: t(vote.result?.empty ? "No votes by the deadline" : "Too few voters by the deadline"), tone: "orange" }
+        : phase === "voting" && vote.extensions > 0 ? { text: t(vote.unanswered === "quorum" ? "Too few voters by the deadline, extended to {date}" : "No votes by the deadline, extended to {date}",
+          { date: shortDateTime(vote.deadline) }), tone: "orange" } : null;
+  if (phase === "draft") return { key: "draft", label: "Draft", tone: "gray", vote, note };
+  if (phase === "voting") return { key: "open", label: "Voting", tone: "accent", vote, note };
+  return { key: "closed", label: "Closed", tone: "green", vote, note };
 }
 
 function shortDateTime(value) {
@@ -118,10 +132,33 @@ function tally(record, ballots) {
   try { return Array.isArray(record.values.options) && !conflicted(record) ? tallyDecision(record, ballots) : null; } catch { return null; }
 }
 
-function outcomeLabel(record) {
+// The result's label: the stored outcome, or the computed one of a vote that ended at its deadline (`outcome`).
+function outcomeLabel(record, outcome = record.values.outcome) {
   const value = record.values;
-  if (!value.outcome) return "";
-  return friendly(value.options?.find(option => option.id === value.outcome)?.label || t(value.outcome === "other" ? "Other" : "Unavailable option"));
+  if (!outcome) return "";
+  return friendly(value.options?.find(option => option.id === outcome)?.label || t(outcome === "other" ? "Other" : "Unavailable option"));
+}
+
+// A closed multiple-choice vote's result is its final counts: "A 3 · B 2 · C 0 …", most votes first (ties keep the
+// option order), as on the decision's own card.
+function countsLine(value, result, limit = 3) {
+  const plain = text => friendly(text).replace(/[*_~`>#$[\]]/g, "").replace(/\s+/g, " ").trim();
+  const ids = [...(value.options || []).map(option => option.id), ...(value.allowOther ? ["other"] : [])];
+  const counts = ids.map((id, index) => ({ index, count: result.counts?.[id] || 0,
+    label: id === "other" ? t("Other") : plain(value.options.find(option => option.id === id)?.label || "") })).sort((a, b) => b.count - a.count || a.index - b.index);
+  const short = text => text.length > 24 ? `${text.slice(0, 24)}…` : text;
+  return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
+}
+
+// Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
+// through their taskId or their links (decision format 2), newest change first.
+function linkedDecisions(snapshot, task) {
+  const decisions = snapshot?.decisions || [], own = task?.values?.decisionId || "", found = [];
+  if (own) found.push({ id: own, record: decisions.find(record => record.id === own) || null, own: true });
+  const linking = decisions.filter(record => record.id !== own && (record.values?.taskId === task?.id
+    || (Array.isArray(record.values?.links) && record.values.links.some(link => link.kind === "task" && link.target === task?.id))));
+  for (const record of linking.sort((a, b) => activity(b).localeCompare(activity(a)) || a.id.localeCompare(b.id))) found.push({ id: record.id, record, own: false });
+  return found;
 }
 
 const decisionsPanel = {
@@ -139,12 +176,21 @@ const decisionsPanel = {
     // Review decisions by id, from the pages that link them.
     this.reviewIndex = reviewsByDecision(app);
     const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    // Settled decisions not loaded yet; drafts among them join Active decisions once loaded.
+    // Settled decisions not loaded yet; drafts among them join Active decisions once loaded. Their state is computed only
+    // once they are loaded (a pack's index keeps the stored status).
     const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || this.state.filters.priority || query);
+    // Every vote's state as computed now: a vote past its effective deadline is in Closed like one its owner ended.
+    const team = teamOf(this.plugin), now = Date.now(), name = login => this.memberLabel?.(login) || `@${login}`;
+    this.decisionStates = new Map(records.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    const done = record => this.decisionStates.get(record.id)?.key === "closed";
     const lanes = [
-      ["active", "Active decisions", live.filter(record => conflicted(record) || record.values.status !== "closed"), "No active decisions. Type /decision in a note to start one."],
-      ["closed", "Closed", live.filter(record => !conflicted(record) && record.values.status === "closed"), "No closed decisions yet."],
+      ["active", "Active decisions", live.filter(record => !done(record)), "No active decisions. Type /decision in a note to start one."],
+      ["closed", "Closed", live.filter(done), "No closed decisions yet."],
     ];
+    // At the next effective deadline a vote moves to Closed: render again then.
+    clearTimeout(this.decisionTimer);
+    const next = Math.min(...[...this.decisionStates.values()].filter(state => state.key === "open" && state.vote?.deadline).map(state => Date.parse(state.vote.deadline)).filter(time => time > now));
+    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => this.plugin.notify?.(), Math.min(next - now + 50, 2147483647));
     for (const [id, label, items, empty] of lanes) {
       const lane = element(this.board, "section", "orbit-board-lane orbit-board-decision-lane");
       lane.dataset.lane = id;
@@ -189,7 +235,9 @@ const decisionsPanel = {
   // Card: status chip | title | hover actions, then one meta line. Body click opens the decision's document; a review
   // decision's document is the reviewed page. Archived cards are compact and carry no thread.
   renderDecisionRow(parent, record, snapshot, ballots = []) {
-    const value = record.values, state = decisionState(record), closed = state.key === "closed", archived = Boolean(record.archived);
+    const value = record.values, archived = Boolean(record.archived);
+    const state = this.decisionStates?.get(record.id) || decisionState(record, ballots, { team: teamOf(this.plugin), name: login => this.memberLabel?.(login) || `@${login}` });
+    const closed = state.key === "closed";
     const app = this.app || this.plugin.app, review = this.reviewIndex?.get(record.id) || null;
     const card = element(parent, "article", `orbit-ui-card orbit-board-decision-row${archived ? " is-compact" : ""}`);
     card.dataset.status = archived ? "archived" : state.key;
@@ -227,21 +275,31 @@ const decisionsPanel = {
       page.title = review.path; page.dataset.focusKey = `${record.id}-page`;
     }
     const meta = element(card, "div", "orbit-ui-meta orbit-board-decision-meta");
-    if (value.closesAt && !closed && !archived && state.key !== "conflict") {
-      const due = element(meta, "span", "orbit-board-decision-deadline");
-      due.textContent = t(state.key === "expired" ? "Ended {date}" : "Closes {date}", { date: shortDateTime(value.closesAt) });
-      due.classList.toggle("is-overdue", state.key === "expired");
+    // When voting ends (the effective deadline; a moved one is named by the note instead).
+    const deadline = state.vote?.deadline || value.closesAt;
+    if (deadline && !closed && !archived && state.key !== "conflict" && !state.note) {
+      element(meta, "span", "orbit-board-decision-deadline").textContent = t("Closes {date}", { date: shortDateTime(deadline) });
     }
-    const result = state.key === "draft" || archived ? null : tally(record, ballots);
+    // The counts up to the effective deadline.
+    const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
     if (result) {
       const total = value.eligible?.length || (snapshot.members || []).length;
       element(meta, "span", "orbit-board-decision-votes").textContent = total ? t("{count}/{total} voted", { count: result.voters, total }) : t("{count} voted", { count: result.voters });
     }
     if (closed) {
-      const label = outcomeLabel(record);
+      // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
+      const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
       if (label) chip(meta, t("Outcome: {label}", { label }), "green", true);
+      // A multiple-choice vote's result is its final counts.
+      else if (value.mode === "multiple" && result && !archived) chip(meta, t("Result: {counts}", { counts: countsLine(value, result) }), "green", true);
+      else if (state.note && !archived) chip(meta, state.note.text, state.note.tone, true);
       else if (!archived) element(meta, "span", "", "No recorded outcome");
-    } else if (PRIORITY_TONES[value.priority] && state.key !== "conflict" && !archived) chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority]);
+    } else if (state.key !== "conflict" && !archived) {
+      // A deadline that moved because nobody or too few voted (decision format 2); a single-choice tie so far.
+      if (state.note) chip(meta, state.note.text, state.note.tone, true);
+      if (result?.result?.tied?.length) chip(meta, "Tied", "orange");
+      if (PRIORITY_TONES[value.priority]) chip(meta, titleCase(value.priority), PRIORITY_TONES[value.priority]);
+    }
     if (archived) {
       // Who archived it and when; the exact time is in the tooltip.
       const when = element(meta, "span", "orbit-board-decision-archived"), at = record.archived.at || "";
@@ -353,13 +411,16 @@ class DecisionSummaryModal extends BoardModal {
       return;
     }
     this.setStatus(this.banner, this.error || "Enable Orbit Decisions to vote or manage this decision.", this.error ? "error" : "info");
-    const value = record.values, state = decisionState(record), result = tally(record, ballots);
+    // The vote as computed now, with its counts up to the effective deadline.
+    const value = record.values, state = decisionState(record, ballots, { team: teamOf(this.plugin) }), result = state.vote?.tally || tally(record, ballots);
+    const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
     this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
     chip(this.chips, state.label, state.tone);
+    if (state.note && !record.archived) chip(this.chips, state.note.text, state.note.tone, true);
     if (record.archived) chip(this.chips, "Archived", "gray");
     if (review) { chip(this.chips, "Page review", "cyan"); stateChip(this.chips, review.state); }
     if (PRIORITY_TONES[value.priority] && state.key !== "closed") chip(this.chips, titleCase(value.priority), PRIORITY_TONES[value.priority]);
-    if (state.key === "closed" && outcomeLabel(record)) chip(this.chips, t("Outcome: {label}", { label: outcomeLabel(record) }), "green", true);
+    if (state.key === "closed" && label) chip(this.chips, t("Outcome: {label}", { label }), "green", true);
     const options = element(this.body, "section", "orbit-ui-modal-section");
     element(options, "h3", "orbit-ui-modal-section-title", "Options");
     const list = element(options, "ul", "orbit-board-summary-options");
@@ -402,4 +463,4 @@ class DecisionSummaryModal extends BoardModal {
   }
 }
 
-module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow };
+module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, warmRecord, coldTopics, thawTopics, olderRow, linkedDecisions, decisionState };

@@ -70,6 +70,13 @@ body .orbit-notify-read > summary.orbit-notify-read-header { position: sticky; t
 .orbit-notify-row.is-unread .orbit-notify-headline { color: var(--text-normal); }
 .orbit-notify-row.is-todo .orbit-notify-headline { color: var(--text-normal); }
 .orbit-notify-row.is-todo.is-read .orbit-notify-headline { color: var(--text-muted); }
+/* Unread to-dos read stronger; finished (completed, ended) and archived ones step back. */
+.orbit-notify-row.is-todo.is-unread .orbit-notify-item { font-weight: 650; }
+.orbit-notify-row.is-ended { opacity: .78; }
+.orbit-notify-row.is-ended:hover, .orbit-notify-row.is-ended:focus-within { opacity: 1; }
+/* An edit that only removed words: the words, struck through, under the block. */
+.orbit-notify-removed { margin: 4px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.orbit-notify-removed del { text-decoration-color: var(--color-red); }
 .orbit-notify-actor { color: var(--text-normal); font-weight: 650; }
 /* The item a sentence names (a quoted title); in activity rows it opens its page, task or decision. */
 .orbit-notify-item { color: var(--text-normal); font-weight: 600; overflow-wrap: anywhere; }

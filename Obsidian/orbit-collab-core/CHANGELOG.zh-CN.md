@@ -24,6 +24,10 @@
 - `Journal.restore` 在移除回执之前，先把所恢复记录所在主题的打包事件写回松散文件，内容与原文件逐字节相同，让所有设备和版本都能再次看到。
 - 打包与写入：只有当某个历史记录包把一条松散事件列在同一主题下时，该事件才视为已打包、只需移除；否则打包流程会写入新的历史记录包，因此恢复的删除记录会重新作为讨论串列出和载入，修复旧版本所做的恢复也不会反复进行。写入已打包的主题（编辑、回复、投票、回应、删除或恢复；归档只写入标记）之前，会先把该主题的打包事件按先父后子的顺序逐字节写回松散文件，让活跃主题对所有版本都完整可见；下一次打包只会移除这些副本。
 - `activity.js`：新增的事件文件若与其在历史记录包中的副本相同（由恢复、修复、补全或写入已打包主题时写回），不再产生动态；它仍可作为本批新事件的前序事件。没有任何历史记录包包含的迟到事件照常提示。此功能需要调用方传入的 `journal` 对象包含 `packedEvent`（Identity 的 `api.packedEvent`）；对尚无历史记录包索引列出的记录，它每批最多刷新一次协作日志。
+- 决策提醒依据计算出的投票状态：投票过了截止时间后，所有者不再每天收到到期提醒（`expired`）；投票截止时，所有者和有资格的成员收到一次 `decision-ended`（“投票已截止，点击查看结果”，从不写出结果），投票等待拍板成员处理时，拍板成员改为收到 `decision-tie` 或 `decision-unanswered`。决策提醒把投票的截止时间作为 `due`。
+- `activity.js`：多选投票结束时，即使没有结论也会产生 `decision-result` 动态（各选项的票数就是结果）。
+- `notifications.js`：说明原因的决策提醒（`decision-tie`、`decision-unanswered`、没有发送人的 `decision-edited`，以及旧版本的 `expired`）显示为“决策{item}：{reason}”，原因中的 `{date}` 显示该行的 `due`；不再使用“请结束投票”的文字。新类别 `decision-ended` 显示为“决策{item}已截止，点击查看结果”。
+- 记录标记：决策的归档标记会在它的其他标记中正确识别，标记的 `flag` 必须是字符串，中文界面把标记称为“记录标记”而不是“归档标记”。
 
 ### 新增
 
@@ -31,7 +35,7 @@
 - 归档：`Journal.archive("decision", id, {expectedHeads})` 和 `unarchive(kind, id)`（Identity 的 `api.archive`、`api.unarchive`）在 `Agent/collaboration/flags/<uuid>.json` 写入或移除一个不含内容的标记。已归档的决策带有 `record.archived`，仍可查看，但拒绝对它及其选票、讨论和回应的任何修改。
 - `CommentsService.remove(id, {expectedHeads})`、`undo(id)` 和 `pendingUndo(ids)`；`comments.js` 导出 `recentDeletion` 和 `UNDO_MS`；Comments API 新增 `remove` 和 `reveal`；`discussion.js` 导出两步删除按钮 `deleteButton`，供 Decisions 使用。
 - Agent 页面审阅：`review-state.js` 从 front matter 读取页面的审阅状态（待审阅、需修改、已修改、已通过），Identity 的 `ReviewService`（`review.js`，以 `api.reviews` 提供 `list`、`get`、`transition`、`timeline` 和 `ensureDecision`）推动状态变化，重写红色的“Agent 撰写”横幅，并使审阅决策保持同步。其时间线汇集页面的 Git 提交、状态变化、审阅意见和文档评论。新增事件 `orbit-reviews:changed`，以及 Agent 请求 `review.list`、`review.timeline`、`review.request` 和 `review.revised`。
-- `trajectory.js`：Board、Decisions 和 Notify 共用的审阅界面（状态和轮次标签、操作按钮），以及审阅轨迹：类似 Git 提交图、每人一条轨道的历史（`openTrajectory`、`renderTrajectory`）。
+- `trajectory.js`：Board、Decisions 和 Notify 共用的审阅界面（状态和轮次标签、操作按钮），以及审阅轨迹：类似 Git 提交图、每人一条轨道的历史（`openTrajectory`、`renderTrajectory`）。同一张图也显示决策的变更历史（`decisionTimeline`、`openDecisionHistory`）：每次重新开始投票开启新的一轮，修改显示字段差异。
 - `date-picker.js`：`openDatePicker` 和 `dateField`，弹出层支持输入日期（`10-28`、`明天`、`下周一`、`in 2 weeks`）、快捷选择和周一开始的月历，只保存明确的选择。
 - `git-history.js` 新增 `fileLog(path, limit)`：单个页面的提交，含提交说明、`Assisted-by` 标记和行数统计。
 - 成员任务元数据 `links`（最多 20 个关联文档），在易读信息行中显示为 `文档：`。
@@ -42,6 +46,12 @@
 - `notifications.js` 导出 `plainText`、`plainTitle`、`quote` 和 `contextText`；`activity.js` 导出 `lineKey`。
 - `history-store.js`：`observedItem`、`involved`、`stable` 和 `HistoryStore`（带索引的读取器和打包器）。历史记录包位于 `Agent/collaboration/history/packs/`（正文 `<uuid>.json`，索引 `<uuid>.index.json`）：每台设备只打包自己写下、超过 30 天的记录，满 200 条才打包，每次启动最多一次；两份历史记录包文件都读回核对、且 Git 不忽略它们时，才删除对应的单条记录文件。此前的版本不会读取历史记录包。
 - 协作日志分层存储：已完结的主题（已结束或草稿状态的决策、已解决或已软删除的文档讨论串、删除记录，各连同其记录；任务的讨论串始终保留为松散文件）在完结 180 天后（删除记录 30 天后，空间紧张时更早）从 `events/` 移入 `Agent/collaboration/packs/` 中的历史记录包（正文 `<uuid>.json`，索引 `<uuid>.index.json`）。启动时只读取索引；需要某些记录时才读取正文，共享记录的主题会一起载入，对已打包记录的 `get` 未命中时会在后台载入。`Journal` 新增 `compact({now})`、`thaw(spec)`、`coldTopics(spec)`、`isCold(kind, id)`、`capacity()`、`packedEvent(id, key, batch)`、`notices()` 及构造选项 `fileStat` 和 `checkIgnore`；`core.js` 导出 `gitIgnores`。写入前会先载入涉及的已打包记录；载入后出现诊断问题时，这次载入会被撤销。打包可承受崩溃（历史记录包文件先以临时文件名写入再改名，一次打包的所有历史记录包都读回核对后才移除松散文件，移除时从记录最新的事件往前，残留的临时文件一天后删除），也可安全合并（重复的历史记录包按事件 ID 去重）；Git 忽略历史记录包文件夹时，打包会在移除任何文件之前停止。无法读取的历史记录包文件会被跳过并给出提示，不再阻塞协作日志。此前的版本不会读取历史记录包；打包前的等待时间足够长，旧版本只会看到整个已完结的主题消失，旧版本迟到的编辑或新增内容所在的主题会由下一次打包完整写回，它所做的恢复也会写回。`review.js` 读取审阅决策前会先载入已打包的决策，因此几个月后重新打开的审阅仍沿用原决策。
+- 决策格式 2（`core.js`）：所有者可以直接修改决策定义（`title`、`options`、`mode`、`allowOther`、`eligible`、`quorum`、`closesAt`；保留的选项沿用原 ID，新选项使用该决策从未用过的 ID），新增可选的决策字段 `links`（最多 50 个任务、页面和决策；任务和页面的关系为 `link`，决策的关系为 `supersedes`、`follows` 或 `related`），以及带拍板成员选择 `choice` 的 `tiebreak` 标记（`Journal.tiebreak(id, choice)`；以投票最近一次开始后、拍板成员最早写入的标记作为 `record.tiebreak`）。所有当前版本都能读取这些数据；只有团队设置为决策格式 2 时，`mutate` 和标记写入才会写入它们（否则提示“团队尚未开启决策编辑。”），格式 1 下不改变任何内容的空 `links` 不写入事件。此前的版本会拒绝格式 2 的数据，因此要等每位成员都更新后，团队才切换格式。
+- 团队设置和设备就绪记录的格式：`Journal` 构造选项新增 `team`（Identity 的 `team()`，即 `{tieBreaker, decisionFormat}`）；`core.js` 导出 `validateTeam`、`validateDevice`、`TEAM_PATH`、`DEVICES_ROOT`、`TEAM_DEFAULTS`、`DECISION_FORMAT`、`DEFINITION`、`RECHECK_FIELDS`、`LINK_RELATIONS` 和 `definitionChangedAt`。
+- `tallyDecision` 新增 `ballots[i].at`、`ballots[i].preEdit`、`editedAt`、`void`（当前定义不再接受的选票及原因：`eligibility`、`deadline`、`option-removed`、`other-disabled` 或 `mode`）和 `result`（`kind`、`winner` 或 `tied`、`empty`、`belowQuorum`）；其余字段含义不变。只有修改投票所问的内容（`RECHECK_FIELDS`：`title`、`options`、`mode`、`allowOther`）才会把之前的选票标为 `preEdit`；修改截止时间、最少人数或投票人名单不会。
+- 新增提醒：给拍板成员（未指定时为所有者）的 `decision-tie` 和 `decision-unanswered`，给所有者和有资格成员的 `decision-ended`，以及给选票受修改影响的投票人的 `decision-edited`；所有者修改投票中决策所问的内容时，Git 动态为有资格的成员产生 `decision-edited` 行。Git 动态按先父后子的顺序应用决策事件的前序事件，时间相同的事件不再导致结果或修改判断错误。
+- 计算出的投票状态：截止时间到达时不会写入任何内容。`decisionState(record, ballots, {team, now})`（与 `voteDeadline`、`TALLY_FIELDS`、`EXTENSION_DAYS` 一同导出）返回 `{phase, deadline, extensions, unanswered, tally, result, outcome, decidedBy, waiting, conflicted}`：`phase` 为 `draft`、`voting`、`ended` 或 `closed`；在决策格式 2 下，截止时无人投票或投票人数不足的投票每次顺延 3 天，直到当前时间之后的第一个截止时间；所有者在决定截止的那一步之后修改了计票相关的内容时，投票在修改时截止；已截止的单选投票以票数最高的唯一选项为 `outcome`，平票时以拍板成员的选择为 `outcome`。选票计入到截止时间为止（`tallyDecision(..., {deadline})`；格式 2 下顺延期间 `mutate` 也接受选票）；打包时，草稿、已结束的投票，以及已截止且无需任何人处理的投票都算已完结；每条拍板记录都按其自身的时间判断投票当时是否已截止，因此结果与设备何时加载无关。`Journal.tiebreak` 要求投票已截止（“投票尚未截止，还没有需要拍板的平票。”“所有者已经结束了这次投票。”）。
+- 拍板记录只在其选择仍处于平票、且写于投票最近一次开始和最近一次定义修改之后（`tiebreakSince`）时才有效；有效记录中以最新的为准，已失效的记录不妨碍写入新的拍板记录。设备时钟偏慢时，`mutate` 也会把重新开始投票或修改定义的事件时间排在该投票最近一条可能有效的拍板记录（拍板成员写入的，`latestTiebreakAt`）之后，把选票时间排在该投票最近一次修改所问内容之后、截止时间之前（`stampAfter`，选项 `notBefore`）。两台所有者设备留下的 `status`、`outcome` 或 `closesAt` 冲突，可用 `resolve: true` 并给出这些冲突字段来解决；选择定义字段的某个已有版本时，格式 1 下也可以。`core.js` 导出 `tiebreakSince`、`latestWith` 和 `stampAfter`；团队设置可以带有 `changedBy` 和 `changedAt`。
 
 ### 修复
 

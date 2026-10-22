@@ -16,10 +16,11 @@ const { SaveViewModal, ScopeModal } = require("./modals");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = require("./task-modals");
 const { tasksPanel } = require("./tasks-panel");
 const { mentionsPanel, MENTION_KINDS, mentionText } = require("./mentions-panel");
-const { decisionsPanel, DecisionSummaryModal } = require("./decisions-panel");
+const { decisionsPanel, DecisionSummaryModal, decisionState } = require("./decisions-panel");
 const { postsPanel } = require("./posts-panel");
 const { reviewsPanel } = require("./reviews-panel");
 const { reviewState } = require("../../orbit-collab-core/review-state");
+const { formatFrequency } = require("../../orbit-collab-core/pickers");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
 // Mentions and Posts start on the current member; Tasks, Reviews and Decisions start on All.
@@ -46,7 +47,9 @@ function prefsFrom(data) {
     // The Decisions tab's archived group starts collapsed.
     archivedOpen: value.archivedOpen === true,
     // The Discussions kind filter; the Posts panel validates the value against its own kinds.
-    postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all" };
+    postsKind: typeof value.postsKind === "string" && /^[a-z-]{1,24}$/.test(value.postsKind) ? value.postsKind : "all",
+    // The Discussions state filter (unresolved, resolved, all); unresolved first, like the former comments sidebar.
+    postsStatus: ["unresolved", "resolved", "all"].includes(value.postsStatus) ? value.postsStatus : "unresolved" };
 }
 
 class OrbitBoardView extends ItemView {
@@ -59,7 +62,7 @@ class OrbitBoardView extends ItemView {
     // state.sortBy is the Tasks sort; the other tabs keep theirs in this.sorts.
     this.state = { filters: emptyFilters(), groupBy: prefs.groupBy, sortBy: prefs.sorts.tasks, includeArchived: false };
     this.sorts = { ...prefs.sorts }; this.showSecondary = prefs.showSecondary; this.compactMentions = prefs.compactMentions;
-    this.postsKind = prefs.postsKind; this.archivedOpen = prefs.archivedOpen;
+    this.postsKind = prefs.postsKind; this.postsStatus = prefs.postsStatus; this.postsHere = false; this.archivedOpen = prefs.archivedOpen;
     this.selectedViewId = "";
     this.layout = prefs.layout || "list"; this.mode = "tasks"; this.folded = new Map();
     // A saved layout is an explicit choice; without one the leaf width picks board or list (see syncTaskLayout).
@@ -208,7 +211,9 @@ class OrbitBoardView extends ItemView {
       control.addEventListener("blur", () => this.renderData());
       this.filters[field] = control;
     }
+    // Archived is a status (the status filter lists it); the former "Include archived" switch stays hidden.
     this.archived = toggle(filterSection, "Include archived", value => { this.state.includeArchived = value; this.renderData(); });
+    this.archived.parentNode.hidden = true;
     const viewSection = section("Shared view");
     this.saved = select(viewSection, [["", "Unsaved view"]], "");
     this.saved.classList.add("dropdown", "orbit-board-saved-view");
@@ -269,7 +274,7 @@ class OrbitBoardView extends ItemView {
 
   savePrefs() {
     this.plugin.savePrefs?.({ layout: this.taskLayout && !this.taskLayout.auto ? this.layout : "", groupBy: this.state.groupBy,
-      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, postsKind: this.postsKind,
+      sorts: { ...this.sorts, tasks: this.state.sortBy }, showSecondary: this.showSecondary, compactMentions: this.compactMentions, postsKind: this.postsKind, postsStatus: this.postsStatus,
       archivedOpen: this.archivedOpen === true });
   }
 
@@ -470,11 +475,16 @@ class OrbitBoardView extends ItemView {
       mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions", snapshot)).length,
       // Reviews waiting for the reader, whatever the member filter shows.
       reviews: () => this.reviewCount(snapshot),
+      // Drafts and votes still running by the computed state: a vote past its effective deadline has ended, written or not.
       decisions: () => {
-        const member = this.tabMember("decisions", snapshot);
-        return snapshot.decisions.filter(record => ["draft", "open"].includes(record.values.status) && !conflicted(record) && !record.archived
+        const member = this.tabMember("decisions", snapshot), now = Date.now();
+        let ballots = [], team = null;
+        try { ballots = this.plugin.provider()?.list("ballot") || []; } catch { ballots = []; }
+        try { team = this.plugin.provider()?.team?.() || null; } catch { team = null; }
+        return snapshot.decisions.filter(record => !conflicted(record) && !record.archived
           && this.memberMatches(record, "decision", snapshot, [], member) && (!this.state.filters.priority || record.values.priority === this.state.filters.priority)
-          && (!query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query)))).length;
+          && (!query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query)))
+          && ["draft", "open"].includes(decisionState(record, ballots, { team, now }).key)).length;
       },
       posts: () => {
         const comments = commentsApi(this.app || this.plugin.app);
@@ -498,7 +508,7 @@ class OrbitBoardView extends ItemView {
     for (const field of ["status", "priority", "label", "project", "cycle"]) {
       const value = this.state.filters[field];
       if (!value || hiddenFilter(field)) continue;
-      entries.push([field, t(FILTER_LABELS[field]), ["status", "priority"].includes(field) ? t(titleCase(value)) : friendly(value)]);
+      entries.push([field, t(FILTER_LABELS[field]), ["status", "priority"].includes(field) ? t(titleCase(value)) : field === "cycle" ? formatFrequency(value) : friendly(value)]);
     }
     if (this.state.includeArchived) entries.push(["archived", t("Include archived"), ""]);
     for (const [field, name, value] of entries) {
@@ -554,7 +564,6 @@ class OrbitBoardView extends ItemView {
     this.archived.checked = this.state.includeArchived;
     const hiddenFilter = field => field !== "assignee" && (["posts", "reviews"].includes(mode) || ["decisions", "mentions"].includes(mode) && field !== "priority");
     for (const [field, control] of Object.entries(this.filters)) control.parentNode.hidden = hiddenFilter(field);
-    this.archived.parentNode.hidden = !["tasks", "mentions"].includes(mode);
     this.renderFilterChips(hiddenFilter);
     this.banner.hidden = snapshot.canWrite;
     this.banner.textContent = t(snapshot.reason);
@@ -562,12 +571,12 @@ class OrbitBoardView extends ItemView {
     this.diagnosticBody.textContent = friendly(display(snapshot.errors));
     const filterOptions = {
       assignee: [["", "All members"], ["@me", "Me"], ["@unassigned", "Unassigned"], ...memberEntries(snapshot)],
-      status: [["", "All statuses"], ...STATUSES.map((id) => [id, titleCase(id)])],
+      status: [["", "All statuses"], ...STATUSES.map((id) => [id, titleCase(id)]), ["archived", "Archived"]],
       priority: [["", "All priorities"], ...PRIORITIES.map((id) => [id, titleCase(id)])],
     };
     for (const field of ["label", "project", "cycle"]) {
       const values = [...new Set(snapshot.tasks.filter((task) => !conflicted(task)).flatMap((task) => field === "label" ? task.values.labels || [] : [task.values[field]]).filter(Boolean))].sort();
-      filterOptions[field] = [["", t({ label: "All labels", project: "All projects", cycle: "All cycles" }[field])], ...values.map((value) => [value, friendly(value)])];
+      filterOptions[field] = [["", t({ label: "All labels", project: "All projects", cycle: "All cycles" }[field])], ...values.map((value) => [value, field === "cycle" ? formatFrequency(value) : friendly(value)])];
     }
     for (const [field, control] of Object.entries(this.filters)) options(control, filterOptions[field], this.state.filters[field], true);
     options(this.saved, [["", "Unsaved view"], ...snapshot.views.map((view) => [view.id, `${friendly(view.values.name) || t("Unnamed view")}${conflicted(view) ? ` · ${t("Conflict")}` : ""} · ${view.values.owner ? `@${view.values.owner}` : t("Unknown")}`, conflicted(view)])], this.selectedViewId, true);
@@ -624,7 +633,7 @@ class OrbitBoardView extends ItemView {
     else this.renderTasks(tasks, snapshot);
     finish();
     // The Posts panel switches its kind filter itself; keep the choice per device like the View options.
-    if (this.plugin.prefs && this.postsKind && this.postsKind !== this.plugin.prefs.postsKind) this.savePrefs();
+    if (this.plugin.prefs && ((this.postsKind && this.postsKind !== this.plugin.prefs.postsKind) || (this.postsStatus && this.postsStatus !== this.plugin.prefs.postsStatus))) this.savePrefs();
     // Every panel marks its controls with data-focus-key so keyboard focus survives a refresh.
     if (focusedKey && !retainedFocus) {
       const controls = [...this.board.querySelectorAll("[data-focus-key]")];
@@ -703,6 +712,13 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
     registerBoardBase(this);
+    // The note last open in an editor: the Discussions tab's "This note" filter follows it.
+    this.lastNote = this.app.workspace.getActiveFile?.()?.path || "";
+    this.registerEvent(this.app.workspace.on("file-open", file => {
+      if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
+      this.lastNote = file.path;
+      for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts") leaf.view.refreshSafely?.();
+    }));
     // obsidian://orbit-board?member=<login>&panel=tasks, &task=<id> for one task's details, or &review=<path> for a review
     // card; a link without vault opens in the current vault.
     this.registerObsidianProtocolHandler("orbit-board", params => { void this.run(params.task ? "Open task" : params.review ? "Open reviews" : "Open personal board", async () => {
@@ -718,7 +734,10 @@ class OrbitBoardPlugin extends Plugin {
     this.addCommand({ id: "open-board", name: t("Open board"), callback: () => { void this.run("Open board", () => this.openBoard()); } });
     this.addCommand({ id: "new-task", name: t("New task"), callback: () => { void this.run("New task", async () => { await this.readyProvider(true); new TaskEditorModal(this).open(); }); } });
     this.addCommand({ id: "refresh-board", name: t("Refresh shared tasks"), callback: () => { void this.run("Refresh shared tasks", async () => { await this.readyProvider(); this.notify(); }); } });
-    this.api = { version: 1, openTask: (id) => this.run("Open task", () => this.openTask(id)),
+    // openTask(id, { commentId }) and openThread({ topicKind, topicId, commentId }) resolve true once the target is shown,
+    // false after an inline error, so callers (Notify) mark a row read only after navigation succeeded.
+    this.api = { version: 1, openTask: (id, options) => this.run("Open task", () => this.openTask(id, options)),
+      openThread: options => this.run("Open discussion", () => this.openThread(options)),
       // panel: tasks (default), mentions, decisions or posts; Identity's profile opens Mentions this way.
       openForMember: (member, panel) => this.openForMember(member, panel),
       openDiscussion: (id, options) => this.openDiscussion(id, options),
@@ -923,9 +942,9 @@ class OrbitBoardPlugin extends Plugin {
     return openConvertTask(this, current);
   }
 
-  async openDecision(id) {
+  async openDecision(id, options = {}) {
     const api = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
-    if (api?.version === 1 && typeof api.openDecision === "function") return api.openDecision(id);
+    if (api?.version === 1 && typeof api.openDecision === "function") return api.openDecision(id, options);
     new DecisionSummaryModal(this, id).open();
   }
 
@@ -949,11 +968,36 @@ class OrbitBoardPlugin extends Plugin {
     return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.drafts, topicKind: "task", topicId: id, sourcePath: record.source?.path || record.values.note || "" });
   }
 
-  async openTask(id) {
+  // options.commentId: the details dialog opens with the discussion scrolled to that comment and flashed.
+  async openTask(id, options = {}) {
     const api = await this.readyProvider();
     const record = typeof id === "string" ? api.get("task", id) : null;
     if (!record) throw new Error("Task not found in the current shared journal. Refresh and review the source.");
-    new TaskDetailModal(this, id).open();
+    new TaskDetailModal(this, id, { commentId: options?.commentId }).open();
+  }
+
+  // The Posts tab on one topic: kind, member and search filters cleared so it shows, its document group opened, the card
+  // scrolled into view and flashed, and with commentId that comment flashed in the card's thread. A topic the tab
+  // cannot show (Orbit Comments off, the thread gone) opens where it lives instead: a document thread in its note, a
+  // task or decision in its details.
+  async openThread({ topicKind = "document", topicId = "", commentId = "" } = {}) {
+    const kind = { mention: "task", request: "task" }[topicKind] || topicKind;
+    if (!["task", "decision", "document"].includes(kind) || typeof topicId !== "string" || !topicId) throw new Error("This discussion is unavailable.");
+    const view = await this.openBoard();
+    if (view) {
+      view.postsKind = "all"; view.postsStatus = "all"; view.postsHere = false;
+      view.state.filters.query = ""; if (view.search) view.search.value = "";
+      view.memberByTab.set("posts", "");
+      view.focusPost = { kind, id: topicId };
+      view.selectTab("posts", "");
+      const card = view.revealPost?.(kind, topicId, commentId);
+      if (card) return true;
+    }
+    if (kind === "task") return this.openTask(topicId, { commentId });
+    if (kind === "decision") return this.openDecision(topicId, { commentId });
+    const comments = commentsApi(this.app);
+    if (typeof comments?.reveal === "function") return comments.reveal({ topicId, commentId });
+    throw new Error(t(COMMENTS_MISSING));
   }
 
   async openNote(path) {
