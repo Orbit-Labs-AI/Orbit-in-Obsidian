@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// Runs e2e scenarios in a fresh isolated environment (env.mjs) with one isolated Obsidian per device (host.mjs).
+// Usage: node e2e/run.mjs [--keep] [--list] [--sync-json <file>] [scenario …]   (no scenario: all but smoke)
+// Each scenario prints PASS, FAIL or BLOCKED (a feature it needs is missing in this build) with its evidence; results,
+// screenshots and logs go to <tmp>/orbit-e2e-results/<stamp>/ and stay after the run. The environment is removed
+// afterwards unless --keep. Exit code: 0 all passed, 1 a failure, 2 only blocked scenarios.
+import { mkdir, writeFile, readdir, copyFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import path from 'node:path';
+import { createEnv, destroyEnv, PLUGINS } from './env.mjs';
+import { Host } from './host.mjs';
+import { Blocked, actor, syncNow, waitSynced, sleep } from './lib.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = name => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
+const option = name => { const i = args.indexOf(name); if (i < 0) return null; const value = args[i + 1]; args.splice(i, 2); return value; };
+const keep = flag('--keep'), listOnly = flag('--list'), syncJsonFile = option('--sync-json');
+
+const scenarioFiles = (await readdir(path.join(here, 'scenarios'))).filter(name => name.endsWith('.mjs')).sort();
+const all = [];
+for (const file of scenarioFiles) all.push((await import(path.join(here, 'scenarios', file))).default);
+if (listOnly) { for (const s of all) console.log(`${s.name.padEnd(16)} ${s.title}`); process.exit(0); }
+const unknown = args.filter(name => !all.some(s => s.name === name));
+if (unknown.length) { console.error(`Unknown scenario: ${unknown.join(', ')}. Use --list.`); process.exit(2); }
+const chosen = args.length ? all.filter(s => args.includes(s.name)) : all.filter(s => s.name !== 'smoke');
+
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const results = path.join(process.env.ORBIT_E2E_TMP || os.tmpdir(), 'orbit-e2e-results', stamp);
+await mkdir(results, { recursive: true });
+const lines = [];
+const say = text => { const line = `[${new Date().toISOString().slice(11, 19)}] ${text}`; lines.push(line); console.log(line); };
+
+// Devices: the union that the chosen scenarios name, in the order maint, bob1, bob2, others.
+const order = ['maint', 'bob1', 'bob2'];
+const wanted = [...new Set(chosen.flatMap(s => s.devices))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
+const logins = { maint: 'maint', bob1: 'bob', bob2: 'bob' };
+say(`Scenarios: ${chosen.map(s => s.name).join(', ')}; devices: ${wanted.join(', ')}`);
+const env = await createEnv({ devices: wanted.map(name => ({ name, login: logins[name] || name })), syncJsonFile });
+say(`Environment ${env.root} (plugins ${Object.entries(env.versions).map(([id, v]) => `${id}@${v}`).join(', ')})`);
+
+const hosts = {}, report = { stamp, env: env.root, results, scenarios: [], teardown: [], setup: {} };
+let exitCode = 0;
+try {
+  for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(results, 'shots'), log: say });
+  await Promise.all(Object.values(hosts).map(async host => {
+    await host.launch(); await host.openVault();
+    const enabled = await host.enablePlugins(PLUGINS);
+    const who = await host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } }, [host.device.login], { timeout: 60000, label: 'Identity actor' }).catch(error => error.message);
+    const synced = await waitSynced(host, 90000).then(s => s.state).catch(error => error.message);
+    report.setup[host.name] = { enabled, actor: who, sync: synced };
+    say(`${host.name}: plugins ${enabled.enabled.length}/${PLUGINS.length}${enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : ''}${Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : ''}; actor ${who}; sync ${synced}`);
+  }));
+  // Settle: every device pushes its startup records (member cards, device records) and pulls the others'.
+  for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
+  for (const scenario of chosen) {
+    const started = Date.now(), checks = [], notes = [], shots = [];
+    const ctx = {
+      env, hosts, results, say,
+      device: name => env.devices.find(d => d.name === name),
+      check(label, ok, evidence = '') { checks.push({ label, ok: Boolean(ok), evidence: typeof evidence === 'string' ? evidence : JSON.stringify(evidence) }); say(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${evidence !== '' ? ` — ${(typeof evidence === 'string' ? evidence : JSON.stringify(evidence)).slice(0, 400)}` : ''}`); return Boolean(ok); },
+      require(ok, reason) { if (!ok) throw new Blocked(reason); },
+      note(text) { notes.push(text); say(`  · ${text}`); },
+      async shot(host, name) { const file = await host.screenshot(`${scenario.name}-${host.name}-${name}`); if (file) shots.push(file); return file; },
+      sleep,
+    };
+    say(`▶ ${scenario.name}: ${scenario.title}`);
+    let status = 'PASS', error = null;
+    try {
+      await Promise.race([scenario.run(ctx), sleep(scenario.timeout || 600000).then(() => { throw new Error(`timed out after ${scenario.timeout || 600000} ms`); })]);
+      if (!checks.length) status = 'FAIL', error = 'no checks recorded';
+      else if (checks.some(c => !c.ok)) status = 'FAIL';
+    } catch (caught) {
+      if (caught instanceof Blocked) { status = 'BLOCKED'; error = caught.message; }
+      else { status = 'FAIL'; error = caught?.stack || String(caught); }
+      for (const host of Object.values(hosts)) if (scenario.devices.includes(host.name)) await ctx.shot(host, 'end').catch(() => {});
+    }
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    say(`${status} ${scenario.name} (${seconds}s)${error ? ` — ${error.split('\n')[0]}` : ''}`);
+    report.scenarios.push({ name: scenario.name, title: scenario.title, status, seconds: Number(seconds), error, checks, notes, shots });
+  }
+} catch (error) {
+  say(`Harness error: ${error?.stack || error}`); exitCode = 1;
+} finally {
+  for (const host of Object.values(hosts)) {
+    if (host.consoleErrors.length) await writeFile(path.join(results, `${host.name}-console-errors.txt`), host.consoleErrors.join('\n')).catch(() => {});
+    const t = await host.quit().catch(error => ({ name: host.name, error: error.message, gone: false }));
+    report.teardown.push(t);
+    say(`teardown ${host.name}: ${t.how || ''} gone=${t.gone} portClosed=${t.portClosed}${t.error ? ` ${t.error}` : ''}`);
+    await copyFile(host.device.log, path.join(results, `${host.name}-obsidian.log`)).catch(() => {});
+  }
+  if (report.teardown.some(t => !t.gone || !t.portClosed)) { say('Teardown could not verify every instance is gone.'); exitCode = 1; }
+  if (keep) say(`Kept environment ${env.root}`);
+  else { await destroyEnv(env.root).catch(error => say(`Could not remove ${env.root}: ${error.message}`)); }
+}
+const statuses = report.scenarios.map(s => s.status);
+if (!exitCode) exitCode = statuses.includes('FAIL') ? 1 : statuses.includes('BLOCKED') ? 2 : 0;
+report.summary = Object.fromEntries(['PASS', 'FAIL', 'BLOCKED'].map(s => [s, statuses.filter(x => x === s).length]));
+await writeFile(path.join(results, 'results.json'), JSON.stringify(report, null, 2) + '\n');
+await writeFile(path.join(results, 'run.log'), lines.join('\n') + '\n');
+console.log(`\n${report.scenarios.map(s => `${s.status.padEnd(7)} ${s.name}`).join('\n')}\nResults: ${results}`);
+process.exit(exitCode);

@@ -9,6 +9,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "for f in *.js locales/*.js agent.mjs; do node --check \"$f\" || exit 1; done && node --check ../orbit-comments/src/plugin.js && bash -n ../orbit-comments/install.sh && node build.mjs --check",
-    "test": "node build.mjs --check && node --test test/*.test.cjs ../orbit-identity/test/*.test.cjs"
+    "test": "node build.mjs --check && node --test test/*.test.cjs ../orbit-identity/test/*.test.cjs",
+    "test:e2e": "node e2e/run.mjs"
   }
 }
