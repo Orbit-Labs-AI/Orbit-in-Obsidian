@@ -1,6 +1,32 @@
 # Test plan, coverage and verification record
 
-## Pi 1.4.0 compatibility verification (unreleased)
+## Verification record for 0.7.1
+
+Local release verification: **2026-10-23**, macOS, Node **26.12.0**, Pi **1.4.0**
+and Claude Code CLI **2.1.309**. The installed CLI matches npm `latest` on that
+date. `npm run test:all` passed **1,353 Node tests**, generated shared-copy parity,
+plugin validation and **61 native Claude plugin tests**, with zero failures or
+skips. The focused Pi **1.3.0** UI suite passed **8 tests**, zero skips; its full
+suite was not rerun. Installer/JavaScript syntax, **31 release-policy tests**
+and whitespace checks passed. The release PR records the committed-candidate
+and post-merge policy gates and final archive verification.
+
+The Claude validator retains its non-gating missing-icon warning and marketplace
+installation advice; no marketplace acceptance is claimed. A read-only review
+identified that clone-based installs must migrate their source-local data before
+switching to an npm-layout package. Both upgrade guides now separate existing
+npm installs from clone installs and explicitly preserve custom config paths.
+Runtime identity with 0.7.0 was checked separately. LSP was syntax-only, not a
+strict project typecheck. Coverage was not remeasured. No paid model calls or
+personal history/configuration were used; physical-terminal input/painting,
+Linux, older minimum hosts and new desktop-app/engine acceptance remain unverified.
+
+The release preserves both the Pi dialog-stack regressions and the npm 12
+pack-report compatibility fix. Runtime translation code, preferences and cache
+contracts are unchanged. npm registry publication is not part of this release;
+the GitHub Release supplies the packed package for stable local installation.
+
+## Pi 1.4.0 compatibility verification (2026-10-22)
 
 Local verification: **2026-10-22**, macOS **27.2**, Node **26.12.0**, Pi
 **1.4.0**, Claude Code CLI **2.1.308**. This is a compatibility follow-up, not a
@@ -668,7 +694,7 @@ exhaustively testing all external API / operating-system failures.
 ## Functional test matrix
 
 This matrix is a **behavior contract and test-location map**, not a separate
-verification result. The current results are in the 0.7.0 record above; earlier
+verification result. The current results are in the 0.7.1 record above; earlier
 version records remain historical. The new regression table above extends this
 baseline for host defaults, subagents, selections and tolerant output filtering.
 

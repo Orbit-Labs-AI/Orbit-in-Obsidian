@@ -212,7 +212,7 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [Pi 1.4.0 compatibility record](../docs/testing.md#pi-140-compatibility-verification-unreleased)
+physical-terminal tests. The [0.7.1 compatibility record](../docs/testing.md#verification-record-for-071)
 records the new full-suite verification; no runtime adapter or configuration
 change is required. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 reports the complete passing suite on Pi 1.3.0, including task boundaries,

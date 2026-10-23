@@ -4,10 +4,18 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.7.1 — 2026-10-23
 
-- Verified Pi 1.4.0 compatibility with the full local-fixture suite; no runtime adapter change, installer rerun or configuration migration is required. The Pi 1.3.0 release verification remains documented separately.
+### Changed
+
+- Preserve the packaging-test fix for both npm 11's array and npm 12's package-keyed pack reports; the shipped runtime is unchanged.
+- Verified Pi 1.4.0 and Claude Code CLI 2.1.309 compatibility (npm latest checked on 2026-10-23): 1,353 Node tests and 61 native Claude plugin tests passed, zero skips. No runtime adapter change or configuration migration is needed for an existing npm installation. The focused Pi 1.3.0 UI suite also passed 8 tests; its earlier full release verification remains documented separately.
 - Native UI regressions now use Pi's real custom-dialog implementation. Pi 1.4.0 checks cover another dialog above/below `/translator`, preserving focus and the unsent draft when the panel closes or is invalidated by navigation/SDK reload (with the UI retained, not the full TUI `/reload` reset). Documentation now describes dialog-stack focus restoration.
+
+### Notes
+
+- Publish the GitHub tag and packed package, not an npm registry update. Install into a fresh stable directory, preserve existing npm data/registrations and reload hosts when idle. Clone installs must preserve or explicitly migrate their source-local configuration and journals before switching to npm layout; do not apply the npm-only link procedure blindly.
+- See the [0.7.1 verification record](docs/testing.md#verification-record-for-071) for actual checks and limits. Claude's validator retains a non-gating missing-icon warning and marketplace advice; physical GUI/terminal and Linux acceptance remain unverified.
 
 ## 0.7.0 — 2026-10-18
 

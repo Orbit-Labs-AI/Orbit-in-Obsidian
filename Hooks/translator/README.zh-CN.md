@@ -85,12 +85,14 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** 0.7.0 在 Pi **1.3.0**、Claude Code CLI **2.1.302** 和桌面应用自带引擎 **2.1.299**（应用 **2.42304.0**）上测试。2026-10-18 查询 npm 时，Pi 1.3.0 与 CLI 2.1.302 均为 latest。没有重测更早的最低版本。详见[验证记录](docs/testing.md#verification-record-for-070)（英文）。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
-- **Pi 1.4.0 兼容性（未发布验证）。** 现有适配器无需修改运行时代码或迁移配置。完整本地 fixture 测试也在 Pi **1.4.0** 上通过，包括原生对话框堆叠；详见 [Pi 1.4.0 验证记录](docs/testing.md#pi-140-compatibility-verification-unreleased)（英文）。这不替代上述 0.7.0 的历史发布记录。
+- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** **0.7.1 发布版**在 Pi **1.4.0** 和 Claude Code CLI **2.1.309** 上验证；后者是 **2026-10-23** 查询 npm 时的 latest CLI。已有运行时无需兼容性补丁或配置迁移。详见 [0.7.1 验证记录](docs/testing.md#verification-record-for-071)（英文），包含 Pi 原生对话框栈回归。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
+- **历史宿主。** [0.7.0 记录](docs/testing.md#verification-record-for-070)（英文）保留完整的 Pi **1.3.0**、CLI **2.1.302** 和桌面引擎 **2.1.299** 结果（应用 **2.42304.0**）。0.7.1 重跑了 Pi 1.3.0 的针对性 UI 回归；未重新运行其完整套件，也未重测更早最低版本或桌面引擎。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
 ## 快速开始
+
+**0.7.1 通过 [GitHub Release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/translator-v0.7.1) 发布。** npm 注册表发布是独立步骤：下列 npm 命令选择注册表已有版本，不保证是 0.7.1。要安装本次精确版本，请按[从早期版本升级](#从早期版本升级)使用其打包文件。
 
 1. 从 npm 安装本工具，然后运行它的安装器：
 
@@ -512,6 +514,19 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 
 ### 从早期版本升级
 
+**从 0.7.0 升级到 0.7.1。** 运行时代码、偏好及缓存契约不变。下载 GitHub Release 的打包文件（需要 GitHub CLI 访问权限），安装到全新稳定前缀，不覆盖活动副本：
+
+```sh
+gh release download translator-v0.7.1 --repo Orbit-Labs-AI/Orbit-Tools \
+  --pattern orbit-labs-ai-translator-0.7.1.tgz --dir /path/to/downloads
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.1" \
+  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.1.tgz
+```
+
+软件包位于该前缀的 `lib/node_modules/@orbit-labs-ai/translator`。首次安装请运行其中的 `install.sh`。已有 **npm 安装**请先完成／取消翻译，备份后仅将已有 `~/.agents/hooks/translator` 符号链接和 CLI 链接明确改指向此软件包；安装器会正确拒绝冲突的旧目标。保留 `~/.agents/translator/` 及已有 Pi／Claude 登记不变。重载 Pi 和 Claude 插件，或新建会话；只要仍有会话使用旧包，就保留旧包。本地安装打包文件不等于向 npm 发布。
+
+**克隆安装的数据位置不同。** 如果 `config.json`、`history/` 和 `claude-sessions/` 仍位于旧源码旁，不要直接套用仅适用于 npm 的改链接步骤：`node_modules` 安装默认改用 `~/.agents/translator/`，会找不到这些记录。保留并备份旧源码／数据，切换前明确迁移，或继续使用源码安装并保留既有数据路径。在每个宿主中保留自定义 `TRANSLATOR_CONFIG` 路径。不要覆盖另一安装的数据，也不要静默启用空默认值。
+
 **从 0.6.x 升级到 0.7.0。** 无需重新运行安装器或迁移配置；已有平铺默认值和会话设置仍有效。使用 `translator --host pi …` / `--host claude …` 配置独立默认值。子代理请使用 Pi 1.3.0 或 1.4.0。更新后执行 Pi `/reload` 和 Claude `/reload-plugins`（尤其是桌面应用），或新建会话。更新前先完成或取消正在进行的翻译：旧的进行中 continuation 契约可能被安全拒绝，不会提交不完整输入。扫描器契约让旧的带版本缓存条目不再自动复用，但不删除日志。安装已发布的软件包请运行 `npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.0`，然后重新加载宿主。
 
 **从 0.6.0（`prompt-translate`）升级到 0.6.1（`translator`）。** 所有名称都已更改，安装器不会删除旧条目。请执行一次以下步骤，然后重启 Claude Code 并重载 Pi：
@@ -627,7 +642,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 和 `test/pi-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 和 Pi 终端界面；未安装 tmux 或对应 agent 时会跳过并说明原因。
 
-[Pi 1.4.0 兼容性记录](docs/testing.md#pi-140-compatibility-verification-unreleased)（英文）记录未发布验证及原生对话框栈回归。[0.7.0 验证记录](docs/testing.md#verification-record-for-070)（英文）保留发布时的 Pi 1.3.0 / CLI / 桌面引擎结果、审查修复及 GUI 验收边界。
+[0.7.1 验证记录](docs/testing.md#verification-record-for-071)（英文）记录 Pi 1.4.0、Claude Code 2.1.309 及原生对话框栈回归。[0.7.0 验证记录](docs/testing.md#verification-record-for-070)（英文）保留发布时的 Pi 1.3.0 / CLI / 桌面引擎结果、审查修复及 GUI 验收边界。
 
 ## 延伸阅读
 

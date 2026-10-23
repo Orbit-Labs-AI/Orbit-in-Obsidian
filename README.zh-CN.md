@@ -34,6 +34,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 你用中文输入，agent 的模型收到清晰的英文。回答对模型而言仍是英文；需要的话，也会以中文显示给你。
 
+[0.7.1 发布版](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/translator-v0.7.1) 验证 Pi **1.4.0** 和 Claude Code CLI **2.1.309**（2026-10-23 查询 npm 时的 latest），不改变运行时或偏好。GitHub 打包文件与 npm 注册表发布相互独立，详见[验证与边界](Hooks/translator/docs/testing.md#verification-record-for-071)（英文）。
+
 - **提交前翻译。** 中文正文由单独的隔离请求翻译；英文原样放行。
 - **上下文互不混淆。** 你的原文和中文回答都是仅供显示的记录，模型从不读取。
 - **翻译前保护代码与数据。** 两个方向都先识别代码、公式、链接、文件名、路径和标识符，将其排除于语言判断之外，并在请求中遮蔽。字面量逐字节恢复；翻译后不再用语言审核或修复调用拦截保留的名称。
