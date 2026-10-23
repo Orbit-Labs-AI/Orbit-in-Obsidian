@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tmpdir } from 'node:os';
-import { tui, plainTheme } from './host.mjs';
+import { tui, piVersion, plainTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { typeset } from '../src/math-worker.mjs';
 import { renderedCells } from './terminal.mjs';
@@ -33,7 +33,7 @@ function fixture(t, protocol, fullscreen) {
   const oldCaps = tui.getCapabilities();
   tui.setCapabilities({ images: protocol, trueColor: true, hyperlinks: false });
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => true, foreground: () => '#eeeeee',
     // Test native image anchors/cropping, independent of the launching terminal.
     placeholders: () => false,
@@ -90,7 +90,7 @@ test('real fullscreen layout crops a formula when its image anchor scrolls above
 test('fullscreen colored Markdown keeps every cell painted while scrolling, resizing, and repainting', async t => {
   const oldCaps = tui.getCapabilities();
   tui.setCapabilities({ images: null, trueColor: true, hyperlinks: false });
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => false, foreground: () => '#eeeeee', math: () => undefined,
     warn: () => assert.fail('Unexpected fallback'),
   });

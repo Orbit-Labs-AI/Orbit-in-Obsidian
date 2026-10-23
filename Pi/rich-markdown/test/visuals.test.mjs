@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters as strip } from 'node:util';
 import { Resvg } from '@resvg/resvg-js';
-import { tui, sdk, sdkFile } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion } from './host.mjs';
 import { collectVisuals, createVisuals, viewerSource } from '../src/visuals.ts';
 import { installAdapter } from '../src/adapter.ts';
 import { createDraftPreview } from '../src/draft.ts';
@@ -28,7 +28,7 @@ test('visual selection preserves exact diagrams, resolves reference images and i
 
 test('full visual renderer precedes native grok conversion without mutating source or options', () => {
   const seen = [], context = { messageType: 'assistant', isStreaming: false, availableWidth: 60 };
-  const adapter = installAdapter(tui, '1.3.0', { enabled: () => true, images: () => false,
+  const adapter = installAdapter(tui, piVersion, { enabled: () => true, images: () => false,
     foreground: () => '#ffffff', math: () => undefined, diagrams: () => true, warn: () => assert.fail('native fallback'),
     visual: (visual, width, scope) => { seen.push({ visual, width, scope }); return ['FULL VISUAL']; } });
   try {
@@ -55,7 +55,7 @@ test('full visual renderer precedes native grok conversion without mutating sour
 
 test('input and dock image tokens never bypass the exact-file draft loader', () => {
   const seen = [];
-  const adapter = installAdapter(tui, '1.3.0', { enabled: () => true, images: () => true,
+  const adapter = installAdapter(tui, piVersion, { enabled: () => true, images: () => true,
     foreground: () => '#ffffff', math: () => undefined, warn: () => assert.fail('native fallback'),
     visual: (visual, width, scope) => { seen.push({ visual, scope }); return ['UNAUTHORIZED VISUAL']; } });
   let text = '';
@@ -82,7 +82,7 @@ test('formula admissions cannot starve a later complete diagram', () => {
   const caps = tui.getCapabilities();
   tui.setCapabilities({ ...caps, images: 'kitty' });
   let diagrams = 0;
-  const adapter = installAdapter(tui, '1.3.0', { enabled: () => true, images: () => true, placeholders: () => true,
+  const adapter = installAdapter(tui, piVersion, { enabled: () => true, images: () => true, placeholders: () => true,
     foreground: () => '#ffffff', math: () => undefined, warn: () => assert.fail('native fallback'),
     visual: () => { diagrams++; return ['FULL VISUAL']; } });
   try {
@@ -148,7 +148,7 @@ test('removing an approved draft image revokes queued and cached visuals without
   const path = join(root, 'outside.png'); await writeFile(path, png);
   const service = createVisuals(tui, { cwd, enabled: () => true, images: () => true,
     fullscreen: () => false, rows: () => 40, theme: () => 'dark', onChange() {} });
-  const adapter = installAdapter(tui, '1.3.0', { enabled: () => true, images: () => true,
+  const adapter = installAdapter(tui, piVersion, { enabled: () => true, images: () => true,
     foreground: () => '#ffffff', math: () => undefined, warn: () => assert.fail('native fallback'),
     visual: (visual, width, scope) => service.render(visual, width, scope), clearVisual: scope => service.clearScope(scope) });
   let text = path, approvals = 0, showImages = true;

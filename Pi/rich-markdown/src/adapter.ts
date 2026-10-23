@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { PI_COMPATIBILITY, supportsPi } from './compatibility.ts';
 import { randomUUID } from 'node:crypto';
 import type { VisualSource } from './visual-types.ts';
 import type { MarkdownTransformContext } from '@earendil-works/pi-coding-agent';
@@ -13,7 +14,7 @@ import { recoverCjkLabels } from './inline-labels.ts';
 import { KittyTransport, placeholderSupport, type SequenceSink } from './kitty.ts';
 
 type Tui = typeof import('@earendil-works/pi-tui');
-// This deliberately small compatibility surface is private to Pi 1.3.0.
+// This deliberately small compatibility surface is private to the allowlisted Pi releases.
 // Never modify release files, tokens, message content, or the model's context.
 interface NativeMarkdown {
   text: string;
@@ -84,7 +85,7 @@ export interface AdapterOptions {
 const OWNER = Symbol.for('fhgs.pi.rich-markdown.adapter');
 
 export function installAdapter(tui: Tui, version: string, options: AdapterOptions) {
-  if (version !== '1.3.0') throw new Error(`Rich Markdown supports Pi 1.3.0; found ${version}. Native rendering retained.`);
+  if (!supportsPi(version)) throw new Error(`Rich Markdown supports Pi ${PI_COMPATIBILITY}; found ${version}. Native rendering retained.`);
   const prototype = tui.Markdown.prototype as unknown as NativeMarkdown & { [OWNER]?: boolean };
   const originalRender = prototype.render;
   const originalToken = prototype.renderToken;

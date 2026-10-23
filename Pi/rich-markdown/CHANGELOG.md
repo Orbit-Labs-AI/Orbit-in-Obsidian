@@ -2,6 +2,18 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.8 — 2026-10-23
+
+### Changed
+
+- Support Pi 1.4.0 for transcript rendering, rich input and local typing assistance while retaining exact Pi 1.3.0 compatibility. Keep private-API shape/ownership guards and native fallback for untested versions.
+- Share an exact host-version allowlist between runtime adapters and host discovery. Require matching SDK/TUI versions, report the selected installer host accurately, and exercise the actual loaded version in tests and benchmarks rather than a hard-coded 1.3.0 label.
+- Add Pi 1.4.0 CJK-emphasis and incomplete-math/table regressions, accepted-version and mixed-host checks, and bilingual compatibility guidance. The published 0.0.7 tag and existing installations are unchanged; install the 0.0.8 release into a fresh stable directory and replace only the existing package registration. No dependency versions or preferences change.
+
+### Verification
+
+- Release checks on macOS with Node.js 26.12.0: 688 tests on Pi 1.4.0 and 684 on Pi 1.3.0 passed with zero skips; both SDK type checks, locked installation, 31 release-policy tests and installer syntax checks passed. Runtime dependency audit: zero vulnerabilities. The integration test's release assertion and missing-Node guidance now match this release. Physical-terminal graphics, IME and Linux execution remain unverified; no paid model calls were used.
+
 ## 0.0.7 — 2026-10-19
 
 The first GitHub 0.0.7 release follows published 0.0.6 and incorporates the earlier local 0.0.7 candidates. The dated local-candidate history below is not a second GitHub release.

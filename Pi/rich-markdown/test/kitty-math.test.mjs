@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters as strip } from 'node:util';
-import { tui, sdk, sdkFile, plainTheme } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion, plainTheme } from './host.mjs';
 import { createTranslationCard } from './translator.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { typesetCells } from '../src/math-worker.mjs';
@@ -20,7 +20,7 @@ function fixture(t, overrides = {}) {
   delete process.env.KITTY_WINDOW_ID;
   const writes = [];
   const state = { ready: true, requests: [], warning: 0 };
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true,
     images: () => true,
     foreground: () => '#dddddd',

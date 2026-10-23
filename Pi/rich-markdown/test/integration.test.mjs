@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters as strip } from 'node:util';
-import { tui, sdk, sdkFile } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion } from './host.mjs';
 import { renderedCells } from './terminal.mjs';
 import { discoverBrowser } from '../src/visual-browser.mjs';
 
@@ -17,7 +17,7 @@ const { KeybindingsManager } = await import(sdkFile('core/keybindings.js').href)
 test('actual Pi extension loading, assistant/user rendering, commands, reload, and JSON isolation', async t => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.0.7');
+  assert.equal(manifest.version, '0.0.8');
   assert.equal(lock.version, manifest.version);
   assert.equal(lock.packages[''].version, manifest.version);
   const temp = await mkdtemp(join(tmpdir(), 'pi-rich-markdown-test-'));
@@ -336,7 +336,7 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.deepEqual(errors, []);
   await command('status');
   assert.match(statusScreens.at(-1).summary, /Renderer\s+On · rich Markdown/);
-  assert.ok(statusScreens.at(-1).details.includes(`Rich Markdown ${manifest.version} · Pi 1.3.0`));
+  assert.ok(statusScreens.at(-1).details.includes(`Rich Markdown ${manifest.version} · Pi ${piVersion}`));
   assert.equal(notifications.filter(item => item.level === 'warning').length, 2, 'only the explicitly tested busy setup/image warnings');
   await writeFile(join(temp, 'rich-markdown.json'), '{"enabled":"invalid"}');
   await session.reload();
