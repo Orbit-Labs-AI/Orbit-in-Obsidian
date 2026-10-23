@@ -31,8 +31,10 @@ the Python CLI or depend on Pi, Obsidian or Electron APIs.
 
 ## Install and upgrade
 
-Use a reviewed stable copy outside a checkout whose tool branches change. From
-that copy's repository root:
+Release **0.0.5** (`pi-notify-v0.0.5`) verifies the existing runtime on Pi 1.4.0;
+notification behavior and settings are unchanged. Use that tagged source as a
+reviewed stable copy outside a checkout whose tool branches change. From that
+copy's repository root:
 
 ```sh
 ln -s "$PWD/Pi/pi-notify/pi_notify.py" /usr/local/bin/pi-notify
@@ -252,7 +254,7 @@ replacement runtime. Missing or non-1.4.0 SDKs fail rather than skip; the defaul
 `npm test` remains SDK-independent. It does not exercise a complete agent run,
 a real subagent launcher or desktop notification delivery.
 
-**Local verification (2026-10-22, macOS, Node.js 26.12.0):** `npm test` passed
+**Local verification (2026-10-23, macOS, Node.js 26.12.0):** `npm test` passed
 24 Python CLI, 21 extension and 27 shared-module tests; `npm run test:host` passed
 8 additional Pi 1.4.0 checks. Zero skips; no runtime adapter change was needed.
 

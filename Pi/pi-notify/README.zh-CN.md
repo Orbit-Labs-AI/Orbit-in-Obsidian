@@ -30,8 +30,9 @@ Electron API。
 
 ## 安装与升级
 
-请使用经过审阅的稳定副本，不要指向会切换工具分支的检出目录。在该副本的
-仓库根目录执行：
+**0.0.5 发布版**（`pi-notify-v0.0.5`）验证已有运行时兼容 Pi 1.4.0，通知行为
+与设置不变。请使用该标签源码作为经过审阅的稳定副本，不要指向会切换工具
+分支的检出目录。在该副本的仓库根目录执行：
 
 ```sh
 ln -s "$PWD/Pi/pi-notify/pi_notify.py" /usr/local/bin/pi-notify
@@ -232,7 +233,7 @@ PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" np
 新替代运行时。SDK 缺失或不是 1.4.0 时失败，不跳过；默认 `npm test` 仍不依赖
 SDK。不会运行完整智能体任务、真实子智能体启动器或桌面通知投递。
 
-**本地验证（2026-10-22，macOS，Node.js 26.12.0）：**`npm test` 通过
+**本地验证（2026-10-23，macOS，Node.js 26.12.0）：**`npm test` 通过
 24 项 Python CLI、21 项扩展及 27 项共享模块测试；`npm run test:host` 通过
 另外 8 项 Pi 1.4.0 检查。零跳过，无需修改运行时适配器。
 
