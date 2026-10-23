@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { declarationPaths, discoverHost, PI_VERSION, resolveTranslatorCard } from '../scripts/host-discovery.mjs';
+import { SUPPORTED_PI_VERSIONS } from '../src/compatibility.ts';
 
 const SDK = '@earendil-works/pi-coding-agent';
 const TUI = '@earendil-works/pi-tui';
@@ -48,7 +49,7 @@ function directoryLink(target, link) {
 function hostFailure(fn, pattern) {
   assert.throws(fn, error => {
     assert.match(error.message, pattern);
-    assert.match(error.message, /Install Pi 1\.3\.0/);
+    assert.match(error.message, /Install Pi 1\.3\.0 or 1\.4\.0/);
     assert.match(error.message, /PI_SDK_PATH.*dist\/index\.js/);
     assert.match(error.message, /not skipped/);
     return true;
@@ -84,11 +85,28 @@ test('empty, missing, directory, or non-entry SDK overrides fail without falling
   }
 });
 
+for (const version of SUPPORTED_PI_VERSIONS) {
+  test(`exact Pi ${version} SDK/TUI pairs are accepted without importing the host`, t => {
+    const { root, options } = fixture(t);
+    const host = install(join(root, 'host'), version);
+    assert.deepEqual(discoverHost({ ...options, env: { PI_SDK_PATH: host.sdkPath } }), host);
+  });
+
+  test(`Pi ${version} rejects a TUI from another supported release`, t => {
+    const { root, options } = fixture(t);
+    const host = install(join(root, 'host'), version);
+    const other = SUPPORTED_PI_VERSIONS.find(candidate => candidate !== version);
+    makePackage(dirname(dirname(host.tuiPath)), TUI, other);
+    hostFailure(() => discoverHost({ ...options, env: { PI_SDK_PATH: host.sdkPath } }),
+      /Expected .*pi-tui exactly .* found/);
+  });
+}
+
 test('SDK identity and exact version are mandatory, including patch and prerelease mismatches', t => {
   const { root, options } = fixture(t);
-  for (const version of ['1.2.9', '1.3.1', '1.3.0-dev', '1.3.0+local']) {
+  for (const version of ['1.2.9', '1.3.1', '1.4.1', '1.5.0', '1.3.0-dev', '1.3.0+local', '1.4.0-dev', '1.4.0+local']) {
     const host = install(join(root, version), version);
-    hostFailure(() => discoverHost({ ...options, env: { PI_SDK_PATH: host.sdkPath } }), /Expected .* exactly 1\.3\.0, found/);
+    hostFailure(() => discoverHost({ ...options, env: { PI_SDK_PATH: host.sdkPath } }), /Expected .* exactly 1\.3\.0 or 1\.4\.0, found/);
   }
   const wrongName = makePackage(join(root, 'other-package'), 'not-pi');
   hostFailure(() => discoverHost({ ...options, env: { PI_SDK_PATH: wrongName } }), /Expected package .*pi-coding-agent/);
@@ -123,7 +141,7 @@ test('malformed, incomplete, or incompatible active installs fail rather than se
   write(join(installRoot, 'current-version'), PI_VERSION);
   hostFailure(() => discoverHost(options), /ENOENT/);
   managed(options.home, '1.3.1');
-  hostFailure(() => discoverHost(options), /exactly 1\.3\.0, found 1\.3\.1/);
+  hostFailure(() => discoverHost(options), /exactly 1\.3\.0 or 1\.4\.0, found 1\.3\.1/);
 });
 
 test('local import-only SDK packages are discovered using Node module search roots', t => {
@@ -171,7 +189,7 @@ test('missing SDK, missing TUI, and mismatched TUI versions fail with setup guid
   const selected = { ...options, env: { PI_SDK_PATH: sdkPath } };
   hostFailure(() => discoverHost(selected), /Cannot resolve .*pi-tui/);
   makePackage(join(sdkRoot, 'node_modules', TUI), TUI, '1.3.1');
-  hostFailure(() => discoverHost(selected), /Expected .*pi-tui exactly 1\.3\.0, found 1\.3\.1/);
+  hostFailure(() => discoverHost(selected), /Expected .*pi-tui exactly 1\.4\.0, found 1\.3\.1/);
 });
 
 test('missing or malformed SDK package metadata is not treated as an optional host', t => {

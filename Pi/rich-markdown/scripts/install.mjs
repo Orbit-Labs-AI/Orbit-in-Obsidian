@@ -5,14 +5,15 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { discoverHost, PI_VERSION } from './host-discovery.mjs';
+import { discoverHost } from './host-discovery.mjs';
+import { PI_COMPATIBILITY } from '../src/compatibility.ts';
 
 const NAME = 'fhgs-pi-rich-markdown';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FILES = ['index.ts', 'package.json', 'package-lock.json', 'tsconfig.json', 'install.sh',
   'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.zh-CN.md', '.gitignore'];
 const DIRS = ['src', 'assets', 'scripts', 'docs', 'test'];
-const HELP = `Rich Markdown guided installer (Node.js 22.19+, Pi ${PI_VERSION})
+const HELP = `Rich Markdown guided installer (Node.js 22.19+, Pi ${PI_COMPATIBILITY})
 Usage: ./install.sh [--check] [--yes] [--with-ghostty | --without-ghostty] [--dir PATH]
   --check             Inspect only: no writes, network, commands, or prompts.
   --yes               Approve the plugin copy, pinned dependencies, and personal registration.
@@ -277,7 +278,8 @@ export async function install(options, dependencies = {}) {
   }
   const npm = missing.length ? dependencies.npm ?? findNpm(env) : undefined;
   const terminal = await inspect();
-  log(`Rich Markdown ${manifest.version}; Node ${process.versions.node}; Pi SDK/TUI ${PI_VERSION} detected.`);
+  const hostVersion = json(join(dirname(resolvedHost.sdkPath), '../package.json')).version;
+  log(`Rich Markdown ${manifest.version}; Node ${process.versions.node}; Pi SDK/TUI ${hostVersion} detected.`);
   log(`Stable copy: ${JSON.stringify(target)} (${existed ? 'matching source already present' : 'new directory'}).`);
   log(`Renderer dependencies: ${missing.length ? `${missing.length} missing/incompatible; install from package-lock.json` : 'installed; skip dependency installation'}. No other Pi plugins are required.`);
   log(`Personal registration: ${expected.length ? 'reuse or replace only the existing Rich Markdown entry; retain its filters' : 'add one Rich Markdown entry'}.`);

@@ -55,7 +55,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 Core tests use synthetic events; host tests use an isolated local provider fixture, never paid model calls. Real CLI install/uninstall and terminal checks also run under `npm --prefix Pi/pi-metrics run test:cli`; terminal checks require tmux on macOS/Linux and use isolated profiles and servers. Type checking needs the installed Pi SDK and TypeScript compiler; see its [test instructions](Pi/pi-metrics/README.md#development-and-tests) for path overrides and host/terminal-test skips.
 
-Rich Markdown is a display-only Pi 1.3.0 renderer. Install its locked dependencies without lifecycle scripts or duplicate Pi peers, then run the mandatory macOS/Linux suite:
+Rich Markdown is a display-only renderer for exact Pi 1.3.0 and 1.4.0 SDK/TUI pairs. Install its locked dependencies without lifecycle scripts or duplicate Pi peers, then run the mandatory macOS/Linux suite:
 
 ```sh
 cd Pi/rich-markdown

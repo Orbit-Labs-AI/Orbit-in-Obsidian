@@ -6,7 +6,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
-import { tui, plainTheme } from './host.mjs';
+import { tui, piVersion, plainTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { typesetCells } from '../src/math-worker.mjs';
 
@@ -20,7 +20,7 @@ tui.setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
 tui.setCellDimensions({ widthPx: CELL_W, heightPx: CELL_H });
 process.env.TERM_PROGRAM = 'Ghostty';
 
-const adapter = installAdapter(tui, '1.3.0', {
+const adapter = installAdapter(tui, piVersion, {
   enabled: () => true,
   images: () => true,
   foreground: () => '#d7d7d7',

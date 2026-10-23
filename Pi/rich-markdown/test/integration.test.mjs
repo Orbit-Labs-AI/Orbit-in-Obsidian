@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters as strip } from 'node:util';
-import { tui, sdk, sdkFile } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion } from './host.mjs';
 import { renderedCells } from './terminal.mjs';
 import { discoverBrowser } from '../src/visual-browser.mjs';
 
@@ -336,7 +336,7 @@ test('actual Pi extension loading, assistant/user rendering, commands, reload, a
   assert.deepEqual(errors, []);
   await command('status');
   assert.match(statusScreens.at(-1).summary, /Renderer\s+On · rich Markdown/);
-  assert.ok(statusScreens.at(-1).details.includes(`Rich Markdown ${manifest.version} · Pi 1.3.0`));
+  assert.ok(statusScreens.at(-1).details.includes(`Rich Markdown ${manifest.version} · Pi ${piVersion}`));
   assert.equal(notifications.filter(item => item.level === 'warning').length, 2, 'only the explicitly tested busy setup/image warnings');
   await writeFile(join(temp, 'rich-markdown.json'), '{"enabled":"invalid"}');
   await session.reload();

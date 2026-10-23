@@ -28,7 +28,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [WeChat Gateway](Gateways/wechat-gateway/) | Owner-only WeChat access to Pi, with Pi's configured tools, durable parallel tasks, bidirectional media, quoted follow-ups, shared preferences/goals, bounded task/daily memory, opt-in hourly feedback, scoped reviews, contextual reminders and quiet numbered results | Pi, WeChat ClawBot; macOS service | [English](Gateways/wechat-gateway/README.md) · [简体中文](Gateways/wechat-gateway/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations and separate usage-only subagent reports | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
-| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi exactly 1.3.0 | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi exactly 1.3.0 or 1.4.0 (unreleased support) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
 
 ### Translator
 
@@ -129,7 +129,7 @@ For persistent use, manually copy it to a fresh stable directory outside the bra
 
 ### Rich Markdown (richmd)
 
-A Markdown renderer for **Pi exactly 1.3.0**: richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
+A Markdown renderer for **Pi exactly 1.3.0 or 1.4.0** (1.4.0 support is unreleased; the published 0.0.7 tag still requires 1.3.0): richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved.
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
 
@@ -220,7 +220,7 @@ npm --prefix Pi/pi-metrics run typecheck
 
 Host-dependent tests skip when Pi is missing; actual fullscreen/regular terminal tests also need tmux on macOS/Linux. Use `npm --prefix Pi/pi-metrics run test:cli` for the isolated install/uninstall, JSON, reload and terminal checks alone. Type checking requires the Pi SDK and an existing TypeScript compiler. The [test instructions](Pi/pi-metrics/README.md#development-and-tests) cover `PI_SDK_PATH`, `PI_TSC_PATH`, verified local results and remaining desktop-terminal/provider validation.
 
-Rich Markdown's full suite requires macOS/Linux and Pi SDK/TUI exactly 1.3.0; required host fixtures fail rather than skip. No paid models or personal settings are used:
+Rich Markdown's full suite requires macOS/Linux and a matching Pi SDK/TUI pair at exactly 1.3.0 or 1.4.0; required host fixtures fail rather than skip. No paid models or personal settings are used:
 
 ```sh
 cd Pi/rich-markdown

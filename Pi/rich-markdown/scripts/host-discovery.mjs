@@ -4,10 +4,11 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PI_VERSION = '1.3.0';
+import { PI_COMPATIBILITY, supportsPi } from '../src/compatibility.ts';
+export { PI_VERSION } from '../src/compatibility.ts';
 const SDK = '@earendil-works/pi-coding-agent';
 const TUI = '@earendil-works/pi-tui';
-const hostHelp = `Install Pi ${PI_VERSION} and set PI_SDK_PATH to that installation's ${SDK}/dist/index.js. Required host tests are not skipped.`;
+const hostHelp = `Install Pi ${PI_COMPATIBILITY} and set PI_SDK_PATH to that installation's ${SDK}/dist/index.js. Required host tests are not skipped.`;
 
 function inputPath(value, home) {
   if (value instanceof URL || value.startsWith('file:')) return fileURLToPath(value);
@@ -80,7 +81,7 @@ function sdkEntry({ env, home, from }) {
   return entry;
 }
 
-function inspectPackage(entry, name) {
+function inspectPackage(entry, name, expectedVersion) {
   const path = requireFile(entry);
   if (basename(path) !== 'index.js' || basename(dirname(path)) !== 'dist') {
     throw new Error(`Expected ${name}/dist/index.js, received ${path}`);
@@ -88,21 +89,21 @@ function inspectPackage(entry, name) {
   const manifestPath = join(dirname(dirname(path)), 'package.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   if (manifest.name !== name) throw new Error(`Expected package ${name} at ${manifestPath}, found ${manifest.name}`);
-  if (manifest.version !== PI_VERSION) {
-    throw new Error(`Expected ${name} exactly ${PI_VERSION}, found ${manifest.version} at ${manifestPath}`);
+  if (!supportsPi(manifest.version) || expectedVersion && manifest.version !== expectedVersion) {
+    throw new Error(`Expected ${name} exactly ${expectedVersion ?? PI_COMPATIBILITY}, found ${manifest.version} at ${manifestPath}`);
   }
-  return path;
+  return { path, version: manifest.version };
 }
 
 /** Resolve paths only: importing this helper never loads Pi or personal settings. */
 export function discoverHost({ env = process.env, home = homedir(), from = import.meta.url } = {}) {
   try {
-    const sdkPath = inspectPackage(sdkEntry({ env, home, from }), SDK);
+    const { path: sdkPath, version } = inspectPackage(sdkEntry({ env, home, from }), SDK);
     // Resolve from the real SDK path so pnpm stores and linked installs use the
     // SDK's own TUI, not a second copy in the extension's dependency tree.
     const tuiEntry = packageEntry(sdkPath, TUI);
     if (!tuiEntry) throw new Error(`Cannot resolve ${TUI} from the Pi SDK at ${sdkPath}`);
-    const tuiPath = inspectPackage(tuiEntry, TUI);
+    const { path: tuiPath } = inspectPackage(tuiEntry, TUI, version);
     return { sdkPath, tuiPath };
   } catch (error) {
     throw new Error(`${error.message}\n${hostHelp}`, { cause: error });

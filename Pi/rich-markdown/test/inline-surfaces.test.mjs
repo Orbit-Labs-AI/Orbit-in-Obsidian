@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { tui, sdk, sdkFile } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion } from './host.mjs';
 import { renderedCells } from './terminal.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { createTranslationCard } from './translator.mjs';
@@ -55,7 +55,7 @@ function fixture(t, beforeInstall) {
   t.after(() => { adapter?.dispose(); chalk.level = oldLevel; tui.setCapabilities(oldCaps); });
   beforeInstall?.();
   const state = { enabled: true };
-  adapter = installAdapter(tui, '1.3.0', {
+  adapter = installAdapter(tui, piVersion, {
     enabled: () => state.enabled, images: () => false, foreground: () => '#eeeeee', math() {},
     warn: () => assert.fail('Unexpected renderer fallback'),
   });
@@ -162,10 +162,12 @@ test('historical Chinese translation labels recover bold without rewriting recor
   const translated = '**语法说明： **删除线使用 `~~strike~~`。\n\n' +
     '**已验证： **TypeScript 检查通过。\n\n**说明：**紧跟正文。\n\n' +
     '示例：`**bold**`、`__strong__` 和 `****nested bold****`。';
-  let historical, originalTokens;
+  let historical, originalTokens, nativeOutput;
   const { adapter } = fixture(t, () => {
     historical = new tui.Markdown(translated, 0, 0, sdk.getMarkdownTheme());
-    assert.match(plain(historical.render(80)), /\*\*语法说明： \*\*/);
+    nativeOutput = plain(historical.render(80));
+    // Pi 1.4.0 handles the CJK-only label natively; this mixed label still needs recovery.
+    assert.match(nativeOutput, /\*\*已验证： \*\*/);
     originalTokens = historical.cachedTokens.deref();
   });
   const tokenSnapshot = JSON.stringify(originalTokens);
@@ -206,7 +208,7 @@ test('historical Chinese translation labels recover bold without rewriting recor
   }
   assert.equal(JSON.stringify(record), saved);
   adapter.dispose();
-  assert.match(plain(historical.render(80)), /\*\*语法说明： \*\*/, 'disabling the display repair returns native grammar');
+  assert.equal(plain(historical.render(80)), nativeOutput, 'disabling the display repair returns this host\'s native grammar');
 });
 
 test('CJK recovery leaves actual native code, escapes, math, HTML, URL labels, and Text logs literal', async t => {
@@ -237,7 +239,7 @@ test('CJK recovery leaves actual native code, escapes, math, HTML, URL labels, a
   const component = markdown('**说明：**正文');
   for (const enabled of [true, false, true]) {
     state.enabled = enabled; adapter.invalidate();
-    assert.equal(plain(component.render(40)).trim(), enabled ? '说明：正文' : '**说明：**正文');
+    assert.equal(plain(component.render(40)).trim(), enabled || piVersion === '1.4.0' ? '说明：正文' : '**说明：**正文');
   }
 });
 

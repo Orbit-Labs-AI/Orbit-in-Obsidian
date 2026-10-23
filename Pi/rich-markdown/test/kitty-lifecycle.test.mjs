@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { KittyTransport } from '../src/kitty.ts';
 import { installAdapter } from '../src/adapter.ts';
 import { typesetCells } from '../src/math-worker.mjs';
-import { tui, plainTheme } from './host.mjs';
+import { tui, piVersion, plainTheme } from './host.mjs';
 import { terminal as emulator, writeTerminal } from './terminal.mjs';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -83,7 +83,7 @@ for (const fullscreen of [false, true]) test(`real ${fullscreen ? 'fullscreen' :
   const terminal = new Terminal();
   const originalWrite = terminal.write;
   const host = fullscreen ? new tui.TuiAltScreen(terminal, false, tmpdir()) : new tui.TuiMainScreen(terminal, false, tmpdir());
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => true, placeholders: () => true,
     foreground: () => '#eeeeee', surface: () => host.mode,
     math: request => typesetCells({ ...request, ...request.cells }),

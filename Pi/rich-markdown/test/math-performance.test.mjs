@@ -69,7 +69,7 @@ test('construction is lazy, prewarming is explicit/idempotent, and status measur
 });
 
 test('closed streaming inline/display formulas asynchronously upgrade without blocking append-only prose', async t => {
-  const { tui, plainTheme } = await import('./host.mjs');
+  const { tui, piVersion, plainTheme } = await import('./host.mjs');
   const { installAdapter } = await import('../src/adapter.ts');
   const oldCaps = tui.getCapabilities();
   const oldCell = tui.getCellDimensions();
@@ -78,7 +78,7 @@ test('closed streaming inline/display formulas asynchronously upgrade without bl
   const writes = [];
   let changes = 0;
   const cache = cacheFor(t, () => changes++);
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => true, placeholders: () => true,
     foreground: () => '#dddddd', math: input => cache.get(input), sequence: value => writes.push(value),
     warn: () => assert.fail('Unexpected host incompatibility'),

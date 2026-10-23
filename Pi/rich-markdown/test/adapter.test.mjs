@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { stripVTControlCharacters as strip } from 'node:util';
-import { tui, plainTheme, styledTheme } from './host.mjs';
+import { tui, piVersion, plainTheme, styledTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { typeset } from '../src/math-worker.mjs';
 import { MathCache } from '../src/math-cache.ts';
@@ -17,7 +17,7 @@ function fixture(t, overrides = {}) {
   tui.setCapabilities({ images: null, trueColor: true, hyperlinks: false });
   tui.setCellDimensions({ widthPx: 8, heightPx: 16 });
   const state = { enabled: true, images: true, requests: [], warning: 0 };
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => state.enabled,
     images: () => state.images,
     // Exercise native image rows regardless of inherited Ghostty/Kitty metadata.
@@ -347,9 +347,37 @@ test('unsupported display breaks retain native rows and hidden row sizes retain 
   assert.equal(component.text, '$$' + source + '$$');
 });
 
+if (piVersion === '1.4.0') {
+  test('Pi 1.4.0 native CJK emphasis composes with label recovery without changing source', t => {
+    const { markdown } = fixture(t);
+    for (const source of ['中文**加粗**中文', '**说明：**正文', '**说明： **正文']) {
+      const component = markdown(source, { theme: styledTheme });
+      const rows = component.render(60);
+      assert.ok(rows.some(line => line.includes('\x1b[1m')), source);
+      assert.equal(text(rows).trim(), source.replaceAll('**', ''));
+      assert.equal(component.text, source);
+    }
+  });
+
+  test('Pi 1.4.0 unclosed display math cannot swallow a subsequent table', t => {
+    const { markdown, state } = fixture(t);
+    const source = '$$\\frac{1}{2}\n\n| Header | Value |\n| --- | --- |\n| kept | 42 |';
+    const component = markdown(source, { context: { isStreaming: true } });
+    const output = text(component.render(60));
+    assert.match(output, /Header/);
+    assert.match(output, /kept/);
+    assert.match(output, /42/);
+    assert.match(output, /╭─.*┬─.*╮/);
+    assert.equal(state.requests.length, 0, 'incomplete math never queues an image');
+    assert.equal(component.text, source);
+  });
+}
+
 test('unknown versions and duplicate adapters fail closed', t => {
   const options = { enabled: () => true, images: () => false, foreground: () => '#ffffff', math() {}, warn() {} };
-  assert.throws(() => installAdapter(tui, '9.9.9', options), /Native rendering retained/);
+  for (const version of ['1.2.0', '1.3.1', '1.4.1', '1.4.0-dev', '1.4.0+local', '9.9.9']) {
+    assert.throws(() => installAdapter(tui, version, options), /Native rendering retained/);
+  }
   fixture(t);
-  assert.throws(() => installAdapter(tui, '1.3.0', options), /Another renderer/);
+  assert.throws(() => installAdapter(tui, piVersion, options), /Another renderer/);
 });

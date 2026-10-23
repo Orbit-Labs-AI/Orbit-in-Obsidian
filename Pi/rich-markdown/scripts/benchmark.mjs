@@ -21,7 +21,7 @@ const cache = new MathCache(() => {
     if (lines.some(line => line.includes('\u{10eeee}'))) resolveReady?.(performance.now() - started);
   }, 32);
 });
-adapter = installAdapter(tui, '1.3.0', {
+adapter = installAdapter(tui, sdk.VERSION, {
   enabled: () => true, images: () => true, placeholders: () => true,
   foreground: () => '#dddddd', math: request => cache.get(request), sequence() {},
   warn: () => { throw new Error('Unexpected fallback'); },
