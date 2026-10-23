@@ -9,7 +9,7 @@ import { parseDraft, createDraftPreview } from '../src/draft.ts';
 import { installAdapter } from '../src/adapter.ts';
 import { typesetCells } from '../src/math-worker.mjs';
 import { Resvg } from '@resvg/resvg-js';
-import { tui, sdk, sdkFile, plainTheme, styledTheme } from './host.mjs';
+import { tui, sdk, sdkFile, piVersion, plainTheme, styledTheme } from './host.mjs';
 const themes = await import(sdkFile('modes/interactive/theme/theme.js').href);
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -81,7 +81,7 @@ function preview(t, { host, cwd = tmpdir(), kitty = false } = {}) {
   host ??= { terminal, mode: 'regular', requestRender() {} };
   let source = '', enabled = true, showImages = true, renders = 0, confirmations = 0;
   const requests = [];
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => kitty, placeholders: () => kitty,
     foreground: () => '#eeeeee', math: request => typesetCells({ ...request, ...request.cells }),
     draftMath: request => { requests.push(request); return typesetCells({ ...request, ...request.cells }); },
@@ -231,7 +231,8 @@ test('iTerm2 actual encoded aspect ratio stays within the draft image reservatio
   }
 });
 
-test('clearing the draft cancels the actual Pi confirmation selector and restores editor focus', async t => {
+for (const stacked of piVersion === '1.4.0' ? ['none', 'below', 'above'] : ['none']) {
+test(`clearing the draft cancels real Pi consent with another dialog ${stacked}`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'rich-draft-dialog-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'cwd'));
@@ -241,20 +242,40 @@ test('clearing the draft cancels the actual Pi confirmation selector and restore
   const fixture = preview(t, { cwd: join(root, 'cwd'), host });
   const { InteractiveMode } = await import(sdkFile('modes/interactive/interactive-mode.js').href);
   const mode = Object.create(InteractiveMode.prototype);
-  Object.assign(mode, { ui: host, editor: new tui.Input(), editorContainer: new tui.Container(),
+  Object.assign(mode, { ui: host, editor: new tui.Input(), editorContainer: new tui.Container(), extensionDialogs: [],
     programStatus: { setBlocked() {} }, disposeActiveSelector() {} });
+  mode.editor.setValue('Unsent draft');
+  const otherController = new AbortController();
+  t.after(() => otherController.abort());
+  let otherPromise, otherDialog;
+  const openOther = () => {
+    otherPromise = mode.showExtensionConfirm('Other extension', 'Unrelated consent', { signal: otherController.signal });
+    otherDialog = mode.editorContainer.children[0];
+  };
+  if (stacked === 'below') openOther();
   fixture.ui.confirm = (title, message, options) => mode.showExtensionConfirm(title, message, options);
   fixture.source = '../image.png';
   for (let i = 0; i < 150 && !text(fixture.draft.render(80)).includes('Ctrl+Alt+I'); i++) await pause(20);
   const approval = fixture.draft.approveImages();
   await pause(0);
-  assert.ok(mode.extensionSelector, 'real Pi dialog is visible');
+  const consent = mode.editorContainer.children[0];
+  assert.ok(consent && consent !== mode.editor && consent !== otherDialog, 'real Pi consent is visible');
+  if (stacked === 'above') openOther();
   fixture.source = ''; fixture.draft.render(80);
   await approval;
-  assert.equal(mode.extensionSelector, undefined);
+  assert.ok(!mode.editorContainer.children.includes(consent));
+  if (stacked !== 'none') {
+    assert.deepEqual(mode.editorContainer.children, [otherDialog], 'other consent remains visible');
+    assert.equal(host.getFocusedComponent(), otherDialog);
+    assert.equal(mode.extensionDialogs.length, 1, 'only the cancelled draft consent is removed');
+    otherController.abort();
+    assert.equal(await otherPromise, false, 'the unrelated dialog still settles independently');
+  }
   assert.deepEqual(mode.editorContainer.children, [mode.editor]);
   assert.equal(mode.editor.focused, true);
+  assert.equal(mode.editor.getValue(), 'Unsent draft');
 });
+}
 
 for (const fullscreen of [false, true]) test(`native editing stays intact beside preview in ${fullscreen ? 'fullscreen' : 'regular'} TUI`, async t => {
   const terminal = new Terminal();

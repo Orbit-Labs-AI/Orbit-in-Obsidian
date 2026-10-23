@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { tui, styledTheme } from './host.mjs';
+import { tui, piVersion, styledTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { paintBackground, sampleBackground, restoreBackground } from '../src/background.ts';
 import { renderedCells } from './terminal.mjs';
@@ -22,7 +22,7 @@ function fixture(t) {
   const caps = tui.getCapabilities();
   tui.setCapabilities({ images: null, hyperlinks: true, trueColor: true });
   const state = { enabled: true };
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => state.enabled, images: () => false, foreground: () => '#eeeeee', math: () => undefined,
     background: background([38, 40, 46]), warn: () => assert.fail('Unexpected native fallback'),
   });
@@ -141,7 +141,7 @@ test('an unpatchable surface fails before any prototype is changed', () => {
   const descriptor = Object.getOwnPropertyDescriptor(tui.Text.prototype, 'render');
   Object.defineProperty(tui.Text.prototype, 'render', { ...descriptor, writable: false });
   try {
-    assert.throws(() => installAdapter(tui, '1.3.0', { enabled: () => true }), /API changed/);
+    assert.throws(() => installAdapter(tui, piVersion, { enabled: () => true }), /API changed/);
     assert.equal(tui.Box.prototype.render, box);
     assert.equal(tui.Markdown.prototype.render, markdown);
   } finally { Object.defineProperty(tui.Text.prototype, 'render', descriptor); }

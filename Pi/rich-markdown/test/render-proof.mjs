@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
-import { tui, sdk } from './host.mjs';
+import { tui, sdk, piVersion } from './host.mjs';
 import { renderedCells } from './terminal.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { ThumbnailCache } from '../src/thumbnail-cache.ts';
@@ -40,7 +40,7 @@ let adapter;
 const cache = new ThumbnailCache({ cwd: fileURLToPath(new URL('../', import.meta.url)),
   dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined,
   onChange: () => adapter.invalidate() });
-adapter = installAdapter(tui, '1.3.0', {
+adapter = installAdapter(tui, piVersion, {
   enabled: () => true, images: () => false, foreground: () => '#eeeeee', math: () => undefined,
   thumbnail: (...args) => cache.get(...args), warn: () => { throw new Error('Unexpected native fallback'); },
 });

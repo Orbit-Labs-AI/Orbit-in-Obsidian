@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Rich Markdown (richmd) 0.0.7** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
+**Rich Markdown (richmd) 0.0.8** adds richer Markdown and locally typeset LaTeX to **Pi 1.3.0 and 1.4.0**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
 
 **GitHub release 0.0.7 — 2026-10-19:** live Markdown/LaTeX **inside the input field**, with whole-block source reveal on caret entry and deterministic local typing assistance, plus full-engine Mermaid/image previews and a zoom/pan viewer. Defaults are `input: "rich"`, `assist: true` and `draft: false`; the separate live draft dock, local image cards and compact path labels remain available. This is the first GitHub 0.0.7 release, incorporating and superseding the earlier local candidates recorded in the changelog.
 
@@ -12,7 +12,9 @@ Existing installations never upgrade automatically. Both published 0.0.6 and ear
 
 ## Requirements and installation
 
-Requires **Node.js 22.19+** and **Pi SDK/TUI exactly 1.3.0**. The guarded, reversible adapters use private Markdown and default-editor layout, hit-test and editing helpers; other Pi versions retain native rendering with a warning. Pi supplies its peers: do not install a second SDK/TUI copy. Dependencies are pinned in `package-lock.json`; no build, system TeX or dependency lifecycle scripts are required. Full Mermaid and static WebP rendering additionally require an **already installed Chrome/Chromium** on macOS/Linux. The pinned `puppeteer-core` driver does not download a browser. Fixed application/system locations are checked; set `RICH_MARKDOWN_BROWSER` to an absolute native browser executable for another location. No personal browser profile is opened.
+**Release 0.0.8 adds Pi 1.4.0 support and retains Pi 1.3.0 compatibility.** The unchanged `rich-markdown-v0.0.7` tag supports only Pi 1.3.0. Upgrade published 0.0.7 or any older local candidate by installing the 0.0.8 release into a fresh `--dir` outside Git, replacing only the existing registration, and reloading Pi. Existing installations are not modified automatically; dependencies and preferences are unchanged.
+
+Requires **Node.js 22.19+** and a matching **Pi SDK/TUI pair at exactly 1.3.0 or 1.4.0**. The guarded, reversible adapters use private Markdown and default-editor layout, hit-test and editing helpers; other Pi versions retain native rendering with a warning. Pi supplies its peers: do not install a second SDK/TUI copy. Dependencies are pinned in `package-lock.json`; no build, system TeX or dependency lifecycle scripts are required. Full Mermaid and static WebP rendering additionally require an **already installed Chrome/Chromium** on macOS/Linux. The pinned `puppeteer-core` driver does not download a browser. Fixed application/system locations are checked; set `RICH_MARKDOWN_BROWSER` to an absolute native browser executable for another location. No personal browser profile is opened.
 
 ### Guided installation
 
@@ -28,13 +30,13 @@ For an unpacked standalone archive, run the same commands from its root instead.
 
 The installer detects and explains the plan before asking for approval:
 
-- **Node.js and Pi:** require Node.js 22.19+ and the existing Pi SDK/TUI exactly 1.3.0. Missing/incompatible hosts stop setup; it never installs or upgrades Pi or Node. `PI_SDK_PATH` can select a nonstandard host installation.
+- **Node.js and Pi:** require Node.js 22.19+ and an existing matching Pi SDK/TUI pair at exactly 1.3.0 or 1.4.0. Missing/incompatible hosts stop setup; it never installs or upgrades Pi or Node. `PI_SDK_PATH` can select a nonstandard host installation.
 - **Renderer libraries:** inspect the pinned dependency metadata and native Resvg package. Missing/incompatible dependencies are installed with npm from `package-lock.json`, without lifecycle scripts, development dependencies or duplicate Pi peers. Complete dependencies are reused; a synthetic PNG smoke check must pass before registration. npm must already be available.
 - **Ghostty / Kitty:** inspect executable PATH entries and macOS system/user application bundles. An existing Ghostty **or Kitty**, or evidence of a direct compatible terminal session, skips additional terminal installation. Environment hints are not a graphics test; uncommon application locations may need manual setup.
 - **Optional Ghostty:** on a local Mac with neither terminal found and Homebrew available, offer `brew install --cask ghostty` separately. It repackages the official signed macOS DMG. Homebrew itself is never installed. Missing Homebrew, SSH, Linux distro differences and unsupported platforms receive [official installation guidance](https://ghostty.org/docs/install/binary), not downloaded shell scripts, new repositories or automatic privilege escalation. The plugin installer supports macOS/Linux; native Windows stays manual.
 - **Other Pi plugins:** none are required. MathJax, KaTeX and Resvg are package dependencies, not separate Pi extensions. Competing math renderers are not installed or removed.
 
-Approved installation copies only this package and its license into `<agent-dir>/local/rich-markdown-<version>` by default, outside Git. An identical copy is reused; a different/incomplete source copy is never overwritten. Every bundle path component must be a real directory or regular file, not a symlink into a checkout or elsewhere. Use `--dir` to choose a fresh directory, including when upgrading an earlier local 0.0.7 candidate to the GitHub 0.0.7 release. Broken dependencies in a registered copy are not repaired in place. Only the personal Rich Markdown package entry is added/replaced, preserving object-form resource filters and unrelated settings under Pi's settings lock. Existing settings are backed up with mode `0600` under `<agent-dir>/backups/`. Concurrent changes to this package's registration stop the update. Local `file://` registrations are recognized too. Multiple known personal registrations or a known personal `extensions` entry must be resolved/migrated first; project, command-line, wildcard and automatically discovered extension copies remain your responsibility. Preserved disabled filters stay disabled; review them in `pi config` if needed.
+Approved installation copies only this package and its license into `<agent-dir>/local/rich-markdown-<version>` by default, outside Git. An identical copy is reused; a different/incomplete source copy is never overwritten. Every bundle path component must be a real directory or regular file, not a symlink into a checkout or elsewhere. Use `--dir` to choose a fresh directory, including when upgrading published 0.0.7 or an earlier local candidate to release 0.0.8. Broken dependencies in a registered copy are not repaired in place. Only the personal Rich Markdown package entry is added/replaced, preserving object-form resource filters and unrelated settings under Pi's settings lock. Existing settings are backed up with mode `0600` under `<agent-dir>/backups/`. Concurrent changes to this package's registration stop the update. Local `file://` registrations are recognized too. Multiple known personal registrations or a known personal `extensions` entry must be resolved/migrated first; project, command-line, wildcard and automatically discovered extension copies remain your responsibility. Preserved disabled filters stay disabled; review them in `pi config` if needed.
 
 ```sh
 # Non-interactive: approve only the plugin, not an external terminal.
@@ -49,14 +51,14 @@ Approved installation copies only this package and its license into `<agent-dir>
 
 ### Upgrading from 0.0.6 or a local 0.0.7 snapshot
 
-- **Published 0.0.6:** install the GitHub 0.0.7 source snapshot, not an older local candidate. Keep the 0.0.6 source directory intact for rollback.
-- **Earlier local 0.0.7:** the unchanged version number does not mean the release features and fixes are installed. A different snapshot at the default `rich-markdown-0.0.7` path is deliberately not overwritten; choose an unused `--dir` outside Git, even for this same-version upgrade.
+- **Published 0.0.6 or 0.0.7:** install the GitHub 0.0.8 source snapshot, not an older local candidate. Keep the previous source directory intact until no session uses it and rollback is no longer needed.
+- **Earlier local 0.0.7:** the unchanged version number does not mean the release features and fixes are installed. A different snapshot at the default `rich-markdown-0.0.7` path is deliberately not overwritten; choose an unused `--dir` outside Git for 0.0.8, regardless of the old version label.
 
 Use the release source's `Pi/rich-markdown` directory (or the standalone archive root). Review the read-only plan, then explicitly approve installation into the **same fresh destination**. If the example destination already exists, choose another; never target the active copy or run dependency repair in it.
 
 ```sh
-./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.7-release"
-./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.7-release" --without-ghostty
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.8-release"
+./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.8-release" --without-ghostty
 ```
 
 The approved installer verifies the new copy before replacing only the recognized personal Rich Markdown registration, preserving unrelated settings and resource filters. Resolve duplicate/legacy registrations first; do not add a second `pi install` entry for another path or load two copies. Keep the old copy for rollback, then `/reload` or restart Pi to activate the new registration. No automatic upgrade, active-copy overwrite or npm publication occurs.
@@ -77,18 +79,18 @@ For a **first installation**, install a tagged snapshot in a fresh stable direct
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.7"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.8"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.7^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.8^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.7 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
-  git show rich-markdown-v0.0.7:LICENSE > "$install_dir/LICENSE"
+  git archive rich-markdown-v0.0.8 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git show rich-markdown-v0.0.8:LICENSE > "$install_dir/LICENSE"
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
 ```
 
-The tag-based example requires the published `rich-markdown-v0.0.7` tag. Earlier local candidates also identified themselves as 0.0.7, but are not this GitHub release; do not reuse their source directories. Test development snapshots in a fresh directory, never over an active copy.
+The tag-based example requires the published `rich-markdown-v0.0.8` tag. Earlier local candidates identified themselves as 0.0.7, but are not the final 0.0.7 release or this 0.0.8 release; do not reuse their source directories. Test development snapshots in a fresh directory, never over an active copy.
 
 `pi install` registers a personal local package; it does not publish anything. **When upgrading, replace only the existing Rich Markdown package entry after testing the new copy. Never register two copies, overwrite the whole settings file, or overwrite the active source directory.** Keep the old copy for rollback. Run `/reload` or restart Pi to activate the new registration. No npm release is published.
 
@@ -140,7 +142,7 @@ The tag-based example requires the published `rich-markdown-v0.0.7` tag. Earlier
 - `prompt on|off`: controls the one stable LaTeX guideline added to interactive TUI turns. It requests `$...$` inline and `$$...$$` display syntax. It cannot force provider compliance and never rewrites an existing answer. Code, currency and literal symbols are not guessed into formulas.
 - `clear-images`: frees owned Kitty images and visual caches, then renders current content again; useful after an external terminal-side clear or a failed image snapshot.
 
-Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`). Release 0.0.7 defaults are `enabled: true`, `math: "auto"`, `prompt: true`, `input: "rich"`, `assist: true` and **`draft: false`**. An explicitly saved `draft` boolean is respected, including an existing `true`; a missing `draft` now defaults to `false`. Missing `input` and `assist` default to rich input and enabled assistance. Rich input/assistance require the compatible default editor; source mode, custom editors and an off/unavailable renderer retain native input. The dock remains independent and can accompany either input view. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected; closed input/dock Mermaid fences can now render, while entering their source block still reveals editable code. RPC, JSON and print mode get no input assistance, draft views, rendering hooks or prompt guideline.
+Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`). Release 0.0.8 retains the 0.0.7 defaults: `enabled: true`, `math: "auto"`, `prompt: true`, `input: "rich"`, `assist: true` and **`draft: false`**. An explicitly saved `draft` boolean is respected, including an existing `true`; a missing `draft` now defaults to `false`. Missing `input` and `assist` default to rich input and enabled assistance. Rich input/assistance require the compatible default editor; source mode, custom editors and an off/unavailable renderer retain native input. The dock remains independent and can accompany either input view. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected; closed input/dock Mermaid fences can now render, while entering their source block still reveals editable code. RPC, JSON and print mode get no input assistance, draft views, rendering hooks or prompt guideline.
 
 ### Reading the status screen
 
@@ -177,7 +179,7 @@ With `input: "rich"`, formatted Markdown and completed LaTeX appear **inside Pi'
 - Complete LaTeX follows `math auto|text`: supported direct Ghostty/Kitty paths use separately owned Kitty placeholder placements, with structural text/source elsewhere. Input placements are independent of dock/transcript placements; rendering a dock cannot delete an input formula.
 - The field retains Pi's native cursor-following viewport: its visible-row limit is **30% of terminal height, with a minimum limit of five rows**, not the dock's 18-row/35% bounds. Projection is bounded to **16,384 source characters, 128 blocks and 256 rendered rows per block**. Oversized documents or unsuitable blocks retain editable/submittable source rather than a truncated source replacement.
 
-The adapter keeps the **same native `CustomEditor` instance**. Guarded Pi 1.3.0 layout, hit-test and private editing-method wrappers do not replace the editor factory or swap projected text into live state. Pi retains its paste registry/expansion, undo, history, application/extension shortcuts and cursor/IME marker. Rendering never rewrites source or submission; Pi submits source, not rendered rows, under its native paste/submission rules. Only the explicit local typing assistance below edits draft text. Native autocomplete temporarily retains source rendering and typing. Custom editors and competing/incompatible overrides retain native input; an optional dock can still be used above them. Physical-terminal and IME behavior remain unverified.
+The adapter keeps the **same native `CustomEditor` instance**. Guarded Pi 1.3.0/1.4.0 layout, hit-test and private editing-method wrappers do not replace the editor factory or swap projected text into live state. Pi retains its paste registry/expansion, undo, history, application/extension shortcuts and cursor/IME marker. Rendering never rewrites source or submission; Pi submits source, not rendered rows, under its native paste/submission rules. Only the explicit local typing assistance below edits draft text. Native autocomplete temporarily retains source rendering and typing. Custom editors and competing/incompatible overrides retain native input; an optional dock can still be used above them. Physical-terminal and IME behavior remain unverified.
 
 ### Local typing assistance
 
@@ -252,7 +254,7 @@ Complete diagrams fit **both width and height**, preserving their entire drawing
 | Ctrl+wheel; two-finger scrolling when forwarded | Pointer-anchored zoom |
 | Wheel / Shift+wheel; left drag | Vertical / horizontal pan; drag to pan |
 
-Pointer controls require **Pi fullscreen mode** and terminal event forwarding. Regular mode retains keyboard controls. Pi 1.3.0 exposes **no native trackpad pinch gesture**; a terminal may instead use pinch to change its font. Direct Ghostty/Kitty provide pixel previews; other paths, including this viewer in iTerm2, use a labeled ANSI preview of at most 64 columns × 20 rows. ANSI is not equivalent to readable full-resolution graphics. Pi's image preference is authoritative.
+Pointer controls require **Pi fullscreen mode** and terminal event forwarding. Regular mode retains keyboard controls. Pi 1.3.0/1.4.0 expose **no native trackpad pinch gesture**; a terminal may instead use pinch to change its font. Direct Ghostty/Kitty provide pixel previews; other paths, including this viewer in iTerm2, use a labeled ANSI preview of at most 64 columns × 20 rows. ANSI is not equivalent to readable full-resolution graphics. Pi's image preference is authoritative.
 
 Standalone transcript images can render from local files inside cwd or bounded embedded raster data; remote images and inline prose images remain references. Draft cards retain their existing exact-file consent. The explicit viewer can request fresh, invocation-local consent for a selected outside file; it never approves a directory or uploads an attachment. Remote TUI images are not fetched—use the separately confirmed browser preview. PNG/JPEG/GIF work without Chrome, GIF uses its first frame, static WebP requires Chrome, and animated APNG/WebP are rejected.
 
@@ -313,7 +315,9 @@ bash -n install.sh
 node --check scripts/install.mjs
 ```
 
-The full suite requires macOS/Linux, Pi SDK/TUI exactly 1.3.0 and the repository Translator card. Real-browser visual tests also need installed Chrome/Chromium; they explicitly skip when it is absent, which is not a browser-verification pass. `RICH_MARKDOWN_BROWSER` selects a nonstandard executable. Host discovery does not depend on the author's home directory. Set `PI_SDK_PATH` to the desired SDK's `dist/index.js`; TUI resolves from that same installation. A standalone copy needs `PI_TRANSLATOR_CARD_PATH` pointing to Translator's `pi/card.mjs`. Missing dependencies **fail**, not silently skip. Type checking resolves declarations in memory, without generated host files. Native Windows full-suite execution is unsupported; its no-filesystem fallback is tested with mocks, never a real network share.
+The full suite requires macOS/Linux, a matching Pi SDK/TUI pair at exactly 1.3.0 or 1.4.0 and the repository Translator card. Run it once for each supported host using `PI_SDK_PATH`; tests and benchmarks pass the actual loaded SDK version to the compatibility guards. Unknown versions (including other patch, prerelease and build-suffixed versions) and mismatched SDK/TUI pairs are rejected. Real-browser visual tests also need installed Chrome/Chromium; they explicitly skip when it is absent, which is not a browser-verification pass. `RICH_MARKDOWN_BROWSER` selects a nonstandard executable. Host discovery does not depend on the author's home directory. Set `PI_SDK_PATH` to the desired SDK's `dist/index.js`; TUI resolves from that same installation. A standalone copy needs `PI_TRANSLATOR_CARD_PATH` pointing to Translator's `pi/card.mjs`. Missing dependencies **fail**, not silently skip. Type checking resolves declarations in memory, without generated host files. Native Windows full-suite execution is unsupported; its no-filesystem fallback is tested with mocks, never a real network share.
+
+**Pi compatibility verification (2026-10-22, macOS, Node.js 26.12.0):** the updated source passed `npm run check` and `npm test` with **688 tests, zero skips on Pi 1.4.0**, and **684 tests, zero skips on Pi 1.3.0**, each selected explicitly with `PI_SDK_PATH`. The four additional 1.4.0 cases cover native CJK emphasis, incomplete-math/table parsing and cancellation with another real Pi dialog above/below draft consent. Locked dependency installation, `npm audit --omit=dev` (zero vulnerabilities), shell syntax and installer syntax checks passed. These are local synthetic/host checks, not physical-terminal or Linux acceptance.
 
 The draft regressions cover literal source/code and incomplete math, path parsing, commands/defaults, empty/submitted/off cleanup, stale-result rejection, exact-file consent/revocation, symlink/metadata races, serial deadlines and size/pixel limits. `test/editor.test.mjs` and `test/editor-assist.test.mjs` cover in-field whole-block rendering/reveal, cursor/mouse navigation, native paste/undo/submission and shortcuts, Unicode widths, custom-editor/autocomplete fallback, independent graphics placements, reversible hooks, list/task/quote continuation, owned pairs and unambiguous math completions. These describe regression scope, not a final test-run result. Final release verification requires measured post-fix checks; earlier measurements in the changelog's local-candidate history apply only to those snapshots, not to the final release.
 

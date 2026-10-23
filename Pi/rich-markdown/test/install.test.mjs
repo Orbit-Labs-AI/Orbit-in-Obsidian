@@ -13,6 +13,8 @@ import {
   registerPackage, richRegistrations, supportedNode,
 } from '../scripts/install.mjs';
 
+import { PI_VERSION, SUPPORTED_PI_VERSIONS } from '../src/compatibility.ts';
+
 const NAME = 'fhgs-pi-rich-markdown';
 const VERSION = '0.0.5';
 const NPM_ARGS = ['ci', '--omit=dev', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund'];
@@ -90,6 +92,7 @@ function fixture(t) {
   };
   for (const [name, content] of Object.entries(source)) write(join(root, name), content);
   write(sdkPath, 'throw new Error("A test must not import the dummy SDK");\n');
+  writeJSON(join(dirname(sdkPath), '../package.json'), { name: '@earendil-works/pi-coding-agent', version: PI_VERSION });
   write(join(dirname(sdkPath), 'core/settings-manager.js'), 'throw new Error("Use injected storage");\n');
   const available = {
     platform: 'darwin', terminals: [], usingCapableTerminal: false, brew,
@@ -362,7 +365,19 @@ for (const kind of ['directory', 'worktree marker']) {
   });
 }
 
-for (const message of ['Pi SDK not found', 'Expected Pi SDK/TUI exactly 1.3.0']) {
+for (const version of SUPPORTED_PI_VERSIONS) {
+  test(`read-only installer reports the selected Pi ${version}, not the preferred version`, async t => {
+    const f = fixture(t);
+    writeJSON(join(dirname(f.sdkPath), '../package.json'), { name: '@earendil-works/pi-coding-agent', version });
+    const before = snapshot(f.base);
+    assert.deepEqual(await install({ check: true, directory: f.target }, f.dependencies), { status: 'checked' });
+    assert.ok(f.calls.log.some(line => line.includes(`Pi SDK/TUI ${version} detected.`)));
+    assert.deepEqual(snapshot(f.base), before);
+    assert.deepEqual(f.calls.run, []);
+  });
+}
+
+for (const message of ['Pi SDK not found', 'Expected Pi SDK/TUI exactly 1.3.0 or 1.4.0']) {
   test(`host refusal (${message}) cannot install or register anything`, async t => {
     const f = fixture(t);
     f.dependencies.host = () => { throw new Error(message); };

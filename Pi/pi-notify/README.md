@@ -20,17 +20,21 @@ the Python CLI or depend on Pi, Obsidian or Electron APIs.
 - CLI: macOS 12+, Python 3.10+, standard library only. Uses the fixed system paths
   `/usr/bin/osascript` and, only for `--sound`, `/usr/bin/afplay`.
 - Pi adapter: the CLI on `PATH` and Pi's `agent_settled`, `ctx.hasUI` and `ctx.mode`
-  APIs, checked against the Pi 1.3.0 documentation/types.
+  APIs. Pi 1.4.0 compatibility is verified with the real extension loader/runner;
+  the earlier Pi 1.3.0 documentation/type review remains historical evidence.
 - Shared module: a desktop host that supplies a public Web `Notification`
   constructor, static `permission`, and (for explicit permission requests) the
   modern Promise-based `requestPermission()` method. No runtime dependencies.
 - JavaScript tests: Node.js 22.19+. No dependency installation or Pi SDK is needed
-  to run the offline suites. CLI `--dry-run` also works on non-macOS hosts.
+  to run the default offline suites. The separate `test:host` suite requires an
+  installed Pi 1.4.0 SDK. CLI `--dry-run` also works on non-macOS hosts.
 
 ## Install and upgrade
 
-Use a reviewed stable copy outside a checkout whose tool branches change. From
-that copy's repository root:
+Release **0.0.5** (`pi-notify-v0.0.5`) verifies the existing runtime on Pi 1.4.0;
+notification behavior and settings are unchanged. Use that tagged source as a
+reviewed stable copy outside a checkout whose tool branches change. From that
+copy's repository root:
 
 ```sh
 ln -s "$PWD/Pi/pi-notify/pi_notify.py" /usr/local/bin/pi-notify
@@ -236,9 +240,28 @@ TypeScript example with stubbed execution and cover explicit banner arguments,
 suppression and diagnostics. Module tests inject fake constructors and cover
 permissions, bounded Unicode text, errors, clicks and disposal without host APIs.
 
+For the additional Pi 1.4.0 compatibility suite, select the SDK explicitly:
+
+```sh
+PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" npm run test:host
+```
+
+This loads the actual adapter through Pi's real loader and event runner in a
+temporary profile, with synthetic settlement events and stubbed CLI execution.
+It covers TUI/RPC, headless/no-UI and aborted suppression, child markers, bounded
+failure warnings, asynchronous completion, real context invalidation and a fresh
+replacement runtime. Missing or non-1.4.0 SDKs fail rather than skip; the default
+`npm test` remains SDK-independent. It does not exercise a complete agent run,
+a real subagent launcher or desktop notification delivery.
+
+**Local verification (2026-10-23, macOS, Node.js 26.12.0):** `npm test` passed
+24 Python CLI, 21 extension and 27 shared-module tests; `npm run test:host` passed
+8 additional Pi 1.4.0 checks. Zero skips; no runtime adapter change was needed.
+
 No test sends real notifications, opens a dialog, plays sound, rings a terminal
-bell, installs a plugin or calls a model. These are protocol/unit checks, not live
-Pi/subagent/Obsidian or macOS/Windows delivery/placement verification. Older dialog
+bell, installs a plugin or calls a model. The default suites are protocol/unit
+checks; the additional host suite verifies loader/runner contracts, not
+Pi/subagent/Obsidian or macOS/Windows delivery/placement. Older dialog
 behavior had a manual macOS 14/Python 3.15 check; that is not evidence for the new
 banner default or shared module.
 

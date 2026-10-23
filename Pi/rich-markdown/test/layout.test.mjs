@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { stripVTControlCharacters as strip } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { tui, plainTheme, styledTheme, sdkFile } from './host.mjs';
+import { tui, piVersion, plainTheme, styledTheme, sdkFile } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { literalLines } from '../src/layout.ts';
 import { DEMO } from '../src/demo.ts';
@@ -11,7 +11,7 @@ import { DEMO } from '../src/demo.ts';
 function fixture(t) {
   const old = tui.getCapabilities();
   tui.setCapabilities({ images: null, hyperlinks: false, trueColor: true });
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => false, foreground: () => '#fff',
     resolveLink: href => pathToFileURL(join('/synthetic-project', decodeURIComponent(href))).href,
     math: () => assert.fail('No image requests expected'), warn: () => assert.fail('Unexpected native fallback'),

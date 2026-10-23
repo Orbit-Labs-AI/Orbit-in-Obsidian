@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { tui, plainTheme } from './host.mjs';
+import { tui, piVersion, plainTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
 import { MathCache } from '../src/math-cache.ts';
 
@@ -18,7 +18,7 @@ test('a static transcript exceeding the image cache settles without repaint/evic
     paint();
     if (cache.status().pending === 0) resolveDone();
   });
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => true, foreground: () => '#ffffff',
     math: request => cache.get(request), warn: () => rejectDone(new Error('Unexpected native fallback')),
   });

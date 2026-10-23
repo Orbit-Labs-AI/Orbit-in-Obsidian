@@ -8,7 +8,7 @@ import { editorBlocks } from '../src/editor-document.ts';
 import { createDraftPreview } from '../src/draft.ts';
 import { installAdapter } from '../src/adapter.ts';
 import { typesetCells } from '../src/math-worker.mjs';
-import { sdk, sdkFile, tui, styledTheme, plainTheme } from './host.mjs';
+import { sdk, sdkFile, tui, piVersion, styledTheme, plainTheme } from './host.mjs';
 const { KeybindingsManager } = await import(sdkFile('core/keybindings.js').href);
 const themes = await import(sdkFile('modes/interactive/theme/theme.js').href);
 const editorTheme = { borderColor: text => text, selectList: Object.fromEntries(
@@ -33,7 +33,7 @@ function fixture(t, { kitty = false, cwd = tmpdir(), host } = {}) {
   let preview, rich;
   const editor = new sdk.CustomEditor(host, editorTheme, new KeybindingsManager());
   editor.focused = true;
-  const adapter = installAdapter(tui, '1.3.0', {
+  const adapter = installAdapter(tui, piVersion, {
     enabled: () => true, images: () => kitty, placeholders: () => kitty, foreground: () => '#eeeeee',
     math: request => typesetCells({ ...request, ...request.cells }),
     draftMath: request => typesetCells({ ...request, ...request.cells }),
@@ -41,7 +41,7 @@ function fixture(t, { kitty = false, cwd = tmpdir(), host } = {}) {
   });
   adapter.attachTerminal(terminal);
   const oldLayout = sdk.CustomEditor.prototype.layoutText, oldInput = tui.Editor.prototype.handleInput;
-  rich = installRichInput(sdk.CustomEditor, tui, '1.3.0', {
+  rich = installRichInput(sdk.CustomEditor, tui, piVersion, {
     enabled: () => enabled, assist: () => assist, nativeEditor: () => nativeEditor,
     begin: value => adapter.beginInput(value), render: (source, width) => preview.renderInput(source, width),
     clear: () => adapter.clearInput(), invalidate: () => preview?.invalidate(),
@@ -288,9 +288,11 @@ test('unsupported/private override shapes fail closed; later owners and retained
   const oldInput = tui.Editor.prototype.handleInput;
   const options = { enabled: () => true, assist: () => true, nativeEditor: () => true,
     begin() {}, render: () => [], clear() {}, invalidate() {} };
-  assert.equal(installRichInput(sdk.CustomEditor, tui, '1.3.1', options).ready, false);
+  for (const version of ['1.3.1', '1.4.1', '1.4.0-dev', '1.4.0+local']) {
+    assert.equal(installRichInput(sdk.CustomEditor, tui, version, options).ready, false);
+  }
   const f = fixture(t);
-  assert.equal(installRichInput(sdk.CustomEditor, tui, '1.3.0', options).ready, false, 'no duplicate layout owner');
+  assert.equal(installRichInput(sdk.CustomEditor, tui, piVersion, options).ready, false, 'no duplicate layout owner');
   const heldLayout = sdk.CustomEditor.prototype.layoutText, heldInput = tui.Editor.prototype.handleInput;
   const laterLayout = function (width) { return heldLayout.call(this, width); };
   const laterInput = function (data) { return heldInput.call(this, data); };
