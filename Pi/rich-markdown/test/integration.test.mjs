@@ -17,7 +17,7 @@ const { KeybindingsManager } = await import(sdkFile('core/keybindings.js').href)
 test('actual Pi extension loading, assistant/user rendering, commands, reload, and JSON isolation', async t => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.0.7');
+  assert.equal(manifest.version, '0.0.8');
   assert.equal(lock.version, manifest.version);
   assert.equal(lock.packages[''].version, manifest.version);
   const temp = await mkdtemp(join(tmpdir(), 'pi-rich-markdown-test-'));
