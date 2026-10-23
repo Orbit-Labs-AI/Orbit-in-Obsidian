@@ -52,7 +52,7 @@ reusing Node's native ESM cache. Host SDK/TUI imports keep their shared identity
 
 **`/translator` is the only translation slash command.** With no arguments in the TUI, it opens a compact native panel: **Input**, **Instruction**, **Output**, **Model** and **Thinking**. The default view is nine lines: a short heading, five controls and one keyboard hint. ON/OFF badges distinguish the switches; the model resolves inline, and thinking shows an arrow only when the effective level differs (for example, `max → high` or `medium → off`). Locks and unavailable models remain visible without expanding help.
 
-Use **↑/↓** to move, **Enter/Space** to change, and **Esc** to close; changes apply immediately. Press **?** to show or hide the selected setting's explanation, including the reason for a thinking difference. Full details also remain available through `/translator status`. The panel uses Pi's `SettingsList`, with a searchable `SelectList`/`Input` model picker offering **Follow session** and available registry models. Inside the picker, `?` is ordinary search text and **Esc** goes back. Closing the panel restores editor focus without changing the draft.
+Use **↑/↓** to move, **Enter/Space** to change, and **Esc** to close; changes apply immediately. Press **?** to show or hide the selected setting's explanation, including the reason for a thinking difference. Full details also remain available through `/translator status`. The panel uses Pi's `SettingsList`, with a searchable `SelectList`/`Input` model picker offering **Follow session** and available registry models. Inside the picker, `?` is ordinary search text and **Esc** goes back. Closing the panel leaves the draft unchanged. On Pi 1.4.0 it restores the previous dialog, or the editor when no dialog remains; invalidating a hidden panel leaves the dialog above it focused. Pi's full `/reload` still resets all extension UI as usual.
 
 ```text
 /translator
@@ -96,7 +96,7 @@ Existing branch overrides still win. See [all default commands](../README.md#def
 
 ## Subagents
 
-Subagent support uses the **Pi 1.3.0 public API**, verified with that SDK. It recognizes the tool named **`subagent`** with the parameter/result contract of Pi's shipped subagent example, also used by the inspected workbench adapter. It does not install, replace or launch a subagent tool, discover agent profiles, or change its trust/approval policy. Load your existing subagent extension separately.
+Subagent support uses the public tool contract verified on **Pi 1.3.0 and 1.4.0**. It recognizes the tool named **`subagent`** with the parameter/result contract of Pi's shipped subagent example, also used by the inspected workbench adapter. It does not install, replace or launch a subagent tool, discover agent profiles, or change its trust/approval policy. Load your existing subagent extension separately.
 
 ### Task input
 
@@ -190,7 +190,7 @@ The focused subagent checks are:
 node --test --test-concurrency=1 test/pi-subagents.test.mjs test/pi-subagents-host.test.mjs test/pi-subagents-process.test.mjs test/task-display.test.mjs
 ```
 
-`pi-subagents.test.mjs` checks atomic batches, chain operators/cache integrity, literal protection, immutable results, unsupported shapes, errors, cancellation, output-wait release, session invalidation and card labels. `pi-subagents-host.test.mjs` uses Pi 1.3.0's real SDK and a localhost provider with an **offline subagent-tool fixture**, not real child agents. It verifies argument mutation at execution, single/parallel/chain handoffs, nested `executeTool` IDs, original tool results on the next provider request, disk resume/reload, input/output cancellation and runtime replacement, and the automation bypass with broken config. It records the bare-disposal host diagnostic above. That SDK fixture does not spawn child agents. Separately, `pi-subagents-process.test.mjs` runs the actual Pi CLI and its **unmodified official subagent example**, launching real JSON child processes for single, parallel and chain modes. A localhost provider verifies English/Chinese task delivery, Chinese previews, unchanged parent/chain context, original human history and parent-coordinated suppression of duplicate child translation. Neither suite tests physical keys, reads personal agent profiles or makes paid calls. The shipped example and installed adapter's matching contract were inspected; other custom tools/launchers and older Pi subagent APIs are not claimed as verified.
+`pi-subagents.test.mjs` checks atomic batches, chain operators/cache integrity, literal protection, immutable results, unsupported shapes, errors, cancellation, output-wait release, session invalidation and card labels. `pi-subagents-host.test.mjs` uses the selected real Pi SDK (verified on 1.3.0 and 1.4.0) and a localhost provider with an **offline subagent-tool fixture**, not real child agents. It verifies argument mutation at execution, single/parallel/chain handoffs, nested `executeTool` IDs, original tool results on the next provider request, disk resume/reload, input/output cancellation and runtime replacement, and the automation bypass with broken config. It records the bare-disposal host diagnostic above. That SDK fixture does not spawn child agents. Separately, `pi-subagents-process.test.mjs` runs the actual Pi CLI and its **unmodified official subagent example**, launching real JSON child processes for single, parallel and chain modes. A localhost provider verifies English/Chinese task delivery, Chinese previews, unchanged parent/chain context, original human history and parent-coordinated suppression of duplicate child translation. Neither suite tests physical keys, reads personal agent profiles or makes paid calls. The shipped example and installed adapter's matching contract were inspected; other custom tools/launchers and older Pi subagent APIs are not claimed as verified.
 
 `pi-lifecycle-e2e.test.mjs` tests actual RPC abort, a later turn, session replacement, and print/JSON exit waiting. `pi-retry-host.test.mjs` checks real SDK HTTP 400/503, empty/truncated responses, transport loss and deadlines in both directions, with exactly two HTTP requests on recovery. `pi-tui.test.mjs` also injects Escape through tmux while output is pending. These are real host executions with synthetic localhost responses, not live-model linguistic or physical GUI acceptance.
 
@@ -202,14 +202,19 @@ The native settings component is tested with the compact layout, on-demand help,
 model search, keyboard/focus and mouse routing, all five thinking choices, inline
 requested/effective feedback, shortcut synchronization, environment locks, Unicode,
 theme changes, CSI-u question-mark input, search selection stability and stale
-callbacks. The real TUI fixture mounts the panel in the editor slot and checks
-mouse routing after resize. Real SDK tests inspect pinned/follow-model
+callbacks. The real TUI fixture mounts the panel through the host's actual
+custom-dialog implementation and checks mouse routing after resize. Pi 1.4.0
+checks also preserve another native dialog above/below the panel across dismissal,
+tree navigation and SDK reload, without changing the draft or accepting stale callbacks.
+These retained-UI lifecycle checks do not simulate the full TUI `/reload` reset. Real SDK tests inspect pinned/follow-model
 requests and thinking clamping without changing the main session, and suspend
 local translator responses to verify Ctrl+Alt+C cancellation of input, output and
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
+physical-terminal tests. The [Pi 1.4.0 compatibility record](../docs/testing.md#pi-140-compatibility-verification-unreleased)
+records the new full-suite verification; no runtime adapter or configuration
+change is required. The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 reports the complete passing suite on Pi 1.3.0, including task boundaries,
 asymmetric filtering, literal safety, long parts, cache integrity and real
 steer/follow-up delivery ordering. Older minimum hosts were not retested for this

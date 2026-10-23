@@ -6,7 +6,8 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ## Unreleased
 
-No unreleased changes.
+- Verified Pi 1.4.0 compatibility with the full local-fixture suite; no runtime adapter change, installer rerun or configuration migration is required. The Pi 1.3.0 release verification remains documented separately.
+- Native UI regressions now use Pi's real custom-dialog implementation. Pi 1.4.0 checks cover another dialog above/below `/translator`, preserving focus and the unsent draft when the panel closes or is invalidated by navigation/SDK reload (with the UI retained, not the full TUI `/reload` reset). Documentation now describes dialog-stack focus restoration.
 
 ## 0.7.0 — 2026-10-18
 
