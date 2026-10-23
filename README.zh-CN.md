@@ -18,7 +18,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 |---|---|---|---|
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
 | [Tweet Card](Obsidian/tweet-card/) | 把 X 帖子链接单独粘贴成一行，即可看到带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的帖子卡片 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
-| [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类，项目可在两区之间拖动；`.claude` 等隐藏项默认显示在 Agent 区，并可通过可由 Git 同步的历史撤销更改、恢复已保存的分区 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
+| [Split Explorer](Obsidian/split-explorer/) | 把文件列表分成上方的 Human 区和下方的 Agent 区，两区沿用同一套文件夹，不新建文件夹；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit 协作套件 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
 | [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
 | [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown／斜杠决策、成员提案、具名选票／Other 及明确确认后应用的结论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) · [English](Obsidian/orbit-decisions/README.md) |
@@ -78,10 +78,12 @@ cd Orbit-Tools/Obsidian/tweet-card
 
 - **不新建文件夹。** 两个区都显示仓库里真实的文件夹，各自只列出本区的文件以及通往它们的文件夹。
 - **按属性或规则归类。** 带有 `workspace: agent` 的笔记进入 Agent 区；写法同 `.gitignore` 的规则可以把文件夹和其他文件送进 Agent 区。其余都在 Human 区。
-- **拖一下就能移动。** 把文件或文件夹从一个列表拖到另一个列表，或右键 → **移到 Agent 区**；磁盘上的文件不会移动。Agent 设置这个属性，就能自己归档笔记。
+- **拖动与 Obsidian 一致。** 把文件或文件夹拖到任一列表中的文件夹上，它们会在磁盘上移入该文件夹并更新链接，并留在放下时所在的列表中。拖到分区标签上，或右键 → **移到 Agent 区**，则只改变所属分区。Agent 设置这个属性，就能自己归类笔记。
+- **归档保留原目录结构。** 拖进 `Archive`（或从右键菜单归档）的条目会移到 `Archive/<原路径>`，复用已有的归档文件夹；不会重复创建文件夹，每次拖放都可撤销。
 - **隐藏项放在 Agent 区。** `.claude`、`.agents`、`.github` 等名称以点开头的文件和文件夹默认显示在 Agent 区；每一项都可以改放到任意一个区，或者隐藏。
 - **可共享、可撤销。** 仓库规则保存在 `.split-explorer`，更改记录和还原点保存在 `.split-explorer-history/`。用 Git 跟踪这些文件即可共享；撤销会保护后来的编辑，恢复前会显示预览。
-- **仍是 Obsidian 的文件列表。** 排序、筛选框、拖放、重命名和 Iconic 图标在两个区都可用。
+- **仍是 Obsidian 的文件列表。** 排序、筛选框、带文件夹高亮的拖放、重命名和 Iconic 图标在两个区都可用。
+- **属于 Orbit 套件。** 与 Orbit 插件一起使用时，它跟随 Identity 的界面语言和成员的 GitHub 登录名，Orbit Sync 的团队设置（例如维护者对隐藏项的选择）会同步到每台设备；单独使用时与以前一样。
 
 快速开始：
 
@@ -94,13 +96,13 @@ cd Orbit-Tools/Obsidian/split-explorer
 
 ### Orbit 协作插件
 
-六个独立插件共用版本化的身份／日志协议。Identity 提供署名及提醒，Board 提供协作，Decisions 提供投票，Comments 提供评论服务及全部讨论线程，Notify 将 Git 动态和现有收件箱接入系统横幅，Sync 通过 Git 提交、合并并推送笔记库。Git 分发不可变事件文件及每个插件的三个构建文件；启用状态、身份和通知回执留在本机。
+七个独立插件协同工作，其中六个共用版本化的身份／日志协议。Identity 提供署名及提醒，Board 提供协作，Decisions 提供投票，Comments 提供评论服务及全部讨论线程，Notify 将 Git 动态和现有收件箱接入系统横幅，Sync 通过 Git 提交、合并并推送笔记库并共享团队配置，Split Explorer 把文件列表分为 Human 区和 Agent 区。Git 分发不可变事件文件及每个插件的三个构建文件。身份、设备绑定和投递回执留在各设备上；同一 GitHub 账号在各处都应一致的内容（已读、已归档的待办、提醒回执、打开的标签页）作为账号状态跟随该账号到它的每台设备。
 
-Comments 以正文旁页边的便签显示讨论，无需右键即可显示选区操作，实时渲染 Markdown／LaTeX，重叠作者的身份色下划线分层显示，并在文档、任务、决策线程间共享赞同／不赞同、回复和解决状态。建议快捷键：**Mod+Shift+M**。不确定的来源映射会被拒绝，而不是猜测。Notify 只读不写地读取 Git 历史：其他成员提到你（包括 `@all`）、评论或编辑你写的内容或你的页面、回复你或记录决策结果时，合并弹出一个原生横幅；它还投递提醒和 Agent 审阅请求，合并连续更新，支持延后，且不回退到居中弹窗。可见性仍由权限和专注模式控制。**验收尚未完成：**2026-10-20 的隔离 Obsidian 检查已通过，但系统横幅的实际显示、Windows 及真实双设备同步仍未验证；详见[验收记录（英文）](docs/orbit-upgrade-verification.md)。
+Comments 以正文旁页边的便签显示讨论，无需右键即可显示选区操作，实时渲染 Markdown／LaTeX，重叠作者的身份色下划线分层显示，并在文档、任务、决策线程间共享赞同／不赞同、回复和解决状态。建议快捷键：**Mod+Shift+M**。不确定的来源映射会被拒绝，而不是猜测。Notify 只读不写地读取 Git 历史：其他成员提到你（包括 `@all`）、评论或编辑你写的内容或你的页面、回复你或记录决策结果时，合并弹出一个原生横幅；它还投递提醒和 Agent 审阅请求，合并连续更新，支持延后，且不回退到居中弹窗。可见性仍由权限和专注模式控制。同一账号的每台设备显示相同的动态历史，新设备会安静地载入最近 30 天的动态。成员仍在编辑某个章节时，文字在几秒内同步，但通知会等到编辑完成后才发出，其他人会在笔记上看到“@x 正在编辑”。插件设置是从维护者设备共享的团队设置并即时生效，维护者的侧栏在启动时成为团队布局，冲突以从你的角度出发的简洁卡片显示（**保留我的** · **用 @x 的** · **两者都保留**）。安装新版本后，每位成员都会收到附带可复制 Agent 提示词的更新待办。**验收尚未完成：**2026-10-20 的隔离 Obsidian 检查已通过，但系统横幅的实际显示、Windows 及真实双设备同步仍未验证；详见[验收记录（英文）](docs/orbit-upgrade-verification.md)。
 
-六个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
+七个插件都默认使用简体中文，可在 Identity 中选择 English。新的正式任务保留原文，存储在个人 Markdown 文档中；权限属于本地协作保护，不是仓库访问控制。
 
-这些插件作为 [**Orbit 协作套件 0.0.2**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.2) 一起发布：Identity、Board、Decisions 为 0.0.2；Comments、Notify、Sync 为 0.0.1。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为 [**Orbit 协作套件 0.0.3**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.0.3) 一起发布：Identity、Board、Decisions 为 0.0.3；Comments、Notify、Sync 为 0.0.2；Split Explorer 为 0.0.5，是套件的第七个插件。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -234,7 +236,7 @@ npm audit --omit=dev
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-collab`（六个 Orbit 协作插件及其核心）。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`tweet-card`、`split-explorer`、`wechat-gateway`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-collab`（七个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起在这里发布，`split-explorer` 分支保留但不再接收新工作）。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

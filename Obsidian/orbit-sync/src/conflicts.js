@@ -3,7 +3,7 @@
 // Conflict records and the resolver. A record is a small JSON file in Agent/collaboration/conflicts/ that the merge commit
 // carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
 // (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
-const { Modal, Component, MarkdownRenderer } = require("obsidian");
+const { Modal } = require("obsidian");
 const { t } = require("../../orbit-collab-core/i18n");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const { formatJson, matches, tokens } = require("./merge");
@@ -144,7 +144,7 @@ class ConflictStore {
   }
 }
 
-// Words that differ between the two versions, marked in the rendered Markdown in order of appearance.
+// Words that differ between the two versions (kept for scripts that used it; the card uses conflict-card.diffSegments).
 function changedRuns(a, b) {
   const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), runs = [[], []];
   let i = 0, j = 0;
@@ -152,88 +152,15 @@ function changedRuns(a, b) {
   for (const [x, y] of [...pairs, [ta.length, tb.length]]) { if (x > i) flush(0, i, x, ta); if (y > j) flush(1, j, y, tb); i = x + 1; j = y + 1; }
   return runs;
 }
-function markRuns(root, runs) {
-  const doc = root.ownerDocument, walker = doc.createTreeWalker(root, 4);
-  let index = 0, node;
-  const nodes = [];
-  while ((node = walker.nextNode())) nodes.push(node);
-  for (const text of nodes) {
-    let current = text;
-    while (index < runs.length && current) {
-      const at = current.data.indexOf(runs[index]);
-      if (at < 0) break;
-      const middle = current.splitText(at), rest = middle.splitText(runs[index].length), mark = doc.createElement("mark");
-      mark.className = "orbit-sync-diff"; middle.replaceWith(mark); mark.appendChild(middle);
-      current = rest; index++;
-    }
-  }
-}
 
+// The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
 class ConflictModal extends Modal {
-  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; this.owner = new Component(); }
-  name(login) {
-    const members = this.plugin.identity()?.getMembers?.() || [];
-    return members.find(member => member.id === login)?.label || login || t("another member");
-  }
+  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
   onOpen() {
-    const record = this.record, doc = this.contentEl.ownerDocument, el = (parent, tag, cls, text) => {
-      const node = doc.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; parent.appendChild(node); return node;
-    };
-    this.owner.load();
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver", "mod-wide");
-    const hero = el(this.contentEl, "header", "orbit-ui-modal-hero"), title = el(hero, "h2", "orbit-sync-resolver-title", t("Sync conflict"));
-    title.id = `orbit-sync-resolver-${record.id}`; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    const theirs = this.name(record.theirsLogin), whole = ["deleted", "moved", "special"].includes(record.kind);
-    const lead = record.kind === "deleted" ? (record.deletedBy === "theirs" ? "{name} deleted {path} while you changed or renamed it. Your file stays until you choose."
-      : "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.")
-      : record.kind === "moved" ? "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}."
-      : record.kind === "special" ? "{name} changed the link or submodule {path} at the same time. Yours stays."
-      : "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.";
-    el(hero, "p", "orbit-ui-meta", t(lead, { name: theirs, path: record.path, copy: record.copyPath }));
-    this.errorEl = el(this.contentEl, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
-    const grid = el(whole ? doc.createElement("div") : this.contentEl, "div", "orbit-sync-compare");
-    const column = (label, source) => {
-      const box = el(grid, "section", "orbit-sync-side orbit-ui-surface orbit-ui-radius-m");
-      el(box, "h3", "orbit-sync-side-title", label);
-      const body = el(box, "div", "orbit-sync-side-body orbit-ui-markdown markdown-rendered");
-      return { box, body, source };
-    };
-    const kept = column(t("Kept in the note"), record.quote), other = column(t("{name}'s version", { name: theirs }), record.theirs);
-    if (record.kind === "binary") {
-      for (const [side, path] of [[kept, record.path], [other, record.copyPath]]) {
-        const link = el(side.body, "a", "orbit-sync-file", path); link.href = "#";
-        link.addEventListener("click", event => { event.preventDefault(); void this.app.workspace.openLinkText(path, "", true); });
-      }
-    } else {
-      const fence = record.kind === "json" ? "json" : record.kind === "frontmatter" ? "yaml" : "";
-      const runs = fence ? [[], []] : changedRuns(record.quote, record.theirs);
-      for (const [index, side] of [kept, other].entries()) {
-        const source = side.source || "";
-        if (!source.trim()) { el(side.body, "p", "orbit-ui-meta", t(index ? "(removed in this version)" : "(removed here)")); continue; }
-        const markdown = fence ? `\`\`\`${fence}\n${source.replace(/\n$/, "")}\n\`\`\`` : source;
-        void Promise.resolve(MarkdownRenderer.render(this.app, markdown, side.body, record.path, this.owner)).then(() => { if (runs[index].length) markRuns(side.body, runs[index]); });
-      }
-      if (record.copyPath && !record.theirs) el(other.body, "p", "orbit-ui-meta", t("The full version is in {path}.", { path: record.copyPath }));
-    }
-    const footer = el(this.contentEl, "div", "orbit-ui-modal-footer");
-    const button = (label, cls, action) => {
-      const node = el(footer, "button", `orbit-ui-btn ${cls}`.trim(), label); node.type = "button";
-      node.addEventListener("click", () => { void this.run(action); }); return node;
-    };
-    if (record.kind !== "deleted" || this.app.vault.getAbstractFileByPath(record.path)) button(t("Open the note"), "mod-quiet", async () => { this.close(); await this.plugin.revealConflict(record); });
-    el(footer, "span", "orbit-ui-spacer");
-    button(t("Keep current"), "", () => this.choose("keep"));
-    if (record.kind === "deleted") { button(t("Delete the file"), "mod-primary mod-danger", () => this.choose("theirs")); return; }
-    if (whole) return;
-    if (record.kind === "text" && (record.theirs || record.copyPath)) button(t("Keep both"), "", () => this.choose("both"));
-    if (record.kind !== "json" || record.pointer) button(t("Use {name}'s version", { name: theirs }), "mod-primary", () => this.choose("theirs"));
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver");
+    this.modalEl.setAttribute("aria-label", t("Sync conflict"));
+    this.plugin.renderConflictInto(this.contentEl, this.record, { compact: false, onDone: () => window.setTimeout(() => this.close(), 600), onOpen: async () => { this.close(); await this.plugin.revealConflict(this.record); } });
   }
-  async choose(choice) { await this.plugin.resolveConflict(this.record.id, choice); this.close(); }
-  async run(action) {
-    this.errorEl.textContent = "";
-    try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); }
-  }
-  onClose() { this.owner.unload(); this.contentEl.replaceChildren(); }
+  onClose() { this.contentEl.replaceChildren(); }
 }
-
 module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };

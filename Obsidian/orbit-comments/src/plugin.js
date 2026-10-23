@@ -51,7 +51,11 @@ class OrbitCommentsPlugin extends Plugin {
     try { if (typeof this.loadData === "function") this.settings = settingsFrom(await this.loadData()); } catch { /* Unreadable local data keeps the defaults. */ }
     if (!this.active) return;
     this.registerEditorExtension(createCommentsExtension(this));
-    addSettingsTab(this);
+    this.settingsTab = addSettingsTab(this);
+    // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
+    if (typeof this.registerEvent === "function" && typeof this.app.workspace?.on === "function") this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => {
+      if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+    }));
     this.addCommand({ id: "comment-document", name: t("Comment on active document"), callback: () => { void this.run(() => this.captureActive(false)); } });
     this.addCommand({ id: "comment-selection", name: t("Comment on selected source text"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "m" }], callback: () => {
       const doc = this.activeMarkdown()?.contentEl?.ownerDocument, toolbar = this.toolbars.get(doc);
@@ -430,6 +434,17 @@ class OrbitCommentsPlugin extends Plugin {
     this.saving = (this.saving || Promise.resolve()).then(() => this.active && typeof this.saveData === "function" ? this.saveData(this.settings) : undefined)
       .catch(() => { if (this.active) new Notice(t("{field}: {value}", { field: t("Document comments"), value: t("Comments settings were not saved.") })); });
     return this.saving;
+  }
+  // Obsidian calls this when data.json changed on disk, such as Orbit Sync applying the team settings: the margin follows
+  // at once and an open settings tab shows the new values. Unreadable data keeps the current settings.
+  async onExternalSettingsChange() {
+    if (!this.active || typeof this.loadData !== "function") return;
+    let next;
+    try { next = settingsFrom(await this.loadData()); } catch { return; }
+    if (!this.active || JSON.stringify(next) === JSON.stringify(this.settings)) return;
+    this.settings = next;
+    this.applySettings();
+    if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
   }
   applySettings() {
     if (!this.active) return;

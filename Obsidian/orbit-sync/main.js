@@ -26,10 +26,14 @@ SOFTWARE.
 const __orbitModules = {
 "orbit-sync/src/plugin.js": (module, exports) => {
 "use strict";
-const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, setIcon } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { createGit } = __orbitUse("orbit-sync/src/git.js");
-const { SyncEngine } = __orbitUse("orbit-sync/src/engine.js");
+const { SyncEngine, loginOf } = __orbitUse("orbit-sync/src/engine.js");
+const { EditingTracker, PresenceBoard, parseLog, LOG_ARGS } = __orbitUse("orbit-sync/src/presence.js");
+const { trailerBlock } = __orbitUse("orbit-collab-core/editing.js");
+const { renderConflictCard } = __orbitUse("orbit-sync/src/conflict-card.js");
+const { LayoutSync } = __orbitUse("orbit-sync/src/layout-sync.js");
 const { ConflictStore, ConflictModal } = __orbitUse("orbit-sync/src/conflicts.js");
 const { takeOver, restoreObsidianGit, restoreValues, fileStore } = __orbitUse("orbit-sync/src/takeover.js");
 const configSyncModule = __orbitUse("orbit-sync/src/config-sync.js");
@@ -56,70 +60,76 @@ function button(parent, label, onClick, className = "") {
   element.addEventListener("click", event => { event.stopPropagation(); onClick(event); }); return element;
 }
 
-// Status details: what happened last, the error text, unsynced files, settings sync, the open conflicts, and the two actions.
+// Status details, calm and short: one headline with the state, one line of facts, the open conflicts as compact cards,
+// then only the sections that have something to say (files not synced, copies, team settings, the last error).
 class SyncPanel extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
   onOpen() {
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-panel");
     this.render();
-    this.off = this.app.workspace.on("orbit-sync:changed", () => this.render());
+    this.off = this.app.workspace.on("orbit-sync:changed", () => { if (!this.contentEl.contains(this.contentEl.ownerDocument.activeElement)) this.render(); });
   }
   onClose() { if (this.off) this.app.workspace.offref(this.off); this.contentEl.replaceChildren(); }
   render() {
     const plugin = this.plugin, info = plugin.statusInfo(), root = this.contentEl;
     root.replaceChildren();
-    const hero = node(root, "header", undefined, "orbit-ui-modal-hero"), title = node(hero, "h2", t("Orbit Sync"));
+    const hero = node(root, "header", undefined, "orbit-sync-panel-head");
+    const icon = node(hero, "span", undefined, "orbit-sync-panel-icon"); icon.setAttribute("aria-hidden", "true");
+    try { setIcon(icon, (STATE[info.state] || STATE.idle)[0]); } catch { /* Decoration. */ }
+    const titles = node(hero, "div", undefined, "orbit-sync-panel-titles");
+    const title = node(titles, "h2", plugin.statusText(info), "orbit-sync-panel-title");
     title.id = "orbit-sync-panel-title"; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    node(hero, "p", plugin.statusText(info), "orbit-sync-panel-state");
-    const facts = node(root, "dl", undefined, "orbit-sync-facts");
-    const fact = (label, value) => { if (!value && value !== 0) return; node(facts, "dt", t(label)); node(facts, "dd", String(value)); };
-    fact("Branch", info.branch && info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
-    fact("Last synced", info.at ? new Date(info.at).toLocaleString(language()) : t("Not yet"));
-    if (info.ahead) fact("Unpushed commits", info.ahead);
-    if (info.paused) fact("Paused until", info.paused.until ? new Date(info.paused.until).toLocaleString(language()) : t("Resumed by hand"));
-    if (info.detail) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Last error"), "orbit-ui-section-title");
-      node(box, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
+    hero.dataset.state = info.state;
+    const facts = node(titles, "div", undefined, "orbit-ui-meta orbit-sync-panel-facts");
+    if (info.branch) node(facts, "span", info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
+    node(facts, "span", info.at ? t("Last synced {time}", { time: new Date(info.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : t("Not yet"));
+    if (info.ahead) node(facts, "span", t("{count} commits to push", { count: info.ahead }));
+    if (info.paused) node(facts, "span", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
+    this.errorEl = root.ownerDocument.createElement("p"); this.errorEl.className = "orbit-sync-error"; this.errorEl.setAttribute("role", "alert");
+    const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
+    const section = (label, count) => {
+      const box = node(root, "section", undefined, "orbit-sync-panel-section");
+      const head = node(box, "h3", label, "orbit-sync-panel-section-title");
+      if (count) node(head, "span", String(count), "orbit-ui-count");
+      return box;
+    };
+    const conflicts = plugin.store.list();
+    if (conflicts.length) {
+      const box = section(t("Conflicts to resolve"), conflicts.length), list = node(box, "div", undefined, "orbit-sync-panel-cards");
+      for (const record of conflicts) plugin.renderConflictInto(list, record, { compact: true, onOpen: async () => { this.close(); await plugin.openConflict(record.id); } });
     }
     if (info.skipped.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Not synced"), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.skipped) node(list, "li", `${item.path}: ${t(item.reason)}`);
+      const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
+      if (info.skipped.length > 50) node(box, "p", t("and {count} more", { count: info.skipped.length - 50 }), "orbit-ui-meta");
     }
     if (info.setAside?.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Set aside as copies"), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.setAside) node(list, "li", `${item.path} → ${item.copy}`);
+      const box = section(t("Set aside as copies"), info.setAside.length), list = node(box, "ul", undefined, "orbit-sync-list");
+      for (const item of info.setAside) { const row = node(list, "li"); node(row, "span", item.copy.split("/").pop(), "orbit-sync-list-path"); node(row, "span", item.path, "orbit-sync-list-reason"); }
+    }
+    if (plugin.layoutSync?.pendingTeam) {
+      const line = node(root, "div", undefined, "orbit-sync-panel-notice");
+      node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
+      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), "mod-small mod-quiet");
     }
     const config = info.config;
-    if (config && (config.message || config.problems?.length || config.pending?.length)) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Team settings"), "orbit-ui-section-title");
+    if (config && (config.problems?.length || config.pending?.length)) {
+      const box = section(t("Team settings"));
       if (config.message) node(box, "p", t(config.message), "orbit-ui-meta");
       const list = node(box, "ul", undefined, "orbit-sync-list");
       for (const item of [...(config.problems || []), ...(config.pending || [])]) node(list, "li", typeof item === "string" ? t(item) : t(item?.message || String(item)));
     }
-    const conflicts = plugin.store.list();
-    if (conflicts.length) {
-      const box = node(root, "section", undefined, "orbit-ui-modal-section");
-      node(box, "h3", t("Conflicts kept ({count})", { count: conflicts.length }), "orbit-ui-section-title");
-      const list = node(box, "ul", undefined, "orbit-sync-list orbit-sync-conflicts");
-      for (const record of conflicts) {
-        const item = node(list, "li"), link = button(item, record.path, () => { this.close(); void plugin.run(() => plugin.openConflict(record.id)); }, "mod-quiet mod-small");
-        link.setAttribute("aria-label", t("Resolve the conflict in {path}", { path: record.path }));
-        node(item, "span", ` · ${clock(record.at)}`, "orbit-ui-meta");
-      }
+    if (info.detail) {
+      const details = node(root, "details", undefined, "orbit-sync-panel-detail");
+      node(details, "summary", t("Last error"));
+      node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
-    this.errorEl = node(root, "p", "", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
+    this.errorEl.textContent = ""; root.appendChild(this.errorEl);
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     node(footer, "span", undefined, "orbit-ui-spacer");
-    const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
     if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), "mod-warning");
     if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()));
-    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)));
+    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), "mod-quiet");
     const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), "mod-primary");
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
@@ -161,6 +171,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.statusEl.setAttribute("role", "button"); this.statusEl.setAttribute("tabindex", "0"); this.statusEl.setAttribute("data-tooltip-position", "top");
     this.statusIcon = node(this.statusEl, "span", undefined, "orbit-sync-status-icon"); this.statusIcon.setAttribute("aria-hidden", "true");
     this.statusLabel = node(this.statusEl, "span", "", "orbit-sync-status-text");
+    this.presenceEl = node(this.statusEl, "span", "", "orbit-sync-status-presence"); this.presenceEl.hidden = true;
+    this.tracker = new EditingTracker(); this.presence = new PresenceBoard();
+    this.layoutSync = new LayoutSync(this);
+    this.registerEditing();
     this.registerDomEvent(this.statusEl, "click", () => this.openPanel());
     this.registerDomEvent(this.statusEl, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.openPanel(); } });
     this.addSettingTab(new SyncSettings(this.app, this));
@@ -168,9 +182,18 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.addCommand({ id: "pause-sync", name: t("Pause sync"), callback: () => { void this.run(() => this.pause(0)); } });
     this.addCommand({ id: "resume-sync", name: t("Resume sync"), callback: () => { void this.run(() => this.resume()); } });
     this.addCommand({ id: "open-status", name: t("Show sync status"), callback: () => this.openPanel() });
+    this.addCommand({ id: "apply-team-layout", name: t("Apply team layout"), callback: () => {
+      void this.layoutSync.applyTeamNow().then(() => { new Notice(t("Team layout applied.")); }, error => { new Notice(t(error?.message || "Sync failed"), 8000); });
+    } });
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
-      resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input) });
+      resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
+      // Members editing `path` now (from other devices' session trailers): [{ login, section, at }].
+      presence: path => this.presence.list(String(path || ""), Date.now()),
+      // The shared conflict card for Notify and others; returns the card element, or null when the record is unknown.
+      renderConflict: (container, id, options = {}) => { const record = this.store.get(id); return record && container ? this.renderConflictInto(container, record, options) : null; },
+      // Whether a plugin's settings are managed by the team and may be changed on this device.
+      teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }) });
     const touch = file => { if (typeof file?.path === "string" && file.path.startsWith(`${CONFLICTS}/`)) this.queueConflicts(); this.engine?.touch(); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { if (String(old).startsWith(`${CONFLICTS}/`)) this.queueConflicts(); touch(file); }));
@@ -184,6 +207,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.engine?.stop();
     try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
     this.api = undefined;
+    try { this.layoutSync?.stop(); } catch { /* Best effort. */ }
+    for (const view of this.markdownViews()) view.containerEl?.querySelector?.(".orbit-sync-presence")?.remove();
     // Turned off or uninstalled (not a planned reload, not Obsidian quitting): Obsidian Git gets its timers back, so the
     // device never silently stops syncing. The saved values are copied now: uninstalling deletes device.json right after
     // this unload. The check runs from a timer that holds only `app` and this copy.
@@ -243,6 +268,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async startConfig() {
     if (!this.configSync || this.configStarted) return;
     this.configStarted = true;
+    try { this.layoutSync?.start(); } catch { /* The layout stays as it is. */ }
     try { await this.configSync.start(); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
   // Stops the timers and waits for a cycle in progress, so a new engine never starts beside a running one.
@@ -275,6 +301,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         members: () => this.identity()?.getMembers?.() || [],
         onConflicts: () => this.queueConflicts(0),
+        commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
+        afterCommit: staged => this.tracker.committed(staged),
+        hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
   }
 
@@ -283,8 +312,83 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   // unsaved text and reloads a clean one (verified in an isolated host), so no editor text is replaced here.
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => view instanceof MarkdownView && view.file && view.editor); }
   async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch { /* A view that cannot save keeps its text; the next cycle retries. */ } } }
-  async afterIntegrate({ changed }) {
+  async afterIntegrate({ changed, before, git }) {
+    try { await this.readPresence(git, before); } catch { /* Presence is a hint; a failed read changes nothing. */ }
     try { await this.configSync?.afterIntegrate?.(changed); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
+  }
+  // The commits a cycle brought in: who is editing which note (session trailers), and which notes others changed.
+  async readPresence(git, before) {
+    if (!git || !before) return;
+    const text = await git.text([...LOG_ARGS, `${before}..HEAD`], { ok: [0, 128] });
+    const members = this.identity()?.getMembers?.() || [], self = this.identity()?.getActor?.() || this.configSync?.login || "";
+    if (this.presence.ingest(parseLog(text), { login: commit => loginOf(commit.email, commit.name, members), self, now: Date.now(), own: this.tracker.ownSessions() })) this.renderPresence();
+  }
+
+  // ---- Editing sessions (sender) and presence (receiver) ----
+
+  // The heading the cursor is under ("" above the first heading).
+  sectionAt(file, line) {
+    let section = "";
+    for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
+    return section;
+  }
+  registerEditing() {
+    // editor-change also fires when a pulled or merged file reaches an open editor; only a change right after the
+    // person's own input (typing, IME, paste, cut, drop, undo keys) counts as editing.
+    this.lastTyping = 0;
+    for (const name of ["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]) this.registerDomEvent(document, name, () => { this.lastTyping = Date.now(); }, { capture: true });
+    this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
+      const file = info?.file;
+      if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
+      try { this.tracker.edit(file.path, this.sectionAt(file, editor.getCursor().line), Date.now()); } catch { /* Tracking is best effort. */ }
+    }));
+    // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one.
+    this.registerInterval(window.setInterval(() => {
+      const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
+      try { if (view?.file && view.editor) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line), now); } catch { /* Next tick. */ }
+      this.tracker.expire(now);
+    }, 1500));
+    this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
+    this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); }));
+    this.registerInterval(window.setInterval(() => this.renderPresence(), 20000));
+  }
+  presenceText(list) {
+    if (!list.length) return "";
+    if (list.length > 1) return t("{count} people are editing", { count: list.length });
+    const [item] = list;
+    if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
+    return item.section ? t("@{login} is editing “{section}”", { login: item.login, section: item.section }) : t("@{login} is editing this note", { login: item.login });
+  }
+  // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
+  renderPresence() {
+    if (!this.presenceEl) return;
+    const now = Date.now(), active = this.app.workspace.getActiveFile?.()?.path || "";
+    const text = this.presenceText(this.presence.list(active, now));
+    this.presenceEl.hidden = !text; this.presenceEl.textContent = text;
+    for (const view of this.markdownViews()) {
+      const header = view.containerEl?.querySelector?.(".view-header");
+      if (!header) continue;
+      const list = this.presence.list(view.file.path, now);
+      let pill = header.querySelector(".orbit-sync-presence");
+      if (!list.length) { pill?.remove(); continue; }
+      if (!pill) {
+        pill = header.ownerDocument.createElement("span"); pill.className = "orbit-sync-presence";
+        header.insertBefore(pill, header.querySelector(".view-actions"));
+      }
+      pill.replaceChildren();
+      node(pill, "span", undefined, "orbit-sync-presence-dot");
+      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{login} is editing", { login: list[0].login }));
+      pill.setAttribute("aria-label", list.map(item => this.presenceText([item])).join("\n"));
+      pill.setAttribute("data-tooltip-position", "bottom");
+    }
+  }
+
+  // The shared conflict card wired to this plugin (resolve, open the note, the viewer's login).
+  renderConflictInto(container, record, { compact = false, onDone, onOpen } = {}) {
+    return renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
+      onResolve: choice => this.resolveConflict(record.id, choice), onDone,
+      onOpen: onOpen || (() => this.revealConflict(record)) });
   }
 
   // Obsidian Git takeover (takeover.js), with device.json as loaded by this instance.
@@ -314,7 +418,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
     let config = null;
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
-    return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "" };
+    return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
+      // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "" };
   }
   statusText(info) {
     const [, label] = STATE[info.state] || STATE.idle;
@@ -740,8 +846,9 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
-    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
   "Share this device's plugin settings now": "立即共享本设备的插件设置",
@@ -825,6 +932,8 @@ module.exports = {
   "name is reserved on Windows": "文件名是 Windows 保留名称",
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
+  "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "executable program": "可执行程序",
   // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
@@ -884,6 +993,57 @@ module.exports = {
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
   "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
+  // Round 5: the shared conflict card, the status panel and presence.
+  "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
+  "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
+  "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
+  "@{a} and @{b} changed this passage at the same time": "@{a} 和 @{b} 同时修改了这一段",
+  "You and @{login} changed this file at the same time": "你和 @{login} 同时修改了这个文件",
+  "You changed this file on two devices at the same time": "你在两台设备上同时修改了这个文件",
+  "@{a} and @{b} changed this file at the same time": "@{a} 和 @{b} 同时修改了这个文件",
+  "Your version (kept)": "你的版本（已保留）",
+  "Your version": "你的版本",
+  "@{login}'s version": "@{login} 的版本",
+  "@{login}'s version (kept)": "@{login} 的版本（已保留）",
+  "Kept version": "已保留的版本",
+  "Your change on another device": "你在另一台设备上的修改",
+  "Keep mine": "保留我的",
+  "Use @{login}'s": "用 @{login} 的",
+  "Keep @{login}'s": "保留 @{login} 的",
+  "Use the other device's": "用另一台设备的",
+  "You deleted this file on one device and changed it on another": "你在一台设备上删除了这个文件，又在另一台设备上修改了它",
+  "You deleted this file while @{login} changed it": "你删除了这个文件，而 @{login} 修改了它",
+  "@{login} deleted this file while you changed it": "@{login} 删除了这个文件，而你修改了它",
+  "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
+  "Keep the file": "保留文件",
+  "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
+  "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
+  "Got it": "知道了",
+  "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",
+  "The other version is long; it was saved as a copy next to the note.": "对方的版本较长，已另存为笔记旁的副本。",
+  "Last synced {time}": "上次同步 {time}",
+  "{count} commits to push": "{count} 个提交待推送",
+  "Paused until {time}": "暂停到 {time}",
+  "Conflicts to resolve": "待处理的冲突",
+  "and {count} more": "另有 {count} 项",
+  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
+  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
+  "@{login} is editing": "@{login} 正在编辑",
+  "{count} people are editing": "{count} 人正在编辑",
+  // Follow-up: own other device's presence, team layout at startup only.
+  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
+  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
+  "Editing on your other device": "你在另一台设备上正在编辑",
+  "Apply team layout": "应用团队布局",
+  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
+  "Apply now": "立即应用",
+  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
+  "There is no team layout yet.": "还没有团队布局。",
+  "Team layout applied.": "已应用团队布局。",
+  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
+  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
+  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
+  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
 };
 
 },
@@ -1087,7 +1247,6 @@ module.exports = {
   "Fold window (minutes)": "合并时间窗（分钟）",
   "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
   "Git activity": "Git 动态",
-  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // Errors and diagnostics shown in the inbox, the settings tab or a notice.
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
@@ -1164,6 +1323,34 @@ module.exports = {
   "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
   "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
   "The page": "该页面",
+  // Suite releases (release records) and their update to-do.
+  "{name} released {item}": "{name} 发布了{item}",
+  "{name} released {title}": "{name} 发布了 {title}",
+  "{name} released an update: {item}": "{name} 发布了更新：{item}",
+  "{name} released an update": "{name} 发布了更新",
+  "Update to {item}": "更新到 {item}",
+  "Could not copy": "无法复制",
+  "Update available": "有可用更新",
+  "Update": "更新",
+  "Copy update prompt": "复制更新提示词",
+  "View release notes": "查看更新说明",
+  "Open the update guide": "打开更新指南",
+  "Restart Obsidian": "重启 Obsidian",
+  "Restart Obsidian?": "重启 Obsidian？",
+  "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
+  "Restart": "重启",
+  "This release record is no longer available.": "这条发布记录已不可用。",
+  "The clipboard is unavailable.": "剪贴板不可用。",
+  // The inbox: the item line names a note in book-title marks; history loads once per new device.
+  "“{note}”": "《{note}》",
+  "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
+  "the maintainers": "维护者",
+  "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
+  "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
+  "This action is not available for that to-do.": "这条待办没有这个操作。",
+  "read must be true or false.": "read 必须是 true 或 false。",
+  "This release has no update prompt.": "这个版本没有更新提示词。",
 };
 
 },
@@ -1846,7 +2033,6 @@ module.exports = {
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
-  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -2292,8 +2478,6 @@ module.exports = {
   "No document authors": "尚无文档作者",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒的已读记录无效。请保留该文件并检查，然后重新加载 Orbit Identity。",
-  "Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.": "仅为本机收件箱。其他成员同步并打开 Obsidian 后，才能查看各自的提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
@@ -2304,7 +2488,6 @@ module.exports = {
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
   "Show my reminders": "查看我的提醒",
-  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "根据本机已有的协作记录显示提醒。已读状态只保存在本机，不代表对方已收到。",
   "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
   "Untitled": "未命名",
   "Decision requested": "请你做决定",
@@ -2330,7 +2513,6 @@ module.exports = {
   "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
-  "Acknowledge on this device": "在本机标为已读",
   "An unexpected error occurred.": "发生了意外错误。",
   "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
   "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
@@ -2555,15 +2737,12 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated.": "本机 Orbit 协作插件的界面语言。成员别名和笔记内容不会被翻译。",
   "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
-  "Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync.": "设置只保存在本机此插件的 data.json 中，不会写入协作日志。请不要把 data.json 提交到 Git 或同步。",
   "Unsaved changes.": "有未保存的更改。",
-  "Settings saved on this device.": "设置已保存到本机。",
   "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
@@ -2632,6 +2811,17 @@ module.exports = {
   "Let Obsidian Git sync": "改由 Obsidian Git 同步",
   "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
   "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
+  "Acknowledge": "标为已读",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
+  "Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated.": "Orbit 协作插件和 Split Explorer 的界面语言。成员别名和笔记内容不会被翻译。",
+  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
+  "Settings saved.": "设置已保存。",
+  "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
+  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
 };
 
 },
@@ -2892,7 +3082,8 @@ module.exports = {
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
+  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
 };
 
 },
@@ -3251,7 +3442,7 @@ const policy = __orbitUse("orbit-sync/src/config-policy.js");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup } = __orbitUse("orbit-sync/src/config-apply.js");
 
 const STATE_FILE = "config-state.json";
-const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000;
+const IDLE_MS = 5000, RETRY_MS = 3000, CAPTURE_MS = 2000, ROLE_POLL_MS = 2000, ROLE_WAIT_MS = 120000, GITIGNORE_EVERY_MS = 30000;
 // Convergence guard: a plugin that rewrites its shared settings on load, or a file that keeps coming back after an
 // undo, is left alone after this many attempts until the shared state changes.
 const MAX_ATTEMPTS = 3;
@@ -3353,6 +3544,7 @@ class ConfigSync {
     await this.checkBuilds();
     this.scheduleReloads();
     await this.saveState();
+    await this.updateGitignore(true);
     this.startup();
   }
 
@@ -3363,6 +3555,7 @@ class ConfigSync {
     if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
     if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
     if (this.rawRef) this.app.vault.offref(this.rawRef);
+    window.clearTimeout(this.teamTimer);
     for (const id of this.timers) window.clearTimeout(id);
     for (const id of this.captureTimers.values()) window.clearTimeout(id);
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
@@ -3460,6 +3653,7 @@ class ConfigSync {
       if (parsed.error === "invalid") this.problems.set("sync", t("{path} is invalid ({detail}); team settings are not applied until it is fixed.", { path, detail: parsed.detail }));
       return;
     }
+    if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
     // A maintainer-written description names the maintainers that later changes are checked against.
     if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); }
@@ -3470,9 +3664,25 @@ class ConfigSync {
     // While Orbit Identity reloads its API is gone for a moment: keep the login already known.
     const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
     this.login = login || null;
-    const maintainers = this.sync?.maintainers || this.trustedMaintainers();
+    const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
     if (login) this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member";
     else if (this.role !== "member") this.role = "unknown";
+    if (before !== this.role) this.teamSettingsChanged();
+  }
+
+  // ---- What the team manages (api.teamSettings) ----
+
+  // { managed, editable, maintainers, local } for one plugin: managed = sync.json gives it a shared policy; editable =
+  // this device may change those settings (a maintainer, or the plugin is not managed); local = the key paths that stay
+  // on each device. Plugins keep a member's view-option clicks in memory instead of saving them.
+  teamSettings(id) {
+    const entry = policy.policyOf(this.sync, id), managed = Boolean(this.sync) && entry.policy !== "local";
+    return { managed, editable: !managed || this.role === "maintainer", maintainers: [...(this.sync?.maintainers || this.trustedMaintainers())],
+      local: [...(entry.local || [])], policy: entry.policy, ...(entry.policy === "keys" ? { keys: [...(entry.keys || [])] } : {}) };
+  }
+  teamSettingsChanged() {
+    window.clearTimeout(this.teamTimer);
+    this.teamTimer = window.setTimeout(() => { try { this.app.workspace.trigger("orbit-sync:team-settings"); } catch { /* Nobody listens. */ } }, 50);
   }
 
   // Orbit Identity names the actor after its first Git check. Until then nothing under the shared patterns is committed
@@ -3527,6 +3737,12 @@ class ConfigSync {
     }
     const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
     const result = policy.filterPaths(list, { ...base, maintainer });
+    // A plugin, theme or snippet turned on here: the managed .gitignore block names it before the next cycle.
+    if (maintainer && this.ready) {
+      const lists = [`${this.configDir}/community-plugins.json`, `${this.configDir}/appearance.json`];
+      const now = list.some(entry => lists.includes(typeof entry === "string" ? entry : entry?.path));
+      void this.serial(() => this.updateGitignore(now));
+    }
     if (this.ready && (this.buffered.length || globalThis[HANDOFF]?.length)) void this.serial(() => this.flushBuffered());
     // A maintainer's own change to the description takes effect on this device too.
     if (maintainer && this.ready && result.stage.includes(policy.SYNC_FILE)) {
@@ -3632,6 +3848,7 @@ class ConfigSync {
       this.attempts.clear();
       if (this.sync) await this.applyAll({ startup: false });
     }
+    if (has(kind => kind.kind === "managed" && kind.file === "layout")) this.plugin.layoutSync?.teamChanged?.();
     if (this.sync) {
       const names = new Set(items.filter(item => item.kind.kind === "config").map(item => item.kind.name));
       if (names.has("community-plugins.json")) await this.applyCommunity();
@@ -3771,7 +3988,11 @@ class ConfigSync {
     const drifted = this.role === "member" && base && !policy.same(result.localView, base) && !policy.same(result.localView, result.agreed);
     const plugin = this.app.plugins?.plugins?.[id];
     if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
-    else await this.writeJson(result.localPath, result.merged);
+    else {
+      await this.writeJson(result.localPath, result.merged);
+      // Told directly: whether Obsidian reports a write made by this same app is not relied on. Plugins reload idempotently.
+      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
+    }
     if (drifted && !reverted && !this.told.has(`settings:${id}`)) {
       this.told.add(`settings:${id}`);
       new Notice(t("Team settings are managed by {maintainers}; your change to {file} was undone.", { maintainers: this.maintainersLabel(), file: id }), 8000);
@@ -3903,7 +4124,7 @@ class ConfigSync {
   // ---- Identity-based startup ----
 
   startup() {
-    if (globalThis[STARTUP_DONE] || !this.running || !this.sync?.startup?.length) return;
+    if (globalThis[STARTUP_DONE] || !this.running) return;
     globalThis[STARTUP_DONE] = true;
     const values = {};
     if (this.login) {
@@ -3912,7 +4133,41 @@ class ConfigSync {
       if (label) values.alias = label;
     }
     // Plugins that load after this one register their views a moment later.
-    this.later(() => { if (this.running) void runStartup(this.app, policy.resolveStartup(this.sync?.startup || [], values)); }, 1500);
+    // The team layout and this account's tabs first (layout-sync.js), so the startup views see the final layout.
+    this.later(() => {
+      if (!this.running) return;
+      void (async () => {
+        try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
+        if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
+      })();
+    }, 1500);
+  }
+
+  // ---- The managed .gitignore block (maintainer devices) ----
+
+  // Names the shared Obsidian files of this vault in .gitignore (config-policy.gitignoreBlock): the five shared config
+  // files, the enabled plugins' builds, the theme and the enabled snippets. Lines outside the block are never changed. Only on a maintainer's device with
+  // sync.json, at most every 30 s unless `now`; the block's change is an ordinary synced commit.
+  async updateGitignore(now = false) {
+    if (!this.running || this.role !== "maintainer" || !this.sync) return false;
+    if (!now && Date.now() - (this.gitignoreAt || 0) < GITIGNORE_EVERY_MS) return false;
+    this.gitignoreAt = Date.now();
+    try {
+      const dir = this.configDir, path = ".gitignore";
+      const text = (await this.adapter.exists(path)) ? await this.adapter.read(path) : "";
+      const plugins = await readJson(this.adapter, `${dir}/community-plugins.json`), appearance = await readJson(this.adapter, `${dir}/appearance.json`);
+      const block = policy.gitignoreBlock({ configDir: dir, plugins: [...(Array.isArray(plugins) ? plugins : []), this.selfId],
+        theme: typeof appearance?.cssTheme === "string" ? appearance.cssTheme : "", snippets: Array.isArray(appearance?.enabledCssSnippets) ? appearance.enabledCssSnippets : [] });
+      const next = policy.withGitignoreBlock(text.replace(/\r\n/g, "\n"), block);
+      this.problems.delete("gitignore");
+      if (next === text.replace(/\r\n/g, "\n")) return false;
+      await this.adapter.write(path, next);
+      this.plugin.engine?.touch();
+      return true;
+    } catch (error) {
+      this.problems.set("gitignore", t("Could not update {path}: {error}", { path: ".gitignore", error: messageOf(error) }));
+      return false;
+    }
   }
 
   // ---- State and status ----
@@ -3955,7 +4210,7 @@ class ConfigSync {
       new Setting(section).setName(t("Team settings")).setHeading();
       const status = this.status();
       new Setting(section).setName(status.message)
-        .setDesc(t("Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device."));
+        .setDesc(t("Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account."));
       for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
       if (!this.sync) return;
       new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
@@ -4242,6 +4497,8 @@ const SCHEMA = 1;
 const SHARED_ROOT = "tools/obsidian";
 const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
 const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
+// The team layout (the maintainer's sidebars, layout-sync.js).
+const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
 // Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
 // workspace*.json (view state that changes with every click) stay on the device.
@@ -4259,6 +4516,7 @@ const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 function classify(path, configDir = ".obsidian") {
   if (typeof path !== "string" || !path) return null;
   if (path === SYNC_FILE) return { kind: "managed", file: "sync" };
+  if (path === LAYOUT_FILE) return { kind: "managed", file: "layout" };
   if (path.startsWith(`${SHARED_PLUGINS}/`)) {
     const name = path.slice(SHARED_PLUGINS.length + 1);
     return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
@@ -4462,6 +4720,50 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// The managed block of the vault's .gitignore: named exceptions for the shared Obsidian files, so a plugin, theme or
+// snippet the maintainers turn on is shared without wildcards (devices on Obsidian Git commit every file that is not
+// ignored). It assumes the usual `.obsidian/*` rules above it and re-ignores everything else inside a named folder.
+// Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
+const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
+const GITIGNORE_END = "# END Orbit Sync";
+// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
+// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
+const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
+const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
+function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
+  const dir = configDir, lines = [GITIGNORE_BEGIN];
+  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
+  const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
+  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
+  // hand-written `.obsidian/*` rules.
+  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
+  for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
+  if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
+    const name = ignoreName(theme);
+    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+  }
+  const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
+  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
+  lines.push(GITIGNORE_END);
+  return lines.join("\n");
+}
+// { before, block, after } of a .gitignore text; block is "" when it has none.
+function splitGitignore(text) {
+  const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
+  if (start < 0) return { before: value, block: "", after: "" };
+  const endAt = value.indexOf(GITIGNORE_END, start);
+  if (endAt < 0) return { before: value, block: "", after: "" };
+  const end = endAt + GITIGNORE_END.length;
+  return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+}
+// The .gitignore text with the block replaced (or appended after one blank line).
+function withGitignoreBlock(text, block) {
+  const parts = splitGitignore(text);
+  if (parts.block) return `${parts.before}${block}${parts.after}`;
+  const base = parts.before.replace(/\n*$/, "");
+  return `${base}${base ? "\n\n" : ""}${block}\n`;
+}
+
 // Startup steps with {login} and {alias} resolved; steps that need an unknown value are dropped.
 function resolveStartup(steps, values) {
   const fill = text => text.replace(/\{(login|alias)\}/g, (match, key) => values[key] ?? "\u0000");
@@ -4471,7 +4773,8 @@ function resolveStartup(steps, values) {
 }
 
 module.exports = {
-  SCHEMA, SYNC_FILE, SHARED_PLUGINS, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
   compareVersions, resolveStartup, clone,
 };
@@ -4483,7 +4786,7 @@ module.exports = {
 // Conflict records and the resolver. A record is a small JSON file in Agent/collaboration/conflicts/ that the merge commit
 // carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
 // (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
-const { Modal, Component, MarkdownRenderer } = require("obsidian");
+const { Modal } = require("obsidian");
 const { t } = __orbitUse("orbit-collab-core/i18n.js");
 const { resolveAnchor, normalized } = __orbitUse("orbit-collab-core/comment-anchor.js");
 const { formatJson, matches, tokens } = __orbitUse("orbit-sync/src/merge.js");
@@ -4624,7 +4927,7 @@ class ConflictStore {
   }
 }
 
-// Words that differ between the two versions, marked in the rendered Markdown in order of appearance.
+// Words that differ between the two versions (kept for scripts that used it; the card uses conflict-card.diffSegments).
 function changedRuns(a, b) {
   const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), runs = [[], []];
   let i = 0, j = 0;
@@ -4632,90 +4935,17 @@ function changedRuns(a, b) {
   for (const [x, y] of [...pairs, [ta.length, tb.length]]) { if (x > i) flush(0, i, x, ta); if (y > j) flush(1, j, y, tb); i = x + 1; j = y + 1; }
   return runs;
 }
-function markRuns(root, runs) {
-  const doc = root.ownerDocument, walker = doc.createTreeWalker(root, 4);
-  let index = 0, node;
-  const nodes = [];
-  while ((node = walker.nextNode())) nodes.push(node);
-  for (const text of nodes) {
-    let current = text;
-    while (index < runs.length && current) {
-      const at = current.data.indexOf(runs[index]);
-      if (at < 0) break;
-      const middle = current.splitText(at), rest = middle.splitText(runs[index].length), mark = doc.createElement("mark");
-      mark.className = "orbit-sync-diff"; middle.replaceWith(mark); mark.appendChild(middle);
-      current = rest; index++;
-    }
-  }
-}
 
+// The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
 class ConflictModal extends Modal {
-  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; this.owner = new Component(); }
-  name(login) {
-    const members = this.plugin.identity()?.getMembers?.() || [];
-    return members.find(member => member.id === login)?.label || login || t("another member");
-  }
+  constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
   onOpen() {
-    const record = this.record, doc = this.contentEl.ownerDocument, el = (parent, tag, cls, text) => {
-      const node = doc.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; parent.appendChild(node); return node;
-    };
-    this.owner.load();
-    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver", "mod-wide");
-    const hero = el(this.contentEl, "header", "orbit-ui-modal-hero"), title = el(hero, "h2", "orbit-sync-resolver-title", t("Sync conflict"));
-    title.id = `orbit-sync-resolver-${record.id}`; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    const theirs = this.name(record.theirsLogin), whole = ["deleted", "moved", "special"].includes(record.kind);
-    const lead = record.kind === "deleted" ? (record.deletedBy === "theirs" ? "{name} deleted {path} while you changed or renamed it. Your file stays until you choose."
-      : "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.")
-      : record.kind === "moved" ? "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}."
-      : record.kind === "special" ? "{name} changed the link or submodule {path} at the same time. Yours stays."
-      : "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.";
-    el(hero, "p", "orbit-ui-meta", t(lead, { name: theirs, path: record.path, copy: record.copyPath }));
-    this.errorEl = el(this.contentEl, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert");
-    const grid = el(whole ? doc.createElement("div") : this.contentEl, "div", "orbit-sync-compare");
-    const column = (label, source) => {
-      const box = el(grid, "section", "orbit-sync-side orbit-ui-surface orbit-ui-radius-m");
-      el(box, "h3", "orbit-sync-side-title", label);
-      const body = el(box, "div", "orbit-sync-side-body orbit-ui-markdown markdown-rendered");
-      return { box, body, source };
-    };
-    const kept = column(t("Kept in the note"), record.quote), other = column(t("{name}'s version", { name: theirs }), record.theirs);
-    if (record.kind === "binary") {
-      for (const [side, path] of [[kept, record.path], [other, record.copyPath]]) {
-        const link = el(side.body, "a", "orbit-sync-file", path); link.href = "#";
-        link.addEventListener("click", event => { event.preventDefault(); void this.app.workspace.openLinkText(path, "", true); });
-      }
-    } else {
-      const fence = record.kind === "json" ? "json" : record.kind === "frontmatter" ? "yaml" : "";
-      const runs = fence ? [[], []] : changedRuns(record.quote, record.theirs);
-      for (const [index, side] of [kept, other].entries()) {
-        const source = side.source || "";
-        if (!source.trim()) { el(side.body, "p", "orbit-ui-meta", t(index ? "(removed in this version)" : "(removed here)")); continue; }
-        const markdown = fence ? `\`\`\`${fence}\n${source.replace(/\n$/, "")}\n\`\`\`` : source;
-        void Promise.resolve(MarkdownRenderer.render(this.app, markdown, side.body, record.path, this.owner)).then(() => { if (runs[index].length) markRuns(side.body, runs[index]); });
-      }
-      if (record.copyPath && !record.theirs) el(other.body, "p", "orbit-ui-meta", t("The full version is in {path}.", { path: record.copyPath }));
-    }
-    const footer = el(this.contentEl, "div", "orbit-ui-modal-footer");
-    const button = (label, cls, action) => {
-      const node = el(footer, "button", `orbit-ui-btn ${cls}`.trim(), label); node.type = "button";
-      node.addEventListener("click", () => { void this.run(action); }); return node;
-    };
-    if (record.kind !== "deleted" || this.app.vault.getAbstractFileByPath(record.path)) button(t("Open the note"), "mod-quiet", async () => { this.close(); await this.plugin.revealConflict(record); });
-    el(footer, "span", "orbit-ui-spacer");
-    button(t("Keep current"), "", () => this.choose("keep"));
-    if (record.kind === "deleted") { button(t("Delete the file"), "mod-primary mod-danger", () => this.choose("theirs")); return; }
-    if (whole) return;
-    if (record.kind === "text" && (record.theirs || record.copyPath)) button(t("Keep both"), "", () => this.choose("both"));
-    if (record.kind !== "json" || record.pointer) button(t("Use {name}'s version", { name: theirs }), "mod-primary", () => this.choose("theirs"));
+    this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-resolver");
+    this.modalEl.setAttribute("aria-label", t("Sync conflict"));
+    this.plugin.renderConflictInto(this.contentEl, this.record, { compact: false, onDone: () => window.setTimeout(() => this.close(), 600), onOpen: async () => { this.close(); await this.plugin.revealConflict(this.record); } });
   }
-  async choose(choice) { await this.plugin.resolveConflict(this.record.id, choice); this.close(); }
-  async run(action) {
-    this.errorEl.textContent = "";
-    try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); }
-  }
-  onClose() { this.owner.unload(); this.contentEl.replaceChildren(); }
+  onClose() { this.contentEl.replaceChildren(); }
 }
-
 module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage, changedRuns };
 
 },
@@ -8197,6 +8427,976 @@ function withBanner(raw, line) {
 module.exports = { reviewState, bannerLine, withBanner, STATES, MOVES, VERDICTS, MARKER, OPTIONS };
 
 },
+"orbit-sync/src/layout-sync.js": (module, exports) => {
+"use strict";
+
+// Team layout and per-account tabs (CONTRACT "Team configuration and layout").
+// - The maintainer's sidebars (`left`, `right`, `left-ribbon` of workspace.getLayout(), volatile view state such as search
+//   queries stripped) are the team layout in tools/obsidian/layout.json. Maintainer devices write it when the sidebars
+//   change; every desktop device applies it at startup. A change during a session waits for the next start or a click.
+// - The main area (open tabs) is per account: saved in account state (namespace "workspace", key "main") and applied at
+//   startup when another device of the same account saved a newer one.
+// Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
+// The helpers at the top have no Obsidian imports, so a Node script can check them.
+
+const { t } = __orbitUse("orbit-collab-core/i18n.js");
+
+const LAYOUT_FILE = "tools/obsidian/layout.json";
+const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
+const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
+// The account's tabs are read only at another device's start, so they are saved at most this often (each save is a
+// synced commit), and when the window loses focus or the plugin unloads.
+const MAIN_EVERY_MS = 120000;
+const APPLIED_KEY = "orbit-sync-workspace-applied";
+// View state that follows the person's current note or a search, not the arrangement.
+const VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
+
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const clone = value => JSON.parse(JSON.stringify(value));
+
+// A sidebar tree without volatile view state.
+function stripNode(node) {
+  if (!isObject(node)) return null;
+  const out = {};
+  for (const key of ["id", "type", "direction", "width", "dimension", "collapsed", "currentTab", "pinned", "group"]) if (node[key] !== undefined) out[key] = node[key];
+  if (Array.isArray(node.children)) out.children = node.children.map(stripNode).filter(Boolean);
+  if (isObject(node.state)) {
+    const state = { ...node.state };
+    if (isObject(state.state)) state.state = Object.fromEntries(Object.entries(state.state).filter(([key]) => !VOLATILE.has(key)));
+    out.state = state;
+  }
+  return out;
+}
+// { left, right, "left-ribbon" } of a layout, stripped; null when the layout has no sidebars.
+function sidebarsOf(layout) {
+  if (!isObject(layout) || !isObject(layout.left) || !isObject(layout.right)) return null;
+  const out = { left: stripNode(layout.left), right: stripNode(layout.right) };
+  if (isObject(layout["left-ribbon"])) out["left-ribbon"] = clone(layout["left-ribbon"]);
+  return out;
+}
+// Comparable text: no IDs, sizes rounded, so a re-created leaf or a pixel of difference is not a change.
+function sidebarKey(sidebars) {
+  const walk = node => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (!isObject(node)) return node;
+    const out = {};
+    for (const key of Object.keys(node).sort()) {
+      if (key === "id" || key === "active") continue;
+      out[key] = ["width", "dimension"].includes(key) && typeof node[key] === "number" ? Math.round(node[key] / 4) * 4 : walk(node[key]);
+    }
+    return out;
+  };
+  return JSON.stringify(walk(sidebars || null));
+}
+function validLayoutFile(value) {
+  if (!isObject(value) || value.schema !== SCHEMA) return null;
+  const tree = node => isObject(node) && typeof node.type === "string" && (node.children === undefined || (Array.isArray(node.children) && node.children.every(tree)));
+  if (!tree(value.left) || !tree(value.right)) return null;
+  if (JSON.stringify(value).length > MAX_TEXT) return null;
+  return { left: value.left, right: value.right, ...(isObject(value["left-ribbon"]) ? { "left-ribbon": value["left-ribbon"] } : {}) };
+}
+// The main area reduced to tabs and the notes they show, small enough for account state; exists(path) drops tabs of
+// notes this device does not have (when given).
+function stripMain(main, exists = null) {
+  let leaves = 0;
+  const walk = node => {
+    if (!isObject(node)) return null;
+    if (node.type === "leaf") {
+      const state = isObject(node.state) ? node.state : {}, inner = isObject(state.state) ? state.state : {};
+      if (typeof state.type !== "string" || ++leaves > MAX_TABS) return null;
+      if (inner.file !== undefined && (typeof inner.file !== "string" || (exists && !exists(inner.file)))) return null;
+      const kept = Object.fromEntries(["file", "mode", "source"].filter(key => inner[key] !== undefined).map(key => [key, inner[key]]));
+      return { id: node.id, type: "leaf", ...(node.pinned ? { pinned: true } : {}), state: { type: state.type, state: kept } };
+    }
+    const children = (Array.isArray(node.children) ? node.children : []).map(walk).filter(Boolean);
+    if (!children.length) return null;
+    const out = { id: node.id, type: node.type, children };
+    for (const key of ["direction", "dimension", "currentTab", "stacked"]) if (node[key] !== undefined) out[key] = node[key];
+    if (typeof out.currentTab === "number" && out.currentTab >= children.length) out.currentTab = 0;
+    return out;
+  };
+  const value = walk(main);
+  if (!value || JSON.stringify(value).length > MAX_MAIN) return null;
+  return value;
+}
+
+class LayoutSync {
+  constructor(plugin) {
+    this.plugin = plugin; this.app = plugin.app;
+    this.state = null; this.stateKey = ""; this.ownApply = 0; this.captureTimer = null; this.pendingTeam = false; this.blocked = ""; this.stopped = false;
+  }
+  get config() { return this.plugin.configSync; }
+  get desktop() { try { return require("obsidian").Platform.isDesktopApp; } catch { return false; } }
+
+  start() {
+    this.startedAt = Date.now(); this.mainSavedAt = 0; this.mainDirty = false;
+    // What this device's sidebars looked like when it last applied or wrote the team layout: only a change of its own
+    // since then is captured, so a second maintainer device never writes its old sidebars back over a pulled layout.
+    this.lastSidebarKey = this.currentSidebarKey();
+    this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
+    // Leaving the window saves pending tabs too, within the same 2-minute limit (only unloading skips it).
+    this.onBlur = () => { if (this.mainDirty) this.scheduleMain(); };
+    window.addEventListener("blur", this.onBlur);
+  }
+  stop() {
+    // Best effort, never blocking: the pending tabs go into account state, whose dispose writes them in the background.
+    try { if (this.mainDirty) this.saveMain(this.state); } catch { /* Unloading. */ }
+    this.stopped = true;
+    if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
+    if (this.onBlur) window.removeEventListener("blur", this.onBlur);
+    window.clearTimeout(this.captureTimer); window.clearTimeout(this.mainTimer);
+    const state = this.state; this.state = null;
+    if (state) void state.dispose();
+  }
+
+  // Account state of the current actor ("workspace" namespace), recreated when the actor changes.
+  async accountState() {
+    const login = this.config?.login, { AccountState, deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
+    const device = deviceIdOf(this.app);
+    if (!login || !device) return null;
+    const key = `${login}\0${device}`;
+    if (this.state && this.stateKey === key) { await this.state.load(); return this.state; }
+    if (this.state) void this.state.dispose();
+    try { this.state = new AccountState(this.app, { login: String(login).toLowerCase(), namespace: "workspace", device }); } catch { this.state = null; return null; }
+    this.stateKey = key;
+    await this.state.load();
+    return this.state;
+  }
+
+  // Idle enough to rebuild the layout: no input for 5 s, no modal, menu or drag, no draft, no sync cycle.
+  idle() {
+    if (this.app.dragManager?.draggable) return false;
+    try { return this.config ? this.config.idle(null) : false; } catch { return false; }
+  }
+
+  currentSidebarKey() { try { return sidebarKey(sidebarsOf(this.app.workspace.getLayout())); } catch { return ""; } }
+  onLayoutChange() {
+    if (this.stopped || !this.desktop || !this.config?.ready) return;
+    window.clearTimeout(this.captureTimer);
+    this.captureTimer = window.setTimeout(() => { this.capture().catch(error => console.error("Orbit Sync: layout capture", error)); }, CAPTURE_MS);
+  }
+  // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
+  // sidebars become the team layout, and every account's main area goes to its account state.
+  async capture() {
+    if (this.stopped || !this.config?.ready || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
+    let layout;
+    try { layout = this.app.workspace.getLayout(); } catch { return; }
+    const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
+    // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
+    // Without any team layout yet, the first capture seeds it (there is nothing to revert).
+    if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam) {
+      let exists = true, raw = null;
+      try { exists = await this.app.vault.adapter.exists(LAYOUT_FILE); raw = exists ? await this.config.trustedJson(LAYOUT_FILE) : null; } catch { raw = undefined; }
+      const current = validLayoutFile(raw);
+      // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
+      if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: LAYOUT_FILE })); return; }
+      this.config.problems?.delete?.("layout");
+      if (!exists || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
+        await this.config.serial(() => this.config.writeJson(LAYOUT_FILE, { schema: SCHEMA, by: this.config.login, ...sidebars }));
+        this.plugin.engine?.touch();
+      }
+      this.lastSidebarKey = key;
+    }
+    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
+    const state = await this.accountState().catch(() => null);
+    if (!state || this.stopped) return;
+    this.mainDirty = true;
+    this.scheduleMain();
+  }
+  scheduleMain() {
+    if (this.stopped) return;
+    const wait = this.mainSavedAt + MAIN_EVERY_MS - Date.now();
+    if (wait <= 0) { window.clearTimeout(this.mainTimer); this.mainTimer = null; this.saveMain(this.state); }
+    else if (!this.mainTimer) this.mainTimer = window.setTimeout(() => { this.mainTimer = null; if (this.mainDirty) this.saveMain(this.state); }, wait);
+  }
+  // Writes the current main area to account state when it differs from the saved one (synchronous: no await, so it
+  // also works while unloading).
+  saveMain(state) {
+    if (!state || state.disposed) return false;
+    let layout;
+    try { layout = this.app.workspace.getLayout(); } catch { return false; }
+    this.mainDirty = false;
+    const main = stripMain(layout?.main);
+    if (!main || JSON.stringify(state.get("main")?.main ?? null) === JSON.stringify(main)) return false;
+    this.mainSavedAt = Date.now();
+    try { state.set("main", { main, active: typeof layout.active === "string" ? layout.active : "" }); }
+    catch (error) { console.error("Orbit Sync: saving tabs", error); return false; }
+    this.markApplied(state.stamp("main"));
+    return true;
+  }
+  appliedAt() { try { return Number(this.app.loadLocalStorage?.(APPLIED_KEY)) || 0; } catch { return 0; } }
+  markApplied(at) { try { this.app.saveLocalStorage?.(APPLIED_KEY, String(at || 0)); } catch { /* A convenience only. */ } }
+
+  // Once per Obsidian session, before the startup views: the team sidebars and, when another device of this account
+  // saved newer tabs, those tabs.
+  async startup() {
+    if (this.stopped || !this.desktop) return;
+    const team = this.config?.sync ? validLayoutFile(await this.config.trustedJson(LAYOUT_FILE).catch(() => null)) : null;
+    let main = null;
+    const state = await this.accountState().catch(() => null);
+    const entry = state?.entries("main").get("main");
+    if (entry && entry.device !== state.device && entry.at > this.appliedAt() && isObject(entry.value?.main)) {
+      const exists = path => Boolean(this.app.vault.getAbstractFileByPath(path));
+      main = stripMain(entry.value.main, exists);
+      if (main) this.markApplied(entry.at);
+    }
+    for (let tries = 0; tries < 20 && !this.stopped; tries++) {
+      if (this.idleAtStart()) { await this.apply(team, main ? { main, active: entry.value.active } : null); return; }
+      await new Promise(resolve => window.setTimeout(resolve, 500));
+    }
+    // The person started working: the tabs stay as they are; the panel offers the team sidebars.
+    if (team) void this.teamChanged();
+  }
+  // At startup the person has not typed yet: only modals, drags and drafts count.
+  idleAtStart() {
+    if (this.app.dragManager?.draggable || document.querySelector(".modal-container")) return false;
+    return Date.now() - (this.config?.lastInput || 0) > 1500;
+  }
+  // tools/obsidian/layout.json changed during the session (pulled, or restored). It is not applied live: rebuilding the
+  // layout resets the open editors' undo history. It applies at the next start; the status panel says so and offers
+  // "Apply now" (also the command "Apply team layout").
+  async teamChanged() {
+    if (this.stopped || !this.desktop) return;
+    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    let current = null;
+    try { current = this.app.workspace.getLayout(); } catch { /* No layout yet. */ }
+    const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
+    if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
+  }
+  // On the person's request (their click is the input, so no idle wait): a running sync cycle is waited for; a drag or
+  // unsaved text outside a note keeps it pending, with the reason in the status (`teamLayoutBlocked`). Resolves after
+  // the layout was applied; throws with the reason otherwise, never silently.
+  async applyTeamNow() {
+    if (this.stopped || !this.desktop) throw new Error("The team layout applies on desktop devices only.");
+    const engine = this.plugin.engine;
+    for (let tries = 0; engine && tries < 120 && (engine.running || engine.busy?.()); tries++) {
+      try { await engine.running; } catch { /* The cycle reported its own error. */ }
+      await engine.idle?.();
+    }
+    const block = reason => { this.blocked = reason; this.plugin.render?.(); throw new Error(reason); };
+    if (this.app.dragManager?.draggable) block("A drag is in progress; apply the team layout when it ends.");
+    if (this.config?.hasDrafts?.()) block("Unsaved text is open outside a note; save or close it, then apply the team layout.");
+    const team = validLayoutFile(await this.config?.trustedJson(LAYOUT_FILE).catch(() => null));
+    if (!team) block("There is no team layout yet.");
+    await this.apply(team, null);
+    this.blocked = "";
+    await this.teamChanged();
+    if (this.pendingTeam) block("The team layout could not be applied; Obsidian refused the layout change.");
+    this.plugin.render?.();
+    return true;
+  }
+  // One changeLayout with the given sidebars and main area; nothing happens when both already match.
+  async apply(team, account) {
+    const ws = this.app.workspace;
+    if (typeof ws.changeLayout !== "function" || typeof ws.getLayout !== "function") return false;
+    const current = ws.getLayout();
+    const sidebars = team && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team)) ? team : null;
+    if (!sidebars && !account) return false;
+    try { await this.plugin.saveEditors?.(); } catch { /* Views that cannot save keep their text; nothing is lost on disk. */ }
+    const next = { ...current, ...(sidebars ? clone(sidebars) : {}) };
+    if (account) { next.main = clone(account.main); if (account.active) next.active = account.active; }
+    this.ownApply = Date.now();
+    try { await ws.changeLayout(next); return true; }
+    catch (error) { console.error("Orbit Sync: applying the layout", error); return false; }
+    finally { this.ownApply = Date.now(); this.lastSidebarKey = this.currentSidebarKey(); }
+  }
+}
+
+module.exports = { LayoutSync, LAYOUT_FILE, sidebarsOf, sidebarKey, stripMain, validLayoutFile, stripNode };
+
+},
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+
+const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  if (value === null) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.lastError = null; this.trimmed = false;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
+      if (notify) this.fold(); return;
+    }
+    this.others.set(name, entries);
+    if (notify) this.fold(true);
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (this.others.delete(name)) this.fold(true);
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it.
+  fold(remote = false) {
+    const next = new Map();
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+    for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+    const changed = new Set();
+    for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+      const a = this.merged.get(key), b = next.get(key);
+      if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+    }
+    this.merged = next;
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed = true;
+    }
+    if (!changed) return false;
+    this.fold();
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    if (this.timer || this.disposed) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+      }
+      const keys = [...this.own.keys()].sort(), entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => line([key, this.own.get(key)]));
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
+    return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
+
+},
+"orbit-sync/src/conflict-card.js": (module, exports) => {
+"use strict";
+
+// The one conflict card of the suite (CONTRACT "Conflicts and cards"): used by the resolver, the status panel and,
+// through api.renderConflict, by Orbit Notify's to-do rows. It speaks from the viewer's side: the member whose text the
+// note kept sees "your version (kept)", the other member sees their own text as "your version", a third member sees both
+// names, and two devices of one account say so. No raw JSON, hashes or paths: the note's name and plain text only.
+const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
+const { matches, tokens } = __orbitUse("orbit-sync/src/merge.js");
+
+const LINES_COMPACT = 3, LONG_TEXT = 160;
+
+function el(parent, tag, className, text) {
+  const node = parent.ownerDocument.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+const noteName = path => String(path || "").split("/").pop().replace(/\.md$/i, "");
+const fileName = path => String(path || "").split("/").pop();
+const same = (a, b) => Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase();
+function when(at) {
+  if (!at) return "";
+  const date = new Date(at), now = new Date();
+  try {
+    const time = { hour: "2-digit", minute: "2-digit" };
+    return date.toDateString() === now.toDateString() ? date.toLocaleTimeString(language(), time) : date.toLocaleString(language(), { month: "short", day: "numeric", ...time });
+  } catch { return date.toISOString().slice(0, 16).replace("T", " "); }
+}
+
+// Word-level differences of two texts: [segments of a, segments of b], each segment { text, changed }.
+function diffSegments(a, b) {
+  const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), out = [[], []];
+  const push = (side, text, changed) => {
+    if (!text) return;
+    const list = out[side], last = list.at(-1);
+    if (last && last.changed === changed) last.text += text; else list.push({ text, changed });
+  };
+  let i = 0, j = 0;
+  for (const [x, y] of [...pairs, [ta.length, tb.length]]) {
+    push(0, ta.slice(i, x).join(""), true); push(1, tb.slice(j, y).join(""), true);
+    if (x < ta.length) push(0, ta[x], false);
+    if (y < tb.length) push(1, tb[y], false);
+    i = x + 1; j = y + 1;
+  }
+  // Whitespace alone is not worth a highlight.
+  for (const list of out) for (const item of list) if (item.changed && !item.text.trim()) item.changed = false;
+  return out;
+}
+// A JSON value as plain text when it is a simple value; null for objects and arrays (the card then says so).
+function plainValue(text) {
+  try {
+    const value = JSON.parse(text);
+    if (value === null || ["string", "number", "boolean"].includes(typeof value)) return value === null ? "" : String(value);
+    return null;
+  } catch { return String(text || ""); }
+}
+
+// Who is who, seen from the viewer. side: "ours" (the note kept the viewer's text), "theirs" (the other version is the
+// viewer's), "self" (two devices of one account), "third" (the viewer is neither).
+function perspective(record, viewer) {
+  const ours = record.oursLogin || "", theirs = record.theirsLogin || "";
+  if (same(ours, theirs) && (!viewer || same(viewer, ours))) return { side: "self", ours, theirs };
+  if (!viewer || same(viewer, ours)) return { side: "ours", ours, theirs };
+  if (same(viewer, theirs)) return { side: "theirs", ours, theirs };
+  return { side: "third", ours, theirs };
+}
+
+// Labels and actions for a passage conflict (text, front matter, a JSON value).
+function passageWords(view) {
+  const { side, ours, theirs } = view;
+  if (side === "self") return { meta: t("You changed this passage on two devices at the same time"), kept: t("Kept version"), other: t("Your change on another device"),
+    keep: t("Keep current"), use: t("Use the other device's") };
+  if (side === "theirs") return { meta: t("You and @{login} changed this passage at the same time", { login: ours }), kept: t("@{login}'s version (kept)", { login: ours }),
+    other: t("Your version"), keep: t("Use @{login}'s", { login: ours }), use: t("Keep mine"), swap: true };
+  if (side === "third") return { meta: t("@{a} and @{b} changed this passage at the same time", { a: ours, b: theirs }), kept: t("@{login}'s version (kept)", { login: ours }),
+    other: t("@{login}'s version", { login: theirs }), keep: t("Keep @{login}'s", { login: ours }), use: t("Use @{login}'s", { login: theirs }) };
+  return { meta: t("You and @{login} changed this passage at the same time", { login: theirs }), kept: t("Your version (kept)"),
+    other: t("@{login}'s version", { login: theirs }), keep: t("Keep mine"), use: t("Use @{login}'s", { login: theirs }) };
+}
+// The other kinds: one sentence, and what can be done.
+function fileWords(record, view) {
+  const { side, ours, theirs } = view, me = login => (side === "self" || (side === "ours" && same(login, ours)) || (side === "theirs" && same(login, theirs)));
+  const name = login => (me(login) ? null : login);
+  if (record.kind === "deleted") {
+    const deleter = record.deletedBy === "ours" ? ours : theirs, changer = record.deletedBy === "ours" ? theirs : ours;
+    const meta = side === "self" ? t("You deleted this file on one device and changed it on another")
+      : name(deleter) === null ? t("You deleted this file while @{login} changed it", { login: changer })
+        : name(changer) === null ? t("@{login} deleted this file while you changed it", { login: deleter })
+          : t("@{a} deleted this file while @{b} changed it", { a: deleter, b: changer });
+    return { meta, actions: [["keep", t("Keep the file"), ""], ["theirs", t("Delete the file"), "mod-danger"]] };
+  }
+  if (record.kind === "moved") return { meta: t("@{login} made this file's name a folder; your file was saved as a copy.", { login: theirs }), actions: [["keep", t("Got it"), ""]] };
+  if (record.kind === "special") return { meta: t("The link or submodule changed on both sides; this version stays."), actions: [["keep", t("Got it"), ""]] };
+  return null;
+}
+
+// Renders the card of `record` into `container` and returns the card element. options: { compact, viewer, onResolve
+// (choice) → Promise, onOpen() → Promise, onDone() }.
+function renderConflictCard(container, record, { compact = false, viewer = "", onResolve, onOpen, onDone } = {}) {
+  const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
+  card.dataset.conflict = record.id;
+  const head = el(card, "div", "orbit-sync-card-head");
+  el(head, "span", "orbit-sync-card-title", t("Sync conflict · 《{note}》", { note: noteName(record.path) }));
+  const chip = el(head, "span", "orbit-ui-chip", t("Conflict")); chip.dataset.tone = "red";
+  const view = perspective(record, viewer), meta = el(card, "div", "orbit-ui-meta orbit-sync-card-meta");
+  const metaText = el(meta, "span"), time = el(meta, "span", "", when(record.at));
+  if (!time.textContent) time.remove();
+  const error = el(card, "p", "orbit-sync-card-error"); error.setAttribute("role", "alert");
+  const actionsEl = () => el(card, "div", "orbit-sync-card-actions");
+  const act = async (choice, buttons) => {
+    error.textContent = "";
+    for (const button of buttons) button.disabled = true;
+    try {
+      await onResolve?.(choice);
+      card.classList.add("is-resolved");
+      card.replaceChildren(); el(card, "p", "orbit-ui-meta orbit-sync-card-done", t("Resolved"));
+      onDone?.();
+    } catch (failure) {
+      error.textContent = t(failure?.message || "Sync failed");
+      for (const button of buttons) button.disabled = false;
+    }
+  };
+  const addButtons = (bar, list) => {
+    const buttons = [];
+    for (const [choice, label, cls] of list) {
+      const button = el(bar, "button", `orbit-ui-btn mod-small ${cls || ""}`.trim(), label); button.type = "button";
+      button.addEventListener("click", event => { event.stopPropagation(); void act(choice, buttons); });
+      buttons.push(button);
+    }
+    return buttons;
+  };
+  const openButton = bar => {
+    if (!onOpen) return;
+    el(bar, "span", "orbit-ui-spacer");
+    const button = el(bar, "button", "orbit-ui-btn mod-small mod-quiet", t("Open the note")); button.type = "button";
+    button.addEventListener("click", event => { event.stopPropagation(); void Promise.resolve(onOpen()).catch(failure => { error.textContent = t(failure?.message || "Sync failed"); }); });
+  };
+
+  const special = fileWords(record, view);
+  if (special) {
+    metaText.textContent = special.meta;
+    const bar = actionsEl(); addButtons(bar, special.actions); openButton(bar);
+    card.appendChild(error);
+    return card;
+  }
+  const words = passageWords(view);
+  if (record.kind === "binary") {
+    metaText.textContent = view.side === "self" ? t("You changed this file on two devices at the same time")
+      : view.side === "third" ? t("@{a} and @{b} changed this file at the same time", { a: view.ours, b: view.theirs })
+        : t("You and @{login} changed this file at the same time", { login: view.side === "theirs" ? view.ours : view.theirs });
+    const compare = el(card, "div", "orbit-sync-card-compare");
+    for (const [label, name] of [[words.kept, fileName(record.path)], [words.other, fileName(record.copyPath)]]) {
+      const pane = el(compare, "section", "orbit-sync-pane");
+      el(pane, "div", "orbit-sync-pane-label", label);
+      el(pane, "div", "orbit-sync-pane-text", name || t("(removed in this version)"));
+    }
+  } else {
+    metaText.textContent = words.meta;
+    let kept = record.quote, other = record.theirs, note = "";
+    if (record.kind === "json") {
+      kept = plainValue(record.ours || record.quote); other = plainValue(record.theirs);
+      if (kept === null || other === null) { kept = other = null; note = t("A structured value differs; open the file to compare."); }
+    }
+    if (note) el(card, "p", "orbit-sync-card-note", note);
+    else {
+      const [a, b] = diffSegments(kept || "", other || ""), compare = el(card, "div", "orbit-sync-card-compare");
+      // One line of context around the passage, from the record's prefix and suffix.
+      const plain = line => (line || "").replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/, "");
+      const before = plain((record.prefix || "").split("\n").filter(Boolean).at(-1)), after = plain((record.suffix || "").split("\n").filter(Boolean)[0]);
+      const panes = [];
+      for (const [label, segments, mine] of [[words.kept, a, !words.swap && view.side !== "third"], [words.other, b, Boolean(words.swap)]]) {
+        const pane = el(compare, "section", `orbit-sync-pane${mine ? " is-mine" : ""}`);
+        el(pane, "div", "orbit-sync-pane-label", label);
+        const text = el(pane, "div", "orbit-sync-pane-text");
+        if (record.kind === "text" && before) el(text, "span", "orbit-sync-pane-context", `${before}\n`);
+        if (!segments.some(item => item.text.trim())) el(text, "span", "orbit-sync-pane-empty", t("(removed in this version)"));
+        else for (const item of segments) { if (item.changed) el(text, "mark", "orbit-sync-diff", item.text); else text.appendChild(card.ownerDocument.createTextNode(item.text)); }
+        if (record.kind === "text" && after) el(text, "span", "orbit-sync-pane-context", `\n${after}`);
+        panes.push(text);
+      }
+      if (record.copyPath && !record.theirs) el(card, "p", "orbit-sync-card-note", t("The other version is long; it was saved as a copy next to the note."));
+      const long = [kept || "", other || ""].some(value => value.length > LONG_TEXT || value.split("\n").length > LINES_COMPACT);
+      if (compact && long) {
+        compare.classList.add("is-collapsed");
+        const toggle = el(card, "button", "orbit-ui-btn mod-small mod-quiet mod-flush orbit-sync-card-more", t("Show more")); toggle.type = "button";
+        toggle.addEventListener("click", event => {
+          event.stopPropagation();
+          const open = compare.classList.toggle("is-collapsed") === false;
+          toggle.textContent = t(open ? "Show less" : "Show more");
+        });
+      }
+    }
+    // keep: the note stays; theirs: the other version replaces the kept passage; both: theirs below it.
+    const list = [];
+    const keepFirst = !words.swap;
+    const keep = ["keep", words.keep, keepFirst ? "mod-primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "mod-primary"];
+    if (record.kind !== "json" || record.pointer) list.push(...(keepFirst ? [keep, use] : [use, keep]));
+    else list.push(keep);
+    if (record.kind === "text" && record.theirs) list.push(["both", t("Keep both"), ""]);
+    if (record.kind === "binary") list.splice(0, list.length, ...(keepFirst ? [keep, use] : [use, keep]));
+    const bar = actionsEl(); addButtons(bar, list); openButton(bar);
+  }
+  card.appendChild(error);
+  return card;
+}
+
+module.exports = { renderConflictCard, diffSegments, perspective };
+
+},
+"orbit-collab-core/editing.js": (module, exports) => {
+"use strict";
+
+// Editing sessions: while a member keeps typing in one section of a note, Orbit Sync still commits and pushes every few
+// seconds, and each commit names the session in a trailer. Receivers group a session's commits into one change and hold
+// notifications about it until the session ends, so other members hear about the finished edit once instead of after
+// every sync. A session ends when its device stops sending it: after SESSION_IDLE_MS without typing in that section, or
+// when the member leaves the section or closes the note, the sender starts a new session for the next edit there.
+//
+//   docs(sync): 2026-10-23 01:20:05 +08:00 · 2 files
+//
+//   Orbit-Editing: 3f9a0c4e2b1d 项目/Orbit/主页设计.md#第三镜头%20转场
+//
+// One trailer per note that the session edited in that commit: a 12-hex session ID, the vault path and, after `#`, the
+// heading the cursor was under (`%`, `#`, spaces and control characters percent-encoded). Old builds and other Git clients
+// write no trailers; receivers then group by author and note with GROUP_GAP_MS (commit time) instead.
+const TRAILER = "Orbit-Editing";
+const SESSION = /^[0-9a-f]{12}$/;
+const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
+// Sender: a pause this long without typing in the section ends the session.
+const SESSION_IDLE_MS = 2 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one.
+const HOLD_MS = 4 * 60000;
+// Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
+// ended already.
+const STALE_MS = 15 * 60000;
+// Receivers without trailers: commits by one author to one note less than this apart (commit time) form one change.
+const GROUP_GAP_MS = 5 * 60000;
+// Receivers: a member counts as editing a note (presence) while their session's last commit is at most this old.
+const PRESENCE_MS = 3 * 60000;
+
+function newSessionId() {
+  const bytes = require("node:crypto").randomBytes(6);
+  return bytes.toString("hex");
+}
+// Only `%`, `#`, white space and control characters are escaped, so paths and headings stay readable in `git log`.
+const encode = text => String(text).replace(/[%#\s\u0000-\u001f\u007f]/g, char => encodeURIComponent(char));
+function decode(text) { try { return decodeURIComponent(text); } catch { return null; } }
+
+// One trailer line, or "" when the session or path is unusable.
+function formatTrailer({ session, path, section = "" }) {
+  if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
+  return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
+}
+// The trailer paragraph for a commit message ("" when no session edited the commit's notes): sessions is an array of
+// { session, path, section }. Duplicates (same session and path) are written once.
+function trailerBlock(sessions) {
+  const seen = new Set(), lines = [];
+  for (const item of sessions || []) {
+    const line = formatTrailer(item);
+    if (!line) continue;
+    const key = `${item.session}\0${item.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key); lines.push(line);
+  }
+  return lines.join("\n");
+}
+// The sessions a commit message names: [{ session, path, section }]. Lines that do not parse are ignored.
+function parseTrailers(message) {
+  const out = [];
+  for (const line of String(message || "").split(/\r?\n/)) {
+    const match = LINE.exec(line.trim());
+    if (!match) continue;
+    const path = decode(match[2]), section = match[3] ? decode(match[3]) : "";
+    if (path === null || section === null || !path) continue;
+    out.push({ session: match[1], path, section });
+  }
+  return out;
+}
+
+module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
+
+},
+"orbit-sync/src/presence.js": (module, exports) => {
+"use strict";
+
+// Editing sessions on both ends (orbit-collab-core/editing.js), without Obsidian imports so a Node script can check them.
+// Sender: EditingTracker follows typing per note and heading and names the live sessions in each commit's trailers.
+// Receiver: PresenceBoard reads the commits a cycle brought in and knows who is editing which note right now, and which
+// notes other members changed in the last minutes (those notes fetch faster while they are in front).
+const { SESSION_IDLE_MS, PRESENCE_MS, newSessionId, parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
+
+// A note another member changed this recently stays "hot" while it is open in front.
+const HOT_WINDOW_MS = 5 * 60000;
+// Ended sessions wait this long for the commit that carries their last edits, then they are forgotten.
+const ENDED_KEEP_MS = 10 * 60000;
+
+class EditingTracker {
+  constructor({ newId = newSessionId } = {}) { this.newId = newId; this.live = new Map(); this.ended = []; }
+  // Typing in `section` of `path`: continues the live session there, or starts a new one (other section, idle too long).
+  edit(path, section, now) {
+    if (typeof path !== "string" || !path) return null;
+    const current = this.live.get(path);
+    if (current && current.section === section && now - current.typed < SESSION_IDLE_MS) { current.typed = now; return current.session; }
+    if (current) this.end(path, now);
+    const session = { session: this.newId(), path, section: section || "", typed: now };
+    this.live.set(path, session);
+    return session.session;
+  }
+  // The cursor of the note in front: leaving the session's section ends it.
+  cursor(path, section, now) { const current = this.live.get(path); if (current && current.section !== (section || "")) this.end(path, now); }
+  end(path, now) {
+    const current = this.live.get(path);
+    if (!current) return;
+    this.live.delete(path);
+    this.ended.push({ ...current, endedAt: now });
+  }
+  // Notes no longer open in any editor end their sessions.
+  keepOpen(paths, now) { for (const path of [...this.live.keys()]) if (!paths.has(path)) this.end(path, now); }
+  rename(from, to) {
+    const current = this.live.get(from);
+    if (current) { this.live.delete(from); current.path = to; this.live.set(to, current); }
+    for (const item of this.ended) if (item.path === from) item.path = to;
+  }
+  expire(now) {
+    for (const [path, current] of [...this.live]) if (now - current.typed >= SESSION_IDLE_MS) this.end(path, now);
+    this.ended = this.ended.filter(item => now - item.endedAt < ENDED_KEEP_MS);
+  }
+  // The sessions to name in a commit of `paths`: live ones and ended ones whose last edits this commit carries, the
+  // session typed most recently first for each path.
+  sessionsFor(paths, now) {
+    this.expire(now);
+    const wanted = new Set(paths || []), out = [];
+    for (const item of [...this.live.values(), ...this.ended]) if (wanted.has(item.path)) out.push(item);
+    return out.sort((a, b) => b.typed - a.typed).map(({ session, path, section }) => ({ session, path, section }));
+  }
+  // After a commit: ended sessions of committed paths are done.
+  committed(paths) { const done = new Set(paths || []); this.ended = this.ended.filter(item => !done.has(item.path)); }
+  // Session IDs this device started (live and ended), so its own commits never show as presence.
+  ownSessions() { this.mine ||= new Set(); for (const item of [...this.live.values(), ...this.ended]) this.mine.add(item.session); return this.mine; }
+}
+
+// `git log -z` output for parseLog: one record per commit, then the paths it changed, each ended by NUL (never quoted).
+const LOG_ARGS = ["log", "-z", "--no-merges", "-n", "300", "--format=%x1e%H%x1f%ae%x1f%an%x1f%ct%x1f%B%x1f", "--name-only"];
+function parseLog(text) {
+  const commits = [];
+  for (const record of String(text || "").split("\x1e")) {
+    if (!record.trim()) continue;
+    const fields = record.split("\x1f");
+    if (fields.length < 6) continue;
+    const [sha, email, name, time, body] = fields;
+    const paths = fields.slice(5).join("\x1f").split("\0").map(item => item.replace(/^\n/, "")).filter(Boolean);
+    commits.push({ sha, email, name, at: (Number(time) || 0) * 1000, sessions: parseTrailers(body), paths });
+  }
+  return commits.reverse(); // Oldest first.
+}
+
+class PresenceBoard {
+  constructor() { this.editing = new Map(); this.touched = new Map(); }
+  // commits: parseLog output (commits another device pushed); login(commit) names the author; self: this account's
+  // login, whose other devices count too (flagged `self`); own: session IDs this device started (never shown).
+  ingest(commits, { login, self = "", now, own = null }) {
+    const me = String(self || "").toLowerCase();
+    let changed = false;
+    for (const commit of commits || []) {
+      const who = login(commit);
+      if (!who || commit.sessions.some(item => own?.has?.(item.session))) continue;
+      // Presence and "hot" count from the commit's own time, so a commit pulled late (after sleep) is no news.
+      const fresh = now - commit.at <= PRESENCE_MS, first = new Map();
+      for (const item of commit.sessions) if (!first.has(item.path)) first.set(item.path, item);
+      for (const path of new Set([...commit.paths, ...first.keys()])) {
+        const people = this.editing.get(path) || new Map(), item = first.get(path);
+        if (item && fresh) people.set(who, { login: who, self: String(who).toLowerCase() === me, section: item.section, session: item.session, at: commit.at });
+        else people.delete(who); // A commit without a session for this note: that member's editing there ended.
+        if (people.size) this.editing.set(path, people); else this.editing.delete(path);
+        if (now - commit.at <= HOT_WINDOW_MS) this.touched.set(path, { login: who, at: commit.at });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  rename(from, to) {
+    for (const map of [this.editing, this.touched]) if (map.has(from)) { map.set(to, map.get(from)); map.delete(from); }
+  }
+  // [{ login, section, at }] of members editing `path` now, the most recent first.
+  list(path, now) {
+    const people = this.editing.get(path);
+    if (!people) return [];
+    for (const [who, item] of [...people]) if (now - item.at > PRESENCE_MS) people.delete(who);
+    if (!people.size) { this.editing.delete(path); return []; }
+    return [...people.values()].sort((a, b) => b.at - a.at).map(({ login, self, section, at }) => ({ login, section, at, ...(self ? { self: true } : {}) }));
+  }
+  // Whether another member changed or is editing `path` recently enough to fetch faster.
+  hot(path, now) {
+    if (!path) return false;
+    const touched = this.touched.get(path);
+    if (touched && now - touched.at <= HOT_WINDOW_MS) return true;
+    return this.list(path, now).length > 0;
+  }
+}
+
+module.exports = { EditingTracker, PresenceBoard, parseLog, LOG_ARGS, HOT_WINDOW_MS };
+
+},
 "orbit-sync/src/engine.js": (module, exports) => {
 "use strict";
 
@@ -8213,7 +9413,28 @@ const PAUSE = "orbit-sync.pause", INDEX = "orbit-sync-index-", STALE_LOCK = 10 *
 const LOCKS = Symbol.for("orbit-sync.locks");
 const BACKOFF = [10000, 30000, 60000, 300000], AUTH_RETRY = 300000, ERROR_RETRY = 60000, PUSH_TRIES = 6;
 const DEBOUNCE = 3000, MAX_WAIT = 15000, MAX_BYTES = 50 * 1048576, CAP = 20480;
+// While the note in front is "hot" (another member changed it in the last minutes or is editing it), the fetch timer runs
+// this often instead of every fetchMs. Only the delay after a successful cycle is shortened; backoffs stay as they are.
+const HOT_MS = 3000;
+// Derived files that a later scan rewrites anyway: a merge that would conflict keeps the newer side whole, silently.
+// Index snapshots and the members file always; the store's seed files (its README pages and tasks.base, written by
+// every device at startup) only when both sides created them independently (no common version), so a later edit by a
+// person still gets a record. `base` is the merge base's content, or null.
+const SEED = /^Agent\/collaboration\/(?:(?:[^/]+\/)?README\.md|tasks\.base)$/;
+const DERIVED = (path, base = undefined) => /^Agent\/collaboration\/index\/.+\.json$/.test(path) || path === "Agent/collaboration/members.json"
+  || (base === null && SEED.test(path));
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+// Executable binaries (and macOS .app bundles) are never committed when new: they are tool output, not team content.
+const EXECUTABLE = /\.(exe|dll|msi|dmg|pkg|so|dylib)$/i, APP_BUNDLE = /(^|\/)[^/]+\.app\/Contents\//i;
+// A new file the vault should not share by accident: inside a new hidden top-level folder (an agent's scratch folder,
+// a tool's cache) or an executable. Tracked hidden folders (.obsidian/, .github/, .agents/) keep working; sharing a new
+// one takes a commit by hand or a .gitignore exception. Such files are only left uncommitted, never deleted.
+function unsharedName(path, trackedDotFolders) {
+  const parts = path.split("/");
+  if (parts.length > 1 && parts[0].startsWith(".") && !trackedDotFolders.has(parts[0])) return "inside a new hidden folder";
+  if (EXECUTABLE.test(path) || APP_BUNDLE.test(path)) return "executable program";
+  return "";
+}
 const STOPS = [["rebase-merge", "A rebase is in progress. Finish or abort it, then sync again."],
   ["rebase-apply", "A rebase is in progress. Finish or abort it, then sync again."],
   ["CHERRY_PICK_HEAD", "A cherry-pick is in progress. Finish or abort it, then sync again."],
@@ -8279,7 +9500,7 @@ class SyncEngine {
   constructor({ git, fs, root, clock = {}, hooks = {}, settings = {} }) {
     this.git = git; this.fs = fs; this.root = root; this.hooks = hooks;
     this.clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id), random: Math.random, ...clock };
-    this.settings = { fetchMs: 10000, conflictFolder: "Agent/collaboration/conflicts", maxBytes: MAX_BYTES, ...settings };
+    this.settings = { fetchMs: 10000, conflictFolder: "Agent/collaboration/conflicts", maxBytes: MAX_BYTES, derived: DERIVED, ...settings };
     this.state = { state: "idle", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], setAside: [], paused: null, next: 0, branch: "", upstream: "", staleLock: false };
     this.held = new Set();
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
@@ -8291,11 +9512,11 @@ class SyncEngine {
   // Scheduling: one cycle at a time, a fetch timer, and debounced vault changes (3 s, at most 15 s while edits continue).
   start() { this.stopped = false; return this.sync("startup"); }
   stop() { this.stopped = true; this.clock.clearTimeout(this.timer); this.clock.clearTimeout(this.touchTimer); this.timer = this.touchTimer = null; }
-  schedule(delay) {
+  schedule(delay, reason = "timer") {
     if (this.stopped) return;
     this.clock.clearTimeout(this.timer);
     this.set({ next: this.clock.now() + delay });
-    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync("timer"); }, delay);
+    this.timer = this.clock.setTimeout(() => { this.timer = null; void this.sync(reason); }, delay);
   }
   touch() {
     // Offline or signed out, edits wait for the backoff timer instead of starting cycles that fail the same way.
@@ -8306,14 +9527,19 @@ class SyncEngine {
     const delay = Math.max(0, Math.min(DEBOUNCE, this.firstTouch + MAX_WAIT - now));
     this.touchTimer = this.clock.setTimeout(() => { this.touchTimer = null; void this.sync("change"); }, delay);
   }
+  // reason "hot": a fast timer cycle while the note in front is busy; it only fetches and integrates (and pushes what is
+  // already committed). Commits keep the edit debounce, so typing in a hot note is not committed every 3 s.
   sync(reason = "manual") {
-    if (this.running) { this.again = true; return this.running; }
+    if (this.running) { this.again = true; if (reason !== "hot") this.againFull = true; return this.running; }
     this.running = (async () => {
-      let delay = this.settings.fetchMs;
+      let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
       try {
-        do { this.again = false; delay = await this.cycle(reason); } while (this.again && !this.stopped);
+        do { this.again = false; this.againFull = false; delay = await this.cycle(next); if (this.againFull) next = "change"; } while (this.again && !this.stopped);
       } finally { this.running = null; }
-      this.schedule(delay);
+      if (delay === this.settings.fetchMs && this.state.state === "synced" && delay > HOT_MS) {
+        try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch { /* The normal interval stays. */ }
+      }
+      this.schedule(delay, nextReason);
       return this.status();
     })();
     return this.running;
@@ -8397,7 +9623,7 @@ class SyncEngine {
       this.set({ state: "syncing", reason });
       await this.hooks.saveEditors?.();
       await this.onBranch(repo);
-      await this.commitLocal(repo);
+      if (reason !== "hot") await this.commitLocal(repo);
       let pushes = 0, dirty = 0;
       for (;;) {
         await this.checkPause();
@@ -8559,7 +9785,8 @@ class SyncEngine {
     if (!entries.length) { if (this.state.skipped.length) this.set({ skipped: [] }); return 0; }
     // Tracked means in HEAD: anything only staged (agents' `git add`, Obsidian Git's views) passes the same checks.
     const tracked = new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD"], { ok: [0, 128] })), lower = new Map();
-    for (const path of tracked) lower.set(path.toLowerCase(), path);
+    const dotFolders = new Set();
+    for (const path of tracked) { lower.set(path.toLowerCase(), path); const slash = path.indexOf("/"); if (slash > 0 && path[0] === ".") dotFolders.add(path.slice(0, slash)); }
     const candidates = new Map(), skipped = [];
     for (const entry of entries) {
       if (UNMERGED.has(entry.x + entry.y)) continue;
@@ -8571,7 +9798,7 @@ class SyncEngine {
         const path = item.path;
         if (path.endsWith("/") || candidates.has(path)) continue;
         const added = !tracked.has(path) && item.x !== "D", deleted = item.y === "D" || (item.x === "D" && item.y === " ");
-        let reason = added ? invalidName(path) : "";
+        let reason = added ? invalidName(path) || unsharedName(path, dotFolders) : "";
         if (!reason && added) {
           const other = lower.get(path.toLowerCase());
           if (other && other !== path) reason = "name differs from another file only in letter case";
@@ -8602,12 +9829,18 @@ class SyncEngine {
     if (stage.length) await this.git.run(["update-index", "--add", "--remove", "-z", "--stdin"], { input: Buffer.from(stage.map(path => `${path}\0`).join(""), "utf8") });
     const staged = await this.git.fields(["diff", "--cached", "--name-only", "-z"]);
     if (!staged.length) return 0;
-    const result = await this.git.run(["commit", "-q", "-m", commitTitle(new Date(this.clock.now()), staged.length)], { ok: [0, 1] });
+    // Editing-session trailers (orbit-collab-core/editing.js) go in a second paragraph; the title keeps its format. A
+    // failing hook never stops the commit.
+    let trailer = "";
+    try { trailer = String((await this.hooks.commitTrailer?.(staged)) || "").trim(); } catch { trailer = ""; }
+    const message = ["-m", commitTitle(new Date(this.clock.now()), staged.length), ...(trailer ? ["-m", trailer] : [])];
+    const result = await this.git.run(["commit", "-q", ...message], { ok: [0, 1] });
     if (result.code === 1) {
       const output = `${result.stdout.toString("utf8")}\n${result.stderr}`.trim();
       if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(output)) return 0;
       throw new SyncStop("error", "A Git hook stopped the commit", output.slice(0, 2000));
     }
+    try { this.hooks.afterCommit?.(staged); } catch { /* Bookkeeping only. */ }
     return staged.length;
   }
 
@@ -8624,7 +9857,7 @@ class SyncEngine {
     await this.git.run(["merge", "--ff-only", "--quiet", target]);
     const changed = await this.git.fields(["diff", "--name-only", "-z", before, "HEAD"]);
     if (changed.length) {
-      await this.hooks.afterIntegrate?.({ changed, before });
+      await this.hooks.afterIntegrate?.({ changed, before, git: this.git });
       if (changed.some(path => path.startsWith(`${this.settings.conflictFolder}/`))) this.hooks.onConflicts?.();
     }
     return changed;
@@ -8696,9 +9929,21 @@ class SyncEngine {
       records.push(item);
       return item;
     };
+    // The newer side of a derived file: the side whose last commit of the path is later (ours on a tie).
+    const newerSide = async path => {
+      const time = async rev => Number((await this.git.text(["log", "-1", "--format=%ct", rev, "--", path], { ok: [0, 128] })).trim()) || 0;
+      return (await time(theirs)) > (await time(ours)) ? "theirs" : "ours";
+    };
+    const derived = (path, base) => { try { return Boolean(this.settings.derived?.(path, base)); } catch { return false; } };
     const merge = async (path, base, mine, other, mode) => {
       const theirsLogin = await author(theirs, path);
       const result = mergeFile({ path, base, ours: mine, theirs: other, theirsLogin, now: new Date(at) });
+      if (derived(path, base) && (result.conflicts.length || result.copies.length)) {
+        // No record and no copy: the newer side stays whole, and the next scan rewrites the file anyway.
+        const keep = (await newerSide(path)) === "theirs" ? other : mine;
+        if (keep === null) await drop(path); else await put(path, keep, mode);
+        return;
+      }
       if (result.content === null) await drop(path); else await put(path, result.content, mode);
       for (const copy of result.copies) await put(copy.path, copy.content, "100644");
       for (const conflict of result.conflicts) {
@@ -8734,7 +9979,7 @@ class SyncEngine {
       if (base && !mine !== !other) {
         const keep = mine || other;
         await putEntry(path, fileMode(keep.mode), keep.sha);
-        await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
+        if (!derived(path)) await record(path, { kind: "deleted", deletedBy: mine ? "theirs" : "ours" });
         continue;
       }
       await merge(path, await blob(base), await blob(mine), await blob(other), (mine || other || base).mode);
@@ -8756,7 +10001,7 @@ class SyncEngine {
   }
 }
 
-module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE };
+module.exports = { SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, unsharedName };
 
 },
 "orbit-sync/src/git.js": (module, exports) => {

@@ -2,6 +2,20 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.2 — 2026-10-23
+- **The same Notify on every device of your account.** Read marks, archived to-dos, snoozes, delivered banners and the inbox's tab and groups follow your GitHub account through account state (`Agent/collaboration/accounts/<login>/notify--<device>.json`); this device's earlier marks move there once. Archived to-dos no longer come back: archive marks never expire while the to-do is listed, and task and decision to-dos stay archived when their reminder renews (a deadline turning overdue).
+- **Identical activity history.** Rows are derived from the commits (one row per finished editing change, IDs and times from the commits), so every device shows the same history. A new device loads the last 30 days quietly; the first run of this version rebuilds the history once and counts everything before the upgrade as read.
+- **Edits are announced when they are finished.** While a member is still editing a section (Orbit Sync's editing sessions, or 5 minutes without a commit for older clients), nothing is shown or announced; then one row and at most one banner describe the net change.
+- **Suite updates.** A maintainer's release record gives every member one row and banner and an **Update** to-do (**Copy update prompt**, **View release notes**, **Restart Obsidian**) that completes by itself once this device runs the release.
+- **Calmer inbox.** Activity rows read "who did what · when" with the item (《note》 › heading) below and a two-line excerpt; to-do cards show a kind chip and title, one meta line, one primary action and an overflow menu. Sync conflicts show Orbit Sync's conflict card. The status line appears only when something needs a look.
+- **Team settings.** Preferences are shared by Orbit Sync from the maintainers' devices and apply live; locked controls say who manages them.
+- **API.** `markRead(ids, read)`, `archive(ids)`, `restore(ids)`, `actions(id)` and `runAction(id, action)` on `api` (version 1), and the agent requests `notify.read`, `notify.archive` and `notify.restore`.
+- Release records may carry `prompt` (at most 8,000 characters): the text that **Copy update prompt** copies.
+
+### Upgrading
+
+- `data.json` moves to schema 3 (a per-identity feed version and a short memory of analyzed changes, `recent`). Earlier builds refuse it, so a rollback needs the file reviewed first.
+
 ## 0.0.1 — 2026-10-22
 
 First release of Orbit Notify: native banners and an inbox for what teammates did that concerns you, read from Git without writing to it.

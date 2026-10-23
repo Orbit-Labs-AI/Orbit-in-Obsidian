@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.2 — 2026-10-23
+- **Team settings apply live.** Where Orbit Sync shares Comments' settings, a change from the maintainers applies at once (margin, folding, width, resolved threads) and refreshes an open settings tab, without reloading the plugin (`onExternalSettingsChange`).
+- **The settings tab shows team-managed settings.** On a member's device it says **Team settings · managed by @…** and disables the shared controls; it updates when Orbit Sync's policy or the device's role changes. The note below the settings now says that the maintainers' values apply where Orbit Sync shares them, instead of asking to keep the file out of sync.
+
 ## 0.0.1 — 2026-10-22
 
 First release of Orbit Comments: margin comments that follow their text, and the comment service behind every Orbit discussion.

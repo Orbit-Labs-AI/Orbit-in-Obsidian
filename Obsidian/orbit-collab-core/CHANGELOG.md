@@ -2,6 +2,18 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.3 — 2026-10-23
+Round 5 ("Bug Fix 2"): one GitHub account sees the same Orbit state on every device, the team shares one configuration, edits are announced once they are finished, and Split Explorer joins the suite.
+
+- **Account state (new `account-state.js`).** What every device of one GitHub account must agree on is stored in `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`: one file per account, plugin and device, so Git never conflicts on it, folded newest-wins on read. Identity keeps its reminder receipts there, so acknowledging a reminder on one device acknowledges it on all; Notify keeps read marks, archived to-dos, snoozes and delivered banners there; Orbit Sync keeps your open tabs there. Each device moves its earlier local receipts and marks there once and leaves the old files as they are. The files hold no note or comment text, but every member can read them.
+- **Editing sessions (new `editing.js`).** Orbit Sync names the section you are typing in with an `Orbit-Editing` trailer in each commit. Your text still syncs within seconds, but other members are told about it once, when you have finished (2 minutes without typing there, or when you leave the section or close the note), instead of after every sync. Others see "@x is editing" on the note.
+- **The same activity history on every device.** The activity feed groups commits into editing changes and takes row IDs and times from the commits (`groupChanges`, scoped `analyzeBatch`, `git-history.js` with commit parents, messages and path-limited diffs), so two devices of one account, or a new device, show identical rows. A new device loads the last 30 days quietly; the first run of this version rebuilds the history once. Notify's `data.json` moves to schema 3 and its inbox folds only for display.
+- **Release records.** A maintainer who installs a release commits `Agent/collaboration/releases/<tool>-v<version>.json`; every member gets one activity row and an update to-do with the record's copyable agent prompt, which completes by itself once the device runs the release. A record counts only when maintainers made every commit of its history, merges included.
+- **Team settings and layout plumbing.** Plugin settings are team settings except identity and device bindings: Orbit Sync applies them live through each plugin's `onExternalSettingsChange()` (Identity, Board, Comments, Notify, Split Explorer) and tells plugins through `api.teamSettings(id)` and `orbit-sync:team-settings` who manages them; members see the shared controls locked. Identity adds `api.preferences()` and the `orbit-identity:preferences` event, and creates its device ID first thing at startup. The maintainers' sidebars become the team layout (`tools/obsidian/layout.json`), applied at startup.
+- **Isolated end-to-end harness** (`e2e/`, `pnpm run test:e2e`): two members and a second device of one account in separate Obsidian instances against a local bare remote and a synthetic vault, never the team vault. See [docs/testing.md](docs/testing.md); it found that Obsidian 1.14.4 has no `app:quit` command.
+- **Development conventions** in [docs/development.md](docs/development.md): rounds with evidence first, contracts before parallel work, isolated tests, installation, the distribution notice and the bilingual fix record.
+- **Split Explorer joins the suite** as its seventh plugin, released through `orbit-collab` from 0.0.3 on.
+
 ## 0.0.2 — 2026-10-22
 
 First release of the shared core behind the Orbit collaboration suite: one journal protocol, Markdown workspace service, builder and offline checks for six Obsidian plugins.

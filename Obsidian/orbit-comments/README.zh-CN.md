@@ -4,7 +4,7 @@
 
 > **开发验收尚未完成。**2026-10-20 在隔离的 Obsidian 1.14.4 中检查了当日的构建：实时预览和阅读视图中的页边便签、下划线分层、带 `@` 选择列表的草稿便签，以及评论服务向 Identity 的移交。2026-10-21 的隔离检查随后覆盖了改版（评论页、页边标题栏、可折叠讨论串），以及可撤销的两级删除、占位、只读的已归档讨论和不用时自动收起的页边。2026-10-22 的隔离检查覆盖了随编辑移动的锚点（之前换行、在前后及内部添加文字、替换、删除并撤销被评论的文字、从外部改写文件）、位置提示、阅读视图下划线、`reveal`，以及关闭页边时的浮动卡片。输入法输入、默认浅色和深色主题以外的主题、Windows、真实双设备同步及大型协作日志仍未验证。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)。
 
-适用于桌面版 Obsidian 的 Markdown 整篇文档及选区评论：讨论以便签形式显示在**正文旁的页边**（放不下页边时显示在所评论文字旁的浮动卡片中），下划线在每位成员编辑时**随文字移动**，提供选区操作、成员色叠层下划线、赞同／不赞同及集中式 **Orbit Board → 讨论**（Posts）集成。Orbit Comments 还负责整个套件的评论服务，并渲染所有讨论串：Board 和 Decisions 通过它显示任务、提及和决策讨论。你可以分两级删除自己的评论，两级都可**撤销**：**删除**在仍有回复时留下占位，**永久删除**把评论连同回复一起隐藏；仓库和 Git 中的内容都不会被擦除。**0.0.1 是首个发布，属于 Orbit 协作套件 0.0.2**，不表示已经上架 Community Plugins。请安装当前匹配的 Identity 构建，并同时更新其他已安装的 Orbit 插件；旧构建不认识新增的评论字段，也不认识 Identity 的评论服务槽位，永久删除还需要 Identity 的 `api.purge` 和 `api.restore`（旧版 Identity 会提示“请先更新 Orbit Identity，再删除评论。”）。
+适用于桌面版 Obsidian 的 Markdown 整篇文档及选区评论：讨论以便签形式显示在**正文旁的页边**（放不下页边时显示在所评论文字旁的浮动卡片中），下划线在每位成员编辑时**随文字移动**，提供选区操作、成员色叠层下划线、赞同／不赞同及集中式 **Orbit Board → 讨论**（Posts）集成。Orbit Comments 还负责整个套件的评论服务，并渲染所有讨论串：Board 和 Decisions 通过它显示任务、提及和决策讨论。你可以分两级删除自己的评论，两级都可**撤销**：**删除**在仍有回复时留下占位，**永久删除**把评论连同回复一起隐藏；仓库和 Git 中的内容都不会被擦除。**0.0.2，属于 Orbit 协作套件 0.0.3**，不表示已经上架 Community Plugins。请安装当前匹配的 Identity 构建，并同时更新其他已安装的 Orbit 插件；旧构建不认识新增的评论字段，也不认识 Identity 的评论服务槽位，永久删除还需要 Identity 的 `api.purge` 和 `api.restore`（旧版 Identity 会提示“请先更新 Orbit Identity，再删除评论。”）。
 
 ## 要求与安装
 
@@ -62,7 +62,7 @@ bash Obsidian/orbit-comments/install.sh /absolute/path/to/test-vault .custom-obs
 
 ### 设置
 
-在 **Settings → Orbit Comments**（设置 → Orbit Comments）中调整，仅保存在本机的 `<config>/plugins/orbit-comments/data.json`。请勿将该文件加入共享同步。修改立即生效。
+在 **Settings → Orbit Comments**（设置 → Orbit Comments）中调整，保存在 `<config>/plugins/orbit-comments/data.json`。修改立即生效。[Orbit Sync](../orbit-sync/README.zh-CN.md) 把本插件的设置作为团队设置共享时，维护者的设置值会同步给每位成员并即时生效，无需重新载入插件（`onExternalSettingsChange`）；在成员设备上，设置页显示**团队设置 · 由 @… 统一管理**（Team settings · managed by @…），相关控件不可修改（团队策略保留在本机的键仍可修改）。没有 Orbit Sync 时，设置只保存在本设备；不要通过其他方式共享该文件。
 
 | 设置 | 默认值 | 行为 |
 | --- | --- | --- |
@@ -124,10 +124,10 @@ node --test scripts/release-policy.test.mjs
 
 包的 `check` 脚本对每个适配器模块（包括 `margin.js` 和 `settings.js`）及安装器做语法检查。离线夹具覆盖安全范围／路径排除、原文漂移及替换竞态、重复／缺失锚点、重命名／重载身份确认、所有权／版本保护、回应合并／撤回／计数、重叠层／颜色、精确阅读映射、指针／键盘选区、行内讨论串位置、原生渲染调用／竞态清理、初始撰写、三类主题、草稿／生命周期及看板聚合。DOM／CM 夹具检查接口契约，不是真实宿主，且使用回退的文本框输入，而非 Obsidian 嵌入编辑器；定向检查可运行 `node --test Obsidian/orbit-collab-core/test/comments.test.cjs Obsidian/orbit-collab-core/test/comment-ui.test.cjs`。测试使用合成仓库，已有安装器测试只使用临时夹具。请对集成后的当前源码运行，不承诺固定的通过数量。仅语法级 LSP 不等于类型检查。页边布局、草稿便签、设置页和浮层没有离线夹具，也没有夹具通过真实协作日志删除或恢复评论：`board-upgrade.test.cjs` 只用替身 `purge` 检查删除菜单、占位及永久删除确认。2026-10-20 在隔离的 Obsidian 1.14.4 会话中检查了实时预览（宽模式和预留模式）及阅读视图中的页边便签、叠层下划线、带 `@` 选择列表和行内公式的草稿便签，以及停用再启用 Comments 时的服务移交。2026-10-21 的隔离会话检查了改版，随后又检查了可撤销的软删除、浅色和深色主题下的占位、永久删除确认及其撤销、父评论被隐藏后才同步的回复、首条评论被删除的页边便签，以及已归档决策的只读讨论；见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)。2026-10-21 稍后的一次隔离会话检查了实时预览和阅读视图中的自动收起页边：每种展开和收起方式各一次、滚动前后的标题栏、减少动态效果、浅色和深色主题，以及约 440 至 1470 px 宽的窗格；收起逻辑另有一个不纳入仓库的临时检查。之后的一次会话在 940 px 宽的窗格中逐帧记录了正文栏的平滑移动（实时预览中由光标展开、单击正文收起，以及阅读视图中的展开）：步进均匀，每个已绘制的帧中读者所在的行高度不变，结束时为让位后的布局。**便签和输入框中的输入法输入、默认浅色和深色主题以外的主题、Windows、紧凑模式、多设备同步（包括跨设备的删除和撤销）及大型协作日志下的性能仍未经验证。** 不要使用私有仓库或付费模型验收。
 
-Orbit Comments 0.0.1 随 Orbit 协作套件 0.0.2 发布（[发布流程（英文）](../../docs/releases.md)）。
+Orbit Comments 0.0.2 随 Orbit 协作套件 0.0.3 发布（[发布流程（英文）](../../docs/releases.md)）。
 
 ## 卸载与许可证
 
-保存需要的草稿，禁用 Comments 并关闭 Obsidian，然后只移除 `<config>/plugins/orbit-comments/`；链接安装只移除链接。其中的 `data.json` 只保存本地页边设置。按需保留 Identity／其他使用方、全部源 Markdown、`Agent/collaboration/` 及旧事件。未启用 Comments 时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。移除插件不会擦除评论／历史或改变 Git 配置。清理共享历史须另行协调授权。
+保存需要的草稿，禁用 Comments 并关闭 Obsidian，然后只移除 `<config>/plugins/orbit-comments/`；链接安装只移除链接。其中的 `data.json` 只保存页边设置。按需保留 Identity／其他使用方、全部源 Markdown、`Agent/collaboration/` 及旧事件。未启用 Comments 时，Identity 的 `api.comments` 为 `null`，Board 和 Decisions 不显示评论控件。移除插件不会擦除评论／历史或改变 Git 配置。清理共享历史须另行协调授权。
 
 [MIT](../../LICENSE) © 2026 Orbit Labs contributors。参见[更新日志](CHANGELOG.zh-CN.md)。

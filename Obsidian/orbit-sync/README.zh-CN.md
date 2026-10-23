@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.1，随 Orbit 协作套件 0.0.2 发布。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
+面向共享 Orbit 库的 Git 同步。Orbit 同步在一个安全的周期里提交你的修改、拉取并推送，合并成员同时进行的编辑，并让团队的 Obsidian 设置在每台设备上保持一致。在电脑上，它接管 Obsidian Git 的自动同步。**0.0.2，随 Orbit 协作套件 0.0.3 发布。** 规则见 [CONTRACT.md](../orbit-collab-core/CONTRACT.md)。
 
 ## 行为与要求
 
@@ -18,6 +18,10 @@
   - 图片、其他二进制文件、Git LFS 指针和 Excalidraw 绘图双方都改了（即使 Git 能按行合并绘图）：保留你的，对方的另存为 `<名称> (conflict <login> <YYYY-MM-DD HHmm>).<扩展名>`。符号链接和子模块从不被改写：保留你的，并有记录。
   - 代码文件：按行合并；重叠的修改保留你的。
 - **冲突记录。** 双方改了同样的词或值时，笔记保留你的内容，`Agent/collaboration/conflicts/<id>.json` 中的记录保存另一个版本。记录随合并同步给双方。Orbit 通知把它们作为待办显示给双方；状态栏显示数量。处理窗口并排渲染两个版本并标出不同的词，提供 **保留当前内容**、**使用 <名字> 的版本**、**两者都保留**（仅限文字冲突：对方的版本作为单独段落放在你的下面）和 **打开笔记**；被挪开的文件、符号链接或子模块只提供 **保留当前内容**。处理后记录被删除，这个删除像普通修改一样同步。如果笔记之后又有修改，会按内容重新找到这段文字。
+- **编辑会话与在线状态。** 你在笔记的某一节中输入时，每次提交都会在尾注中写明你的编辑会话（`Orbit-Editing: <会话> <路径>#<标题>`，位于第二段；标题格式不变）。在那一节 2 分钟没有输入、光标离开这一节或关闭笔记时，会话结束。只有紧跟在你自己输入之后的修改才算；拉取下来、写进已打开编辑器的修改不算。接收方读取一个周期拉取到的提交的尾注：对当前笔记，状态栏显示 **@x 正在编辑「标题」**；别人正在编辑的已打开笔记，会在标题栏显示一个小标签（保持到对方最后一次提交时间之后 3 分钟，因此很晚才拉取到的提交不会显示）。你自己在另一台设备上的会话显示为 **你在另一台设备上正在编辑「标题」**；这台设备自己的提交从不显示。Orbit 通知用同样的尾注，把通知留到编辑结束后再发。
+- **笔记忙碌时更快。** 当前笔记在最近 5 分钟内被其他成员修改过，或有人正在编辑时，每 3 秒检查一次远程更新，而不是每 10 秒。这些快速周期只拉取、合并并推送已经提交的内容；你输入的内容仍在停止输入 3 秒后提交（持续输入时最多 15 秒）。出错后的退避间隔不变。
+- **派生文件静默合并。** 索引快照（`Agent/collaboration/index/**/*.json`）和 `Agent/collaboration/members.json` 不再产生冲突记录：双方改了同一个值时，保留提交较新的一方的整个文件（下一次扫描反正会重写它们）。每台设备启动时都会写入的存储区初始文件（`Agent/collaboration/README.md`、各子文件夹的 `README.md` 和 `tasks.base`），在两台设备各自独立创建时也这样合并；之后有人编辑它们时，照常产生冲突记录。
+- **新文件中永不提交的内容。** 除了 Windows 文件名和 50 MB 检查之外，位于以点开头、尚无已跟踪文件的顶层文件夹中的新文件（例如智能体的临时文件夹 `.local/`），以及新的可执行程序（`.exe`、`.dll`、`.msi`、`.dmg`、`.pkg`、`.so`、`.dylib`、`.app/Contents/` 包中的文件）都不提交，并在 **未同步的文件** 中列出原因。它们绝不会被删除或还原。已跟踪的隐藏文件夹（`.obsidian/`、`.github/`、`.agents/`）照常工作；要共享新的隐藏文件夹，请手动提交一次，或在 `.gitignore` 中添加例外。
 - **同步时继续输入。** Obsidian 1.14 会把磁盘上变化的文件合并进有未保存内容的编辑器，并重新载入没有未保存内容的编辑器（已在隔离环境中验证），所以周期进行中输入的内容不会丢失，下一个周期会提交它们。
 - **不同步的文件。** Windows 无法创建的文件名（`<>:"\|?*`、控制字符、以句点或空格结尾、`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`）、与已有文件只有大小写不同的新文件名，以及超过 50 MB 的文件不会提交，并在状态面板中按名称列出。手动暂存的文件（`git add`、Obsidian Git 的视图）也要经过同样的检查：这些路径在索引中恢复为已提交的版本。重命名为不会同步的名称时，旧名称保持不变。拉取改动了这台设备不提交的文件（被跳过的文件、在这台设备上保留的团队设置）时，本地版本另存为旁边的冲突副本，文件采用拉取的版本；面板在 **另存为副本的文件** 下列出它们。在 Orbit 同步之外创建、新增了 Windows 无法使用的文件名的提交不会被推送：**待推送的提交中有 Windows 无法使用的文件名**。
 - **遇到问题就停下，不去猜。** 正在进行的 rebase、cherry-pick、revert、bisect 或合并、分离的 HEAD、没有上游的分支都会让周期停下，并在状态中用一行说明。提交前、合并前和每次推送前都会再次检查分支，并且只推送 `refs/heads/<分支>`，所以周期中途检出别的分支也不会把它推送出去。每台设备只同步一个分支，在首次接管时保存（设置中的 **同步的分支**）；检出其他分支时周期会停下并说明。Git 钩子拒绝提交时显示 **Git 钩子阻止了提交** 和钩子的信息。遇到另一个 Git 进程（`index.lock`）时会等待；超过十分钟的锁文件会在状态面板中显示 **删除残留的锁文件**，不点这个按钮就不会删除。
@@ -25,13 +29,16 @@
 - **接管 Obsidian Git（仅这台设备）。** 第一个以已同步或离线结束的周期之后（启动时或会话中的任何时候），Orbit 同步把 Obsidian Git 的 `autoSaveInterval`、`autoPullInterval`、`autoPushInterval` 设为 0，`autoPullOnBoot`、`autoBackupAfterFileChange` 设为 false，并即时重启它的定时器；Obsidian Git 保持启用，以便使用它的视图。原来的值保存在 `device.json` 中。**让 Obsidian Git 同步这台设备** 会恢复这些值并停止 Orbit 同步。在第三方插件中关闭或卸载 Orbit 同步也会恢复这些值（卸载会删除 `device.json`，所以这些值在卸载时先复制下来）；设置同步计划内的重新载入和退出 Obsidian 不会。
 - **暂停。** **暂停同步**（直到恢复）、**恢复同步**、状态面板中的 **暂停 1 小时**，或者文件 `.git/orbit-sync.pause`（存在即暂停；JSON `{ "until": <毫秒> }` 在该时间结束暂停；空文件则一直暂停到被删除）。周期在各步骤之间检查这个文件。**暂停** 和 `sync.pause` 要等正在运行的周期停下后才返回（期间状态为 **正在暂停…**），之后 Agent 可以独自使用仓库。**恢复** 只在 Orbit 同步负责这台设备时才运行一个周期。这台设备由 Obsidian Git 同步时（Orbit 同步已关闭、已交还，或 Git 低于 2.38），暂停会被拒绝，并提示改为暂停 Obsidian Git。
 - **状态栏。** 一个安静的条目：上次同步的时间、正在同步、离线及待推送的提交数、已暂停、保留的冲突、未同步的文件，或停下的原因。点击查看详情：最近的错误（可选中复制）、未同步的文件、团队设置、未处理的冲突、**立即同步** 和 **暂停 1 小时** / **恢复**。不会弹出错误窗口。
+- **冲突卡片。** 解决窗口、状态面板和 Orbit 通知的待办使用同一种卡片：**同步冲突 ·《笔记》** 加红色标签；一行说明谁改了这一段（从你的角度：“你和 @x 同时修改了这一段”；同一账号的两台设备：“你在两台设备上同时修改了这一段”）；两个版本并排，标出不同的词，并带一行上下文（紧凑卡片中显示三行和 **展开**）；操作为 **保留我的** · **用 @x 的** · **两者都保留** · **打开笔记**。笔记没有保留其内容的一方，会把自己的内容看作 **你的版本**，选项相同。卡片中不出现路径、哈希或原始 JSON。状态面板以标题显示状态，一行事实，未处理的冲突以紧凑卡片列出，只显示有内容的部分（未同步的文件、副本、团队设置，最近的错误折叠显示）。
+- **团队布局与你的标签页。** 在维护者的设备上，侧栏（左、右侧栏和功能区；搜索词和侧栏视图当前对应的笔记不保存）变化后会保存到 `tools/obsidian/layout.json`。每台电脑在启动时应用它（会先保存打开的编辑器）。会话中途到达的变化不会立即应用，因为重建布局会清空编辑器的撤销记录：状态面板显示 **团队布局已更新 · 下次启动时生效** 和 **立即应用**，命令 **应用团队布局** 也会立即应用：它会等正在进行的同步周期结束；如果正在拖动或笔记之外有未保存的文字，布局保持待应用，提示、状态面板和 `status().teamLayoutBlocked` 会说明原因。已存在但无法读取或无效的布局文件，不会被维护者设备覆盖；状态面板会报告这个问题。打开的标签页跟随你的账号：每台设备把它们保存到账号状态（`Agent/collaboration/accounts/<login>/workspace--<device>.json`），标签页持续变化时最多每 2 分钟保存一次，窗口失去焦点和 Orbit 同步卸载时也会保存，且只在有变化时保存；启动时，如果你账号的另一台设备保存得更晚，就打开那台设备的标签页。
+- **共享的 `.gitignore` 例外。** 在维护者的设备上，Orbit 同步在库的 `.gitignore` 中维护一个位于 `# BEGIN Orbit Sync: shared Obsidian files …` 和 `# END Orbit Sync` 之间的区块：为共享的 Obsidian 文件 `app.json`、`appearance.json`、`community-plugins.json`、`core-plugins.json` 和 `types.json`、启用的插件构建（`main.js`、`manifest.json`、`styles.css`）、当前主题和启用的 CSS 片段逐项列出例外。个人文件（`hotkeys.json`、`backlink.json`、`switcher.json`、`page-preview.json`、`daily-notes.json`、`canvas.json`、`note-composer.json`）继续忽略。在第二台维护者设备上，拉取到的团队布局不会被写回覆盖：只有那台设备自己的侧栏变化才算。这样维护者新启用的插件、主题或片段无需通配符就会共享。它放开的每个文件夹（`plugins/`、`themes/`、`snippets/`）随后都会重新忽略其余内容，因此即使没有手写的 `.obsidian/*` 规则也安全；请在区块之外编辑该文件。
 - **团队设置。** 设置同步（主题、CSS 片段、启用的插件、插件构建和插件设置中共享的部分）在设置页的单独部分和 [CONTRACT.md](../orbit-collab-core/CONTRACT.md) 中说明。
 
 仅在本设备保存：`device.json`（本设置页的设置和保存的 Obsidian Git 原值）以及设置同步在插件文件夹中的文件。本设备的数据都不会被提交。
 
 ## API 与 Agent 请求
 
-`app.plugins.plugins["orbit-sync"].api`，版本 1：`status()`、`syncNow()`、`pause(ms)`（0 表示直到恢复）、`resume()`、`conflicts()` → `[{ id, path, line, from, to, quote, logins, at, kind, copyPath }]`、`openConflict(id)`、`resolveConflict(id, "keep" | "theirs" | "both")`、`request(input)`。状态或冲突变化时，在 `app.workspace` 上触发 `orbit-sync:changed`。
+`app.plugins.plugins["orbit-sync"].api`，版本 1：`status()`、`syncNow()`、`pause(ms)`（0 表示直到恢复）、`resume()`、`conflicts()` → `[{ id, path, line, from, to, quote, logins, at, kind, copyPath }]`、`openConflict(id)`、`resolveConflict(id, "keep" | "theirs" | "both")`、`request(input)`、`status()` 还包含 `teamLayoutPending`（拉取到的团队布局等待下次启动或 **立即应用** 时为 true；`sync.status` 也包含它）。`presence(path)` → `[{ login, section, at }]`、`renderConflict(container, id, { compact })`（冲突卡片；记录不存在时返回 null）、`teamSettings(pluginId)` → `{ managed, editable, maintainers, local, policy }`。状态或冲突变化时，在 `app.workspace` 上触发 `orbit-sync:changed`；`sync.json` 或这台设备的角色变化时触发 `orbit-sync:team-settings`。Orbit 同步写入某插件的共享设置后，会直接调用该插件的 `onExternalSettingsChange()`。
 
 通过 `node orbit-collab-core/agent.mjs` 发送的 Agent 请求（`sync.*` 交给 Orbit 同步）：`sync.status`、`sync.pause` `{ "minutes": 60 }`（0 表示直到恢复）、`sync.resume`、`sync.now`。
 

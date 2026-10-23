@@ -8,7 +8,8 @@ const base = path.resolve(__dirname, "../.."), plugin = path.join(base, "orbit-c
 
 test("Comments has consistent initial metadata, a self-contained bundle and a syntax-valid installer", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(plugin, "manifest.json"))), pkg = JSON.parse(fs.readFileSync(path.join(plugin, "package.json")));
-  assert.equal(manifest.id, "orbit-comments"); assert.equal(manifest.version, "0.0.1"); assert.equal(pkg.version, manifest.version);
+  // The release policy checks the exact version; here package and manifest must agree on a stable x.y.z.
+  assert.equal(manifest.id, "orbit-comments"); assert.match(manifest.version, /^\d+\.\d+\.\d+$/); assert.equal(pkg.version, manifest.version);
   assert.equal(pkg.license, "MIT"); assert.equal(manifest.isDesktopOnly, true); assert.equal(pkg.private, true);
   assert.equal(pkg.dependencies, undefined);
   const source = fs.readFileSync(path.join(plugin, "main.js"), "utf8"), module = { exports: {} };

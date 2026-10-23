@@ -1,30 +1,39 @@
 "use strict";
 
 // Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
-// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
+// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
+// member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
+// passes it in through the `shared` hooks.
 const { validLogin } = require("./core");
 const { digest } = require("./markdown");
 const { t, language } = require("./i18n");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
-const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+// Receipts per identity stay below CAP: beyond it the oldest that no listed reminder or inbox row needs leave first.
+// RECENT: at most this many finished editing changes are remembered per identity (activity.groupChanges seeds).
+const CAP = 15000, RECENT = 300;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
 // (the titles that notifications name) are cut to about 40 characters.
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release"];
+// The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
+// rows. A bucket of an older feed is rebuilt once (FEED below).
+const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
-// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
-const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
+// suite updates from release records.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
 // Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
 const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 // Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
@@ -49,6 +58,7 @@ const REASONS = [
   ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
+  ["release-published", ["{name} released {item}", "{name} released {title}"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -69,6 +79,8 @@ const REMINDERS = {
   "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
   // The member whose change met yours; Orbit Sync names the other side of the conflict.
   "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // A suite release that this device does not run yet; it completes by itself once every plugin of the release runs.
+  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
   // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
@@ -90,7 +102,15 @@ const text = max => value => typeof value === "string" && value.length <= max;
 const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
 const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
 const receipt = (status, at, until = 0) => ({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
+// A finished editing change the feed already analyzed: later commits that belong to it (a late push, a window that starts
+// inside it) join it under the same key, so its row is updated in place instead of a second row appearing.
+const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
+function validRecent(entry) {
+  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
+    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
+    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
+}
 // The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
 const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const FIELDS = {
@@ -112,7 +132,7 @@ const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
   kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
 function initialState() {
-  return { schema: 2, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
 }
 function validRow(row) {
   return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
@@ -121,26 +141,36 @@ function validCursor(value) {
   return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
 }
 function validateState(value) {
-  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 2
+  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
     || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  let count = 0;
   for (const [actor, bucket] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
+      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
       || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
       || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
     const folds = Object.entries(bucket.folds);
     if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
     for (const [id, entry] of Object.entries(bucket.receipts)) {
       if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
-      if (++count > LIMIT) throw new Error("Notification receipt capacity reached. Review a local migration; no receipts were removed.");
     }
   }
   return clone(value);
 }
 // Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
-// because reminder IDs became stable per subject in schema 2.
+// because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
+// rebuilds them once in the deterministic format (feed 2).
 function migrateState(value) {
+  // Schema 3 files of builds before the changes memory lack `recent`.
+  if (object(value) && [2, 3].includes(value.schema) && object(value.actors)) {
+    const next = clone(value); next.schema = 3;
+    for (const bucket of Object.values(next.actors)) {
+      if (!object(bucket)) continue;
+      if (!Object.hasOwn(bucket, "feed")) bucket.feed = 1;
+      if (!Object.hasOwn(bucket, "recent")) bucket.recent = [];
+    }
+    return validateState(next);
+  }
   if (!object(value) || value.schema !== 1) return validateState(value);
   if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
@@ -174,18 +204,46 @@ function inboxRow(input, now) {
   }
   return row;
 }
-function merge(target, row) {
-  if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
-  target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
-  if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
-  for (const key of ["added", "removed"]) if (row[key]) target[key] = Math.min(1e6, (target[key] || 0) + row[key]);
+// The inbox's folding, computed when it shows rows (never stored, so every device folds the same rows alike): rows of
+// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. Each
+// entry leads with its newest row and carries `rows` (all of them, newest first), `count`, `senders`, the summed `added`
+// and `removed`, and the most specific reason among them as `reason` (with that row's headline fields). Notices and
+// agent and release rows never fold.
+function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
+  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), open = new Map(), out = [];
+  for (const row of sorted) {
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "agent", "release"].includes(row.kind);
+    const entry = solo ? null : open.get(row.group);
+    if (entry && entry.oldest - row.at < window) {
+      entry.rows.push(row); entry.oldest = row.at;
+      continue;
+    }
+    const next = { rows: [row], oldest: row.at };
+    out.push(next); if (!solo) open.set(row.group, next);
+  }
+  return out.map(({ rows: members }) => {
+    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
+    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
+    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
+    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
+    return entry;
+  });
 }
 // Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
-// expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
+// expire after 30 days (activity row IDs are stable, and a row older than the inbox keeps no banner anyway). Receipts of
+// listed reminders, of inbox rows (every pending activity row) and of running snoozes always stay. Beyond CAP receipts,
+// the oldest of the others leave first, so the file never stops accepting writes.
 function prune(bucket, rows, now) {
   let changed = false;
   const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
-  for (const [id, entry] of Object.entries(bucket.receipts)) if (!keep.has(id) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const all = Object.entries(bucket.receipts);
+  if (all.length > CAP) {
+    for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) delete bucket.receipts[id];
+    changed = true;
+  }
   for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
   return changed;
 }
@@ -235,7 +293,7 @@ function activityText(row, name, item = "", facts = {}) {
   const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
   if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
   const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
-  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "" });
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
 }
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
@@ -258,10 +316,15 @@ function contextText(parts = []) {
 
 class NotificationDelivery {
   // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
+  // shared: the member's account state, as hooks. seen(id, activity) is true when another device of the account delivered
+  // or read the row; snooze(id) is { until, at } when a device of the account snoozed the reminder (at: when);
+  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner.
   constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    facts = async () => ({}), preview = async () => "", clock = Date.now }) {
+    facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
     this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
     this.preview = preview; this.clock = clock;
+    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined) };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -281,23 +344,39 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Merges activity rows into the inbox and moves the cursor in one save. A crash before that save replays the
-  // batch; stable row IDs and their receipts make the replay silent.
+  // Adds activity rows to the inbox and moves the cursor in one save. A crash before that save replays the batch;
+  // stable row IDs and their receipts make the replay silent. Rows are never merged: every device of the reader keeps
+  // the same rows, and the inbox folds a group's rows only when it shows them. A row whose group had a banner within its
+  // fold window waits as `folded` (no banner). quiet: true (a backfill or rebuild) records every row as `baseline`.
   ingest(actor, batch, context) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
-      let added = 0, folded = 0, duplicates = 0;
+      const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
+      // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
+      if (batch.reset === true) bucket.inbox = [];
+      let added = 0, folded = 0, duplicates = 0, updated = 0;
+      if (Array.isArray(batch.recent)) {
+        const recent = batch.recent.filter(validRecent).slice(-RECENT);
+        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
+      }
       for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
         const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
         if (!row) throw new Error("Activity rows need a SHA-256 id.");
-        if (bucket.receipts[row.id]) { duplicates++; continue; }
+        if (bucket.receipts[row.id] && !bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
+        // A row already in the inbox (a change that grew, a replayed batch) is updated in place: same ID, no banner.
+        const known = bucket.inbox.findIndex(item => item.id === row.id);
+        if (known >= 0) {
+          const before = JSON.stringify(bucket.inbox[known]), next = { ...row, read: bucket.inbox[known].read };
+          if (JSON.stringify(next) !== before) { bucket.inbox[known] = next; updated++; }
+          duplicates++; continue;
+        }
         if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        // A group that had a banner within its fold window updates its inbox row instead of raising another banner.
-        const recent = this.recent(next, bucket, row.group, now), target = created.get(row.group) || (recent ? bucket.inbox.find(item => item.group === row.group) : null);
-        if (target) { merge(target, row); bucket.receipts[row.id] = receipt("folded", now); folded++; continue; }
+        if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
+        // A group that had a banner within its fold window (or earlier in this batch) adds its row without a banner.
+        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group);
         bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
         if (recent) folded++; else added++;
       }
@@ -311,6 +390,9 @@ class NotificationDelivery {
         bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
       }
       if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
+      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
+      // A batch that changed nothing (every row known, the same cursor) is not written again.
+      if (!fresh && !added && !folded && !updated && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
       await this.persist(next);
       return { status: "ingested", added, folded, duplicates };
     });
@@ -319,7 +401,8 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
-      const { reminders = [], feedHealthy = false, analyzed = () => true } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
+      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
       let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
       const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
@@ -331,9 +414,16 @@ class NotificationDelivery {
       }
       if (prune(bucket, rows, now)) dirty = true;
       if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
-      const banner = [], quiet = [], previous = new Map();
+      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false ? banner : quiet).push({ activity: true, row });
+      // Another device of the account that delivered or read a row already told the member: no second banner.
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) ? banner : quiet).push({ activity: true, row });
+      // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
+      for (const row of rows) {
+        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
+        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
+        bucket.receipts[row.id] = receipt("snoozed", now, snooze.until); dirty = true;
+      }
       banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
       // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
       for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
@@ -349,9 +439,16 @@ class NotificationDelivery {
         if (waiting && entry.until > now) continue;
         if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
-        // An expired snooze is the member's own request, so it always fires.
-        const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
-        const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
+        // An expired snooze is the member's own request, so it fires once per account: not when another device of the
+        // account already delivered it after the snooze was set.
+        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
+        // Only pages the feed reads for mentions can be announced (or held) by it; member task pages and boards keep banners.
+        const source = row.sourcePath || "";
+        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
+        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
+        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
+        // Release to-dos stay quiet: their activity row carries the banner.
+        const silent = !snoozed && (announced || row.kind === "release" || shared.seen(row.id, false) || (kind && next.kinds[kind] === false)
           || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
           || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
           || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
@@ -375,6 +472,7 @@ class NotificationDelivery {
       // small window can lose a banner, not the inbox.
       for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
       await this.persist(next);
+      shared.delivered(banner.map(({ row }) => row.id));
       const fail = async () => {
         const failed = clone(next), target = failed.actors[actor];
         for (const { row } of banner) target.receipts[row.id].status = "failed";
@@ -438,4 +536,4 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };

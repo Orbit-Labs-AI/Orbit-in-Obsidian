@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.3 — 2026-10-23
+
+### Changed
+
+- Rebuilt with the shared core of the Orbit collaboration suite 0.0.3 (account state, editing sessions, team settings applied live by the other plugins). Orbit Decisions itself has no new behavior.
+
 ## 0.0.2 — 2026-10-22
 
 First release of Orbit Decisions: attributed votes started in place, with results computed from the ballots and a Git-style history.

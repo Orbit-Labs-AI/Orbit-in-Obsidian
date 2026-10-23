@@ -4,6 +4,126 @@ This is an acceptance record, **not a release or deployment approval**. Unless a
 section says otherwise, no live shared vault was changed, and no commit, push,
 release or publication was made.
 
+## Round 5 (2026-10-23): one account, one team configuration, edits announced when finished
+
+`yhyfhgs` asked for the same TeamHub state on every device of one GitHub
+account, the maintainer's layout and plugin settings for every member, fewer
+and clearer sync conflicts, no repeated notifications while someone is still
+editing, Split Explorer in the suite with normal dragging and path-keeping
+archive drops, and a distribution notice after each installed upgrade. The
+behavior is described in [CONTRACT.md](../Obsidian/orbit-collab-core/CONTRACT.md)
+("Account state", "Editing sessions and presence", "Git activity feed",
+"Release records", "Team settings", "Team layout and account tabs", "Split
+Explorer in the suite"). Work on `orbit-collab` from `9a7d753` on, by five
+workers with disjoint files and a docs pass; nothing here was run against
+TeamHub.
+
+### Checks by area (worker reports, before integration)
+
+- **Notify** (account state, deterministic feed, releases, cards):
+  `node --test Obsidian/orbit-notify/test/*.test.cjs` 21/21 (two tests
+  adapted on purpose: hand-built buckets gain `feed: 2`); core and Identity
+  230/230; release policy 31/31; `build.mjs --out` built all six plugins. A
+  scratch Git repository with three simulated devices: an open editing
+  session of three commits was held, then produced the same two rows (same
+  IDs and times) on a device that pulled per commit, one that pulled once and
+  a new device that backfilled. Two-device account state: an archive on one
+  device kept a renewed deadline archived on the other; restore and
+  `readBefore` worked. Fake-DOM renders of an edit row, a task card and a
+  release card. A read-only backfill over TeamHub's real history (Git only
+  read, working tree clean): 1,844 commits into 220 changes in 3.6 s.
+- **Identity, Board, Comments** (receipts in account state, live team
+  settings): core and Identity 230/230; scratch checks of two devices of one
+  login (migration with marker, the other device seeing the acknowledgement,
+  the no-device fallback, an invalid `reminders.json` reported and left
+  byte-identical), Identity's `onExternalSettingsChange` (applied, events
+  fired, no-op when unchanged, invalid values kept out) and Board's locked
+  view options: all pass. No Obsidian host was opened.
+- **Orbit Sync** (trailers, hot fetch, derived merge, commit guard, conflict
+  card, presence, team layout, `.gitignore` block): scratch engine check
+  11/11 against real Git repositories, presence and tracker check 11/11, a
+  fake-DOM card check, and the `.gitignore` block against a copy of TeamHub's
+  `.gitignore` (exactly the intended files tracked). Two isolated hosts
+  (maintainer and member) on the e2e harness: team settings on the member,
+  the maintainer's `.gitignore` block, the member's commit carrying
+  `Orbit-Editing … Shared.md#Part%20A`, the maintainer seeing that presence
+  (API, pill, status bar), one conflict record rendered as the compact card,
+  resolving it, `layout.json` written and applied, an external change to an
+  open note starting no session (after the fix `d980ae8`), typing starting a
+  session under the right heading: all pass. The later change to a
+  startup-only team layout (`54988d0`) was checked offline only.
+- **Split Explorer** (drops, archive, undo, suite adaptation): `npm test`
+  105/105 (one test adapted on purpose: the settings shape gains `archive`);
+  scratch drop checks 17/17 after the follow-up `f0adf36`; one isolated host
+  (Obsidian 1.14.4) 7/7: the native folder highlight, a drop into an Agent
+  folder without a duplicate `项目`, undo, an archive merge with a dated
+  suffix and the source removed, exact undo, a label drop that changes only
+  the section, no console errors.
+- **Release policy and docs:** Split Explorer moved into the `orbit-collab`
+  tool (`32fbb57`); `node --test scripts/release-policy.test.mjs` 31/31 with
+  the one Split Explorer test rewritten for the suite path.
+
+### The end-to-end harness
+
+`Obsidian/orbit-collab-core/e2e/` ([testing guide](../Obsidian/orbit-collab-core/docs/testing.md))
+creates a bare remote and device clones under the system temp folder (it
+refuses a root inside a Git work tree), builds the plugins with
+`build.mjs --out`, and runs each device in its own Obsidian instance with its
+own `HOME`, `--user-data-dir`, mock keychain and debugging port; banners and
+the clipboard are stubbed. Scenarios: `smoke`, `concurrent-edit`,
+`same-account`, `editing-hold`, `split-drag`, `team-config`, `release`.
+`smoke` passed three times before integration; the other scenarios were run
+once only against the unfinished tree to shake out the scenario code.
+
+Finding: **Obsidian 1.14.4 has no `app:quit` command.**
+`app.commands.executeCommandById('app:quit')` returns `false` and does
+nothing, which explains test windows left open on 2026-10-22. The harness
+quits with `require('@electron/remote').app.quit()` and then verifies that
+the process with that user-data-dir is gone and the port is closed; every
+run so far ended that way without a SIGTERM.
+
+### Integrated end-to-end run
+
+Four integrated runs of `node e2e/run.mjs --sync-json <planned TeamHub
+sync.json>` on macOS 27.2 with Obsidian 1.14.4 (three isolated instances:
+`maint`, and `bob1` and `bob2`, two devices of one member; a temporary bare
+remote), each opened once and each verified closed afterwards:
+
+| Run | Build | concurrent-edit | same-account | editing-hold | split-drag | team-config | release |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `9b62793` | PASS | FAIL | FAIL | PASS | FAIL | FAIL |
+| 2 | `f1a3836` | PASS | FAIL | PASS | PASS | FAIL | FAIL |
+| 3 | `45fe5c7` (three scenarios) | — | FAIL | — | — | FAIL | PASS |
+| 4 | `47825ea` | PASS | PASS | PASS | PASS | PASS | PASS |
+
+Run 1 found real defects: a release record committed by a member produced an
+update to-do on the maintainer's device, and Identity's mention reminders
+bannered twice while another member was still typing (the feed's grace period
+after a backfill). Both were fixed, together with the findings of three
+independent agent reviews, before run 4. The other failures of runs 1–3 were
+scenario expectations that no longer matched the integrated design (the hold
+of trailer-less commits, startup-only team layout, menus and modals that
+background hosts do not render), fixed in the scenarios. Run 4: 76 checks
+passed, among them identical activity row IDs on both of bob's devices, a read
+mark and a to-do archive reaching the other device, exactly one notification
+and one banner about 4 minutes after an editing session, a drop into Archive
+rebuilding `Archive/项目/…` with an exact undo, the maintainer's
+`showHidden: false` and sidebar layout reaching the member, and a forged
+release record producing nothing.
+
+### Not verified
+
+Visual review of the redesigned Notify rows and cards, the Sync status panel
+and resolver in a visible window (background hosts open no modals), in light
+and dark themes; the clipboard and `app:reload` through Notify's real
+buttons; per-account tab restore across two real devices; the live apply of
+Board view options and the locked settings tabs in a host; Split Explorer's
+undo notice, real mouse dragging and auto-expand timing; Windows (layout
+apply, paths, Split Explorer); upgrade migrations from installed 0.0.2
+builds (every e2e run is a first launch); real multi-device Git round trips
+of `accounts/` files. Banner deduplication across one account's devices is
+best effort within the seconds before account state arrives.
+
 ## 2026-10-22 (fourth round): Orbit Decisions that can be edited, linked, ended and driven by agents
 
 `yhyfhgs` asked (relayed from session teamhub-63) for votes that are quick to

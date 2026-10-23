@@ -1,0 +1,109 @@
+# Orbit collaboration suite: development conventions
+
+How the suite is developed, debugged, fixed and upgraded. These rules apply to every agent and person who changes the
+shared core (`Obsidian/orbit-collab-core`) or a suite plugin: Orbit Identity, Board, Decisions, Comments, Notify, Sync and,
+from suite 0.0.3, Split Explorer (`Obsidian/split-explorer`). The [testing guide](testing.md) covers the isolated
+end-to-end harness; the [release workflow](../../../docs/releases.md) covers versions and publication.
+
+## Why these rules exist
+
+The Orbit Labs team vault (TeamHub) runs every suite build on every member's desktop. Orbit Sync distributes plugin builds
+through Git and reloads a plugin when its build changes, so an installed build reaches all members within minutes, on
+macOS and Windows, while each member keeps editing. A defect is therefore a team-wide defect, and a test run inside the
+team vault is a write to everyone's vault.
+
+## A round, from request to release
+
+Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N** for new functions.
+
+1. **Intake.** The team writes feedback in TeamHub `项目/Orbit-Tools/Orbit-Collab/Orbit Collab 使用反馈.md`. When asked,
+   the round's items go below its 已经解决 heading in the requester's own words, and a task **Bug Fix N** (or Feature N)
+   is created with Board's `task.create` as a subtask of the task "Obsidian协作框架", linked to the feedback page.
+2. **Evidence.** Investigate production problems read-only: `git log` and diffs of TeamHub, conflict records in
+   `Agent/collaboration/conflicts/` (also deleted ones in history), device records in `Agent/collaboration/devices/`, the
+   shared settings in `tools/obsidian/`. Never write to TeamHub to reproduce a problem; reproduce it in the e2e
+   environment.
+3. **Contracts first.** Before parallel work, the planner fixes the shared contracts in code (core modules, record
+   formats, API names) and writes one brief. Workers own disjoint files; nobody edits another worker's files.
+4. **Implementation.** Work on the `orbit-collab` branch (topic branches start from it and merge back into it). Commit
+   every complete, focused improvement at once with pathspecs, `<type>(orbit-collab): <summary>` and the trailer
+   `Assisted-by: <agent>:<model>`. Push `orbit-collab` to `origin` at the end of each working session. Never commit to
+   `main`, never rebase, reset, force-push or amend a pushed commit.
+5. **Verification.** Run the offline suites, build with `node build.mjs`, run `build.mjs --check`, then run the e2e
+   scenarios once against the integrated build ([testing.md](testing.md)). Ask an independent reviewer for changes to
+   Orbit Sync's engine, data formats and migrations. Report real results, including skips and failures.
+6. **Install.** Install into TeamHub only after verification, on the maintainer's device, as described under
+   [Installing into TeamHub](#installing-into-teamhub).
+7. **Distribution notice.** Tell every member that an update arrived and how to take it safely
+   ([below](#distribution-notice)).
+8. **Records.** Write the round's bilingual fix record in TeamHub (`项目/Orbit-Tools/Orbit-Collab/YYYY-MM-DD-Bug Fix N.md`,
+   Chinese first, then English, in the shape of release notes: summary, versions, task and feedback links, what changed
+   by theme, verification, known limits), link it from the round's task and request its review. Update the changelogs and
+   TeamHub's `memory/projects/orbit-tools.md`.
+9. **Release.** Open a version-release pull request from `orbit-collab` to `main` with the release checks. Merge, tag and
+   publish only with the maintainer's approval for that release ([release workflow](../../../docs/releases.md)).
+
+## Compatibility: members update at different times
+
+- Every build reads the records of the previous build. A new record format or folder is ignored by old builds without
+  errors. A format that old builds would misread goes behind a team switch (like decision format 2 in `team.json`) that
+  the maintainer turns on after every device record in `Agent/collaboration/devices/` shows the new build.
+- Migrations run once per device and account, keep the old data in place and never notify about old items.
+- Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`),
+  never in one file that two devices rewrite. Derived files must never raise conflict to-dos.
+- Settings: everything is a team setting except identity and device bindings (Git path, credentials, caches, per-device
+  receipts). A plugin whose `data.json` Orbit Sync rewrites implements `onExternalSettingsChange()`.
+- Never require a manual step on members' devices. If one is unavoidable, the distribution notice says so.
+
+## Debugging and fixes
+
+- Start from the member's report and the evidence above; write down the root cause before the fix.
+- Reproduce in an e2e environment with synthetic content. Never copy TeamHub notes, member data or chat text into a
+  fixture, a test or a commit.
+- Fix the cause in the shared core when several plugins share the symptom; keep the fix in the plugin otherwise.
+- Never patch an installed bundle in TeamHub. Change the source here, build and install again.
+- A fix that changes behavior adds an `Unreleased` changelog entry in both languages and, for protocol changes, updates
+  [CONTRACT.md](../CONTRACT.md).
+
+## Feature upgrades
+
+- Follow the shared design: one object anatomy (state chip, title, one meta line, people, actions), the Orbit UI kit in
+  Identity's stylesheet, theme variables, Simplified Chinese by default with English keys in `locales/`.
+- A feature that writes shared records documents the record in CONTRACT.md, its retention and its privacy limits.
+- Keep the agent bridge (`agent.mjs`) in step: each new user action that an agent may need gets a request operation.
+
+## Testing rules
+
+- Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
+  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/split-explorer && npm test`, `node --test
+  scripts/release-policy.test.mjs`. Add tests only on the maintainer's request; update existing tests when behavior
+  changes on purpose.
+- End-to-end checks run only in the isolated harness: its own temporary Git remote, device clones, Obsidian HOME,
+  `--user-data-dir`, `--use-mock-keychain` and debug port. Run each scenario once per round, after integration; do not
+  repeat a full pass after small changes.
+- Never open `obsidian://` URLs for unknown folders, never use the user's running Obsidian or its CLI socket for tests,
+  and confirm after every run that the test instances exited.
+
+## Installing into TeamHub
+
+On the maintainer's device, with the TeamHub rules (`guides/git-sync.md`, the `obsidian-cli` skill) in force:
+
+1. Build from a committed state of `orbit-collab`, run the checks and record the commit.
+2. Pause Orbit Sync (`sync.pause`), wait until it reports `paused`, and check that no `.git/index.lock` exists.
+3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/`; update
+   `tools/obsidian/collaboration-plugins.json` (source commit and hashes) and shared settings in `tools/obsidian/`.
+4. Commit once with a maintainer as author (`feat(obsidian): install Orbit collaboration suite <version>`), resume the
+   sync and let it push.
+5. Reload the plugins on this device, then read back: plugin versions, the device record, Identity's journal
+   diagnostics, `sync.status`.
+
+## Distribution notice
+
+After the install is read back:
+
+1. Write the release record `Agent/collaboration/releases/orbit-collab-v<version>.json` (fields in
+   [CONTRACT.md](../CONTRACT.md)). Orbit Notify shows every member a release row, a banner and an update to-do with
+   **复制更新提示词**, which completes when that device runs the record's plugin versions.
+2. Update the TeamHub guide page `项目/Orbit-Tools/Orbit-Collab/Orbit 协作套件更新指南.md`: what changed, how to update
+   safely, and one ```text block with the agent prompt; it mentions `@all`, so devices on older builds get a mention.
+3. Read the device records the next day and follow up with members whose devices still run an older build.

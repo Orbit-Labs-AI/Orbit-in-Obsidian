@@ -30,9 +30,16 @@ working-tree changes.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`, `tweet-card`,
-  `split-explorer`, `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
-  `orbit-collab` (the Orbit collaboration suite: six plugins and their core). Commit focused improvements frequently; never mix unpublished
+  `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`, and
+  `orbit-collab` (the Orbit collaboration suite: its core and seven plugins, Split
+  Explorer included from suite 0.0.3; the `split-explorer` branch is kept but takes no
+  new work). Commit focused improvements frequently; never mix unpublished
   changes from different tools. Only tested version-release PRs enter `main`.
+- Develop, debug, fix and upgrade the Orbit collaboration suite by
+  [its development conventions](Obsidian/orbit-collab-core/docs/development.md):
+  rounds with evidence first, contracts before parallel work, isolated end-to-end
+  tests that never touch the team vault, installation into TeamHub, the
+  distribution notice and the bilingual fix record.
   Keep merge commits and the long-lived branches; merge released main back after
   publication. Read [the release workflow](docs/releases.md).
 - Record every user-visible change in the tool's `CHANGELOG.md` and
@@ -64,7 +71,9 @@ working-tree changes.
   TypeScript compiler; terminal checks also need tmux on macOS/Linux. See its
   README for path overrides and explicit host-test skips).
 - For the Orbit collaboration suite: `pnpm --dir Obsidian/orbit-collab-core test`
-  (includes `build.mjs --check`) and `node --test Obsidian/orbit-notify/test/*.test.cjs`.
+  (includes `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`
+  and Split Explorer's `npm test`; end-to-end scenarios run only in the isolated
+  harness described in `Obsidian/orbit-collab-core/docs/testing.md`.
 - For Rich Markdown: `cd Pi/rich-markdown && npm ci --ignore-scripts --legacy-peer-deps && npm run check && npm test && npm audit --omit=dev`.
   Full tests require macOS/Linux and Pi SDK/TUI exactly 1.3.0; missing hosts are
   failures, not skips. See its README for `PI_SDK_PATH` and standalone Translator

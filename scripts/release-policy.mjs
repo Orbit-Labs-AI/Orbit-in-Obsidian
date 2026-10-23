@@ -6,21 +6,24 @@ import path from 'node:path';
 export const TOOLS = {
   translator: { directory: 'Hooks/translator', branch: 'translator', baseline: '0.6.1', manifests: ['package.json', 'claude-code/.claude-plugin/plugin.json'] },
   'tweet-card': { directory: 'Obsidian/tweet-card', branch: 'tweet-card', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
-  'split-explorer': { directory: 'Obsidian/split-explorer', branch: 'split-explorer', baseline: '0.0.0', manifests: ['package.json', 'manifest.json'] },
   'pi-metrics': { directory: 'Pi/pi-metrics', branch: 'pi-metrics', baseline: '0.0.0', manifests: ['package.json'] },
   // Last documented local predecessor; only the 0.0.4 source snapshot is available.
   // See Pi/rich-markdown/docs/provenance.md; do not synthesize older release tags.
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
   'wechat-gateway': { directory: 'Gateways/wechat-gateway', branch: 'wechat-gateway', baseline: '0.2.0', manifests: ['package.json', 'package-lock.json'] },
-  // One suite: six Obsidian plugins built from one shared core and released together
-  // under the core's version. Each plugin keeps its own version (baseline per plugin).
-  // Core, Identity, Board and Decisions were in use as 0.0.2 before their first release.
+  // One suite: seven Obsidian plugins released together under the core's version (six built
+  // from the shared core, plus Split Explorer, whose main.js is its source). Each plugin keeps
+  // its own version (baseline per plugin). Core, Identity, Board and Decisions were in use as
+  // 0.0.2 before their first release. Split Explorer was its own tool until split-explorer-v0.0.4;
+  // from suite 0.0.3 on it is released only through orbit-collab (the split-explorer branch takes
+  // no new work), so its baseline is that last separate release.
   'orbit-collab': {
     directory: 'Obsidian/orbit-collab-core', branch: 'orbit-collab', baseline: '0.0.1', manifests: ['package.json'],
     plugins: {
       'Obsidian/orbit-identity': '0.0.1', 'Obsidian/orbit-board': '0.0.1', 'Obsidian/orbit-decisions': '0.0.1',
       'Obsidian/orbit-comments': '0.0.0', 'Obsidian/orbit-notify': '0.0.0', 'Obsidian/orbit-sync': '0.0.0',
+      'Obsidian/split-explorer': '0.0.4',
     },
   },
 };

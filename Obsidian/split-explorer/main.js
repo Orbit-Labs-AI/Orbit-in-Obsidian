@@ -64,7 +64,14 @@ const TRASH_DIR = '.trash';                    // Obsidian's local trash: like t
 const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;                // how long a note's new section waits for its property to be read back
 const MENU_SOURCES = new Set(['file-explorer-context-menu', 'more-options', 'tab-header']);
-const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore']);
+const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop']);
+const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);  // history changes that move items or add and remove folders
+const PATH_TIMEOUT = 10e3;                   // how long a move waits for the vault to report the new path
+const PLUGIN_ID = 'orbit-split-explorer';
+const IDENTITY_PLUGIN = 'orbit-identity';    // Orbit Identity: the suite's language and the member's GitHub login
+const SYNC_PLUGIN = 'orbit-sync';            // Orbit Sync: applies the team's plugin settings on every device
+const SYNC_CONFIG = 'tools/obsidian/sync.json';
+const DEVICE_KEYS = ['author', 'history'];   // settings that stay on each device when the team shares the rest
 const RECENT_CHANGES = 5;                    // changes listed in the settings
 const HISTORY_PAGE = 50;                     // changes listed at a time in the history window
 const VAULT_RULES_HEADER = '# Split Explorer: Agent rules for this vault, written as in .gitignore';
@@ -83,6 +90,7 @@ const DEFAULTS = Object.freeze({
   hidden: Object.freeze([]),                 // exceptions for hidden items, as patterns: show, or ! to hide
   history: true,                             // record changes in the vault's history folder
   author: '',                                // the name shown next to this device's changes
+  archive: 'Archive',                        // the archive folder: drops into it keep each item's folder path
 });
 const POSITIONS = ['below', 'above'];
 const MOVE_TARGETS = ['vault', 'device'];
@@ -103,6 +111,10 @@ function sanitizeSettings(saved) {
   if (Array.isArray(saved?.hidden)) settings.hidden = cleanLines(saved.hidden.filter((line) => typeof line === 'string'));
   if (typeof saved?.history === 'boolean') settings.history = saved.history;
   if (typeof saved?.author === 'string') settings.author = saved.author.trim().slice(0, 100);
+  if (typeof saved?.archive === 'string') {
+    const archive = saved.archive.trim().replace(/^\/+|\/+$/g, '');
+    if (!archive || (safeVaultPath(archive) && !isHiddenPath(archive))) settings.archive = archive;
+  }
   return settings;
 }
 
@@ -131,7 +143,17 @@ const STRINGS = {
     undoLast: 'Undo the last section change',
     showHistory: 'Show the history of section changes',
     saveSplit: 'Save the current split',
-    empty: (property) => `Nothing here yet. Drag files or folders here from the Human list, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent.`,
+    empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them in this list moves them into the folder under the pointer.`,
+    archiveMenu: 'Archive (keep the folder path)',
+    archiveSuffix: 'archived',
+    vaultRoot: 'the vault root',
+    dropped: (n, folder) => `Moved ${n} ${n === 1 ? 'item' : 'items'} into ${folder}.`,
+    archivedDone: (n) => `Archived ${n} ${n === 1 ? 'item' : 'items'}, each under its original folder path in the archive.`,
+    notMoved: (list) => `Not moved, because an item with that name is already there or the target is inside it: ${list}`,
+    keptFolders: (list) => `These folders stay, because they still hold files that Obsidian does not list: ${list}`,
+    moveFailed: (path) => `Split Explorer couldn't move ${path}. The moves before it are in the history and can be undone.`,
+    busy: 'Split Explorer is still moving the previous items. Try again in a moment.',
+    undoRefused: (list) => `Nothing was undone: ${list} changed since (moved, renamed, deleted or replaced), so moving the items back could overwrite or lose something.`,
     writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
     unsupported: 'Split Explorer could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
     coreDisabled: 'Turn on the core Files plugin to use the Agent section.',
@@ -168,7 +190,7 @@ const STRINGS = {
     positionDesc: 'Puts the Agent section below or above Files; an open Agent section moves at once.',
     positionChoice: { below: 'Below Files', above: 'Above Files' },
     labels: 'Section labels',
-    labelsDesc: 'On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section; off: the lists have no labels.',
+    labelsDesc: 'On: “Human” and “Agent” labels sit above the two lists, and items dropped on a label move to that section without moving on disk; off: the lists have no labels.',
     groupClassify: 'Classification',
     classifyIntro: 'Where an item is listed, in this order: a note’s property; the Agent rules, where the last matching line wins and a line starting with ! sends a match to Human; for a hidden item shown by default, the section chosen under Show hidden items; then its folder. Everything else is Human.',
     defaultIs: 'Default: ',
@@ -200,6 +222,18 @@ const STRINGS = {
       ['!/Projects/Specs/Drafts', 'Moving its subfolder Drafts back to Human writes this line in the same place'],
       ['/board.canvas', 'A file that is not a note works the same way; moving it back removes the line'],
     ],
+    archive: 'Archive folder',
+    archiveDesc: 'Items dropped into this folder or a folder inside it, or archived from their menu, keep their folder path: Projects/App/Notes.md goes to Archive/Projects/App/Notes.md, into folders that are already there or created as needed. A name that is taken gets the date added. Items already in the archive move where they are dropped. Empty: archiving is off.',
+    archiveExamples: [
+      ['Archive', 'Projects/App goes to Archive/Projects/App; an existing Archive/Projects/App takes its contents'],
+      ['Archive', 'Notes.md next to an archived Notes.md becomes Notes (archived 2026-10-23).md'],
+    ],
+    team: 'Team',
+    teamTip: 'The team shares this setting: every member gets the same value.',
+    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device. Your name in the history and Keep a change history stay on this device.`,
+    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync. Your name in the history and Keep a change history stay on this device.',
+    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
+    authorIdentity: (login) => `Changes made here are recorded as ${login}, the GitHub account that Orbit Identity knows on this device. The name below is used only when Orbit Identity is not running.`,
     vaultRules: 'Agent rules for this vault',
     vaultRulesDesc: 'Saved in .split-explorer at the vault root, so they travel with the vault to everyone who has it, for example through Git. Obsidian hides that file, but any editor or agent can open it. While this box is empty, no file is created.',
     vaultNone: 'There is no .split-explorer file yet.',
@@ -293,6 +327,7 @@ const STRINGS = {
     confirmVault: 'this vault’s rules (.split-explorer)',
     confirmDevice: 'this device’s rules',
     confirmNotes: (n) => `the property of ${n} ${n === 1 ? 'note' : 'notes'}`,
+    confirmPaths: (n) => `the place of ${n} moved ${n === 1 ? 'item' : 'items'} or created folders`,
     confirmSkipped: (n) => `${n} ${n === 1 ? 'item was' : 'items were'} renamed or deleted since and ${n === 1 ? 'stays' : 'stay'} as ${n === 1 ? 'it is' : 'they are'}.`,
     confirmUndo: 'The restore is recorded in the history, so it can be undone.',
     snapshotTitle: 'Save the current split',
@@ -300,6 +335,8 @@ const STRINGS = {
     snapshotPlaceholder: 'Before reorganizing',
     entry: {
       move: (section, list) => `Moved to ${section}: ${list}`,
+      drop: (folder, list) => `Moved into ${folder}: ${list}`,
+      archive: (list) => `Archived: ${list}`,
       create: (section, list) => `Created in ${section}: ${list}`,
       vaultRules: (added, removed) => `Edited this vault’s rules (+${added} −${removed})`,
       deviceRules: (own, added, removed) => `Edited ${own ? 'this' : 'that'} device’s rules (+${added} −${removed})`,
@@ -327,7 +364,17 @@ const STRINGS = {
     undoLast: '撤销最近一次分区更改',
     showHistory: '查看分区更改历史',
     saveSplit: '保存当前分区',
-    empty: (property) => `这里还没有内容。从人工列表把文件或文件夹拖到这里，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。`,
+    empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖进这个列表时，项目会移到指针下方的文件夹中。`,
+    archiveMenu: '归档（保留原目录结构）',
+    archiveSuffix: '归档',
+    vaultRoot: '仓库根目录',
+    dropped: (n, folder) => `已把 ${n} 项移到 ${folder}。`,
+    archivedDone: (n) => `已归档 ${n} 项，各自保留原来的目录结构。`,
+    notMoved: (list) => `以下项目没有移动，因为目标位置已有同名项目，或目标位于它的内部：${list}`,
+    keptFolders: (list) => `以下文件夹保留，因为其中还有 Obsidian 不显示的文件：${list}`,
+    moveFailed: (path) => `Split Explorer 无法移动 ${path}。在它之前完成的移动已记入历史，可以撤销。`,
+    busy: 'Split Explorer 还在移动上一批项目，请稍后再试。',
+    undoRefused: (list) => `未撤销任何内容：${list} 此后被移动、重命名、删除或替换过，把项目移回原处可能覆盖或丢失内容。`,
     writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
     unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
     coreDisabled: '请先启用核心插件“文件列表”，才能使用智能体区。',
@@ -364,7 +411,7 @@ const STRINGS = {
     positionDesc: '把智能体区放在文件列表下方或上方；修改后，已打开的智能体区会立即移动。',
     positionChoice: { below: '文件列表下方', above: '文件列表上方' },
     labels: '分区标签',
-    labelsDesc: '开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目会移到该区；关闭：列表上方不显示标签。',
+    labelsDesc: '开启：两个列表上方显示“人工”和“智能体”标签，拖到标签上的项目只改到该区，不在磁盘上移动；关闭：列表上方不显示标签。',
     groupClassify: '分区规则',
     classifyIntro: '一项列在哪个区，依次由以下几点决定：笔记的属性；智能体规则，多行匹配时以最后一行为准，以 ! 开头的行把匹配项送回人工区；对默认显示的隐藏项，看“显示隐藏项”中选择的分区；最后跟随所在文件夹。其余都在人工区。',
     defaultIs: '默认值：',
@@ -396,6 +443,18 @@ const STRINGS = {
       ['!/Projects/Specs/Drafts', '把其中的子文件夹 Drafts 移回人工区时，在同一处写入这一行'],
       ['/board.canvas', '非笔记文件同样如此；移回原来的区时删除这一行'],
     ],
+    archive: '归档文件夹',
+    archiveDesc: '拖进这个文件夹或其中的文件夹、或从右键菜单归档的项目，会保留原来的目录结构：Projects/App/Notes.md 移到 Archive/Projects/App/Notes.md，已有的文件夹直接沿用，缺少的才新建。名称已被占用时加上日期。已在归档中的项目拖到哪里就移到哪里。留空则关闭归档。',
+    archiveExamples: [
+      ['Archive', 'Projects/App 移到 Archive/Projects/App；已有的 Archive/Projects/App 会接收它的内容'],
+      ['Archive', '已归档过 Notes.md 时，新的 Notes.md 变为 Notes (归档 2026-10-23).md'],
+    ],
+    team: '团队',
+    teamTip: '这是团队共享的设置：每位成员的值都相同。',
+    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。“你在历史中的名字”和“记录更改历史”只属于本设备。`,
+    teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。“你在历史中的名字”和“记录更改历史”只属于本设备。',
+    languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
+    authorIdentity: (login) => `本设备的更改记为 ${login}，即 Orbit Identity 在本设备上识别的 GitHub 账号。只有 Orbit Identity 未运行时才使用下面的名字。`,
     vaultRules: '本仓库的智能体规则',
     vaultRulesDesc: '保存在仓库根目录的 .split-explorer 中，随仓库一起到达每个拥有它的人，例如通过 Git。Obsidian 会隐藏这个文件，但任何编辑器或智能体都能打开它。此框为空时不会创建该文件。',
     vaultNone: '还没有 .split-explorer 文件。',
@@ -489,6 +548,7 @@ const STRINGS = {
     confirmVault: '本仓库的规则（.split-explorer）',
     confirmDevice: '本设备的规则',
     confirmNotes: (n) => `${n} 篇笔记的属性`,
+    confirmPaths: (n) => `${n} 个已移动项目或新建文件夹的位置`,
     confirmSkipped: (n) => `${n} 个项目自那以后被重命名或删除，保持不变。`,
     confirmUndo: '这次恢复会记入历史，之后可以撤销。',
     snapshotTitle: '保存当前分区',
@@ -496,6 +556,8 @@ const STRINGS = {
     snapshotPlaceholder: '整理之前',
     entry: {
       move: (section, list) => `移到 ${section} 区：${list}`,
+      drop: (folder, list) => `移到 ${folder}：${list}`,
+      archive: (list) => `归档：${list}`,
       create: (section, list) => `在 ${section} 区新建：${list}`,
       vaultRules: (added, removed) => `编辑了本仓库的规则（+${added} −${removed}）`,
       deviceRules: (own, added, removed) => `编辑了${own ? '本' : '该'}设备的规则（+${added} −${removed}）`,
@@ -809,6 +871,204 @@ function revealHidden(original, shows) {
   };
 }
 
+/* ---------- Moving on disk ---------- */
+
+// Moves are planned as a list of steps that run in order: { kind: 'path', from, to, folder } moves a file or
+// folder, { kind: 'mkdir', path } creates a folder and { kind: 'rmdir', path } removes a folder if it is empty
+// by then. Plans are checked step by step against what the vault would hold after the steps before, and
+// nothing ever moves onto an existing item. Paths compare without regard to case, as on macOS and Windows.
+
+// Whether `path` is `folder` or inside it; every path is inside the vault root ('').
+function inside(path, folder) {
+  if (folder === '') return true;
+  const lower = String(path).toLowerCase(), base = String(folder).toLowerCase();
+  return lower === base || lower.startsWith(`${base}/`);
+}
+
+function joinPath(folder, name) {
+  return folder ? `${folder}/${name}` : name;
+}
+
+// Where an item at `path` after the steps comes from before them: { path }, { created } for a folder the
+// steps made, or { gone } when the steps moved or removed what was there and nothing took its place.
+function traceOps(ops, path) {
+  let current = path;
+  for (let index = ops.length - 1; index >= 0; index--) {
+    const op = ops[index];
+    if (op.kind === 'path') {
+      if (inside(current, op.to)) current = op.from + current.slice(op.to.length);
+      else if (inside(current, op.from)) return { gone: true };
+    } else if (op.kind === 'mkdir') {
+      if (current.toLowerCase() === op.path.toLowerCase()) return { created: true };
+      if (inside(current, op.path)) return { gone: true };   // a new folder holds only what later steps move there
+    } else if (op.kind === 'rmdir' && inside(current, op.path)) return { gone: true };
+  }
+  return { path: current };
+}
+
+// What is at `path` after the steps: 'file', 'folder' or null. `kind` tells what is there now.
+function kindAfter(ops, path, kind) {
+  if (path === '') return 'folder';
+  const traced = traceOps(ops, path);
+  if (traced.gone) return null;
+  if (traced.created) return 'folder';
+  return kind(traced.path) ?? null;
+}
+
+// Why a step cannot follow `ops`, or null when it can. 'present' marks a folder to create that is already
+// there, which is no reason to stop.
+function checkOp(ops, op, kind) {
+  const at = (path) => kindAfter(ops, path, kind);
+  if (op.kind === 'path') {
+    if (!safeVaultPath(op.from) || !safeVaultPath(op.to)) return 'unsafe';
+    if (at(op.from) !== (op.folder ? 'folder' : 'file')) return 'missing';
+    if (op.folder && inside(op.to, op.from)) return 'inside';
+    if (at(op.to) !== null) return 'exists';
+    return at(parentOf(op.to)) === 'folder' ? null : 'missing';
+  }
+  if (op.kind === 'mkdir') {
+    if (!safeVaultPath(op.path)) return 'unsafe';
+    const there = at(op.path);
+    if (there === 'folder') return 'present';
+    if (there) return 'exists';
+    return at(parentOf(op.path)) === 'folder' ? null : 'missing';
+  }
+  if (op.kind === 'rmdir') return safeVaultPath(op.path) && at(op.path) === 'folder' ? null : 'missing';
+  return 'unsafe';
+}
+
+// The first step of a plan that cannot run against the vault as it is now, or null. A folder to create
+// that is already there, or one to remove that is gone, is no reason to stop.
+function invalidOp(ops, kind) {
+  for (let index = 0; index < ops.length; index++) {
+    const op = ops[index];
+    const reason = checkOp(ops.slice(0, index), op, kind);
+    if (reason && reason !== 'present' && !(op.kind === 'rmdir' && reason === 'missing')) return { op, reason };
+  }
+  return null;
+}
+
+// The selected items without those inside another selected folder, each once.
+function outermost(items) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const key = item.path.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
+  });
+}
+
+// Plans a drop of `items` ({ path, name, folder }) into the folder `target` ('' for the vault root).
+// With `archive` set (the archive folder's path), items from outside it go to `<archive>/<their path>`
+// instead: missing folders are created, a folder that is already archived takes the item's contents one
+// by one and the emptied folder is removed, and a taken name gets ` (<label> <date>)` before the extension,
+// then a number. Other items move into `target`, as Obsidian moves them: a taken file name gets a number
+// (`Note 1.md`), while a folder whose name is taken stays where it is, so no second folder of that name
+// appears. Returns the steps, the items that stay where they are and why, and where each moved or kept item
+// ends up (`placed`), including the contents of merged folders.
+function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
+  const ops = [], skipped = [], placed = [];
+  const at = (path) => kindAfter(ops, path, kind);
+  // A path spelled as the folders on its way already are, since the vault's index is case-sensitive while
+  // macOS and Windows are not: folders the steps create keep their planned spelling, missing ones the item's.
+  const spell = (path) => {
+    let out = '';
+    for (const name of path.split('/')) {
+      const candidate = joinPath(out, name), lower = candidate.toLowerCase();
+      const made = ops.find((op) => op.kind === 'mkdir' && op.path.toLowerCase() === lower)?.path;
+      const real = at(candidate) ? realPath(candidate) : null;
+      out = made ?? (real && real.toLowerCase() === lower ? joinPath(out, real.slice(real.length - name.length)) : candidate);
+    }
+    return out;
+  };
+  const push = (op) => {
+    const reason = checkOp(ops, op, kind);
+    if (!reason) ops.push(op);
+    return reason === 'present' ? null : reason;
+  };
+  const ensureFolder = (path) => {
+    if (at(path) === 'folder') return true;
+    if (at(path) || !ensureFolder(parentOf(path))) return false;
+    return push({ kind: 'mkdir', path }) === null;
+  };
+  const available = (path, folder, suffix) => {
+    const parent = parentOf(path), name = parent ? path.slice(parent.length + 1) : path;
+    const dot = folder ? -1 : name.lastIndexOf('.');
+    const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    for (let n = 1; n < 1000; n++) {
+      const candidate = joinPath(parent, `${base}${suffix(n)}${ext}`);
+      if (at(candidate) === null) return candidate;
+    }
+    return null;
+  };
+  const move = (item, to) => {
+    const reason = to === null ? 'exists' : !ensureFolder(parentOf(to)) ? 'missing'
+      : push({ kind: 'path', from: item.path, to, folder: item.folder });
+    if (reason) skipped.push({ path: item.path, reason });
+    else placed.push({ path: item.path, to, folder: item.folder });
+  };
+  const toArchive = (item) => {
+    if (inside(archive, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
+    const to = spell(`${archive}/${item.path}`);
+    const there = at(to);
+    if (item.folder && there === 'folder') {
+      for (const child of children(item.path)) toArchive(child);
+      ops.push({ kind: 'rmdir', path: item.path, into: to });   // its rule lines follow to the archived folder
+      return;
+    }
+    move(item, there ? available(to, item.folder, (n) => ` (${label} ${date})${n > 1 ? ` ${n}` : ''}`) : to);
+  };
+  const toFolder = (item) => {
+    // A folder dropped on itself (it is listed in both lists) stays: only its section can change.
+    if (item.folder && target.toLowerCase() === item.path.toLowerCase()) {
+      placed.push({ path: item.path, to: item.path, folder: true });
+      return;
+    }
+    if (item.folder && inside(target, item.path)) { skipped.push({ path: item.path, reason: 'inside' }); return; }
+    if (parentOf(item.path).toLowerCase() === target.toLowerCase()) {
+      placed.push({ path: item.path, to: item.path, folder: item.folder });
+      return;
+    }
+    const to = joinPath(target, item.name);
+    if (at(to) === null) move(item, to);
+    else if (item.folder) skipped.push({ path: item.path, reason: 'exists' });
+    else move(item, available(to, false, (n) => ` ${n}`));
+  };
+  for (const item of outermost(items)) {
+    if (archive && !inside(item.path, archive)) toArchive(item);
+    else toFolder(item);
+  }
+  return { ops, skipped, placed };
+}
+
+// The moves among `entries` (newest first) that carry older paths forward, oldest first: recorded renames
+// and the items that drops and undos moved.
+function movesOf(entries) {
+  const moves = [];
+  for (const entry of entries) {
+    if (entry.type === 'rename') moves.unshift(entry);
+    else if (Array.isArray(entry.changes)) moves.unshift(...entry.changes.filter((change) => change?.kind === 'path'));
+  }
+  return moves;
+}
+
+// Today's date in the local time zone, as 2026-10-23.
+function localDate(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// What Orbit Sync's team settings mean for this plugin, from `api.teamSettings(id)` ({ managed, editable,
+// maintainers, local }): { shared: [keys], editable, maintainers }, or null when the team shares none.
+function teamSharing(info) {
+  if (!info || typeof info !== 'object' || !info.managed) return null;
+  const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : null);
+  const local = list(info.local) ?? DEVICE_KEYS;
+  const shared = Object.keys(DEFAULTS).filter((key) => !local.includes(key));
+  return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) ?? [] } : null;
+}
+
 /* ---------- History ---------- */
 
 // The history is a set of JSON Lines files, one per device and month. Each line is one
@@ -863,6 +1123,8 @@ function actionableEntry(entry) {
     if (!change || typeof change !== 'object') return false;
     if (change.kind === 'vault') return ruleText(change.before) && ruleText(change.after);
     if (change.kind === 'device') return stringLines(change.before) && stringLines(change.after);
+    if (change.kind === 'path') return safeVaultPath(change.from) && safeVaultPath(change.to) && typeof change.folder === 'boolean';
+    if (change.kind === 'mkdir' || change.kind === 'rmdir') return safeVaultPath(change.path);
     return change.kind === 'property' && safeVaultPath(change.path)
       && propertyRecord(change.before) && propertyRecord(change.after);
   });
@@ -998,10 +1260,14 @@ function diffState(current, next) {
 
 // Plans undoing the entries whose ids are in `targets`. `entries` holds every entry from
 // the oldest target to now, newest first: the targets are undone in that order, and the
-// renames among them carry older paths forward. `current` describes the vault now:
-// { vault, device, property(path) }, where property returns undefined for a missing note.
+// renames among them, and the moves of entries that stay in effect, carry older paths forward.
+// `current` describes the vault now: { vault, device, property(path), kind(path) }, where
+// property returns undefined for a missing note and kind 'file', 'folder' or null.
 // Another device's rules are left to that device. A note whose property changed since is
-// skipped, unless `force` is set.
+// skipped, unless `force` is set. Items that a drop moved go back, and folders it created are
+// removed if empty; when an item cannot go back safely (it is gone, or something else is where it
+// was), nothing is planned and `refused` lists why, with or without `force`. Each entry's changes
+// are undone last first, so that paths are read where they were at that point of the change.
 function planRevert(entries, targets, current, { device = null, force = false } = {}) {
   if (entries.some((entry) => !actionableEntry(entry))) {
     return { changes: [], skipped: [], blocked: true };
@@ -1011,39 +1277,67 @@ function planRevert(entries, targets, current, { device = null, force = false } 
   let lines = [...current.device];
   const properties = new Map();
   const skipped = new Map();
+  const ops = [], refused = [];
+  const kind = typeof current.kind === 'function' ? current.kind : () => null;
+  const real = (path) => traceOps(ops, path).path ?? null;   // where a planned path is now
   for (const entry of entries) {
     if (entry.type === 'rename') {
       if (typeof entry.from === 'string' && typeof entry.to === 'string') renames.unshift(entry);
       continue;
     }
-    if (!targets.has(entry.id)) continue;
+    const changes = Array.isArray(entry.changes) ? entry.changes : [];
+    if (!targets.has(entry.id)) {
+      renames.unshift(...changes.filter((change) => change?.kind === 'path'));
+      continue;
+    }
     const later = laterNames(renames);
-    for (const change of entry.changes ?? []) {
+    const notes = [];   // skips and property results, applied in the entry's own order below
+    for (const change of [...changes].reverse()) {
       if (change.kind === 'vault') {
         const next = force ? later.text(change.before) : revertText(vault, later.text(change.before), later.text(change.after));
-        if (next === null) skipped.set(VAULT_RULES_FILE, 'changed');
+        if (next === null) notes.unshift({ path: VAULT_RULES_FILE, skip: 'changed' });
         else vault = next;
       } else if (change.kind === 'device') {
         if (entry.device === device) {
           const next = force ? later.lines(change.before) : revertLines(lines, later.lines(change.before), later.lines(change.after));
-          if (next === null) skipped.set('device rules', 'changed');
+          if (next === null) notes.unshift({ path: 'device rules', skip: 'changed' });
           else lines = next;
         }
       } else if (change.kind === 'property' && typeof change.path === 'string') {
+        const planned = later.path(change.path);
+        const path = real(planned);
+        const now = path === null ? undefined : properties.has(path) ? properties.get(path) : current.property(path);
+        if (now === undefined) notes.unshift({ path: path ?? planned, skip: 'missing' });
+        else if (!compatibleProperty(change, current.key) || (!force && !sameValue(now, change.after))) notes.unshift({ path, skip: 'changed' });
+        else notes.unshift({ path, value: change.before ?? null });
+      } else if (change.kind === 'path') {
+        const op = { kind: 'path', from: later.path(change.to), to: later.path(change.from), folder: change.folder };
+        const reason = checkOp(ops, op, kind);
+        if (reason) refused.push({ path: op.from, reason });
+        else ops.push(op);
+      } else if (change.kind === 'mkdir') {
         const path = later.path(change.path);
-        const now = properties.has(path) ? properties.get(path) : current.property(path);
-        if (now === undefined) skipped.set(path, 'missing');
-        else if (!compatibleProperty(change, current.key) || (!force && !sameValue(now, change.after))) skipped.set(path, 'changed');
-        else {
-          properties.set(path, change.before ?? null);
-          skipped.delete(path);
-        }
+        if (kindAfter(ops, path, kind) === 'folder') ops.push({ kind: 'rmdir', path });
+      } else if (change.kind === 'rmdir') {
+        const op = { kind: 'mkdir', path: later.path(change.path) };
+        const reason = checkOp(ops, op, kind);
+        if (reason && reason !== 'present') refused.push({ path: op.path, reason });
+        else if (!reason) ops.push(op);
+      }
+    }
+    for (const note of notes) {
+      if (note.skip) skipped.set(note.path, note.skip);
+      else if (note.path) {
+        properties.set(note.path, note.value);
+        skipped.delete(note.path);
       }
     }
   }
+  if (refused.length) return { changes: [], skipped: [...skipped].map(([path, reason]) => ({ path, reason })), refused };
   return {
     changes: diffState(current, { vault, device: lines, properties }),
     skipped: [...skipped].map(([path, reason]) => ({ path, reason })),
+    ...(ops.length ? { ops } : {}),
   };
 }
 
@@ -1052,7 +1346,8 @@ function planRevert(entries, targets, current, { device = null, force = false } 
 // theirs. `renames` are the renames since, oldest first; `current.notes()` lists the notes
 // that have the property now.
 function planSnapshot(snapshot, renames, current, { device = null } = {}) {
-  if (!actionableEntry(snapshot) || renames.some((entry) => !actionableEntry(entry))) {
+  const move = (entry) => (entry?.kind === 'path' ? safeVaultPath(entry.from) && safeVaultPath(entry.to) : actionableEntry(entry));
+  if (!actionableEntry(snapshot) || renames.some((entry) => !move(entry))) {
     return { changes: [], skipped: [], blocked: true };
   }
   const later = laterNames(renames);
@@ -1105,6 +1400,7 @@ function describeEntry(entry, byId = new Map(), device = null, seen = new Set())
   switch (entry.type) {
     case 'move': return text.move(T.section[entry.section] ?? entry.section, items());
     case 'create': return text.create(T.section[entry.section] ?? entry.section, items());
+    case 'drop': return entry.archive ? text.archive(items()) : text.drop(entry.target || T.vaultRoot, items());
     case 'rules': {
       const change = (Array.isArray(entry.changes) ? entry.changes : []).find((item) => item && (item.kind === 'vault' || item.kind === 'device'));
       const [added, removed] = lineCounts(change);
@@ -1481,7 +1777,7 @@ class PathSuggest extends AbstractInputSuggest {
 class SplitExplorerPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
-    setLanguage(this.settings.language === 'auto' ? moment?.locale() : this.settings.language);
+    this.applyLanguage();
     this.savedSettings = sanitizeSettings(this.settings);
     this.settingsWrite = Promise.resolve(true);
     this.deviceId = this.loadDeviceId();
@@ -1505,6 +1801,8 @@ class SplitExplorerPlugin extends Plugin {
     this.unwrapIconic = null;
     this.dropContainers = new WeakSet(); // section containers that already handle drops
     this.dragSection = null;             // the section a drag started in, until it ends
+    this.ownMoves = new Set();           // moves this plugin is making: their rule lines follow in the same change
+    this.dropping = false;               // a drop, undo or restore that moves items is running
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
     this.historyExists = (await this.loadHistory()).length > 0;
@@ -1613,6 +1911,17 @@ class SplitExplorerPlugin extends Plugin {
       if (MENU_SOURCES.has(source)) this.addMenuItems(menu, files);
     }));
     this.registerDomEvent(document, 'dragend', () => this.endDrag(), true);
+    // The suite: Orbit Identity's language and login, and Orbit Sync's team settings, when they run.
+    const suite = () => {
+      if (this.applyLanguage()) {
+        this.refresh();
+        for (const leaf of this.agentLeaves()) leaf.updateHeader?.();
+      }
+      this.redrawSettings();
+    };
+    for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
+      this.registerEvent(workspace.on(name, suite));
+    }
   }
 
   /* ----- Views and layout ----- */
@@ -1742,8 +2051,9 @@ class SplitExplorerPlugin extends Plugin {
         label = this.createLabel();
         container.insertBefore(label, list);
       }
-      if (label.dataset.section !== section) {
+      if (label.dataset.section !== section || label.dataset.text !== T.section[section]) {
         label.dataset.section = section;
+        label.dataset.text = T.section[section];
         label.empty();
         setIcon(label.createSpan({ cls: 'split-explorer-label-icon' }), ICONS[section]);
         label.createSpan({ cls: 'split-explorer-label-text', text: T.section[section] });
@@ -1773,12 +2083,27 @@ class SplitExplorerPlugin extends Plugin {
     container.removeClass('split-explorer-is-empty', 'split-explorer-drop-target');
   }
 
-  // A label is also a drop target: files and folders dropped on it move to its section.
+  // A label is also a drop target: files and folders dropped on it change to its section, without
+  // moving on disk. Obsidian's drag manager highlights it and names the action, as for its own targets.
   createLabel() {
     const label = createDiv({ cls: 'split-explorer-label' });
-    const dragged = () => this.draggedItems();
+    const handle = (event, draggable, over) => {
+      const section = label.dataset.section;
+      const items = this.itemsOf(draggable);
+      if (!section || items.length === 0) return null;
+      if (!over) {
+        this.endDrag();
+        this.moveItems(items, section);
+      }
+      return { action: T.moveTo[section], dropEffect: 'move', hoverEl: label, hoverClass: 'is-drop-target' };
+    };
+    const manager = this.app.dragManager;
+    if (typeof manager?.handleDrop === 'function') {
+      manager.handleDrop(label, handle, false);
+      return label;
+    }
     label.addEventListener('dragover', (event) => {
-      if (dragged().length === 0) return;
+      if (!handle(event, manager?.draggable, true)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
       label.addClass('is-drop-target');
@@ -1786,59 +2111,80 @@ class SplitExplorerPlugin extends Plugin {
     label.addEventListener('dragleave', () => label.removeClass('is-drop-target'));
     label.addEventListener('drop', (event) => {
       label.removeClass('is-drop-target');
-      const items = dragged();
-      if (items.length === 0 || !label.dataset.section) return;
-      event.preventDefault();
-      this.moveItems(items, label.dataset.section);
+      if (handle(event, manager?.draggable, false)) event.preventDefault();
     });
     return label;
   }
 
   // What Obsidian is dragging: a file, a folder or a selection of them.
   draggedItems() {
-    const draggable = this.app.dragManager?.draggable;
+    return this.itemsOf(this.app.dragManager?.draggable);
+  }
+
+  itemsOf(draggable) {
     if (draggable?.type === 'file' || draggable?.type === 'folder') return draggable.file ? [draggable.file] : [];
     if (draggable?.type === 'files') return draggable.files ?? [];
     return [];
   }
 
-  // Dragging items from one list into the other changes their section, wherever they are
-  // dropped, instead of moving them into a folder. Drags within a list, and drags that
-  // start anywhere else, are left to Obsidian.
+  // Drops of items dragged from either list are made here, so that each is one recorded change that can
+  // be undone. Onto a folder row the items move into that folder, onto a file row into its folder, onto
+  // the list's empty area to the vault root; dropped in the other list they also take that list's section,
+  // and dropped into the archive from outside it they keep their folder path there. Obsidian still runs
+  // the drag itself: the highlight on the folder under the pointer, opening a folder after a short hover,
+  // the label and drags that start anywhere else, such as search results or the system's file manager.
   watchDrops(view) {
     const container = this.containerOf(view);
     if (!container || this.dropContainers.has(container)) return;
     this.dropContainers.add(container);
-    const target = () => this.viewSection(view);
-    const accepts = () => Boolean(this.splitActive && this.dragSection && target()
-      && this.dragSection !== target() && this.draggedItems().length > 0);
     this.registerDomEvent(container, 'dragstart', () => {
-      this.dragSection = target();
+      this.dragSection = this.viewSection(view);
     });
-    // Capturing runs before Obsidian's own handlers on the rows and the list.
-    this.registerDomEvent(container, 'dragover', (event) => {
-      if (!accepts()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      container.addClass('split-explorer-drop-target');
-    }, true);
-    this.registerDomEvent(container, 'dragleave', (event) => {
-      if (!container.contains(event.relatedTarget)) container.removeClass('split-explorer-drop-target');
-    }, true);
+    // Capturing runs before Obsidian's own drop handlers on the rows and the list.
     this.registerDomEvent(container, 'drop', (event) => {
-      if (!accepts()) return;
+      const section = this.viewSection(view);
+      const items = this.draggedItems();
+      const list = view.navFileContainerEl;
+      if (!this.splitActive || !this.dragSection || !section || items.length === 0) return;
+      if (!(event.target instanceof Node) || !list?.contains(event.target)) return;   // the label handles its own drops
+      const folder = this.dropFolder(view, event.target);
+      if (!folder) return;
       event.preventDefault();
       event.stopPropagation();
-      const items = this.draggedItems(), section = target();
+      const cross = this.dragSection !== section;
+      const target = isRoot(folder) ? '' : folder.path;
+      const archive = this.isArchiveDrop(items, target);
       this.endDrag();
-      this.moveItems(items, section);
+      // Items go exactly where they are dropped and stay in the list they were dropped in.
+      this.dropItems(items, target, { section, archive, notify: cross || archive });
     }, true);
+  }
+
+  // The folder a drop lands in, as Obsidian decides it: the innermost folder row around the pointer, or the
+  // vault root. Null when this version of Obsidian does not say which rows are folders: Obsidian drops then.
+  dropFolder(view, node) {
+    const items = view.fileItems;
+    if (!items || typeof items !== 'object') return null;
+    const folders = new Map();
+    for (const item of Object.values(items)) {
+      if (item?.file instanceof TFolder && item.el) folders.set(item.el, item.file);
+    }
+    for (let el = node; el && el !== view.navFileContainerEl; el = el.parentElement) {
+      const folder = folders.get(el);
+      if (folder) return folder;
+    }
+    return this.app.vault.getRoot();
+  }
+
+  // Whether items dropped into `target` go to the archive with their folder paths: the target is the archive
+  // folder or inside it, and some of them come from outside it.
+  isArchiveDrop(items, target) {
+    const archive = this.archivePath();
+    return Boolean(archive) && inside(target, archive) && items.some((item) => !inside(item.path, archive));
   }
 
   endDrag() {
     this.dragSection = null;
-    for (const view of this.explorerViews()) this.containerOf(view)?.removeClass('split-explorer-drop-target');
   }
 
   /* ----- Patches ----- */
@@ -2097,8 +2443,17 @@ class SplitExplorerPlugin extends Plugin {
   /* ----- Moving between sections ----- */
 
   addMenuItems(menu, files) {
+    const items = files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
+    const archive = this.archivePath();
+    const archivable = archive ? items.filter((item) => !inside(item.path, archive) && !inside(archive, item.path)) : [];
+    if (archivable.length) {
+      menu.addItem((menuItem) => menuItem
+        .setSection('action')
+        .setTitle(T.archiveMenu)
+        .setIcon('archive')
+        .onClick(() => this.archiveItems(archivable)));
+    }
     if (!this.splitActive) return;
-    const items = files.filter((item) => item && !isRoot(item));
     for (const section of SECTIONS) {
       const movable = items.filter((item) => this.classifier.sectionOf(item) !== section);
       if (movable.length === 0) continue;
@@ -2253,13 +2608,20 @@ class SplitExplorerPlugin extends Plugin {
   // need nothing: they are keyed by the file object, which keeps its identity through a rename.
   // Renames of folders, of notes with a section property and of named paths are recorded,
   // so that older entries in the history find their items; a folder's contents go with it.
+  // A move this plugin makes itself is recorded with its change, which also moves the rule lines.
   onRename(file, oldPath) {
-    const next = renameInRules(this.settings.rules, oldPath, file.path);
+    const own = [...(this.ownMoves ?? [])].some(({ from, to }) => inside(oldPath, from) && renamedPath(oldPath, from, to) === file.path);
+    const next = own ? null : renameInRules(this.settings.rules, oldPath, file.path);
     const hidden = renameInRules(this.settings.hidden, oldPath, file.path);
     if (next) this.settings.rules = next;
     if (hidden) {
       this.settings.hidden = hidden;
       this.syncHidden();
+    }
+    if (own) {
+      if (hidden) this.persistSettings();
+      this.classifier.invalidate();
+      return;
     }
     if (next || hidden) this.persistSettings();
     const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, oldPath, file.path);
@@ -2441,7 +2803,7 @@ class SplitExplorerPlugin extends Plugin {
     this.classifier.properties = new WeakMap();
     this.classifier.setRules(this.allRules());
     const saved = await this.persistSettings();
-    setLanguage(this.settings.language === 'auto' ? moment?.locale() : this.settings.language);
+    this.applyLanguage();
     this.refresh();
     if (!sameLines(hidden, this.settings.hidden) || showHidden !== this.settings.showHidden) await this.syncHidden();
     return saved;
@@ -2518,6 +2880,11 @@ class SplitExplorerPlugin extends Plugin {
       else change.failed = true;
     }
     changes.push(...change.properties);
+    // Moves on disk come first when the rest was worked out on their result (a drop), last otherwise (an
+    // undo writes the properties where the notes are before moving them back).
+    const moves = change.paths ?? [];
+    if (change.pathsFirst) changes.unshift(...moves);
+    else changes.push(...moves);
     if (changes.length === 0) return null;
     if (change.baseline) await this.record({ type: 'snapshot', auto: 'first', state: change.baseline });
     const recorded = await this.record({ ...entry, changes });
@@ -2546,6 +2913,7 @@ class SplitExplorerPlugin extends Plugin {
         return file && isNote(file) ? this.currentProperty(file) : undefined;
       },
       notes: () => this.app.vault.getMarkdownFiles().filter((file) => this.currentProperty(file)).map((file) => file.path),
+      kind: (path) => this.kindAt(path),
     };
   }
 
@@ -2562,7 +2930,7 @@ class SplitExplorerPlugin extends Plugin {
       time: new Date(time).toISOString(),
       sequence,
       device: this.deviceId,
-      ...(this.settings.author ? { author: this.settings.author } : {}),
+      ...(this.historyAuthor() ? { author: this.historyAuthor() } : {}),
       ...entry,
     };
     const { adapter } = this.app.vault;
@@ -2633,7 +3001,8 @@ class SplitExplorerPlugin extends Plugin {
     const plan = planRevert([...newer, entry], new Set([entry.id]), this.currentState(), { device: this.deviceId });
     const summary = describeEntry(entry, new Map(all.map((item) => [item.id, item])), this.deviceId);
     if (plan.blocked) { new Notice(T.historyBlocked); return; }
-    if (plan.changes.length === 0) {
+    if (plan.refused?.length) { new Notice(T.undoRefused(formatList(plan.refused.map((item) => item.path), 5)), 10e3); return; }
+    if (plan.changes.length === 0 && !plan.ops?.length) {
       new Notice(plan.skipped.length ? T.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : T.alreadyThere);
       return;
     }
@@ -2669,14 +3038,16 @@ class SplitExplorerPlugin extends Plugin {
     const current = this.currentState();
     const snapshot = entry.type === 'snapshot';
     const plan = snapshot
-      ? planSnapshot(entry, newer.filter((item) => item.type === 'rename').reverse(), current, { device: this.deviceId })
+      ? planSnapshot(entry, movesOf(newer), current, { device: this.deviceId })
       : planRevert([...newer, entry], new Set([...newer, entry].map((item) => item.id)), current, { device: this.deviceId, force: true });
     if (plan.blocked) { new Notice(T.historyBlocked); return; }
-    if (plan.changes.length === 0) {
+    if (plan.refused?.length) { new Notice(T.undoRefused(formatList(plan.refused.map((item) => item.path), 5)), 10e3); return; }
+    if (plan.changes.length === 0 && !plan.ops?.length) {
       new Notice(plan.skipped.length ? T.skipped(formatList(plan.skipped.map((item) => item.path), 5)) : T.alreadyThere);
       return;
     }
     const items = [];
+    if (plan.ops?.length) items.push(T.confirmPaths(plan.ops.length));
     if (plan.changes.some((change) => change.kind === 'vault')) items.push(T.confirmVault);
     if (plan.changes.some((change) => change.kind === 'device')) items.push(T.confirmDevice);
     const notes = plan.changes.filter((change) => change.kind === 'property').length;
@@ -2698,36 +3069,360 @@ class SplitExplorerPlugin extends Plugin {
     }).open();
   }
 
-  // Applies planned changes and records what actually changed.
+  // Applies planned changes and records what actually changed: properties first, where the notes are now,
+  // then the moves back, then the rules. A plan whose moves no longer fit the vault is refused whole.
   async applyPlan(plan, entry) {
     if (plan.blocked) { new Notice(T.historyBlocked); return false; }
-    await this.vaultWrite;
-    await this.loadVaultRules();
-    const current = this.currentState();
-    if (plan.changes.some((item) => !sameValue(item.before, item.kind === 'vault' ? current.vault
-      : item.kind === 'device' ? current.device : current.property(item.path)))) {
-      new Notice(T.stalePlan);
-      return false;
+    if (this.dropping) { new Notice(T.busy); return false; }
+    this.dropping = true;
+    try {
+      await this.vaultWrite;
+      await this.loadVaultRules();
+      const current = this.currentState();
+      if (plan.changes.some((item) => !sameValue(item.before, item.kind === 'vault' ? current.vault
+        : item.kind === 'device' ? current.device : current.property(item.path)))
+        || (plan.ops?.length && invalidOp(plan.ops, (path) => this.kindAt(path)))) {
+        new Notice(T.stalePlan);
+        return false;
+      }
+      const change = this.beginChange();
+      const writes = [];
+      const rules = { vault: false, device: false };
+      for (const item of plan.changes) {
+        if (item.kind === 'vault') {
+          this.vaultText = item.after ?? '';
+          rules.vault = true;
+        } else if (item.kind === 'device') {
+          this.settings.rules = cleanLines(item.after);
+          rules.device = true;
+        } else if (item.kind === 'property') {
+          const file = this.vaultItem(item.path);
+          if (file && isNote(file)) writes.push(this.writeProperty(file, item.after, { change, expected: item.before }));
+        }
+      }
+      this.saveRuleChanges(change, rules);
+      await Promise.all(writes);
+      if (plan.ops?.length) {
+        const { kept } = await this.applyOps(plan.ops, change);
+        if (kept.length) new Notice(T.keptFolders(formatList(kept, 5)), 8e3);
+      }
+      const recorded = await this.endChange(change, entry);
+      return !change.failed && (this.settings.history ? Boolean(recorded) : true);
+    } finally {
+      this.dropping = false;
     }
+  }
+
+  /* ----- Moving on disk ----- */
+
+  // The archive folder's path, or null when archiving is off.
+  archivePath() {
+    return this.settings.archive || null;
+  }
+
+  // What the vault holds at a path, 'file', 'folder' or null, ignoring case as macOS and Windows do.
+  kindAt(path) {
+    if (path === '') return 'folder';
+    const { vault } = this.app;
+    const item = typeof vault.getAbstractFileByPathInsensitive === 'function'
+      ? vault.getAbstractFileByPathInsensitive(path) : vault.getAbstractFileByPath(path);
+    if (item instanceof TFolder) return 'folder';
+    return item instanceof TFile ? 'file' : null;
+  }
+
+  // Archives items from their menu: each keeps its folder path in the archive, in the archive's section.
+  archiveItems(items) {
+    const archive = this.archivePath();
+    if (!archive) return null;
+    return this.dropItems(items, archive, { section: this.splitActive ? this.sectionOfPath(archive) : null, archive: true, notify: true });
+  }
+
+  // Moves items into the folder `target` ('' for the vault root) on disk, with their links updated; with
+  // `archive`, items from outside the archive go to their own folder path inside it (see planDrop). With
+  // `section`, every moved item then belongs to that section: its own property or rule line is set or
+  // removed when where it now is would put it elsewhere. The whole drop is one entry in the history.
+  async dropItems(items, target, { section = null, archive = false, notify = false } = {}) {
+    if (this.dropping) { new Notice(T.busy); return null; }
+    this.dropping = true;
+    try {
+      return await this.runDrop(items, target, { section, archive, notify });
+    } finally {
+      this.dropping = false;
+    }
+  }
+
+  async runDrop(items, target, { section, archive, notify }) {
+    const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
+    if (files.length === 0) return null;
+    await Promise.all([...this.writes.values()]);
+    const plan = planDrop(files.map(describe), target, {
+      archive: archive ? this.archivePath() : null,
+      kind: (path) => this.kindAt(path),
+      realPath: (path) => this.app.vault.getAbstractFileByPathInsensitive?.(path)?.path ?? null,
+      children: (path) => {
+        const folder = this.vaultItem(path);
+        return folder instanceof TFolder ? folder.children.filter((child) => child instanceof TFile || child instanceof TFolder).map(describe) : [];
+      },
+      date: localDate(),
+      label: T.archiveSuffix,
+    });
     const change = this.beginChange();
+    change.pathsFirst = true;
+    const { kept } = await this.applyOps(plan.ops, change);
+    const rules = this.followMoves(change.paths);
+    this.classifier.invalidate();
+    this.pruneLines(change.paths, rules);
+    this.classifier.invalidate();
     const writes = [];
-    const rules = { vault: false, device: false };
-    for (const item of plan.changes) {
-      if (item.kind === 'vault') {
-        this.vaultText = item.after ?? '';
-        rules.vault = true;
-      } else if (item.kind === 'device') {
-        this.settings.rules = cleanLines(item.after);
-        rules.device = true;
-      } else if (item.kind === 'property') {
-        const file = this.vaultItem(item.path);
-        if (file && isNote(file)) writes.push(this.writeProperty(file, item.after, { change, expected: item.before }));
+    const placed = plan.placed.map((item) => ({ ...item, file: this.vaultItem(item.to) }))
+      .filter((item) => item.file && (item.to === item.path || change.paths.some((op) => op.kind === 'path' && op.to === item.to)));
+    if (section) {
+      for (const { file } of placed) {
+        if (this.classifier.sectionOf(file) === section) continue;
+        if (isNote(file)) writes.push(this.moveNote(file, section, change));
+        else this.moveByRule(file, section, rules);
       }
     }
     this.saveRuleChanges(change, rules);
     await Promise.all(writes);
-    const recorded = await this.endChange(change, entry);
-    return !change.failed && (this.settings.history ? Boolean(recorded) : true);
+    const recorded = await this.endChange(change, {
+      type: 'drop', target, ...(archive ? { archive: true } : {}), ...(section ? { section } : {}),
+      items: placed.map(({ path, to, file }) => ({ path, to, kind: kindOf(file) })),
+    });
+    if (plan.skipped.length) new Notice(T.notMoved(formatList(plan.skipped.map((item) => item.path), 5)), 8e3);
+    if (kept.length) new Notice(T.keptFolders(formatList(kept, 5)), 8e3);
+    const moved = change.paths.filter((op) => op.kind === 'path').length;
+    if (notify && moved) this.noticeUndo(archive ? T.archivedDone(moved) : T.dropped(moved, target || T.vaultRoot), recorded);
+    return recorded;
+  }
+
+  // A notice with an Undo button for the change just recorded.
+  noticeUndo(message, entry) {
+    if (!entry || typeof document === 'undefined') {
+      new Notice(message, 5e3);
+      return;
+    }
+    const content = document.createDocumentFragment();
+    content.append(document.createTextNode(message));
+    const button = document.createElement('button');
+    button.className = 'split-explorer-notice-undo';
+    button.textContent = T.undo;
+    content.append(button);
+    const notice = new Notice(content, 8e3);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      notice.hide?.();
+      this.undo(entry);
+    });
+  }
+
+  // Runs the steps of a plan in order and adds each one that happened to `change`. A step that fails stops
+  // the rest; what ran stays recorded, so it can be undone. Folders to remove that still hold something
+  // stay and are returned in `kept`.
+  async applyOps(ops, change) {
+    change.paths = change.paths ?? [];
+    const kept = [];
+    for (const op of ops) {
+      try {
+        if (op.kind === 'mkdir') {
+          const there = this.kindAt(op.path);
+          if (there === 'folder') continue;
+          if (there || await this.app.vault.adapter.exists(op.path)) throw new Error(`${op.path} is taken.`);
+          await this.app.vault.createFolder(op.path);
+          change.paths.push({ kind: 'mkdir', path: op.path });
+        } else if (op.kind === 'rmdir') {
+          if (await this.removeEmptyFolder(op.path)) change.paths.push({ kind: 'rmdir', path: op.path, ...(op.into ? { into: op.into } : {}) });
+          else if (this.kindAt(op.path) === 'folder') kept.push(op.path);
+        } else if (op.kind === 'path') {
+          await this.moveOnDisk(op);
+          change.paths.push({ kind: 'path', from: op.from, to: op.to, folder: op.folder });
+        }
+      } catch (error) {
+        console.error('Split Explorer: could not move', op, error);
+        new Notice(T.moveFailed(op.from ?? op.path), 10e3);
+        change.failed = true;
+        return { kept, ok: false };
+      }
+    }
+    return { kept, ok: true };
+  }
+
+  // Moves one file or folder with Obsidian's file manager, which updates links to it. It never replaces
+  // anything: the destination must be free, in the vault and on disk, and its folder must exist.
+  async moveOnDisk({ from, to, folder }) {
+    const item = this.vaultItem(from);
+    if (!item || (item instanceof TFolder) !== folder) throw new Error(`${from} is no longer there.`);
+    if (this.kindAt(to) || await this.app.vault.adapter.exists(to)) throw new Error(`${to} is taken.`);
+    if (this.kindAt(parentOf(to)) !== 'folder') throw new Error(`${parentOf(to)} is missing.`);
+    const own = { from, to };
+    this.ownMoves = this.ownMoves ?? new Set();
+    this.ownMoves.add(own);
+    try {
+      await this.app.fileManager.renameFile(item, to);
+      // Obsidian may queue the rename behind other link updates; wait until the vault reports it.
+      const until = Date.now() + PATH_TIMEOUT;
+      while (item.path !== to) {
+        if (Date.now() > until) throw new Error(`${to} did not appear.`);
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
+    } finally {
+      this.ownMoves.delete(own);
+    }
+  }
+
+  // Removes a folder only if nothing is in it, on disk as well as in the vault, and says whether it did.
+  async removeEmptyFolder(path) {
+    const folder = this.vaultItem(path);
+    if (!(folder instanceof TFolder) || folder.children.length) return false;
+    const { adapter } = this.app.vault;
+    try {
+      const listed = await adapter.list(path);
+      if (listed.files.length || listed.folders.length) return false;
+      if (typeof adapter.fsPromises?.rmdir === 'function' && typeof adapter.getFullPath === 'function'
+        && typeof adapter.queue === 'function' && typeof adapter.reconcileInternalFile === 'function') {
+        // rmdir itself refuses a folder that is not empty, so nothing that arrived meanwhile is lost.
+        await adapter.queue(async () => {
+          await adapter.fsPromises.rmdir(adapter.getFullPath(path));
+          await adapter.reconcileInternalFile(path);
+        });
+      } else await this.app.vault.delete(folder, true);
+      return true;
+    } catch (error) {
+      if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Split Explorer: could not remove', path, error);
+      return false;
+    }
+  }
+
+  // Rule lines follow the moves a change made, as they follow renames made in Obsidian, so that no line
+  // names a path that is gone: a moved item's lines go with it, and the lines of a folder merged into an
+  // archived one go to that folder.
+  followMoves(paths = []) {
+    const rules = { vault: false, device: false };
+    for (const op of paths) {
+      const from = op.kind === 'path' ? op.from : op.kind === 'rmdir' ? op.path : null;
+      const to = op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null;
+      if (!from || !to) continue;
+      const lines = renameInRules(this.settings.rules, from, to);
+      if (lines) {
+        this.settings.rules = lines;
+        rules.device = true;
+      }
+      const text = this.vaultText === null ? null : renameInRuleText(this.vaultText, from, to);
+      if (text !== null) {
+        this.vaultText = text;
+        rules.vault = true;
+      }
+    }
+    if (rules.vault || rules.device) this.classifier.setRules(this.allRules());
+    return rules;
+  }
+
+  // Removes the literal lines naming where moved items now are when they changed nothing: the folder an item
+  // landed in, such as /Archive, already gives it that section. Lines of other paths are left alone.
+  pruneLines(paths = [], rules = { vault: false, device: false }) {
+    const targets = paths.map((op) => (op.kind === 'path' ? op.to : op.kind === 'rmdir' ? op.into : null)).filter(Boolean);
+    for (const path of targets) {
+      const item = this.vaultItem(path);
+      if (!item) continue;
+      const own = describe(item), fallback = this.classifier.fallbackSection(item);
+      const section = (lines) => ruleSection(parseRules(lines), own) ?? fallback;
+      const vault = splitText(this.vaultText), device = [...this.settings.rules];
+      const all = [...vault, ...device];
+      const named = (line) => isLiteralLineFor(line, path);
+      if (!all.some(named)) continue;
+      const without = [...vault.filter((line) => !named(line)), ...device.filter((line) => !named(line))];
+      if (section(without) !== section(all)) continue;
+      if (vault.some(named)) {
+        this.vaultText = joinText(vault.filter((line) => !named(line)), this.vaultText);
+        rules.vault = true;
+      }
+      if (device.some(named)) {
+        this.settings.rules = device.filter((line) => !named(line));
+        rules.device = true;
+      }
+      this.classifier.setRules(this.allRules());
+    }
+    return rules;
+  }
+
+  /* ----- The suite ----- */
+
+  // Orbit Identity's API while it runs; it has to be read again each time, as it goes when Identity unloads.
+  identity() {
+    const api = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api;
+    return api && typeof api === 'object' ? api : null;
+  }
+
+  // The member's GitHub login from Orbit Identity, or null.
+  identityActor() {
+    try {
+      const login = this.identity()?.getActor?.();
+      return typeof login === 'string' && login ? login : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The suite's language from Orbit Identity, 'zh' or 'en', or null without it.
+  identityLanguage() {
+    const api = this.identity();
+    if (!api) return null;
+    let language;
+    try {
+      language = typeof api.preferences === 'function' ? api.preferences()?.language
+        : this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.settings?.language;
+    } catch {
+      return null;
+    }
+    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+  }
+
+  // Sets the interface language: Orbit Identity's when it runs, otherwise this plugin's setting. Says
+  // whether it changed.
+  applyLanguage() {
+    const before = T;
+    setLanguage(this.identityLanguage() ?? (this.settings.language === 'auto' ? moment?.locale() : this.settings.language));
+    return T !== before;
+  }
+
+  // The name next to this device's changes: the GitHub login Orbit Identity knows, or the setting.
+  historyAuthor() {
+    return (this.identityActor() ?? this.settings.author ?? '').slice(0, 100);
+  }
+
+  // Which settings the team shares, from Orbit Sync while it runs, or null.
+  teamSettings() {
+    try {
+      return teamSharing(this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(PLUGIN_ID));
+    } catch {
+      return null;
+    }
+  }
+
+  // Obsidian, and Orbit Sync after it writes the team's settings, call this when data.json changed on disk.
+  // The settings are read again and applied at once; calling it again without a change does nothing.
+  async onExternalSettingsChange() {
+    await this.settingsWrite;
+    let data;
+    try {
+      data = await this.loadData();
+    } catch (error) {
+      console.error('Split Explorer: could not read the settings', error);
+      return;
+    }
+    const next = sanitizeSettings(data);
+    if (sameValue(next, this.settings) && sameValue(next, this.savedSettings)) return;
+    const before = this.settings;
+    this.settings = next;
+    this.savedSettings = sanitizeSettings(next);
+    this.showRules = parseShowList(next.hidden);
+    this.classifier.properties = new WeakMap();
+    this.classifier.setRules(this.allRules());
+    this.applyLanguage();
+    this.refresh();
+    if (!sameLines(before.hidden, next.hidden) || before.showHidden !== next.showHidden) this.syncHidden();
+    if (before.position !== next.position) await this.placeAgentSection();
+    this.redrawSettings();
   }
 
   promptSnapshot() {
@@ -2969,6 +3664,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.cancelSaves(true);
     containerEl.empty();
     containerEl.addClass('split-explorer-settings');
+    this.team = this.plugin.teamSettings?.() ?? null;
     this.renderStatus(containerEl);
     this.renderCore(containerEl);
     this.renderClassification(containerEl);
@@ -2977,6 +3673,20 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.renderGit(containerEl);
     this.renderLanguage(containerEl);
     containerEl.scrollTop = scroll;
+  }
+
+  // Marks a setting the team shares with a chip; while Orbit Sync says only maintainers may change team
+  // settings, its controls are turned off. Settings of this device stay usable.
+  teamMark(setting, ...keys) {
+    const team = this.team;
+    if (!team || !setting || !keys.some((key) => team.shared.includes(key))) return setting;
+    const chip = setting.nameEl?.createSpan?.({ cls: 'split-explorer-team', text: T.team });
+    if (chip) setTooltip?.(chip, T.teamTip);
+    if (!team.editable) {
+      setting.setDisabled?.(true);
+      setting.settingEl?.addClass?.('split-explorer-locked');
+    }
+    return setting;
   }
 
   hide() {
@@ -3007,6 +3717,10 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     if (plugin.hiddenSupported) stat(counts.hidden, T.statHidden);
     if (!stats.hasChildNodes()) stats.remove();
     card.createDiv({ cls: 'split-explorer-small', text: T.intro });
+    if (this.team) {
+      const who = this.team.maintainers.map((login) => `@${login}`).join(T === STRINGS.zh ? '、' : ', ') || T.team;
+      card.createDiv({ cls: 'split-explorer-team-note', text: this.team.editable ? T.teamMaintainer : T.teamIntro(who) });
+    }
   }
 
   // The switches that change what the explorer shows, set apart from the advanced settings.
@@ -3036,6 +3750,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         await plugin.updateSettings({ showHidden: value });
         this.display();
       }));
+      this.teamMark(setting, 'showHidden', 'hiddenSection');
     });
     add((setting) => setting
       .setName(T.history)
@@ -3044,11 +3759,11 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         await plugin.updateSettings({ history: value });
         this.display();
       })));
-    add((setting) => setting
+    add((setting) => this.teamMark(setting
       .setName(T.labels)
       .setDesc(T.labelsDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))));
-    add((setting) => setting
+      .addToggle((toggle) => toggle.setValue(plugin.settings.labels).onChange((value) => plugin.updateSettings({ labels: value }))), 'labels'));
+    add((setting) => this.teamMark(setting
       .setName(T.position)
       .setDesc(T.positionDesc)
       .addDropdown((dropdown) => dropdown
@@ -3058,7 +3773,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           await plugin.updateSettings({ position: value });
           await plugin.placeAgentSection();
           this.display();
-        })));
+        })), 'position'));
   }
 
   // The property and the rules that decide where items are listed, and a check for any path.
@@ -3085,6 +3800,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         draw();
       }, 500);
       setting.addText((text) => text.setPlaceholder(DEFAULTS.property).setValue(plugin.settings.property).onChange(save));
+      this.teamMark(setting, 'property');
     });
     add((setting) => {
       setting.setName(T.moves).setDesc(T.movesDesc);
@@ -3093,6 +3809,14 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         .addOptions(T.movesChoice)
         .setValue(plugin.settings.moves)
         .onChange((value) => plugin.updateSettings({ moves: value })));
+      this.teamMark(setting, 'moves');
+    });
+    add((setting) => {
+      setting.setName(T.archive).setDesc(T.archiveDesc);
+      addHelp(setting.descEl, { codes: [DEFAULTS.archive], examples: T.archiveExamples });
+      const save = this.deferSave((value) => plugin.updateSettings({ archive: value }), 500);
+      setting.addText((text) => text.setPlaceholder(DEFAULTS.archive).setValue(plugin.settings.archive).onChange(save));
+      this.teamMark(setting, 'archive');
     });
 
     add((setting) => {
@@ -3116,16 +3840,17 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       setting.setName(T.rules).setDesc(T.rulesDesc).setClass('split-explorer-rules');
       addHelp(setting.descEl, { codes: DEFAULTS.rules, examples: DEVICE_EXAMPLES.map((index) => T.patterns[index]) });
       this.draftArea(setting, 'device', plugin.settings.rules, 6);
+      this.teamMark(setting, 'rules');
     });
     const count = plugin.settings.rules.filter((line) => !line.startsWith('#')).length;
     if (count > 0) {
-      add((setting) => setting
+      add((setting) => this.teamMark(setting
         .setName(T.shareName)
         .setDesc(T.shareDesc(count))
         .addButton((button) => button.setButtonText(T.share).onClick(async () => {
           await plugin.shareDeviceRules();
           this.display();
-        })));
+        })), 'rules'));
     }
 
     add((setting) => {
@@ -3208,7 +3933,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           insert((setting) => setting.setName(name).setDesc(never(name)).setDisabled(true));
           continue;
         }
-        insert((setting) => setting
+        insert((setting) => this.teamMark(setting
           .setName(name)
           .addDropdown((dropdown) => dropdown
             .addOptions(options)
@@ -3216,7 +3941,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
             .onChange(async (choice) => {
               await plugin.setHiddenFolder(name, choice);
               this.display();
-            })));
+            })), 'hidden'));
       }
       if (names.some((name) => !never(name))) anchor.settingEl.remove();
       else anchor.setDesc(T.hiddenNone);
@@ -3225,6 +3950,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       setting.setName(T.hiddenList).setDesc(T.hiddenListDesc).setClass('split-explorer-rules');
       addHelp(setting.descEl, { value: T.defaultEmpty, examples: T.hiddenListExamples });
       this.draftArea(setting, 'hidden', plugin.settings.hidden, 4);
+      this.teamMark(setting, 'hidden');
     });
     add((setting) => {
       setting.settingEl.addClass('split-explorer-text');
@@ -3241,9 +3967,10 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       setting.setDesc(T.historyIntro);
       if (!plugin.settings.history) setting.descEl.createDiv({ cls: 'split-explorer-warning', text: T.historyOffNote });
     });
+    const login = plugin.identityActor?.();
     add((setting) => setting
       .setName(T.author)
-      .setDesc(T.authorDesc(plugin.deviceId))
+      .setDesc(login ? T.authorIdentity(`@${login}`) : T.authorDesc(plugin.deviceId))
       .addText((text) => text
         .setPlaceholder(plugin.deviceId)
         .setValue(plugin.settings.author)
@@ -3301,12 +4028,15 @@ class SplitExplorerSettingTab extends PluginSettingTab {
   // The interface language, in a small row at the end of the page.
   renderLanguage(containerEl) {
     const footer = containerEl.createDiv({ cls: 'split-explorer-footer' });
-    new Setting(footer).setName(T.language).setDesc(T.languageDesc)
-      .addDropdown((dropdown) => dropdown.addOptions(T.languageChoice).setValue(this.plugin.settings.language)
+    const suite = this.plugin.identityLanguage?.();
+    const setting = new Setting(footer).setName(T.language).setDesc(suite ? T.languageSuite(T.languageChoice[suite]) : T.languageDesc)
+      .addDropdown((dropdown) => dropdown.addOptions(T.languageChoice).setValue(suite ?? this.plugin.settings.language)
+        .setDisabled(Boolean(suite))
         .onChange(async (value) => {
           await this.plugin.updateSettings({ language: value });
           this.display();
         }));
+    if (!suite) this.teamMark(setting, 'language');
   }
 
   deferSave(callback, delay) {

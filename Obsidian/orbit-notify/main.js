@@ -26,18 +26,20 @@ SOFTWARE.
 const __orbitModules = {
 "orbit-notify/src/plugin.js": (module, exports) => {
 "use strict";
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, Menu, Modal, Component, MarkdownRenderer, Keymap, Platform, setIcon, parseYaml } = require("obsidian");
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
-const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId } = __orbitUse("orbit-collab-core/notifications.js");
+const { NotificationDelivery, initialState, validRows, displayName, activityText, reminderText, quote, plainText, plainTitle, rowId, cluster } = __orbitUse("orbit-collab-core/notifications.js");
 const { archivedPath, protectedPath, safePath, mentionSpans } = __orbitUse("orbit-collab-core/markdown.js");
 const { ROOT, validLogin } = __orbitUse("orbit-collab-core/core.js");
+const { digest, STORE } = __orbitUse("orbit-collab-core/markdown.js");
+const { AccountState, deviceIdOf } = __orbitUse("orbit-collab-core/account-state.js");
 const { revealInNote } = __orbitUse("orbit-collab-core/reveal.js");
 const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core/personal-tasks.js");
 const { t, language, configureI18n } = __orbitUse("orbit-collab-core/i18n.js");
 const { ActivityFeed } = __orbitUse("orbit-notify/src/feed.js");
 const VIEW = "orbit-notify-inbox", PAGE = 200, DEVICE = "orbit-notify-device", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
 // Rows fold away in LEAVE_MS when they change section; read marks of to-dos that are no longer listed fade after two weeks.
-const LEAVE_MS = 200, READ_KEEP = 14 * DAY, READ_MAX = 1000;
+const LEAVE_MS = 200;
 // Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
 const PERMISSION = { granted: "System notifications: allowed", denied: "System notifications: blocked. Allow Obsidian in your system notification settings.",
@@ -68,13 +70,42 @@ const FEED_STATUS = { idle: ["Checking Git activity…", ""], ok: ["Git activity
 const TODO = { expired: ["Vote", "red", 0], deadline: ["Task", "orange", 1], "page-revise": ["Changes requested", "orange", 2], "page-review": ["Pending review", "accent", 2],
   "page-rereview": ["Revised", "blue", 2], "document-review": ["Page review", "green", 2], vote: ["Vote", "purple", 3], "decision-request-candidate": ["Mention", "cyan", 4],
   "comment-mention": ["Comment", "pink", 5], "mention-candidate": ["Mention", "cyan", 5], draft: ["Vote", "purple", 6], assignment: ["Task", "blue", 7],
-  "sync-conflict": ["Sync conflict", "red", 0] };
+  "sync-conflict": ["Sync conflict", "red", 0], "release-update": ["Update", "accent", 0] };
 // A to-do whose work was completed or ended elsewhere stays listed with its state until the member archives it.
 const ENDED = { completed: ["Completed", "green"], ended: ["Ended", "gray"], unassigned: ["No longer assigned", "gray"], removed: ["Removed", "gray"] };
 const CANDIDATES = new Set(["mention-candidate", "decision-request-candidate"]);
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
-const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge" };
+const KIND_ICONS = { task: "list-todo", decision: "vote", page: "file-text", document: "message-square", notice: "triangle-alert", agent: "bot", sync: "git-merge", release: "package" };
 const INTERACTIVE = "a, button, input, textarea, select, .orbit-mention, .orbit-person, [contenteditable]";
+// Release records: `<tool>-v<version>.json` with exactly the fields below (CONTRACT, release records).
+const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
+const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
+// A release's notes or guide page: an existing Markdown file outside archives, hidden and private folders.
+function releasePage(app, path) {
+  if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
+  const file = app.vault.getAbstractFileByPath(path);
+  return file && file.extension === "md" && file.path === path ? file : null;
+}
+const compareVersions = (a, b) => { const x = String(a || "0").split(/[.+-]/).map(Number), y = String(b || "0").split(/[.+-]/).map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return Math.sign(d); } return 0; };
+// A release record is trusted when its `by` is a maintainer, every commit that added the file was authored by `by`, and
+// every other commit that changed it (merges that wrote their own content there included) was authored by a maintainer.
+// No history (not committed yet, Git unavailable) fails.
+function trustedRelease(record, history, maintainers) {
+  if (!record || !maintainers.includes(record.by) || !Array.isArray(history) || !history.length) return false;
+  const adds = history.filter(commit => commit.status === "A");
+  return adds.length > 0 && adds.every(commit => commit.login === record.by) && history.every(commit => commit.login && maintainers.includes(commit.login));
+}
+function validRelease(value, name) {
+  const match = RELEASE_FILE.exec(name), text = (item, max) => typeof item === "string" && item.length <= max;
+  // `prompt` (optional) is the agent prompt to copy: it lives in the record, whose Git history is what is verified.
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).filter(key => key !== "prompt").sort().join(",") : "";
+  if (!match || keys !== RELEASE_KEYS || value.schema !== 1 || (value.prompt !== undefined && !(typeof value.prompt === "string" && value.prompt.trim() && value.prompt.length <= PROMPT_MAX))) return null;
+  if (value.tool !== match[1] || value.version !== match[2] || !text(value.build, 64) || !validLogin(value.by) || !text(value.title, 120) || !value.title.trim() || !text(value.summary, 200)) return null;
+  if (!text(value.at, 40) || !Number.isFinite(Date.parse(value.at)) || !["notes", "guide"].every(key => text(value[key], 1024) && (!value[key] || (safePath(value[key]) && /\.md$/i.test(value[key]))))) return null;
+  const plugins = value.plugins;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins) || Object.keys(plugins).length > 30 || Object.entries(plugins).some(([id, version]) => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id) || !/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version))) return null;
+  return { schema: 1, tool: value.tool, version: value.version, build: value.build, plugins: { ...plugins }, at: value.at, by: value.by, title: value.title.trim(), summary: value.summary, notes: value.notes, guide: value.guide, ...(value.prompt ? { prompt: value.prompt } : {}) };
+}
 function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
@@ -105,16 +136,33 @@ const reviewUi = () => __orbitUse("orbit-collab-core/trajectory.js");
 // The navigation matrix shared with Identity's reminder service, and the excerpt builder, loaded on first use.
 const navigation = () => __orbitUse("orbit-collab-core/reminders.js");
 const excerpts = () => __orbitUse("orbit-notify/src/excerpts.js");
-// A shown to-do as this device remembers it: what its row needs to render and open once its reminder is gone. Titles
-// are the member's own view of shared records and never leave this device.
-const SNAPSHOT_FIELDS = ["kind", "category", "title", "targetId", "sourcePath", "due", "commentId", "sender", "reason"];
+// A shown to-do as the account remembers it: what its row needs to render and open once its reminder is gone. The
+// account copy (shareable) is content-free: IDs, paths, a category and Identity's reason code. Titles are the member's
+// own view of shared records and stay in this device's title cache.
 function snapshotOf(id, item) {
   if (!HASH.test(id) || !item || typeof item !== "object" || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
   const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
   const result = { id, kind: item.kind, category: text(item.category, 64), title: text(item.title, 300), targetId: text(item.targetId, 1024), sourcePath: text(item.sourcePath, 1024),
     due: text(item.due, 40), commentId: text(item.commentId, 256), sender: validLogin(item.sender) ? item.sender : "", reason: text(item.reason, 200), at: item.at };
   if (Number.isSafeInteger(item.archivedAt)) result.archivedAt = item.archivedAt;
+  if (item.acknowledged === true) result.acknowledged = true;
   return result;
+}
+const shareable = ({ id, title, at, archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
+// Task and decision reminders renew under new IDs (a deadline turning overdue, the next step of an unanswered vote): their
+// archive also holds for the subject, a digest of kind, record and category.
+function subjectKey(row) {
+  if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
+  return digest(JSON.stringify([row.kind, row.targetId, row.category || ""]));
+}
+// The account state's interface over memory, for a session without a device ID (Identity not ready yet).
+function memoryStore() {
+  const values = new Map(), stamps = new Map();
+  const put = (key, value, at = Date.now()) => { if (value === null) { values.delete(key); stamps.set(key, at); } else { values.set(key, value); stamps.set(key, at); } };
+  return { memory: true, load: async () => {}, get: key => values.get(key), has: key => values.has(key), stamp: key => stamps.get(key) || 0,
+    entries: (prefix = "") => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: stamps.get(key), device: "" }])),
+    set: (key, value, at) => { put(key, value, at); return true; }, setMany: (object, at) => { for (const [key, value] of Object.entries(object)) put(key, value, at); return true; },
+    delete: key => { put(key, null); return true; }, touch: () => false, flush: async () => {}, dispose: async () => {} };
 }
 function relativeTime(at, now = Date.now()) {
   const seconds = Math.round((at - now) / 1000), size = Math.abs(seconds);
@@ -206,12 +254,14 @@ class ReminderView extends ItemView {
     if (!this.alive || generation !== this.generation) return;
     this.actor = actor;
     const shell = this.shell?.list.isConnected ? this.shell : (this.shell = this.build()), plugin = this.plugin, now = Date.now();
-    const activity = error ? [] : (plugin.delivery?.inbox(actor) || []).sort((a, b) => b.at - a.at);
+    // Activity folds a group's rows that came close together into one entry (the same on every device); an entry is
+    // read when all its rows are.
+    const state = plugin.delivery?.state || {}, rowsNow = error ? [] : plugin.activity(actor);
+    const activity = cluster(rowsNow, { foldMinutes: state.foldMinutes || 30, threadMinutes: state.threadFoldMinutes || 5 }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
     // Open to-dos (listed now, or finished elsewhere and not archived yet) by urgency; archived ones newest first.
     const lists = error ? { open: [], archived: [] } : plugin.todoList(rows, api, actor, now);
-    if (!error) plugin.pruneReadMarks([...lists.open, ...lists.archived]);
     const todo = lists.open.sort((a, b) => Number(Boolean(a.ended)) - Number(Boolean(b.ended)) || urgency(a, b));
-    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.device.tab, unread: activity.filter(row => !row.read).length,
+    const data = { actor, api, error, activity, todo, archived: lists.archived, tab: plugin.tab(), unread: activity.filter(row => !row.read).length,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     await this.depart(shell.list, data);
@@ -225,7 +275,7 @@ class ReminderView extends ItemView {
     const count = node(title, "span", "", "orbit-ui-count mod-accent");
     node(bar, "span", undefined, "orbit-ui-spacer");
     // Marks the open tab's items read: activity rows, or to-dos on this device.
-    const readAll = iconButton(bar, "check-check", "Mark all as read", event => this.act(event.currentTarget, () => (this.plugin.device.tab === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead())));
+    const readAll = iconButton(bar, "check-check", "Mark all as read", event => this.act(event.currentTarget, () => (this.plugin.tab() === "todo" ? this.plugin.markAllTodosRead() : this.plugin.markAllRead())));
     const refresh = iconButton(bar, "refresh-cw", "Refresh", event => this.act(event.currentTarget, () => this.plugin.refresh({ force: true })), "orbit-notify-refresh");
     iconButton(bar, "settings", "Notification settings", event => this.act(event.currentTarget, () => this.plugin.openSettings()));
     const strip = node(header, "div", undefined, "orbit-ui-segmented orbit-notify-tabs"); strip.setAttribute("role", "tablist");
@@ -238,7 +288,7 @@ class ReminderView extends ItemView {
     const tabs = { activity: tab("activity", "Activity"), todo: tab("todo", "To-do") };
     strip.addEventListener("keydown", event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault(); const next = this.plugin.device.tab === "todo" ? "activity" : "todo";
+      event.preventDefault(); const next = this.plugin.tab() === "todo" ? "activity" : "todo";
       this.select(next); tabs[next].element.focus();
     });
     const status = node(header, "div", undefined, "orbit-notify-status"), attention = node(header, "div", undefined, "orbit-notify-attention");
@@ -268,8 +318,8 @@ class ReminderView extends ItemView {
     });
   }
   select(id) {
-    if (this.plugin.device.tab === id) return;
-    this.plugin.saveDevice({ tab: id }); void this.render();
+    if (this.plugin.tab() === id) return;
+    this.plugin.setTab(id); void this.render();
   }
   // The title counts everything unread; each tab counts its own unread items.
   renderHeader(shell, data) {
@@ -284,7 +334,8 @@ class ReminderView extends ItemView {
     }
     shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
   }
-  // One muted line for the banner and Git states; a kit banner only when something needs attention.
+  // A calm header: the status line appears only when a state needs a look (banners not confirmed, Git activity not up
+  // to date, history still loading); a kit banner only when something needs action.
   renderStatus(shell, data) {
     const { status, attention } = shell, plugin = this.plugin; status.replaceChildren(); attention.replaceChildren();
     const item = (icon, text, tone, title = "") => {
@@ -292,9 +343,14 @@ class ReminderView extends ItemView {
       node(element, "span", t(text)); if (title) element.title = title;
     };
     const state = plugin.bannerState(), [icon, text, tone] = BANNER_STATUS[state] || BANNER_STATUS.unavailable;
-    item(icon, text, tone);
+    if (tone === "warning") item(icon, text, tone);
     const feed = FEED_STATUS[plugin.feed?.status?.state] || FEED_STATUS.idle;
-    item("git-branch", feed[0], feed[1], plugin.feedDetails());
+    // Account state that could not be written (or had to drop old entries) stays visible until a write succeeds.
+    const accountError = plugin.account?.store?.lastError;
+    if (accountError) item("cloud-off", "Your read marks could not be saved for your other devices", "warning", String(accountError?.message || accountError));
+    if (plugin.feed?.status?.catchingUp) item("history", "Loading the last 30 days of activity…", "", plugin.feedDetails());
+    else if (feed[1] !== "ok") item("git-branch", feed[0], feed[1], plugin.feedDetails());
+    status.hidden = !status.childElementCount;
     for (const notice of this.notices(data, state)) banner(attention, notice.tone, notice.lines, notice.actions || [], notice.dismiss || null);
   }
   notices(data, state) {
@@ -378,6 +434,7 @@ class ReminderView extends ItemView {
     return map;
   }
   renderList(shell, data) {
+    this.menus = new Map();
     const list = shell.list, doc = list.ownerDocument, active = doc.activeElement, focus = list.contains(active) ? this.focusPoint(list, active) : null;
     const fragment = doc.createDocumentFragment(), fills = [];
     if (data.error) node(fragment, "div", t("Notifications appear here once Orbit Identity is ready."), "orbit-ui-empty");
@@ -457,11 +514,11 @@ class ReminderView extends ItemView {
       // Rows drawn on opening join the sections of this render, so the next render does not fade them in again.
       if (lazy) for (const item of list.querySelectorAll(".orbit-notify-row[data-section]")) this.shown?.sections.set(item.dataset.id, item.dataset.section);
     };
-    group.open = plugin.device.readOpen[tab] === true;
+    group.open = plugin.groupOpen(tab);
     if (group.open) fill(false);
     group.addEventListener("toggle", () => {
       if (group.open) fill(true);
-      if (plugin.device.readOpen[tab] !== group.open) plugin.saveDevice({ readOpen: { ...plugin.device.readOpen, [tab]: group.open } }, { quiet: true });
+      plugin.setGroupOpen(tab, group.open);
     });
   }
   row(parent, id, className, section) {
@@ -494,31 +551,45 @@ class ReminderView extends ItemView {
       if (part.tone) element.dataset.tone = part.tone;
     }
   }
+  // An activity row: line 1 says who did what and when; line 2 names the item (《note》 › heading, a task or a decision)
+  // with its context; an optional rendered excerpt (two lines, changed words highlighted) follows. Quiet actions appear
+  // on hover. A folded entry stands for its rows: opening or marking it covers them all.
   activityRow(parent, row, data, fills) {
-    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target;
+    const { actor, api } = data, plugin = this.plugin, facts = plugin.facts(row, true, api), target = facts.target, ids = (row.rows || [row]).map(item => item.id);
     const { item, lead, main } = this.row(parent, row.id, `${row.read ? "is-read" : "is-unread"}${target.gone ? " is-gone" : ""}`, row.read ? "read" : "unread");
     if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
     if (row.kind === "notice") glyph(lead, KIND_ICONS.notice); else this.avatar(lead, row.sender, api, KIND_ICONS[target.kind]);
-    // Actions float at the end of the headline's first line, so only that line makes room for them.
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
-    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
+    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span", undefined, "orbit-notify-phrase");
+    const time = node(head, "span", relativeTime(row.at), "orbit-notify-time"); time.title = new Date(row.at).toLocaleString(language());
     const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    // The row and its headline item go to the same place (the navigation matrix); a notice has nothing to open.
-    const openTopic = this.rowAction(actor, api, error, () => plugin.openActivity(actor, row.id, api));
+    // The row and its item go to the same place (the navigation matrix); a notice has nothing to open.
+    const openTopic = this.rowAction(actor, api, error, async () => { const result = await plugin.openActivity(actor, row.id, api); plugin.markActivity(ids, true); return result; });
     const name = displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
-    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, facts.item ? ITEM : "", facts), name, facts.item, target.unavailable || target.gone ? null : openTopic);
+    headline(line, row.kind === "notice" ? activityText(row, "") : activityText(row, NAME, "", facts), name, "");
     this.label(item, line);
-    this.context(meta, facts.context);
-    // The headline names (and opens) the page, task or decision; the meta line says only when it is gone.
-    if (target.unavailable) this.topic(meta, target, openTopic);
-    const time = node(meta, "span", relativeTime(row.at)); time.title = new Date(row.at).toLocaleString(language());
-    if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }));
-    if (target.gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
-    if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
-    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => (row.read ? plugin.delivery.markUnread(actor, [row.id], api) : plugin.delivery.markRead(actor, [row.id], api))), "mod-small");
+    const where = node(main, "div", undefined, "orbit-ui-meta orbit-notify-where"); main.insertBefore(where, error);
+    if (facts.note && !target.unavailable && !target.gone) this.itemButton(where, facts, target, openTopic);
+    else if (target.unavailable) this.topic(where, target, openTopic);
+    this.context(where, facts.context);
+    if (row.count > 1 && row.kind !== "summary") node(where, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
+    if (target.gone) node(where, "span", t("Content deleted"), "orbit-notify-gone");
+    if (row.delivery === "failed") node(where, "span", t("Banner not delivered"), "orbit-notify-warning");
+    if (!where.childElementCount) where.remove();
+    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
+    const toggle = iconButton(actions, "check", row.read ? "Mark as unread" : "Mark as read", this.rowAction(actor, api, error, () => plugin.markActivity(ids, !row.read)), "mod-small");
     toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(row.read));
     this.clickable(item, openTopic);
     if (!target.gone) fills.push(this.fill(slot, row, data));
+  }
+  // The item of a row as one quiet link: 《note》 › heading for a page, 「title」 for a task or decision.
+  itemButton(parent, facts, target, open) {
+    const link = node(parent, "button", undefined, "orbit-notify-item"); link.type = "button";
+    glyph(link, KIND_ICONS[target.kind] || "file-text", "orbit-notify-item-icon");
+    node(link, "span", target.kind === "page" ? t("“{note}”", { note: plainTitle(facts.note, 60) }) : quote(facts.note), "orbit-notify-item-name");
+    if (facts.section) { node(link, "span", "›", "orbit-notify-crumb-sep"); node(link, "span", facts.section, "orbit-notify-item-section"); }
+    if (target.path) link.title = target.path;
+    link.addEventListener("click", event => { event.stopPropagation(); open(event); });
+    return link;
   }
   // The meta line's page as a folder breadcrumb, or a note that the target is gone. It opens that target.
   topic(meta, target, open) {
@@ -548,95 +619,142 @@ class ReminderView extends ItemView {
     }
     if (data.archived.length) this.readGroup(parent, "archived", data.archived, (list, row) => this.todoRow(list, row, data, fills), "Archived");
   }
+  // A to-do card: a kind chip (one tone per kind) and the item as its title, one meta line (who asked, due date, state),
+  // one primary action, and an overflow menu for everything else. A sync conflict shows Orbit Sync's own conflict card.
   todoRow(parent, row, data, fills) {
     const { actor, api } = data, plugin = this.plugin, archived = Boolean(row.archivedAt), ended = row.ended || "", read = archived || plugin.todoRead(row.id);
     const facts = plugin.facts(row, false, api), person = row.sender || facts.sender;
     const [chip, tone] = todoKind(row), late = !ended && overdue(row), receipt = plugin.delivery?.receipt(actor, row.id), snoozed = !ended && !archived && receipt?.status === "snoozed" && receipt.until > Date.now();
     const { item, lead, main } = this.row(parent, row.id, `is-todo ${read ? "is-read" : "is-unread"}${snoozed ? " is-snoozed" : ""}${ended || archived ? " is-ended" : ""}`, archived ? "archived" : "open");
     if (!read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
-    if (person) this.avatar(lead, person, api, KIND_ICONS[row.kind]); else glyph(lead, KIND_ICONS[row.kind] || "list-todo");
-    const head = node(main, "div", undefined, "orbit-notify-headline"), actions = node(head, "div", undefined, "orbit-notify-actions"), line = node(head, "span");
-    headline(line, reminderText(row, NAME, facts.item ? ITEM : "", facts), displayName(person, data.roster), facts.item);
-    this.label(item, line);
-    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"), meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta");
-    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"), error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
-    // The kind chip; a deadline shows its date there, red once it has passed. Review pages show the review state and round
-    // with the chips Board and Decisions use. A finished to-do adds its state.
+    lead.classList.add("is-slim");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const menu = [];
+    // Read, remind later and archive live in the overflow menu with the to-do's secondary steps.
+    if (!archived) menu.push([read ? "Mark as unread" : "Mark as read", read ? "circle-dot" : "check", () => plugin.markTodos([row.id], !read), read ? "unread" : "read"]);
+    if (!archived && !ended && row.kind !== "release") {
+      menu.push(["Remind in 1 hour", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, HOUR, actor))({}), "remind-hour"]);
+      menu.push(["Remind tomorrow", "alarm-clock", () => this.rowAction(actor, api, error, () => plugin.snooze(row.id, DAY, actor))({}), "remind-tomorrow"]);
+    }
+    const conflict = row.kind === "sync" && !ended && !archived ? plugin.syncApi() : null;
+    if (typeof conflict?.renderConflict === "function") {
+      // Orbit Sync's conflict card (title, both versions, the resolve actions); Notify adds only the dot and the menu.
+      const box = node(main, "div", undefined, "orbit-notify-conflict"); main.insertBefore(box, error);
+      try { conflict.renderConflict(box, row.targetId, { compact: true }); }
+      catch { box.remove(); }
+      if (box.isConnected && box.childElementCount) {
+        menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
+        this.overflow(main, menu, error);
+        item.classList.add("is-conflict"); item.tabIndex = -1;
+        return;
+      }
+    }
+    // Line 1: the kind chip and the item; the overflow button at the end.
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
     const state = row.kind === "page" && !ended ? facts.review?.state || row.review || "" : "";
-    if (state) { reviewUi().stateChip(meta, state); reviewUi().roundChip(meta, facts.review?.round || row.round || 1); }
-    else { const pill = node(meta, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip"); pill.dataset.tone = late ? "red" : tone; }
+    if (state) reviewUi().stateChip(top, state);
+    else { const pill = node(top, "span", row.category === "deadline" && row.due && !ended ? t("Due {date}", { date: dueText(row.due) }) : t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = late ? "red" : tone; }
+    const name = plainTitle(facts.item || row.title || t(chip), 120), title = node(top, "span", row.kind === "release" ? t("Update to {item}", { item: name }) : name, "orbit-notify-card-title");
+    this.label(item, title);
+    // Line 2: who and why, then context (due date, priority, round, state).
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
+    headline(phrase, reminderText(row, NAME, "", facts), displayName(person, data.roster), "");
     if (ended && ENDED[ended]) { const pill = node(meta, "span", t(ENDED[ended][0]), "orbit-ui-chip"); pill.dataset.tone = ENDED[ended][1]; }
+    if (state) reviewUi().roundChip(meta, facts.review?.round || row.round || 1);
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) { const time = node(meta, "span", t("Archived {time}", { time: relativeTime(row.archivedAt) })); time.title = new Date(row.archivedAt).toLocaleString(language()); }
-    // A task written in a note shows that note as a folder breadcrumb on its own line; other items already name their page.
+    // A task written in a note shows that note; other items already name their page.
     const path = row.kind === "task" && !CANDIDATES.has(row.category) && row.sourcePath && !isPersonalTaskPath(row.sourcePath) && !row.sourcePath.startsWith("Agent/") ? row.sourcePath : "";
-    if (path) this.topic(main.insertBefore(node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"), bar), { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
+    if (path) this.topic(meta, { kind: "page", path, line: 0, unavailable: !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) },
       this.rowAction(actor, api, error, () => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api)));
+    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (archived) {
       // An acknowledged reminder (an earlier build's "Remove from To-do") is archived by Identity and has no Restore.
       if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
-    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-primary").dataset.action = "archive";
-    else this.todoActions(bar, row, data, facts, error);
+    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo)), "mod-primary").dataset.action = "archive";
+    else this.todoActions(bar, row, data, facts, error, menu);
+    if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
     if (!bar.childElementCount) bar.remove();
-    const toggle = iconButton(actions, "check", read ? "Mark as unread" : "Mark as read", () => plugin.markTodos([row.id], !read), "mod-small");
-    toggle.dataset.action = "read"; toggle.setAttribute("aria-pressed", String(read));
-    if (archived) toggle.remove();
-    if (!archived && !ended) {
-      const later = iconButton(actions, "alarm-clock", "Remind me later", event => {
-        const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-        for (const [label, milliseconds] of [["Remind in 1 hour", HOUR], ["Remind tomorrow", DAY]]) menu.addItem(entry => entry.setTitle(t(label)).setIcon("alarm-clock").onClick(() => this.rowAction(actor, api, error, () => plugin.snooze(row.id, milliseconds, actor))({})));
-        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
-      }, "mod-small");
-      later.dataset.action = "later"; later.setAttribute("aria-haspopup", "menu");
-      iconButton(actions, "archive", "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id])), "mod-small").dataset.action = "archive";
-    }
+    // The overflow button sits at the card's top end, outside the title line.
+    this.overflow(main, menu, error);
+    item.classList.add("has-overflow");
     // One click goes to the to-do's place (the navigation matrix) and clears its dot after it got there; the row stays.
     this.clickable(item, this.rowAction(actor, api, error, async () => { const result = await plugin.openReminder(actor, row.id, api, row); plugin.markTodos([row.id], true, { quiet: true }); return result; }));
     if (row.category === "comment-mention" || CANDIDATES.has(row.category) || row.kind === "sync" || (row.sender && row.commentId)) fills.push(this.fill(slot, row, data, true));
   }
+  // The overflow button: a menu of [label, icon, run] entries.
+  // The overflow button: a menu of [label, icon, run, action] entries. Each menu item carries `data-orbit-action`, and
+  // the entries of every shown to-do are kept for api.actions(id) / api.runAction(id, action) (menus need a visible window).
+  overflow(parent, entries, error) {
+    if (!entries.length) return;
+    const id = parent.closest?.(".orbit-notify-row")?.dataset.id || "";
+    const safe = run => () => { try { run(); } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); } };
+    if (id) (this.menus ||= new Map()).set(id, entries.map(([label, , run, action]) => ({ action: action || "", label: t(label), run: safe(run) })));
+    const button = iconButton(parent, "more-horizontal", "More actions", event => {
+      const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
+      for (const [label, icon, run, action] of entries) menu.addItem(entry => { entry.setTitle(t(label)).setIcon(icon).onClick(safe(run)); try { if (action) entry.dom?.setAttribute("data-orbit-action", action); } catch { /* Decoration. */ } });
+      menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 });
+    }, "mod-small orbit-notify-overflow");
+    button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");
+  }
   // Each to-do offers the action that completes it, with its linked effect: a review verdict or "revised" (Identity updates
   // the review decision, the page's status and its "Agent 撰写" banner), a task set to done or given a due date, a mention
-  // converted into a task, a vote, a reply, a sync conflict resolved. Progress shows on the button and errors on the row;
-  // an action that finishes the work archives the to-do in the same click.
-  todoActions(bar, row, data, facts, error) {
+  // converted into a task, a vote, a reply, a sync conflict resolved, an update installed. The completing action is the
+  // card's one button; secondary steps go to the overflow menu. Progress shows on the button and errors on the row; an
+  // action that finishes the work archives the to-do in the same click.
+  todoActions(bar, row, data, facts, error, menu) {
     const { actor, api } = data, plugin = this.plugin, category = row.category, path = row.targetId;
     const add = (id, label, task, { primary = false, icon = "", archive = false } = {}) => {
       const run = this.rowAction(actor, api, error, async control => {
         if ((await task(control)) === false) return;
         plugin.markTodos([row.id], true, { quiet: true });
-        if (archive) plugin.archiveTodos([row.id]);
+        if (archive) plugin.archiveTodos([row.id], data.todo);
       });
-      const button = icon ? iconButton(bar, icon, label, run, "mod-small") : textButton(bar, label, run, primary ? "mod-primary" : "mod-quiet");
-      button.dataset.action = id; return button;
+      if (!primary) { menu.push([label, icon || "arrow-right", () => run({}), id]); return null; }
+      const button = textButton(bar, label, run, "mod-primary"); button.dataset.action = id; return button;
     };
     if (["page-review", "page-rereview", "page-revise"].includes(category)) {
       // The steps the reader may take now (Identity's next), through the shared review buttons: the first is primary; each
       // updates the review decision, the page's status and its banner, guarded by the state shown here. A verdict archives.
       if (facts.review) reviewUi().reviewSteps(bar, facts.review, { app: this.app, report: (text, tone) => { this.live(error, ".orbit-notify-row-error").textContent = tone === "error" ? text : ""; },
-        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id]); } });
+        onDone: () => { plugin.markTodos([row.id], true, { quiet: true }); plugin.archiveTodos([row.id], data.todo); } });
       else error.textContent = t("Update and enable Orbit Identity first.");
-      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row));
+      if (category === "page-revise") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { icon: "file-text" });
     } else if (category === "document-review") add("open", "Open document", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     else if (["assignment", "deadline"].includes(category)) {
       add("complete", "Complete", () => plugin.completeTask(actor, api, row.targetId), { primary: true, archive: true });
       // The picker commits only an explicit choice; the save is guarded like completion and reports on the row as it is then.
-      if (!row.due) textButton(bar, "Set due date", event => {
-        const anchor = event.currentTarget;
+      if (!row.due) menu.push(["Set due date", "calendar", () => {
+        const anchor = bar.querySelector('[data-action="complete"]') || bar;
         try {
           plugin.pickDue(anchor, row, due => this.rowAction(actor, api, error, async () => {
             await plugin.setDue(actor, api, row.targetId, due); plugin.markTodos([row.id], true, { quiet: true });
-          })({ currentTarget: this.live(anchor, '[data-action="due"]') }));
+          })({}));
         } catch (failure) { error.textContent = t(failure?.message || "Orbit notifications are unavailable."); }
-      }, "mod-quiet").dataset.action = "due";
+      }, "due"]);
     } else if (CANDIDATES.has(category)) add("convert", "Convert to task", async () => Boolean(await plugin.convert(actor, api, row.targetId)), { primary: true, archive: true });
     else if (category === "vote") add("vote", "Cast your vote", () => plugin.openDecision(row.targetId, { ballot: true }), { primary: true, archive: true });
     else if (category === "draft") add("start", "Start voting", () => plugin.openDecision(row.targetId), { primary: true });
     else if (category === "expired" && !facts.archived) add("close", "End voting", () => plugin.openDecision(row.targetId), { primary: true, archive: true });
     else if (category === "sync-conflict") add("resolve", "Resolve", () => plugin.openConflict(row.targetId), { primary: true });
+    else if (category === "release-update") {
+      // Copying the prompt is the step that leads to the update; the button confirms in place.
+      const copy = !plugin.releaseOf(row.targetId)?.prompt ? null : add("copy", "Copy update prompt", async control => {
+        const say = (label, title = "") => { if (!control) return; control.textContent = t(label); control.title = title; setTimeout(() => { if (control.isConnected) { control.textContent = t("Copy update prompt"); control.title = ""; } }, 3000); };
+        try { await plugin.copyReleasePrompt(row.targetId); say("Copied"); }
+        catch (failure) { say("Could not copy", t(failure?.message || "")); throw failure; }
+        return false;
+      }, { primary: true });
+      if (copy) copy.dataset.action = "copy";
+      textButton(bar, "View release notes", this.rowAction(actor, api, error, () => plugin.openRelease(row.targetId, "notes")), "mod-quiet").dataset.action = "notes";
+      if (plugin.releaseOf(row.targetId)?.guide) add("guide", "Open the update guide", () => plugin.openRelease(row.targetId, "guide"), { icon: "book-open" });
+      add("restart", "Restart Obsidian", async () => { await plugin.restartObsidian(); return false; }, { icon: "rotate-ccw" });
+    }
     else if (category === "comment-mention" || (row.sender && row.commentId)) add("reply", "Reply", () => plugin.openReminder(actor, row.id, api, row), { primary: true });
     if (row.kind === "page") {
-      node(bar, "span", undefined, "orbit-ui-spacer");
       add("history", "Review trajectory", () => plugin.openHistory(path), { icon: "git-graph" });
       if (typeof plugin.boardApi()?.openReviews === "function") add("board", "View on the board", () => plugin.boardApi().openReviews(path), { icon: "kanban-square" });
     }
@@ -729,7 +847,15 @@ class NotifySettings extends PluginSettingTab {
     this.errorEl = node(container, "p", "", "orbit-notify-settings-error"); this.errorEl.setAttribute("role", "alert");
     if (!plugin.delivery) { this.errorEl.textContent = t(plugin.lastError || "Notification state is unavailable. Preserve local data and review it before restarting."); return; }
     const state = plugin.delivery.state, save = patch => this.run(async () => { await plugin.delivery.settings(patch); await plugin.refresh(); });
-    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).onChange(onChange));
+    // Preferences are team settings (Orbit Sync shares them from the maintainers' devices). When Orbit Sync says this
+    // member cannot edit them, they show locked with who manages them; the banner test and permission stay per device.
+    const team = plugin.teamSettings(), locked = Boolean(team?.managed && team.editable === false);
+    if (team?.managed) {
+      const names = (Array.isArray(team.maintainers) ? team.maintainers : []).filter(validLogin).map(login => `@${login}`).join("、");
+      const note = node(container, "div", undefined, "orbit-notify-team"); glyph(note, locked ? "lock" : "users", "");
+      node(note, "span", locked ? t("Team settings · managed by {maintainers}", { maintainers: names || t("the maintainers") }) : t("Team settings: your changes here apply to every member."));
+    }
+    const toggle = (name, description, value, onChange) => new Setting(container).setName(t(name)).setDesc(t(description)).addToggle(control => control.setValue(value).setDisabled(locked).onChange(onChange));
     new Setting(container).setName(t("System banners")).setHeading();
     toggle("Show system banners", "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.", state.enabled, value => save({ enabled: value }));
     this.check = new Setting(container).setName(t("Banner test")); this.renderCheck();
@@ -740,12 +866,14 @@ class NotifySettings extends PluginSettingTab {
     for (const [kind, name, description] of KIND_SETTINGS) toggle(name, description, state.kinds[kind], value => save({ kinds: { [kind]: value } }));
     new Setting(container).setName(t("Grouping")).setHeading();
     new Setting(container).setName(t("Fold window (minutes)")).setDesc(t("Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes."))
-      .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
+      .addSlider(slider => slider.setLimits(5, 240, 5).setValue(state.foldMinutes).setDynamicTooltip().setDisabled(locked).onChange(value => { clearTimeout(this.foldTimer); this.foldTimer = setTimeout(() => save({ foldMinutes: value }), 400); }));
     new Setting(container).setName(t("Git activity")).setHeading();
     new Setting(container).setName(t((FEED_STATUS[plugin.feed?.status?.state] || FEED_STATUS.idle)[0])).setDesc(plugin.feedDetails())
       .addExtraButton(control => control.setIcon("refresh-cw").setTooltip(t("Refresh")).onClick(() => this.run(async () => { await plugin.refresh({ force: true }); this.display(); })));
-    node(container, "p", t("The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device."), "setting-item-description orbit-notify-settings-note");
+    node(container, "p", t("Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written."), "setting-item-description orbit-notify-settings-note");
   }
+  // Re-renders when the team settings or their management changed, if the tab is open.
+  refreshTeam() { if (this.containerEl?.isConnected && this.containerEl.childElementCount) this.display(); }
   // The banner test: only a person can tell whether macOS or Windows showed the banner, so the answer is remembered per device.
   renderCheck() {
     const setting = this.check, plugin = this.plugin, os = platform(), check = plugin.device.check;
@@ -768,12 +896,26 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       this.delivery = new NotificationDelivery({ state: saved ?? initialState(), save: state => this.saveData(state),
         notify: input => this.notifier.notify(input), current: (actor, api) => this.current(actor, api), facts: (row, activity, api) => this.bannerFacts(row, activity, api),
         preview: (row, activity, api) => this.previewText(row, activity, api),
-        open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); } });
-      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml });
+        open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); },
+        // The account decides what another device already told the member (banners skip it) and shares snoozes.
+        shared: {
+          seen: (id, activity) => { const store = this.store(); return store.get(`b:${id}`) === 1 || (activity ? store.get(`r:${id}`) === 1 : store.get(`t:${id}`) === 1); },
+          snooze: id => { const store = this.store(), until = store.get(`z:${id}`); return Number.isSafeInteger(until) ? { until, at: store.stamp(`z:${id}`) } : null; },
+          deliveredAt: id => (this.store().get(`b:${id}`) === 1 ? this.store().stamp(`b:${id}`) : 0),
+          delivered: ids => { const values = {}; for (const id of ids) values[`b:${id}`] = 1; try { this.store().setMany(values); } catch { /* Banners still went out. */ } },
+        } });
+      // A feed that starts from scratch on a new device or after the upgrade: everything before the account's first such
+      // start counts as read, so the rebuilt history arrives without a flood of unread rows.
+      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml,
+        onStart: actor => {
+          const store = this.store(actor);
+          if (store.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
+          if (!Number.isSafeInteger(store.get("feed:readBefore"))) store.set("feed:readBefore", Date.now());
+        } });
     } catch { this.lastError = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent."; }
     this.registerView(VIEW, leaf => new ReminderView(leaf, this));
     this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
-    this.addSettingTab(new NotifySettings(this.app, this));
+    this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
     this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
     this.addCommand({ id: "open-inbox", name: t("Open notification inbox"), callback: () => { void this.run(() => this.openInbox()); } });
     this.addCommand({ id: "request-permission", name: t("Enable system notifications"), callback: () => { void this.run(() => this.permission()); } });
@@ -781,6 +923,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.addCommand({ id: "retry-banners", name: t("Retry failed banners"), callback: () => { void this.run(() => this.retry()); } });
     this.addCommand({ id: "mark-all-read", name: t("Mark all activity read"), callback: () => { void this.run(() => this.markAllRead()); } });
     for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-sync:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.schedule()));
+    // Orbit Sync says when the team settings' management changed (who may edit them); the settings tab follows.
+    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     // Review requests live in front matter, which can change before Identity rescans the page.
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule();
@@ -788,23 +932,44 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerInterval(setInterval(() => this.schedule(), 60000));
     this.registerDomEvent(window, "focus", () => this.schedule());
     this.api = Object.freeze({ version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
-      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input) });
+      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input),
+      // Account-wide marks for the current identity (reacquired on every call): activity rows and to-dos, to-do archive.
+      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      // The overflow menu of a shown to-do: [{ action, label }], and running one of its entries by action.
+      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action) });
     this.app.workspace.onLayoutReady(() => {
       if (!this.active) return;
       this.stopWatch = this.feed?.watch(() => this.schedule());
       this.schedule();
     });
   }
+  // Orbit Sync rewrote data.json with the team's preferences (enabled, previews, fold windows, kinds). They apply at once;
+  // this device's delivery state (`schema`, `actors`) stays as it is in memory. Calling it again changes nothing.
+  async onExternalSettingsChange() {
+    if (!this.active || !this.delivery) return;
+    let saved = null;
+    try { saved = await this.loadData(); } catch { return; }
+    if (!saved || typeof saved !== "object") return;
+    const state = this.delivery.state, patch = {};
+    for (const key of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (Object.hasOwn(saved, key) && saved[key] !== state[key]) patch[key] = saved[key];
+    if (saved.kinds && typeof saved.kinds === "object" && JSON.stringify({ ...state.kinds, ...saved.kinds }) !== JSON.stringify(state.kinds)) patch.kinds = saved.kinds;
+    if (!Object.keys(patch).length) return;
+    try { await this.delivery.settings(patch); } catch (error) { this.lastError = error?.message || "Invalid notification preferences."; }
+    this.settingsTab?.refreshTeam?.(); this.changed();
+  }
+  // Orbit Sync's view of Notify's team settings: { managed, editable, maintainers, local }, or null without Orbit Sync.
+  teamSettings() { try { const value = this.syncApi()?.teamSettings?.(this.manifest?.id || "orbit-notify"); return value && typeof value === "object" ? value : null; } catch { return null; } }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 ? api : null; }
   boardApi() { const api = this.app.plugins?.plugins?.["orbit-board"]?.api; return api?.version === 1 ? api : null; }
   current(actor, api) { return this.active && this.provider() === api && api?.getActor() === actor && !api.errors().length && !api.workspace?.scopeError && !(api.workspace?.diagnostics || []).length; }
   async snapshot() {
     const api = this.provider(), actor = api?.getActor();
     if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
-    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor);
+    await this.ensureAccount(actor, api);
+    const rows = validRows(await api.request({ operation: "reminders.list" })), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
     if (!this.current(actor, api)) throw new Error("Identity changed while reading reminders.");
     // An archived decision is read-only and asks for no vote: its vote and draft reminders never show or raise a banner.
-    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts] };
+    return { api, actor, rows: [...rows.filter(row => !(row.kind === "decision" && ["vote", "draft"].includes(row.category) && record(api, "decision", row.targetId)?.archived)), ...conflicts, ...releases] };
   }
   syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
   // Orbit Sync's open conflicts that involve the reader, as to-do rows of Notify's own kind "sync" (never journal records).
@@ -834,95 +999,325 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     else if (!reveal) throw new Error(item ? "Update Orbit Sync to resolve this conflict." : "This sync conflict was resolved.");
     return result;
   }
+  // Release records (`Agent/collaboration/releases/<tool>-v<version>.json`), written by a maintainer when a suite release is
+  // installed. A record counts only when its `by` is a maintainer in tools/obsidian/sync.json and the Git author of the
+  // commit that added the file is that maintainer. Parsed records are cached by file stamp; Git is only read.
+  async releases() {
+    const adapter = this.app?.vault?.adapter, folder = `${STORE}/releases`, cache = (this.releaseCache ||= new Map());
+    try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return []; } catch { return []; }
+    let maintainers = [];
+    try { const config = JSON.parse(await adapter.read("tools/obsidian/sync.json")); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
+    if (!maintainers.length) return [];
+    let files = [];
+    try { files = ((await adapter.list(folder)).files || []).filter(path => RELEASE_FILE.test(path.slice(folder.length + 1))).sort().slice(-50); } catch { files = []; }
+    const found = [];
+    for (const path of files) {
+      try {
+        const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
+        let entry = cache.get(path);
+        if (entry?.stamp !== stamp) {
+          if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
+          const record = validRelease(JSON.parse(await adapter.read(path)), path.slice(folder.length + 1));
+          // Unverified until Git answers: nothing is listed for a record whose history could not be read, and that
+          // answer is not kept (Git may be missing for a moment or the read may meet a fast-forward); the next refresh asks again.
+          entry = { stamp, record, history: record ? await this.releaseHistory(path) : null };
+          if (record && !entry.history) { cache.delete(path); continue; }
+          cache.set(path, entry);
+        }
+        if (entry.record && trustedRelease(entry.record, entry.history, maintainers)) found.push({ ...entry.record, path });
+      } catch { cache.set(path, { stamp: "", record: null, author: "" }); }
+    }
+    return found;
+  }
+  // Every non-merge commit that touched a release record (no rename following), or null when Git cannot tell.
+  async releaseHistory(path) {
+    const root = this.app.vault.adapter?.getBasePath?.();
+    if (!root) return null;
+    const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
+    const git = new GitHistory({ root, gitPath: await gitBinary(this.app) });
+    try { const list = await git.pathHistory(path); return Array.isArray(list) && list.length ? list : null; } catch { return null; } finally { try { git.dispose(); } catch { /* Closed. */ } }
+  }
+  // Whether this device runs every plugin of a release at its version or later. A plugin that is not installed here has
+  // nothing to update; an updated plugin that is still running its old build waits for the restart.
+  upToDate(record) {
+    const plugins = this.app.plugins || {};
+    return Object.entries(record.plugins).every(([id, version]) => {
+      const installed = plugins.manifests?.[id];
+      if (!installed) return true;
+      const running = plugins.plugins?.[id]?.manifest?.version;
+      return compareVersions(installed.version, version) >= 0 && (running === undefined || compareVersions(running, version) >= 0);
+    });
+  }
+  // The update to-dos: the newest release of each tool that this device does not run yet. They complete by themselves.
+  async releaseRows(actor) {
+    const newest = new Map();
+    for (const record of await this.releases()) { const top = newest.get(record.tool); if (!top || compareVersions(record.version, top.version) > 0) newest.set(record.tool, record); }
+    return [...newest.values()].filter(record => !this.upToDate(record)).map(record => ({ id: rowId(actor, "release-update", record.tool, record.version), kind: "release", targetId: record.path,
+      category: "release-update", reason: "Update available", title: record.title, sourcePath: record.notes || "", due: "", sender: record.by }));
+  }
+  // One activity row per member and release; the maintainer who published it gets none. Releases older than a week (a new
+  // device's first look) arrive quietly.
+  async ingestReleases(actor, api) {
+    if (!this.delivery) return;
+    const rows = (await this.releases()).filter(record => record.by !== actor).map(record => ({ id: rowId(actor, "release", record.tool, record.version), group: `release:${record.tool}:${record.version}`,
+      kind: "release", reason: "release-published", sender: record.by, senders: [record.by], path: record.path, line: 0, at: Date.parse(record.at), count: 1 }));
+    const known = id => Boolean(this.delivery.receipt(actor, id));
+    rows.splice(0, rows.length, ...rows.filter(row => !known(row.id) && Number.isFinite(row.at)));
+    if (!rows.length) return;
+    const fresh = rows.filter(row => Date.now() - row.at < 7 * DAY), old = rows.filter(row => Date.now() - row.at >= 7 * DAY);
+    if (fresh.length) await this.delivery.ingest(actor, { rows: fresh }, api);
+    if (old.length) await this.delivery.ingest(actor, { rows: old, quiet: true }, api);
+  }
+  releaseOf(path) { const entry = this.releaseCache?.get(path); return entry?.record ? { ...entry.record, path } : null; }
+  // Opens a release's fix record (which = "notes") or its update guide ("guide").
+  async openRelease(path, which = "notes") {
+    const record = this.releaseOf(path), target = record?.[which];
+    if (!target) throw new Error("This release record is no longer available.");
+    if (!releasePage(this.app, target)) throw new Error("This page is no longer available.");
+    return revealInNote(this.app, { path: target });
+  }
+  // The agent prompt of a release: the record's own `prompt` (the guide page is for people and any member can edit it).
+  async releasePrompt(path) {
+    const record = this.releaseOf(path);
+    if (!record) throw new Error("This release record is no longer available.");
+    if (!record.prompt) throw new Error("This release has no update prompt.");
+    return record.prompt;
+  }
+  // Electron's clipboard first (it needs no focused document), else the web clipboard.
+  async copyReleasePrompt(path) {
+    const text = await this.releasePrompt(path);
+    let electron = null;
+    try { electron = require("electron")?.clipboard || null; } catch { electron = null; }
+    if (typeof electron?.writeText === "function") { electron.writeText(text); return text; }
+    const clipboard = globalThis.navigator?.clipboard;
+    if (typeof clipboard?.writeText !== "function") throw new Error("The clipboard is unavailable.");
+    await clipboard.writeText(text);
+    return text;
+  }
+  // Restarting reloads every plugin with its new build; it asks first.
+  restartObsidian() {
+    return new Promise(resolve => {
+      const modal = new Modal(this.app);
+      modal.titleEl.setText(t("Restart Obsidian?"));
+      modal.contentEl.createEl("p", { text: t("Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.") });
+      const bar = modal.contentEl.createDiv({ cls: "modal-button-container" });
+      const go = bar.createEl("button", { text: t("Restart"), cls: "mod-cta" }), cancel = bar.createEl("button", { text: t("Cancel") });
+      go.addEventListener("click", () => { modal.close(); resolve(true); this.app.commands?.executeCommandById?.("app:reload"); });
+      cancel.addEventListener("click", () => { modal.close(); resolve(false); });
+      modal.onClose = () => resolve(false);
+      modal.open();
+    });
+  }
   changed() { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); }
   schedule() { if (!this.active) return; clearTimeout(this.timer); this.timer = setTimeout(() => { void this.run(() => this.refresh(), false); }, 1000); }
   async run(action, showError = true) {
     try { return await action(); }
     catch (error) { if (this.active) { this.lastError = error?.message || "Orbit notifications are unavailable."; if (showError) new Notice(t(this.lastError)); this.changed(); } }
   }
-  // Device preferences (the banner test answer, the open tab, the folded groups' open state, the read marks and archive
-  // marks of to-dos, and snapshots of shown to-dos) live in this vault's local storage on this device: data.json keeps its
-  // strict delivery schema, and nothing here is shared. Values from earlier builds load; unknown or invalid entries drop.
+  // Device-local storage (`orbit-notify-device`) keeps only what belongs to this device: the banner test answer, which
+  // accounts it migrated, and the titles of shown to-dos (titles are the member's view of shared records and never enter
+  // account state). Values from earlier builds load; their marks move to account state once (migrate).
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
     catch { value = null; }
     const map = field => (value?.[field] && typeof value[field] === "object" && !Array.isArray(value[field]) ? value[field] : {});
-    const open = value?.readOpen, stamps = field => Object.entries(map(field)).filter(([id, at]) => HASH.test(id) && Number.isSafeInteger(at) && at >= 0);
-    const snapshots = Object.entries(map("snapshots")).map(([id, item]) => snapshotOf(id, item)).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, SNAPSHOT_MAX);
-    return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0, tab: value?.tab === "todo" ? "todo" : "activity",
-      readOpen: { activity: open?.activity === true, archived: open?.archived === true },
-      todoRead: Object.fromEntries(stamps("todoRead").slice(-READ_MAX)), archived: Object.fromEntries(stamps("archived").slice(-SNAPSHOT_MAX)),
-      snapshots: Object.fromEntries(snapshots.map(item => [item.id, item])) };
+    const titles = Object.entries(map("titles")).filter(([id, title]) => HASH.test(id) && typeof title === "string").slice(-SNAPSHOT_MAX).map(([id, title]) => [id, title.slice(0, 300)]);
+    return { check: ["untested", "pending", "seen", "missed"].includes(value?.check) ? value.check : "untested", at: Number.isSafeInteger(value?.at) ? value.at : 0,
+      migrated: Object.fromEntries(Object.entries(map("migrated")).filter(([login, done]) => validLogin(login) && done === true)), titles: Object.fromEntries(titles),
+      // What earlier builds kept here, read once by migrate().
+      legacy: { tab: value?.tab, readOpen: map("readOpen"), todoRead: map("todoRead"), archived: map("archived"), snapshots: map("snapshots") } };
   }
   saveDevice(patch, { quiet = false } = {}) {
     this.device = { ...this.device, ...patch };
+    const { legacy, ...kept } = this.device;
     try {
-      if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, this.device);
-      else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(this.device));
+      if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
+      else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(kept));
     } catch { /* The choice holds for this session. */ }
     if (!quiet) this.changed();
   }
-  // A to-do's read mark is device-local: reading never completes it, so it stays listed until its work is done.
-  todoRead(id) { return Object.hasOwn(this.device.todoRead, id); }
-  markTodos(ids, read, options = {}) {
-    const marks = { ...this.device.todoRead }, now = Date.now(); let changed = false;
-    for (const id of ids) {
-      if (read && !Object.hasOwn(marks, id)) { marks[id] = now; changed = true; }
-      else if (!read && Object.hasOwn(marks, id)) { delete marks[id]; changed = true; }
+  // The member's account state (namespace `notify`): what every device of one GitHub account must agree on. Keys:
+  // `r:<row>` activity read (1) or unread (0) · `feed:readBefore` rows up to this time count as read · `t:<id>` to-do read ·
+  // `a:<id>` and `as:<subject>` to-do archived at (ms) · `s:<id>` content-free snapshot of a shown to-do · `z:<id>` snoozed
+  // until (ms) · `b:<id>` banner delivered · `ui:tab`, `ui:open:<group>` the inbox's tab and folded groups.
+  // The loaded account (ensureAccount follows the current actor on every snapshot and refresh), else memory.
+  store(actor = this.account?.login) {
+    if (this.account && this.account.login === actor && this.account.store) return this.account.store;
+    return this.memoryStore || (this.memoryStore = memoryStore());
+  }
+  async ensureAccount(actor, api) {
+    if (!validLogin(actor || "")) return null;
+    // A session that started without a device ID (Identity not ready) switches to the real store once there is one.
+    let known = null;
+    try { known = api?.deviceId?.() || null; } catch { known = null; }
+    if (this.account?.login === actor && !(this.account.store.memory && (known || deviceIdOf(this.app)))) { await this.account.ready; return this.account.store; }
+    const previous = this.account; this.account = null;
+    if (previous?.store?.dispose) void previous.store.dispose();
+    let device = null;
+    try { device = api?.deviceId?.() || null; } catch { device = null; }
+    device ||= deviceIdOf(this.app);
+    let store = null;
+    // Busy keys (activity read marks, delivered banners, snoozes) live 30 days; the rest 180, refreshed while needed.
+    // `feed:` keys (the account's feed start) are never trimmed away when the file must shrink.
+    try { if (device) store = new AccountState(this.app, { login: actor, namespace: "notify", device, retentionDays: { default: 180, prefixes: { "r:": 30, "b:": 30, "z:": 31 } }, keep: ["feed:"],
+      onChange: () => { this.changed(); this.schedule(); }, onError: () => this.changed() }); }
+    catch (error) { console.error("Orbit Notify account state", error); store = null; }
+    // Without a device ID (Identity not ready), marks live in memory for this session.
+    const entry = { login: actor, store: store || memoryStore(), ready: null };
+    entry.ready = (async () => {
+      try { await entry.store.load(); } catch { /* An unreadable store counts as empty. */ }
+      // Migration and the feed start wait for the real store: in memory they would be lost at the next start.
+      if (entry.store.memory) return;
+      this.migrate(actor, entry.store);
+      const pending = this.pendingStart?.[actor];
+      if (pending) { if (!Number.isSafeInteger(entry.store.get("feed:readBefore"))) entry.store.set("feed:readBefore", pending); delete this.pendingStart[actor]; }
+    })();
+    this.account = entry; await entry.ready;
+    return entry.store;
+  }
+  // Moves this device's marks of earlier builds into account state once per account: read marks of activity rows whose
+  // IDs did not change, to-do read marks, archive marks, snapshots (titles stay local), snoozes, the open tab and groups.
+  // Older values never override newer ones from other devices (each keeps its own time).
+  migrate(actor, store) {
+    this.device ||= this.loadDevice();
+    if (this.device.migrated[actor] || !store?.setMany || store.memory) return;
+    const legacy = this.device.legacy || {}, now = Date.now(), at = value => (Number.isSafeInteger(value) && value > 0 && value <= now ? value : now), stable = new Set(["mention", "comment", "decision"]);
+    const writes = [];
+    const put = (key, value, time = now) => { if (store.stamp(key) < time) writes.push([key, value, time]); };
+    for (const [id, time] of Object.entries(legacy.todoRead || {})) if (HASH.test(id)) put(`t:${id}`, 1, at(time));
+    for (const [id, time] of Object.entries(legacy.archived || {})) if (HASH.test(id)) put(`a:${id}`, at(time), at(time));
+    for (const [id, item] of Object.entries(legacy.snapshots || {})) {
+      const snap = snapshotOf(id, item);
+      if (!snap) continue;
+      put(`s:${id}`, shareable(snap), at(snap.at));
+      if (snap.title && !this.device.titles[id]) this.device.titles[id] = snap.title;
+      if (Number.isSafeInteger(snap.archivedAt)) put(`a:${id}`, snap.archivedAt, at(snap.archivedAt));
     }
-    if (changed) this.saveDevice({ todoRead: marks }, options);
+    if (legacy.tab === "todo") put("ui:tab", "todo", 1);
+    for (const group of ["activity", "archived"]) if (legacy.readOpen?.[group] === true) put(`ui:open:${group}`, true, 1);
+    const bucket = this.delivery?.state.actors[actor];
+    for (const row of bucket?.inbox || []) if (row.read && (stable.has(row.kind) || row.reason === "assigned-task")) put(`r:${row.id}`, 1, at(row.at));
+    for (const [id, entry] of Object.entries(bucket?.receipts || {})) if (entry.status === "snoozed" && entry.until > now) put(`z:${id}`, entry.until, at(entry.at));
+    for (const [key, value, time] of writes) { try { store.set(key, value, time); } catch { /* A malformed legacy value is skipped. */ } }
+    this.saveDevice({ migrated: { ...this.device.migrated, [actor]: true } }, { quiet: true });
+  }
+  // The inbox's tab and folded groups follow the account.
+  tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
+  setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
+  groupOpen(group) { return this.store().get(`ui:open:${group}`) === true; }
+  setGroupOpen(group, open) { if (this.groupOpen(group) !== open) this.store().set(`ui:open:${group}`, open); }
+  // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
+  activityRead(row, store = this.store()) {
+    const mark = store.get(`r:${row.id}`);
+    if (mark === 1 || mark === 0) return mark === 1;
+    const before = store.get("feed:readBefore");
+    return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
+  }
+  activity(actor) { const store = this.store(actor); return (this.delivery?.inbox(actor) || []).map(row => ({ ...row, read: this.activityRead(row, store) })); }
+  markActivity(ids, read) {
+    const store = this.store(), values = {};
+    for (const id of ids) if (HASH.test(id)) values[`r:${id}`] = read ? 1 : 0;
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
+  }
+  // A to-do's read mark follows the account: reading never completes it, so it stays listed until its work is done.
+  todoRead(id) { return this.store().get(`t:${id}`) === 1; }
+  markTodos(ids, read, options = {}) {
+    const store = this.store(), values = {};
+    for (const id of ids) if (HASH.test(id) && this.todoRead(id) !== read) values[`t:${id}`] = read ? 1 : null;
+    if (Object.keys(values).length) store.setMany(values);
+    if (!options.quiet) this.changed();
   }
   // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
   async markAllTodosRead() { const { api, rows, actor } = await this.snapshot(); this.markTodos(this.todoList(rows, api, actor).open.map(row => row.id), true); }
-  // Archiving is a device-local mark, like reading: the work itself is untouched. It also clears the dot.
-  archiveTodos(ids) {
-    const archived = { ...this.device.archived }, now = Date.now();
-    for (const id of ids) if (HASH.test(id) && !Object.hasOwn(archived, id)) archived[id] = now;
+  // Archiving is an account mark, like reading: the work itself is untouched. It also clears the dot. Task and decision
+  // to-dos are archived by subject too (kind, record and category), so a reminder that renews with a new ID (a deadline
+  // that turns overdue, the next step of an unanswered vote) stays archived on every device.
+  archiveTodos(ids, rows = []) {
+    const store = this.store(), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
+    for (const id of ids) {
+      if (!HASH.test(id)) continue;
+      if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
+      const row = byId.get(id) || this.snapshotRow(id);
+      const subject = row && subjectKey(row);
+      if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
+    }
     this.markTodos(ids, true, { quiet: true });
-    this.saveDevice({ archived });
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
   }
   restoreTodo(id) {
-    if (!Object.hasOwn(this.device.archived, id)) return;
-    const archived = { ...this.device.archived }; delete archived[id];
-    this.saveDevice({ archived });
+    const store = this.store(), row = this.snapshotRow(id), subject = row && subjectKey(row), values = {};
+    if (store.get(`a:${id}`) !== undefined) values[`a:${id}`] = null;
+    if (subject && store.get(`as:${subject}`) !== undefined) values[`as:${subject}`] = null;
+    if (Object.keys(values).length) store.setMany(values);
+    this.changed();
+  }
+  archivedAt(row, store = this.store()) {
+    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined;
+    return Number.isSafeInteger(own) ? own : Number.isSafeInteger(shared) ? shared : undefined;
+  }
+  // A shown to-do as the account remembers it (content-free) with this device's title for it, or null.
+  snapshotRow(id, store = this.store()) {
+    const value = store.get(`s:${id}`);
+    if (!value || typeof value !== "object") return null;
+    return snapshotOf(id, { ...value, title: this.device.titles[id] || value.title || "", at: store.stamp(`s:${id}`) || Date.now() });
   }
   // The To-do tab's rows. Listed reminders are open unless archived. A row shown before and no longer listed (its task
   // done or reassigned, its vote cast or closed, its review approved, its thread resolved, its record deleted) stays open
-  // with its state until it is archived, unless a new reminder about the same subject replaced it (a deadline renews
-  // daily). Acknowledged reminders read as archived. Archive marks and snapshots last 30 days; snapshots are capped.
+  // with its state until it is archived, unless a new reminder about the same subject replaced it. Acknowledged reminders
+  // read as archived. Archive marks of listed to-dos never expire (they are refreshed while listed); snapshots and the
+  // archive marks of to-dos that are no longer listed last 30 days. Release to-dos complete by themselves and leave.
   todoList(rows, api, actor, now = Date.now()) {
-    const listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged), snapshots = { ...this.device.snapshots }, archived = { ...this.device.archived };
-    let dirty = false;
+    const store = this.store(actor), listed = this.todos(rows, api), acknowledged = rows.filter(row => row.acknowledged);
     const subject = row => `${row.kind}:${row.targetId}`, subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
-    const remember = (row, extra = {}) => {
-      const previous = snapshots[row.id], next = snapshotOf(row.id, { ...previous, ...row, ...extra, at: now });
-      if (!next) return previous;
-      if (!previous || now - previous.at > SNAPSHOT_TOUCH || SNAPSHOT_FIELDS.some(field => previous[field] !== next[field])) { snapshots[row.id] = next; dirty = true; return next; }
-      return previous;
+    const titles = { ...this.device.titles }, writes = {};
+    let titlesDirty = false;
+    const remember = row => {
+      if (row.kind === "release") return;
+      const next = snapshotOf(row.id, { ...row, at: now });
+      if (!next) return;
+      const shared = shareable(next), previous = store.get(`s:${row.id}`);
+      if (JSON.stringify(previous) !== JSON.stringify(shared)) writes[`s:${row.id}`] = shared; else store.touch(`s:${row.id}`);
+      if (next.title && titles[row.id] !== next.title) { titles[row.id] = next.title; titlesDirty = true; }
     };
     const open = [], done = [];
     for (const row of listed) {
       remember(row);
-      if (Object.hasOwn(archived, row.id)) done.push({ ...row, archivedAt: archived[row.id] }); else open.push(row);
+      const archivedAt = this.archivedAt(row, store);
+      if (archivedAt !== undefined) {
+        // Still listed: the archive mark stays (touch refreshes it at most daily, so retention never drops it).
+        store.touch(`a:${row.id}`); const key = subjectKey(row); if (key) store.touch(`as:${key}`);
+        done.push({ ...row, archivedAt });
+      } else open.push(row);
     }
     for (const row of acknowledged) {
-      const kept = remember(row, { archivedAt: snapshots[row.id]?.archivedAt || now });
-      if (kept && now - kept.archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt: kept.archivedAt });
+      remember({ ...row, acknowledged: true });
+      const archivedAt = this.archivedAt(row, store) ?? store.stamp(`s:${row.id}`);
+      if (archivedAt && now - archivedAt < ARCHIVE_KEEP) done.push({ ...row, archivedAt });
     }
-    for (const [id, item] of Object.entries(snapshots)) {
-      if (ids.has(id)) continue;
-      // A reminder acknowledged on this device (Identity's receipt) keeps its archive time in its snapshot.
-      const archivedAt = archived[id] ?? item.archivedAt, stale = now - (archivedAt ?? item.at) >= ARCHIVE_KEEP;
-      if (stale || subjects.has(subject(item))) { delete snapshots[id]; delete archived[id]; dirty = true; continue; }
-      if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor), ...(Object.hasOwn(archived, id) ? {} : { acknowledged: true }) });
+    const kept = [];
+    for (const [key] of store.entries("s:")) {
+      const id = key.slice(2);
+      if (ids.has(id) || !HASH.test(id)) continue;
+      const item = this.snapshotRow(id, store);
+      if (!item) continue;
+      const archivedAt = this.archivedAt(item, store), seen = store.stamp(key), stale = now - (archivedAt ?? seen) >= ARCHIVE_KEEP;
+      if (stale || subjects.has(subject(item)) || item.kind === "release") {
+        writes[key] = null; if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null;
+        if (titles[id]) { delete titles[id]; titlesDirty = true; }
+        continue;
+      }
+      kept.push(item);
+      // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
+      if (item.acknowledged) done.push({ ...item, archivedAt: archivedAt ?? seen, ended: this.endState(item, api, actor) });
+      else if (archivedAt !== undefined) done.push({ ...item, archivedAt, ended: this.endState(item, api, actor) });
       else open.push({ ...item, ended: this.endState(item, api, actor) });
     }
-    // An archive mark without a listed row or a snapshot has nothing left to show.
-    for (const id of Object.keys(archived)) if (!ids.has(id) && !snapshots[id]) { delete archived[id]; dirty = true; }
-    const kept = Object.values(snapshots).sort((a, b) => b.at - a.at);
-    if (kept.length > SNAPSHOT_MAX) { for (const item of kept.slice(SNAPSHOT_MAX)) delete snapshots[item.id]; dirty = true; }
-    if (dirty) this.saveDevice({ snapshots, archived }, { quiet: true });
+    if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
+    if (Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }
+    if (titlesDirty) this.saveDevice({ titles: Object.fromEntries(Object.entries(titles).slice(-SNAPSHOT_MAX)) }, { quiet: true });
     return { open, archived: done.sort((a, b) => b.archivedAt - a.archivedAt) };
   }
   // Why a to-do that is no longer listed went away, from the live records.
@@ -955,12 +1350,6 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     }
     return "ended";
   }
-  // Marks of to-dos that are no longer listed fade after two weeks; at most READ_MAX stay, newest first.
-  pruneReadMarks(rows) {
-    const listed = new Set(rows.map(row => row.id)), now = Date.now(), entries = Object.entries(this.device.todoRead);
-    const kept = entries.filter(([id, at]) => listed.has(id) || now - at < READ_KEEP).sort((a, b) => b[1] - a[1]).slice(0, READ_MAX);
-    if (kept.length !== entries.length) this.saveDevice({ todoRead: Object.fromEntries(kept) }, { quiet: true });
-  }
   // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and a mention converted into a
   // task gives way to that task's own to-do.
   todos(rows, api) {
@@ -983,12 +1372,16 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
         const api = this.provider(), actor = api?.getActor();
         if (!actor || !this.current(actor, api)) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
         const forced = this.forceFeed; this.forceFeed = false;
-        await this.feed.run(actor, api, { force: forced });
+        await this.ensureAccount(actor, api);
+        const ran = await this.feed.run(actor, api, { force: forced });
+        // A backfill or long catch-up continues in a moment, after this cycle's reminders.
+        if (ran?.more) { clearTimeout(this.moreTimer); this.moreTimer = setTimeout(() => this.schedule(), 1500); }
+        await this.ingestReleases(actor, api);
         // Banners name their items from the journal; the feed reads new events from Git and can run ahead of it.
         if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch { /* The banner then names less. */ } }
         const snapshot = await this.snapshot();
         if (snapshot.actor !== actor || snapshot.api !== api) { this.refreshPending = true; continue; }
-        const result = await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path) }, api);
+        const result = await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
         if (["submitted", "baseline"].includes(result.status)) this.lastError = "";
       } while (this.refreshPending && this.active);
       this.changed();
@@ -1048,13 +1441,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
-    const { actor, api } = await this.snapshot(); await this.delivery.markAllRead(actor, api); this.changed();
+    const { actor } = await this.snapshot(); this.markActivity(this.activity(actor).filter(row => !row.read).map(row => row.id), true);
   }
   async snooze(id, milliseconds, expectedActor) {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
     const { actor, api, rows } = await this.snapshot();
     if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
-    await this.delivery.snooze(actor, id, milliseconds, rows, api); this.changed();
+    await this.delivery.snooze(actor, id, milliseconds, rows, api);
+    // Every device of the account holds the reminder until then.
+    this.store(actor).set(`z:${id}`, Date.now() + milliseconds); this.changed();
   }
   // Details under a label that already says "Git activity": the last run, the reason of a failure and the cursor.
   feedDetails() {
@@ -1091,6 +1486,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const task = id => { const found = record(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found }; };
     const decision = id => { const found = record(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found }; };
     if (row.kind === "notice") return { kind: "none" };
+    if (row.kind === "release") { const record = this.releaseOf(row.path); return { kind: "release", path: row.path, title: record?.title || "", unavailable: !record }; }
     if (row.kind === "agent") return row.paths?.length ? page(row.paths[0]) : row.decisions?.length ? decision(row.decisions[0]) : row.tasks?.length ? task(row.tasks[0]) : { kind: "none" };
     if (row.kind === "assignment" && row.topicKind === "task") return task(row.topicId);
     if (row.kind === "decision") { const found = decision(row.decisionId || row.topicId); return { ...found, gone: this.gone(api, "decision", found.id, found.unavailable, row.eventId) }; }
@@ -1136,12 +1532,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   // target, the item its sentence names (a title, with the section of a page line), the person behind a reminder, a
   // decision's outcome, and context parts ({text, tone} or {size}) such as due date, priority, round, section and size.
   facts(row, activity, api) {
-    const facts = { target: null, item: "", sender: "", outcome: "", archived: false, review: null, context: [] }, add = part => facts.context.push(part);
+    const facts = { target: null, item: "", note: "", section: "", title: "", sender: "", outcome: "", archived: false, review: null, context: [] }, add = part => facts.context.push(part);
     if (activity) {
       const target = facts.target = this.target(row, api);
       if (target.kind === "none") return facts;
+      if (target.kind === "release") {
+        const record = this.releaseOf(row.path);
+        facts.item = facts.title = record?.title || "";
+        if (record?.summary) add({ text: plainTitle(record.summary, 80), fluid: true });
+        return facts;
+      }
       facts.item = target.kind === "page" && !target.unavailable && ["mention", "comment"].includes(row.kind) ? this.located(target.path, row.line) : target.title;
-      if (row.kind === "edit" && !target.unavailable) { const section = this.section(target.path, row.line); if (section) add({ text: t("Section {title}", { title: quote(section) }), fluid: true }); }
+      // The item line: the note and the heading of the row's line (pages), or the task's or decision's title.
+      facts.note = target.title;
+      if (target.kind === "page" && !target.unavailable && ["mention", "comment", "edit"].includes(row.kind) && row.line > 0) facts.section = this.section(target.path, row.line);
       if (row.added || row.removed) add({ size: [row.added || 0, row.removed || 0] });
       if (row.reason === "assigned-task") this.taskContext(record(api, "task", row.topicId)?.values, add);
       if (target.kind === "decision" && !target.gone) {
@@ -1173,7 +1577,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       const data = await this.fileTask(row, api);
       if (data) { facts.item = data.title; this.taskContext(data, part => facts.context.push(part)); }
     }
-    return { item: facts.item, sender: facts.sender, outcome: facts.outcome, context: facts.context };
+    // An edit's banner names the section it changed, as the inbox's item line does.
+    const context = row.kind === "edit" && facts.section ? [{ text: t("Section {title}", { title: quote(facts.section) }) }, ...facts.context] : facts.context;
+    return { item: facts.item, title: facts.title, sender: facts.sender, outcome: facts.outcome, context };
   }
   // A task block read from its member file: the Git feed can run ahead of Identity's scan of that file.
   async fileTask(row, api) {
@@ -1311,9 +1717,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     const row = this.delivery?.inbox(actor).find(item => item.id === id);
     if (!row) throw new Error("This notification is no longer in the inbox.");
+    if (row.kind === "release") { const result = await this.openRelease(row.path, "notes"); this.markActivity([id], true); return result; }
     const result = row.kind === "notice" ? null : await this.goActivity(row, api);
     if (!this.current(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
-    await this.delivery.markRead(actor, [id], api);
+    this.markActivity(row.rows?.map(item => item.id) || [id], true);
     return result;
   }
   async goActivity(row, api) {
@@ -1364,7 +1771,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (target.kind === "task") await this.openTask(target.id);
     else if (target.kind === "decision") await this.openDecision(target.id);
     else if (target.kind === "page") await this.openPath(target.path, target.line || 0, api);
-    if (id && this.delivery?.inbox(actor).some(row => row.id === id && !row.read)) await this.delivery.markRead(actor, [id], api);
+    if (id && this.activity(actor).some(row => row.id === id && !row.read)) this.markActivity([id], true);
   }
   // A page at a 1-based line, or at its top (no line).
   async openPath(path, line, api) {
@@ -1409,9 +1816,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!id) return this.openInbox();
     const current = await this.snapshot();
     if (current.api !== api || current.actor !== actor) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
-    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.device.snapshots[id];
+    const row = current.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt) ? shown : null) || this.snapshotRow(id);
     if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
     if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true });
+    if (row.kind === "release") return this.openRelease(row.targetId, "notes");
     const path = row.kind === "page" ? row.targetId : CANDIDATES.has(row.category) || row.category === "document-review" ? record(api, "task", row.targetId)?.source?.path : "";
     if (path !== undefined && path !== "" && !this.allowed(path, api)) throw new Error("This page is no longer available.");
     if (CANDIDATES.has(row.category) && !path) throw new Error("This mention is no longer available.");
@@ -1429,7 +1837,49 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     if (input.operation === "notify.review") return this.reviewRequest(input);
     if (input.operation === "notify.list") return this.listRequest();
+    if (["notify.read", "notify.archive", "notify.restore"].includes(input.operation)) {
+      const allowed = input.operation === "notify.read" ? ["operation", "ids", "read"] : ["operation", "ids"];
+      const unknown = Object.keys(input).filter(key => !allowed.includes(key));
+      if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
+      if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
+      if (input.operation === "notify.read") return this.markReadIds(input.ids, input.read !== false);
+      return input.operation === "notify.archive" ? this.archiveIds(input.ids) : this.restoreIds(input.ids);
+    }
     throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
+  }
+  // Public marks (api.markRead / archive / restore and notify.read / archive / restore): IDs of activity rows or to-dos
+  // of the current identity. Each returns { updated } (how many marks changed).
+  checkIds(ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) throw new Error("Invalid notification IDs.");
+    return [...new Set(ids)];
+  }
+  async markReadIds(ids, read = true) {
+    const list = this.checkIds(ids);
+    if (typeof read !== "boolean") throw new Error("read must be true or false.");
+    const { actor } = await this.snapshot(), activity = new Map(this.activity(actor).map(row => [row.id, row]));
+    const rows = list.filter(id => activity.has(id) && activity.get(id).read !== read), todos = list.filter(id => !activity.has(id) && this.todoRead(id) !== read);
+    if (rows.length) this.markActivity(rows, read);
+    if (todos.length) this.markTodos(todos, read);
+    return { updated: rows.length + todos.length };
+  }
+  async archiveIds(ids) {
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
+    const open = new Map(lists.open.map(row => [row.id, row])), wanted = list.filter(id => open.has(id));
+    if (wanted.length) this.archiveTodos(wanted, [...open.values()]);
+    return { updated: wanted.length };
+  }
+  async restoreIds(ids) {
+    const list = this.checkIds(ids), { actor, api, rows } = await this.snapshot(), lists = this.todoList(rows, api, actor);
+    const archived = new Set(lists.archived.filter(row => !row.acknowledged).map(row => row.id)), wanted = list.filter(id => archived.has(id));
+    for (const id of wanted) this.restoreTodo(id);
+    return { updated: wanted.length };
+  }
+  menuView() { return this.app.workspace.getLeavesOfType?.(VIEW)?.[0]?.view || null; }
+  menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
+  runMenuAction(id, action) {
+    const entry = this.menuView()?.menus?.get(id)?.find(item => item.action === action);
+    if (!entry) throw new Error("This action is not available for that to-do.");
+    entry.run(); return { ran: action };
   }
   async reviewRequest(input) {
     if (!this.delivery) throw new Error("Notification state is unavailable. Review Orbit Notify before requesting a review.");
@@ -1473,10 +1923,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const strip = ({ title, summary, ...row }) => row;
     const status = this.feed?.status || {};
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity: (this.delivery?.inbox(actor) || []).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: Object.hasOwn(this.device.archived, row.id) })) };
+      activity: this.activity(actor).map(strip), todo: this.todos(rows, api).map(row => ({ ...strip(row), delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   onunload() {
-    this.active = false; clearTimeout(this.timer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
+    this.active = false; clearTimeout(this.timer); clearTimeout(this.moreTimer); this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null;
+    // Pending account marks are written before the plugin goes.
+    void this.account?.store?.dispose?.(); this.account = null;
     this.app.workspace.detachLeavesOfType(VIEW);
   }
 };
@@ -1909,8 +2361,9 @@ module.exports = {
   "You maintain the team settings: changes on this device are shared.": "你负责维护团队设置：本设备上的更改会共享给所有人。",
   "This device follows the team settings managed by {maintainers}.": "本设备使用由 {maintainers} 维护的团队设置。",
   "Waiting for Orbit Identity before applying team settings.": "正在等待 Orbit Identity，随后应用团队设置。",
-  "Obsidian settings, themes, snippets, enabled plugins and plugin builds come from Git. Identity, device bindings and personal notification choices stay on this device.":
-    "Obsidian 设置、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份、本机绑定和个人通知选择只保存在本设备。",
+  "Obsidian settings, plugin settings, the sidebar layout, themes, snippets, enabled plugins and plugin builds come from Git. Identity and device bindings stay on this device; read marks and open tabs follow your account.":
+    "Obsidian 设置、插件设置、侧栏布局、主题、CSS 片段、启用的插件和插件版本都通过 Git 同步。身份和本机绑定只保存在本设备；已读状态和打开的标签页跟随你的账号。",
+  "Could not update {path}: {error}": "无法更新 {path}：{error}",
   "Apply team settings now": "立即应用团队设置",
   "Applies the shared settings again without restarting Obsidian.": "重新应用共享设置，无需重启 Obsidian。",
   "Share this device's plugin settings now": "立即共享本设备的插件设置",
@@ -1994,6 +2447,8 @@ module.exports = {
   "name is reserved on Windows": "文件名是 Windows 保留名称",
   "name differs from another file only in letter case": "文件名与另一个文件只有大小写不同",
   "larger than 50 MB": "大于 50 MB",
+  "inside a new hidden folder": "位于新的隐藏文件夹中",
+  "executable program": "可执行程序",
   // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
@@ -2053,6 +2508,57 @@ module.exports = {
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
   "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
+  // Round 5: the shared conflict card, the status panel and presence.
+  "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
+  "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
+  "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
+  "@{a} and @{b} changed this passage at the same time": "@{a} 和 @{b} 同时修改了这一段",
+  "You and @{login} changed this file at the same time": "你和 @{login} 同时修改了这个文件",
+  "You changed this file on two devices at the same time": "你在两台设备上同时修改了这个文件",
+  "@{a} and @{b} changed this file at the same time": "@{a} 和 @{b} 同时修改了这个文件",
+  "Your version (kept)": "你的版本（已保留）",
+  "Your version": "你的版本",
+  "@{login}'s version": "@{login} 的版本",
+  "@{login}'s version (kept)": "@{login} 的版本（已保留）",
+  "Kept version": "已保留的版本",
+  "Your change on another device": "你在另一台设备上的修改",
+  "Keep mine": "保留我的",
+  "Use @{login}'s": "用 @{login} 的",
+  "Keep @{login}'s": "保留 @{login} 的",
+  "Use the other device's": "用另一台设备的",
+  "You deleted this file on one device and changed it on another": "你在一台设备上删除了这个文件，又在另一台设备上修改了它",
+  "You deleted this file while @{login} changed it": "你删除了这个文件，而 @{login} 修改了它",
+  "@{login} deleted this file while you changed it": "@{login} 删除了这个文件，而你修改了它",
+  "@{a} deleted this file while @{b} changed it": "@{a} 删除了这个文件，而 @{b} 修改了它",
+  "Keep the file": "保留文件",
+  "@{login} made this file's name a folder; your file was saved as a copy.": "@{login} 把这个文件名变成了文件夹，你的文件已另存为副本。",
+  "The link or submodule changed on both sides; this version stays.": "两边同时修改了这个链接或子模块，保留当前版本。",
+  "Got it": "知道了",
+  "A structured value differs; open the file to compare.": "结构化的值不同，请打开文件对照。",
+  "The other version is long; it was saved as a copy next to the note.": "对方的版本较长，已另存为笔记旁的副本。",
+  "Last synced {time}": "上次同步 {time}",
+  "{count} commits to push": "{count} 个提交待推送",
+  "Paused until {time}": "暂停到 {time}",
+  "Conflicts to resolve": "待处理的冲突",
+  "and {count} more": "另有 {count} 项",
+  "@{login} is editing “{section}”": "@{login} 正在编辑「{section}」",
+  "@{login} is editing this note": "@{login} 正在编辑这篇笔记",
+  "@{login} is editing": "@{login} 正在编辑",
+  "{count} people are editing": "{count} 人正在编辑",
+  // Follow-up: own other device's presence, team layout at startup only.
+  "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
+  "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
+  "Editing on your other device": "你在另一台设备上正在编辑",
+  "Apply team layout": "应用团队布局",
+  "Team layout updated · applies at the next start": "团队布局已更新 · 下次启动时生效",
+  "Apply now": "立即应用",
+  "The team layout applies on desktop devices only.": "团队布局只在电脑上应用。",
+  "There is no team layout yet.": "还没有团队布局。",
+  "Team layout applied.": "已应用团队布局。",
+  "A drag is in progress; apply the team layout when it ends.": "正在拖动；拖动结束后再应用团队布局。",
+  "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
+  "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
+  "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
 };
 
 },
@@ -2256,7 +2762,6 @@ module.exports = {
   "Fold window (minutes)": "合并时间窗（分钟）",
   "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
   "Git activity": "Git 动态",
-  "The first use for each identity records existing reminders and the current Git commit quietly. Later commits from other members and reminders raise one grouped banner per refresh. Git is only read, never written. Keep this plugin's data.json on this device.": "每个身份首次使用时，会静默记录现有提醒和当前 Git 提交。之后其他成员的提交和新提醒在每次刷新时合并为一条横幅。Git 只读不写。请将本插件的 data.json 保留在本机。",
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
   // Errors and diagnostics shown in the inbox, the settings tab or a notice.
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
@@ -2333,6 +2838,34 @@ module.exports = {
   "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
   "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
   "The page": "该页面",
+  // Suite releases (release records) and their update to-do.
+  "{name} released {item}": "{name} 发布了{item}",
+  "{name} released {title}": "{name} 发布了 {title}",
+  "{name} released an update: {item}": "{name} 发布了更新：{item}",
+  "{name} released an update": "{name} 发布了更新",
+  "Update to {item}": "更新到 {item}",
+  "Could not copy": "无法复制",
+  "Update available": "有可用更新",
+  "Update": "更新",
+  "Copy update prompt": "复制更新提示词",
+  "View release notes": "查看更新说明",
+  "Open the update guide": "打开更新指南",
+  "Restart Obsidian": "重启 Obsidian",
+  "Restart Obsidian?": "重启 Obsidian？",
+  "Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.": "Obsidian 将立即重新加载，所有插件以已安装的版本启动。Obsidian 会保留未保存的修改。",
+  "Restart": "重启",
+  "This release record is no longer available.": "这条发布记录已不可用。",
+  "The clipboard is unavailable.": "剪贴板不可用。",
+  // The inbox: the item line names a note in book-title marks; history loads once per new device.
+  "“{note}”": "《{note}》",
+  "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
+  "the maintainers": "维护者",
+  "Team settings: your changes here apply to every member.": "团队设置：你在这里的修改会应用到每位成员。",
+  "Your read marks, archived to-dos and snoozes follow your account on every device. A new device loads the last 30 days of activity quietly. Changes someone is still editing arrive once, when the edit is finished. Git is only read, never written.": "已读、已归档的待办和稍后提醒会跟随你的账号同步到每台设备。新设备会安静地载入最近 30 天的动态。别人仍在编辑的修改会在编辑结束后只通知一次。Git 只读取，从不写入。",
+  "Your read marks could not be saved for your other devices": "已读标记暂时无法同步到你的其他设备",
+  "This action is not available for that to-do.": "这条待办没有这个操作。",
+  "read must be true or false.": "read 必须是 true 或 false。",
+  "This release has no update prompt.": "这个版本没有更新提示词。",
 };
 
 },
@@ -3015,7 +3548,6 @@ module.exports = {
   "Width of the comment margin in pixels, from {min} to {max}. A narrower pane moves the text aside or shows small markers instead.": "评论页边的宽度（像素），范围为 {min} 至 {max}。窗格较窄时，正文会让出空间，或改为显示小标记。",
   "Show resolved threads": "显示已解决的讨论",
   "Keep resolved threads as notes in the margin. Board's Posts lists them either way.": "在页边保留已解决的讨论。看板的“讨论”页始终会列出它们。",
-  "Stored only on this device, in this plugin's data.json. Keep it out of shared sync.": "仅保存在本机此插件的 data.json 中。请不要把它加入共享同步。",
   "Comments settings were not saved.": "评论设置未保存。",
   // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost, reattaching.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
@@ -3461,8 +3993,6 @@ module.exports = {
   "No document authors": "尚无文档作者",
   "Enable local reminders": "启用本机提醒",
   "Enable the matching collaboration plugin to open this reminder.": "请启用对应的协作插件，再打开这条提醒。",
-  "Invalid local reminder receipts; preserve the file and review it before restarting Identity.": "本机提醒的已读记录无效。请保留该文件并检查，然后重新加载 Orbit Identity。",
-  "Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.": "仅为本机收件箱。其他成员同步并打开 Obsidian 后，才能查看各自的提醒。",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "My reminders": "我的提醒",
   "No pending reminders.": "暂无待处理的提醒。",
@@ -3473,7 +4003,6 @@ module.exports = {
   "Reminder changed or disappeared; refresh before opening it.": "提醒已更改或消失；请刷新后再打开。",
   "Resolve collaboration diagnostics before reading reminders.": "请先处理协作诊断中的问题，再查看提醒。",
   "Show my reminders": "查看我的提醒",
-  "Show reminders from locally available collaboration records. Acknowledgements stay on this device and do not confirm delivery to anyone.": "根据本机已有的协作记录显示提醒。已读状态只保存在本机，不代表对方已收到。",
   "Showing the first 200 reminders. Acknowledge reviewed items to see more.": "当前显示前 200 条提醒。把已查看的提醒标为已读后可查看更多。",
   "Untitled": "未命名",
   "Decision requested": "请你做决定",
@@ -3499,7 +4028,6 @@ module.exports = {
   "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
   "Mentioned in a comment": "评论中有人提及你",
   "Open item": "打开条目",
-  "Acknowledge on this device": "在本机标为已读",
   "An unexpected error occurred.": "发生了意外错误。",
   "Use a vault-relative path with ordinary folder and file names, separated by /.": "请使用相对于仓库的路径，以 / 分隔普通文件夹名和文件名。",
   "Empty segments, traversal, and leading or trailing spaces or dots are not allowed.": "路径中不能有空的层级或上级路径跳转（..），各级名称也不能以空格或句点开头或结尾。",
@@ -3724,15 +4252,12 @@ module.exports = {
   "Privacy": "隐私",
   "Read from the GitHub noreply address in this vault's Git user.email. There is no manual login, role or token.": "读取此仓库 Git 配置中 user.email 的 GitHub noreply 地址。不能手动指定用户名，也没有角色或令牌。",
   "The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions.": "队友看到并用来 @ 你的名字。修改别名不会改变 Git 用户名，之前的提及也仍然有效。",
-  "Language of the Orbit collaboration plugins on this device. Member aliases and note content are not translated.": "本机 Orbit 协作插件的界面语言。成员别名和笔记内容不会被翻译。",
   "Notes you create on this device record you as author. Notes from Git, imports and existing notes are never relabeled.": "在本机新建的笔记会记录你为作者。从 Git 拉取、导入的笔记和已有笔记不会被改动。",
   "Adds “New attributed Markdown note” to the folder context menu.": "在文件夹右键菜单中加入“新建带署名的 Markdown 笔记”。",
   "Where “Create attributed Markdown note” starts. An existing folder, without a trailing /; empty means the vault root.": "“创建带署名的 Markdown 笔记”默认使用的文件夹。填写已有文件夹，末尾不加 /；留空表示仓库根目录。",
   "One vault-relative folder per line, not case-sensitive. Orbit Identity never creates, attributes or relabels notes in these folders or below them. Obsidian's excluded files are honored too.": "每行一个文件夹（相对于仓库根目录），不区分大小写。Orbit Identity 不会在这些文件夹及其子文件夹中创建笔记或添加署名。Obsidian 的“排除的文件”设置同样生效。",
   "Save settings": "保存设置",
-  "Stored only on this device in this plugin's data.json, never in the collaboration journal. Keep data.json out of Git and sync.": "设置只保存在本机此插件的 data.json 中，不会写入协作日志。请不要把 data.json 提交到 Git 或同步。",
   "Unsaved changes.": "有未保存的更改。",
-  "Settings saved on this device.": "设置已保存到本机。",
   "The journal is checked every 5 seconds and when the window gets focus. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.": "协作日志每 5 秒检查一次，窗口获得焦点时也会检查。Orbit 不会提交、拉取或推送。要扫描哪些文件夹，请在看板的“扫描范围”中设置。",
   "Open Identity and members to review the problem and refresh.": "打开“身份与成员”查看问题并刷新。",
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
@@ -3801,6 +4326,17 @@ module.exports = {
   "Let Obsidian Git sync": "改由 Obsidian Git 同步",
   "Orbit Sync did not load; Obsidian Git syncs this device.": "Orbit Sync 未能加载；本设备由 Obsidian Git 同步。",
   "Orbit could not turn on Obsidian Git's sync: {error}": "Orbit 无法开启 Obsidian Git 的同步：{error}",
+  "Acknowledge": "标为已读",
+  "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
+  "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
+  "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
+  "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
+  "Language of the Orbit collaboration plugins and Split Explorer. Member aliases and note content are not translated.": "Orbit 协作插件和 Split Explorer 的界面语言。成员别名和笔记内容不会被翻译。",
+  "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
+  "Settings saved.": "设置已保存。",
+  "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
+  "Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own; otherwise these settings stay on this device.": "由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里；否则这些设置只保存在本机。",
+  "Team settings · managed by {maintainers}": "团队设置 · 由 {maintainers} 统一管理",
 };
 
 },
@@ -4061,7 +4597,8 @@ module.exports = {
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。"
+  "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
+  "Team view · changes this session are not saved": "团队视图 · 本次调整不保存",
 };
 
 },
@@ -4220,6 +4757,7 @@ const { isPersonalTaskPath, parsePersonalTasks } = __orbitUse("orbit-collab-core
 const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
 // Content keys (short digests, never text) let navigation and excerpts find a row's lines again after later edits.
 const { contentKeys } = __orbitUse("orbit-collab-core/reveal.js");
+const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = __orbitUse("orbit-collab-core/editing.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -4339,12 +4877,21 @@ async function planBatch({ git, cursor }) {
   return base ? { action: "analyze", base, head } : { action: "rewritten", head, cursor };
 }
 
-async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 } }) {
+// scope (optional) narrows a batch: { events: false } skips journal event files, { pages: false } skips pages and member
+// task documents, and a change scope { paths, sender, key, at } analyzes one editing change of one note (groupChanges):
+// only the diff of those paths, only rows whose sender is the change's author ("<login>" or "email:<address>"), row IDs
+// keyed by the change instead of the batch head, and the change's last commit time as the rows' time. commits (optional)
+// are the batch's commits as git.log returns them, so a caller that already read them saves a Git call.
+async function analyzeBatch({ git, actor, members = [], base, head, allowed, parseYaml, journal, locate = null, limits = { maxPaths: 2000, bulkFiles: 20 }, scope = null, commits: given = null }) {
   if (!validLogin(actor) || !SHA.test(base || "") || !SHA.test(head || "")) throw new Error("Activity needs a reader login and base and head commits.");
   if (typeof allowed !== "function" || typeof parseYaml !== "function") throw new Error("Activity needs Identity's scope predicate and parseYaml.");
   const maxPaths = limit(limits?.maxPaths, 2000), bulkFiles = limit(limits?.bulkFiles, 20), budget = Number.isFinite(limits?.budget) && limits.budget > 0 ? limits.budget : Infinity;
   const started = Date.now(), roster = Array.isArray(members) ? members : [];
-  const commits = await git.log(base, head), changes = await git.diff(base, head);
+  const only = scope && typeof scope.key === "string" && scope.key ? scope : null, wantEvents = scope?.events !== false && !only, wantPages = scope?.pages !== false;
+  const commits = Array.isArray(given) ? given : await git.log(base, head), changes = only ? await git.diff(base, head, only.paths) : await git.diff(base, head);
+  // In a change scope only the change's author sends rows: another member's lines in the same span belong to their own change.
+  const authorKey = author => (author?.login ? author.login : `email:${String(author?.email || "").toLowerCase()}`);
+  const fromChange = author => !only || !only.sender || authorKey(author) === only.sender;
   const rows = new Map(), notices = new Map(), touched = new Map();
   for (const commit of commits) for (const entry of commit.paths || []) for (const path of new Set([entry.path, entry.oldPath].filter(Boolean))) {
     if (!touched.has(path)) touched.set(path, []);
@@ -4381,7 +4928,8 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   for (const change of changes) {
     const who = touchers(change);
     if (who.every(entry => entry.login === actor)) continue;
-    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { eventFiles.push({ change, who }); continue; }
+    if (change.status === "A" && EVENT.test(change.path) && REGULAR.test(change.newMode || "100644")) { if (wantEvents) eventFiles.push({ change, who }); continue; }
+    if (!wantPages) continue;
     // Member task documents are read for their task blocks only (assigned-task rows), never for mentions or edits.
     if ([change.path, change.oldPath].some(path => path && isPersonalTaskPath(path))) {
       if (visible(change.path) && !movedUnseen(change) && (change.status !== "R" || visible(change.oldPath))) taskFiles.push({ change, who });
@@ -4674,9 +5222,10 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     // base commit, so the inbox can show what changed even after later commits.
     const keysAt = (line, endLine = line) => { try { return texts.next !== null && line > 0 ? contentKeys(texts.next, line - 1, Math.max(line, endLine) - 1) : {}; } catch { return {}; } };
     const docRow = (kind, reason, author, { id, line = 0, endLine = 0, request = false, added = 0, removed = 0, keys = {}, since = "" }) => {
+      if (!fromChange(author)) return;
       const sender = author?.login || "";
       add({ id, group: `doc:${path}:${sender}`, kind, reason, sender, senders: sender ? [sender] : [], path, line, eventId: "", commentId: "", topicKind: "", topicId: "", decisionId: "",
-        agent, request, at: latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
+        agent, request, at: only?.at || latestAt(who, author), count: 1, head, ...(added ? { added } : {}), ...(removed ? { removed } : {}),
         ...(endLine > line ? { endLine } : {}), ...keys, ...(since ? { base: since } : {}) });
     };
 
@@ -4772,13 +5321,13 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         // between them still counts), so the excerpt and the flash cover the whole change, not just its first line.
         const line = entry.text ?? entry.page, written = sizes.get(sender)?.lines || new Set();
         let endLine = line; while (written.has(endLine + 1) || (written.has(endLine + 2) && !after?.keys[endLine + 1 - after.offset - 1])) endLine += written.has(endLine + 1) ? 1 : 2;
-        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, head), line, endLine,
+        docRow("edit", entry.text !== null ? "edited-your-text" : "edited-your-page", entry.author, { id: rowId(actor, "edit", path, sender, only ? only.key : head), line, endLine,
           added: written.size, removed: sizes.get(sender)?.removed || 0, keys: keysAt(line, endLine), since: base });
       }
     }
     if (gained) {
       const pick = assignment.map(item => ({ line: item.line, author: authorAt(item.line) })).find(item => item.author.login !== actor);
-      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, head), line: pick.line });
+      if (pick) docRow("assignment", "assigned-page", pick.author, { id: rowId(actor, "assignment", path, only ? only.key : head), line: pick.line });
     }
   };
   for (let index = 0; index < pages.length; index += CHUNK) {
@@ -4815,11 +5364,11 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       const blamed = sole ? new Map() : await git.blame(head, change.path, picks.flatMap(pick => pick.lines));
       for (const { task, lines } of picks) {
         const author = sole || lines.map(line => blamed.get(line) || { login: null, email: "" }).find(item => item.login !== actor);
-        if (!author) continue;
+        if (!author || !fromChange(author)) continue;
         const sender = author.login || "";
         add({ id: rowId(actor, "assigned-task", task.data.id), group: `task:${task.data.id}`, kind: "assignment", reason: "assigned-task", sender, senders: sender ? [sender] : [],
           path: change.path, line: lines[0], eventId: "", commentId: "", topicKind: "task", topicId: task.data.id, decisionId: "", agent: false, request: false,
-          at: latestAt(who, author), count: 1, head });
+          at: only?.at || latestAt(who, author), count: 1, head });
       }
     } catch (error) { if (fatal(error)) throw error; notice("git-failed", change.path, head); }
   }
@@ -4834,7 +5383,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
     changedBy.get(key).add(change.path);
   }
   for (const [sender, files] of changedBy) {
-    if (files.size <= bulkFiles) continue;
+    if (only || files.size <= bulkFiles) continue;
     const own = [...rows.values()].filter(row => row.kind === "edit" && row.sender === sender);
     if (!own.length) continue;
     for (const row of own) rows.delete(row.id);
@@ -4845,9 +5394,161 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   return { rows: [...rows.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), notices: [...notices.values()], tooLarge: null };
 }
 
+// Editing changes (editing.js): the commits of a batch (git.log with details, oldest first) grouped per note into the
+// changes that the feed analyzes one by one, so every device of a reader derives the same rows whatever its pull timing.
+// A change is one author's commits to one note: those that name the same editing session in an `Orbit-Editing` trailer,
+// else consecutive commits without a trailer less than GROUP_GAP_MS apart by commit time. A change has ended when the same
+// author's next commit to that note starts another change, when its last commit is older than STALE_MS (commit time), or
+// when that commit arrived HOLD_MS ago (GROUP_GAP_MS for changes without a trailer); arrived(sha) is when this device first
+// saw a commit. Commits that touch more than bulkFiles pages (bulk(commit) says so) are units of their own and end the
+// changes they touch. Returns { units, commits } where units are
+//   { type: "change", key: "s:<session>" | "c:<first sha>", sender, path, paths, first, last, base, at, finished, shas }
+//   { type: "bulk", key: "b:<sha>", commit, base, at, finished: true }
+// in the order of their first commit, and commits maps each SHA to the keys of the units it belongs to. Grouping uses
+// commit data only; arrival times only decide when a change is released. seeds are changes analyzed before (the feed's
+// memory: { key, sender, paths, base, at, firstAt, session }): a commit by that author to that note with the same session,
+// or without a trailer from firstAt until GROUP_GAP_MS after at (commit time), joins the seed and keeps its key and base,
+// so a window that starts inside a change, or a commit pushed late, updates that change's row instead of adding one.
+function groupChanges(commits, { now = Date.now(), arrived = () => now, bulk = () => false, relevant = () => true, seeds = [] } = {}) {
+  const units = [], open = new Map(), byCommit = new Map(), seeded = new Map();
+  // Seeds are matched before ordinary grouping and never closed by other commits, so a commit dated earlier (from an
+  // offline device) cannot cut a late commit off its change.
+  for (const seed of Array.isArray(seeds) ? seeds : []) {
+    if (!seed || typeof seed.key !== "string" || !Array.isArray(seed.paths) || !seed.paths.length) continue;
+    const unit = { type: "change", key: seed.key, session: seed.session || "", sender: seed.sender, path: seed.paths[0], paths: [...seed.paths], first: "", last: "", base: seed.base,
+      at: seed.at || 0, firstAt: seed.firstAt || seed.at || 0, index: -1, shas: [], seeded: true, pushed: false };
+    for (const path of unit.paths) { const key = `${unit.sender}\0${path}`; if (!seeded.has(key)) seeded.set(key, []); seeded.get(key).push(unit); }
+  }
+  const seedFor = (sender, path, session, at) => (seeded.get(`${sender}\0${path}`) || []).find(unit => (session ? unit.session === session : !unit.session && at >= unit.firstAt && at - unit.at < GROUP_GAP_MS));
+  const senderOf = commit => (commit.login ? commit.login : `email:${String(commit.email || "").toLowerCase()}`);
+  const join = (sha, unit) => { if (!byCommit.has(sha)) byCommit.set(sha, []); byCommit.get(sha).push(unit); };
+  const close = (sender, path) => { const key = `${sender}\0${path}`, unit = open.get(key); if (unit) { unit.closed = true; open.delete(key); } };
+  commits.forEach((commit, index) => {
+    const parent = (commit.parents || [])[0] || "", sender = senderOf(commit);
+    if (bulk(commit)) {
+      const unit = { type: "bulk", key: `b:${commit.sha}`, sender, commit, base: parent, at: commit.at || 0, index, finished: true, shas: [commit.sha] };
+      units.push(unit); join(commit.sha, unit);
+      for (const entry of commit.paths || []) for (const path of [entry.path, entry.oldPath]) if (path) close(sender, path);
+      return;
+    }
+    // The first trailer for a path wins: the sender lists the session typed most recently first.
+    const sessions = new Map();
+    for (const item of parseTrailers(commit.message)) if (!sessions.has(item.path)) sessions.set(item.path, item.session);
+    for (const entry of commit.paths || []) {
+      const path = entry.path, previous = entry.oldPath && entry.oldPath !== path ? entry.oldPath : "";
+      if (!path || !relevant(path, previous)) continue;
+      const session = sessions.get(path) || (previous ? sessions.get(previous) : "") || "";
+      const key = `${sender}\0${previous || path}`;
+      const seed = seedFor(sender, previous || path, session, commit.at || 0);
+      if (seed) {
+        if (!seed.pushed) { seed.pushed = true; seed.first = commit.sha; seed.index = index; units.push(seed); }
+        if (!seed.paths.includes(path)) seed.paths.push(path);
+        seed.path = path; seed.last = commit.sha; seed.at = Math.max(seed.at, commit.at || 0); seed.shas.push(commit.sha);
+        // A rename carries the change to the new name.
+        if (previous) { const renamed = `${sender}\0${path}`; seeded.set(renamed, [...(seeded.get(renamed) || []), seed]); }
+        join(commit.sha, seed);
+        continue;
+      }
+      let unit = open.get(key);
+      const continues = unit && (session ? unit.session === session : !unit.session && (commit.at || 0) - unit.at < GROUP_GAP_MS);
+      if (!continues) {
+        if (unit) close(sender, previous || path);
+        unit = { type: "change", key: session ? `s:${session}` : `c:${commit.sha}`, session, sender, path, paths: [path], first: commit.sha, last: commit.sha, base: parent, at: commit.at || 0, index, shas: [] };
+        units.push(unit);
+      }
+      if (previous) { open.delete(key); if (!unit.paths.includes(previous)) unit.paths.push(previous); }
+      if (!unit.paths.includes(path)) unit.paths.push(path);
+      unit.path = path; unit.last = commit.sha; unit.at = Math.max(unit.at, commit.at || 0); unit.shas.push(commit.sha);
+      open.set(`${sender}\0${path}`, unit); join(commit.sha, unit);
+    }
+  });
+  for (const unit of units) {
+    if (unit.type !== "change") continue;
+    const age = now - (Number(arrived(unit.last)) || now), hold = unit.session ? HOLD_MS : Math.max(HOLD_MS, GROUP_GAP_MS);
+    unit.finished = Boolean(unit.closed) || now - unit.at >= STALE_MS || age >= hold;
+    if (!unit.firstAt) { const first = commits[unit.index]; unit.firstAt = first?.at || unit.at; }
+    delete unit.closed; delete unit.pushed;
+  }
+  return { units, commits: byCommit };
+}
+
 // lineKey lets the inbox find a mention row's line again by its ID after edits above it.
 // diffKeys serves Notify's edit excerpts, which diff a block's old and new lines and words with the same algorithm.
-module.exports = { planBatch, analyzeBatch, rowId, lineKey, diffKeys };
+module.exports = { planBatch, analyzeBatch, groupChanges, rowId, lineKey, diffKeys };
+
+},
+"orbit-collab-core/editing.js": (module, exports) => {
+"use strict";
+
+// Editing sessions: while a member keeps typing in one section of a note, Orbit Sync still commits and pushes every few
+// seconds, and each commit names the session in a trailer. Receivers group a session's commits into one change and hold
+// notifications about it until the session ends, so other members hear about the finished edit once instead of after
+// every sync. A session ends when its device stops sending it: after SESSION_IDLE_MS without typing in that section, or
+// when the member leaves the section or closes the note, the sender starts a new session for the next edit there.
+//
+//   docs(sync): 2026-10-23 01:20:05 +08:00 · 2 files
+//
+//   Orbit-Editing: 3f9a0c4e2b1d 项目/Orbit/主页设计.md#第三镜头%20转场
+//
+// One trailer per note that the session edited in that commit: a 12-hex session ID, the vault path and, after `#`, the
+// heading the cursor was under (`%`, `#`, spaces and control characters percent-encoded). Old builds and other Git clients
+// write no trailers; receivers then group by author and note with GROUP_GAP_MS (commit time) instead.
+const TRAILER = "Orbit-Editing";
+const SESSION = /^[0-9a-f]{12}$/;
+const LINE = /^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#(\S*))?$/;
+// Sender: a pause this long without typing in the section ends the session.
+const SESSION_IDLE_MS = 2 * 60000;
+// Receivers: a session whose last commit arrived this long ago has ended; its held notifications go out as one.
+const HOLD_MS = 4 * 60000;
+// Receivers: a session whose last commit is older than this (commit time), e.g. pulled after a long time offline, has
+// ended already.
+const STALE_MS = 15 * 60000;
+// Receivers without trailers: commits by one author to one note less than this apart (commit time) form one change.
+const GROUP_GAP_MS = 5 * 60000;
+// Receivers: a member counts as editing a note (presence) while their session's last commit is at most this old.
+const PRESENCE_MS = 3 * 60000;
+
+function newSessionId() {
+  const bytes = require("node:crypto").randomBytes(6);
+  return bytes.toString("hex");
+}
+// Only `%`, `#`, white space and control characters are escaped, so paths and headings stay readable in `git log`.
+const encode = text => String(text).replace(/[%#\s\u0000-\u001f\u007f]/g, char => encodeURIComponent(char));
+function decode(text) { try { return decodeURIComponent(text); } catch { return null; } }
+
+// One trailer line, or "" when the session or path is unusable.
+function formatTrailer({ session, path, section = "" }) {
+  if (!SESSION.test(session || "") || typeof path !== "string" || !path || path.length > 1000) return "";
+  const heading = typeof section === "string" ? Array.from(section.replace(/\s+/g, " ").trim()).slice(0, 120).join("") : "";
+  return `${TRAILER}: ${session} ${encode(path)}${heading ? `#${encode(heading)}` : ""}`;
+}
+// The trailer paragraph for a commit message ("" when no session edited the commit's notes): sessions is an array of
+// { session, path, section }. Duplicates (same session and path) are written once.
+function trailerBlock(sessions) {
+  const seen = new Set(), lines = [];
+  for (const item of sessions || []) {
+    const line = formatTrailer(item);
+    if (!line) continue;
+    const key = `${item.session}\0${item.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key); lines.push(line);
+  }
+  return lines.join("\n");
+}
+// The sessions a commit message names: [{ session, path, section }]. Lines that do not parse are ignored.
+function parseTrailers(message) {
+  const out = [];
+  for (const line of String(message || "").split(/\r?\n/)) {
+    const match = LINE.exec(line.trim());
+    if (!match) continue;
+    const path = decode(match[2]), section = match[3] ? decode(match[3]) : "";
+    if (path === null || section === null || !path) continue;
+    out.push({ session: match[1], path, section });
+  }
+  return out;
+}
+
+module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
 
 },
 "orbit-collab-core/reveal.js": (module, exports) => {
@@ -8485,15 +9186,18 @@ function gitFailure(command, error, stderr = "") {
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
 // -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
-function parseLog(text) {
+// With details, the header also holds the parents and the whole message (Git refuses NUL bytes in messages).
+function parseLog(text, details = false) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i].replace(/^\n+/, "");
     if (!token) continue;
     if (token === MARK) {
-      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      const [sha, email = "", time = "", parents = "", message = ""] = tokens.slice(i + 1, i + (details ? 6 : 4)); i += details ? 5 : 3;
       if (!SHA.test(sha || "")) throw unexpected("log");
-      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] }; commits.push(current); continue;
+      current = { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, paths: [] };
+      if (details) Object.assign(current, { parents: parents.split(" ").filter(parent => SHA.test(parent)), message: String(message).slice(0, 65536) });
+      commits.push(current); continue;
     }
     const match = /^([ACDMRTUXB])\d*$/.exec(token), two = match && "RC".includes(match[1]);
     const first = tokens[++i], second = two ? tokens[++i] : "";
@@ -8608,10 +9312,48 @@ class GitHistory {
     const sha = code ? "" : stdout.toString("utf8").trim().split("\n")[0];
     return SHA.test(sha) ? sha : null;
   }
-  async log(base, head) {
+  // details: true adds `parents` (SHAs) and `message` (the full commit message, for editing-session trailers).
+  async log(base, head, { details = false } = {}) {
+    const format = details ? `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B` : `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
     const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--name-status", "-z", "-M", "--no-color", "--no-show-signature",
-      `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
-    return parseLog(stdout.toString("utf8"));
+      format, `${revision(base)}..${revision(head)}`, "--"], { maxBuffer: LARGE });
+    return parseLog(stdout.toString("utf8"), details);
+  }
+  // Every commit reachable from HEAD that changed one path, oldest first, without following renames or simplifying
+  // history: { sha, email, login, at, status } (A, M, D, R or T; "merge" for a merge whose result for that path differs
+  // from every parent, i.e. a merge that wrote its own content there). Used to check who wrote a release record.
+  async pathHistory(path) {
+    const file = repoPath(path), format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`;
+    const [plain, merges] = await Promise.all([
+      this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+      // --cc (dense combined) names the path only for merges that differ from all parents there.
+      this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${file}`], { maxBuffer: LARGE }),
+    ]);
+    const list = parseLog(plain.stdout.toString("utf8")).map(commit => ({ sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: commit.paths.find(entry => entry.path === file)?.status || "" }));
+    const tokens = merges.stdout.toString("utf8").split("\0");
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].replace(/^\n+/, "") !== MARK) continue;
+      const [sha, email = "", time = ""] = tokens.slice(i + 1, i + 4); i += 3;
+      if (!SHA.test(sha || "")) throw unexpected("log");
+      let changed = false;
+      while (i + 1 < tokens.length && tokens[i + 1].replace(/^\n+/, "") !== MARK) { if (tokens[i + 1].replace(/^\n+/, "") === file) changed = true; i++; }
+      if (changed) list.push({ sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
+    }
+    return list.sort((a, b) => a.at - b.at);
+  }
+  // The newest first-parent ancestor of head committed at or before atMs (author time), or null: where a new device's
+  // 30-day activity backfill starts.
+  async commitBefore(head, atMs) {
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new TypeError("Invalid time.");
+    const { stdout } = await this.run(["log", "-1", "--first-parent", "--no-color", "--no-show-signature", `--before=${Math.floor(atMs / 1000)}`, "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
+  }
+  // The oldest first-parent ancestor of head (the root commit), or null.
+  async rootOf(head) {
+    const { stdout } = await this.run(["log", "--first-parent", "--max-parents=0", "--no-color", "--no-show-signature", "--format=%H", revision(head), "--"]);
+    const sha = stdout.toString("utf8").trim().split("\n").at(-1);
+    return SHA.test(sha || "") ? sha : null;
   }
   // One page's history, newest first, following renames: author, time, subject, whether the message carries an
   // Assisted-by trailer, the page's path in that commit and its added/removed line counts. Used by review histories.
@@ -8626,8 +9368,10 @@ class GitHistory {
     for (const commit of commits) Object.assign(commit, counts.get(commit.sha) || { added: 0, removed: 0 });
     return commits;
   }
-  async diff(base, head) {
-    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--"], { maxBuffer: LARGE });
+  // paths (optional) limits the diff to those repository paths; give both names of a rename to keep it paired.
+  async diff(base, head, paths = []) {
+    const only = [...new Set(Array.from(paths || [], repoPath))];
+    const { stdout } = await this.run(["diff", "--raw", "--no-abbrev", "-z", "-M", "--no-ext-diff", "--no-textconv", "--no-color", revision(base), revision(head), "--", ...only.map(path => `:(literal)${path}`)], { maxBuffer: LARGE });
     return parseRaw(stdout.toString("utf8"));
   }
   // A parent chain base -> ... -> head (oldest first, base excluded): consecutive entries are always parent and child,
@@ -8933,30 +9677,39 @@ module.exports = { editExcerpt, lineExcerpt, blockExcerpt, markChanges, oldSpan,
 "use strict";
 
 // Device-local delivery state for Orbit Notify: receipts, fold times, the Git activity cursor and the activity
-// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault.
+// inbox. Rows keep kinds, logins, paths, lines, IDs and times only; titles and text come from the live vault. What the
+// member's devices must agree on (read marks, delivered banners, snoozes) lives in Notify's account state; the plugin
+// passes it in through the `shared` hooks.
 const { validLogin } = __orbitUse("orbit-collab-core/core.js");
 const { digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { t, language } = __orbitUse("orbit-collab-core/i18n.js");
 const HASH = /^[a-f0-9]{64}$/, SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/, REASON = /^[a-z][a-z0-9-]{0,63}$/;
-const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 180 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+const LIMIT = 20000, INBOX = 500, MINUTE = 60000, DAY = 86400000, RETENTION = 30 * DAY, FOLD_MAX = 240, PAGE_GRACE = 2 * MINUTE;
+// Receipts per identity stay below CAP: beyond it the oldest that no listed reminder or inbox row needs leave first.
+// RECENT: at most this many finished editing changes are remembered per identity (activity.groupChanges seeds).
+const CAP = 15000, RECENT = 300;
 // Banner previews stay short: the native adapter caps the body at 500 characters, and a lock screen shows less. Items
 // (the titles that notifications name) are cut to about 40 characters.
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent"]);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release"];
+// The activity feed's format: rows of feed 2 are keyed by editing change, so every device of a reader derives the same
+// rows. A bucket of an older feed is rebuilt once (FEED below).
+const FEED = 2;
 // `expired` comes only from Identity builds before the computed vote state; `decision-ended` replaced it.
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
-  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict"];
-// Reminder kinds: Identity's (task, decision, document, page) and Notify's own sync conflicts from Orbit Sync.
-const REMINDER_KINDS = ["task", "decision", "document", "page", "sync"];
+  "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update"];
+// Reminder kinds: Identity's (task, decision, document, page) and Notify's own: sync conflicts from Orbit Sync and
+// suite updates from release records.
+const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release"];
 // Decision reminders that say why in their reason: the inbox prefixes the decision, the banner body is the reason itself.
 const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 // Task reminders that an assigned-task activity row about the same task already announces (or that announce it first).
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 // While the Git feed is healthy it announces these events with a sender, so their reminders stay quiet.
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review" };
 // The words of every notification name who did what to which item. Each pair is the inbox headline, with the quoted
 // item as {item}, and the banner body, whose banner title is the item itself. Activity reasons: comment relations accept
@@ -8981,6 +9734,7 @@ const REASONS = [
   ["decision-edited", ["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"]],
   ["decision-result", ["Decision {item} closed: {outcome}", "Decision closed: {outcome}"]],
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
+  ["release-published", ["{name} released {item}", "{name} released {title}"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -9001,6 +9755,8 @@ const REMINDERS = {
   "comment-mention": [["{name} mentioned you in a comment on {item}", "{name} mentioned you in a comment"], ["You were mentioned in a comment on {item}", "You were mentioned in a comment"]],
   // The member whose change met yours; Orbit Sync names the other side of the conflict.
   "sync-conflict": [["Sync conflict in {item} with {name}", "Sync conflict with {name}"], ["Sync conflict in {item}", "Sync conflict on a page"]],
+  // A suite release that this device does not run yet; it completes by itself once every plugin of the release runs.
+  "release-update": [["{name} released an update: {item}", "{name} released an update"], ["Update to {item}", "Update Orbit"]],
   // The owner who edited the decision; without one, the reason says it (DECISION_REASONS).
   "decision-edited": [["{name} edited the decision {item}: please review it and vote again", "{name} edited this decision: please review it and vote again"], null],
   // Voting ended by its deadline (computed, so nobody sent it); it never names a result.
@@ -9022,7 +9778,15 @@ const text = max => value => typeof value === "string" && value.length <= max;
 const strings = max => value => Array.isArray(value) && value.length <= 20 && value.every(text(max));
 const minutes = min => value => Number.isSafeInteger(value) && value >= min && value <= FOLD_MAX;
 const receipt = (status, at, until = 0) => ({ status, at, until });
-const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true });
+const emptyActor = () => ({ receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: true, feed: FEED, recent: [] });
+// A finished editing change the feed already analyzed: later commits that belong to it (a late push, a window that starts
+// inside it) join it under the same key, so its row is updated in place instead of a second row appearing.
+const SHA_TEXT = value => typeof value === "string" && SHA.test(value);
+function validRecent(entry) {
+  return object(entry) && Object.keys(entry).sort().join(",") === "at,base,firstAt,key,paths,sender,session" && typeof entry.key === "string" && /^[scb]:[0-9a-f]{12,64}$/.test(entry.key)
+    && typeof entry.sender === "string" && entry.sender.length > 0 && entry.sender.length <= 330 && strings(1024)(entry.paths) && entry.paths.length >= 1 && entry.paths.length <= 8
+    && SHA_TEXT(entry.base) && stamp(entry.at) && stamp(entry.firstAt) && typeof entry.session === "string" && /^(?:[0-9a-f]{12})?$/.test(entry.session);
+}
 // The key formula of activity.rowId, kept here so Notify's own rows never depend on the feed modules.
 const rowId = (actor, ...parts) => digest(JSON.stringify([actor, ...parts]));
 const FIELDS = {
@@ -9044,7 +9808,7 @@ const REQUIRED = ["id", "group", "kind", "reason", "at", "count", "read"];
 const SETTINGS = { enabled: value => typeof value === "boolean", previews: value => typeof value === "boolean", foldMinutes: minutes(5), threadFoldMinutes: minutes(1),
   kinds: value => object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean") };
 function initialState() {
-  return { schema: 2, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
+  return { schema: 3, enabled: true, previews: false, foldMinutes: 30, threadFoldMinutes: 5, kinds: Object.fromEntries(KINDS.map(kind => [kind, true])), actors: {} };
 }
 function validRow(row) {
   return object(row) && REQUIRED.every(key => Object.hasOwn(row, key)) && Object.entries(row).every(([key, value]) => Object.hasOwn(FIELDS, key) && FIELDS[key](value));
@@ -9053,26 +9817,36 @@ function validCursor(value) {
   return value === null || (object(value) && Object.keys(value).sort().join(",") === "at,head" && typeof value.head === "string" && SHA.test(value.head) && stamp(value.at));
 }
 function validateState(value) {
-  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 2
+  if (!object(value) || Object.keys(value).sort().join(",") !== "actors,enabled,foldMinutes,kinds,previews,schema,threadFoldMinutes" || value.schema !== 3
     || !SETTINGS.enabled(value.enabled) || !SETTINGS.previews(value.previews) || !SETTINGS.foldMinutes(value.foldMinutes) || !SETTINGS.threadFoldMinutes(value.threadFoldMinutes)
     || !SETTINGS.kinds(value.kinds) || Object.keys(value.kinds).length !== KINDS.length || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
-  let count = 0;
   for (const [actor, bucket] of Object.entries(value.actors)) {
-    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,folds,inbox,rebaseline,receipts" || typeof bucket.rebaseline !== "boolean"
+    if (!validLogin(actor) || !object(bucket) || Object.keys(bucket).sort().join(",") !== "cursor,feed,folds,inbox,rebaseline,receipts,recent" || typeof bucket.rebaseline !== "boolean"
+      || !Number.isSafeInteger(bucket.feed) || bucket.feed < 1 || !Array.isArray(bucket.recent) || bucket.recent.length > RECENT || !bucket.recent.every(validRecent)
       || !object(bucket.receipts) || !object(bucket.folds) || !validCursor(bucket.cursor) || !Array.isArray(bucket.inbox) || bucket.inbox.length > INBOX
       || !bucket.inbox.every(validRow) || new Set(bucket.inbox.map(row => row.id)).size !== bucket.inbox.length) throw new Error("Invalid notification recipient state.");
     const folds = Object.entries(bucket.folds);
     if (folds.length > LIMIT || folds.some(([group, time]) => !FIELDS.group(group) || !stamp(time))) throw new Error("Invalid notification fold times.");
     for (const [id, entry] of Object.entries(bucket.receipts)) {
       if (!HASH.test(id) || !object(entry) || Object.keys(entry).sort().join(",") !== "at,status,until" || !STATUSES.includes(entry.status) || !stamp(entry.at) || !stamp(entry.until)) throw new Error("Invalid notification receipt.");
-      if (++count > LIMIT) throw new Error("Notification receipt capacity reached. Review a local migration; no receipts were removed.");
     }
   }
   return clone(value);
 }
 // Schema 1 kept receipts only. Its receipts stay; current reminders are rebaselined quietly at the next refresh,
-// because reminder IDs became stable per subject in schema 2.
+// because reminder IDs became stable per subject in schema 2. Schema 2 buckets gain `feed: 1`, so the activity feed
+// rebuilds them once in the deterministic format (feed 2).
 function migrateState(value) {
+  // Schema 3 files of builds before the changes memory lack `recent`.
+  if (object(value) && [2, 3].includes(value.schema) && object(value.actors)) {
+    const next = clone(value); next.schema = 3;
+    for (const bucket of Object.values(next.actors)) {
+      if (!object(bucket)) continue;
+      if (!Object.hasOwn(bucket, "feed")) bucket.feed = 1;
+      if (!Object.hasOwn(bucket, "recent")) bucket.recent = [];
+    }
+    return validateState(next);
+  }
   if (!object(value) || value.schema !== 1) return validateState(value);
   if (Object.keys(value).sort().join(",") !== "actors,enabled,previews,schema" || typeof value.enabled !== "boolean" || typeof value.previews !== "boolean" || !object(value.actors)) throw new Error("Invalid notification state. Preserve data.json and repair it before enabling delivery.");
   const next = { ...initialState(), enabled: value.enabled, previews: value.previews };
@@ -9106,18 +9880,46 @@ function inboxRow(input, now) {
   }
   return row;
 }
-function merge(target, row) {
-  if (rank(row.reason) > rank(target.reason)) for (const key of HEADLINE) { if (Object.hasOwn(row, key)) target[key] = row[key]; else delete target[key]; }
-  target.count = Math.min(1e6, target.count + row.count); target.at = Math.max(target.at, row.at); target.read = false;
-  if (row.senders) target.senders = [...new Set([...(target.senders || []), ...row.senders])].slice(0, 50);
-  for (const key of ["added", "removed"]) if (row[key]) target[key] = Math.min(1e6, (target[key] || 0) + row[key]);
+// The inbox's folding, computed when it shows rows (never stored, so every device folds the same rows alike): rows of
+// one group less than the group's fold window apart (thread groups use threadMinutes) form one entry, newest first. Each
+// entry leads with its newest row and carries `rows` (all of them, newest first), `count`, `senders`, the summed `added`
+// and `removed`, and the most specific reason among them as `reason` (with that row's headline fields). Notices and
+// agent and release rows never fold.
+function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
+  const sorted = [...rows].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id))), open = new Map(), out = [];
+  for (const row of sorted) {
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "agent", "release"].includes(row.kind);
+    const entry = solo ? null : open.get(row.group);
+    if (entry && entry.oldest - row.at < window) {
+      entry.rows.push(row); entry.oldest = row.at;
+      continue;
+    }
+    const next = { rows: [row], oldest: row.at };
+    out.push(next); if (!solo) open.set(row.group, next);
+  }
+  return out.map(({ rows: members }) => {
+    const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
+    const entry = { ...lead, rows: members, count: members.reduce((sum, row) => sum + (row.count || 1), 0) };
+    if (best !== lead) for (const key of HEADLINE) { if (Object.hasOwn(best, key)) entry[key] = best[key]; else delete entry[key]; }
+    entry.senders = [...new Set(members.flatMap(row => row.senders || (row.sender ? [row.sender] : [])))].slice(0, 50);
+    for (const key of ["added", "removed"]) { const sum = members.reduce((total, row) => total + (row[key] || 0), 0); if (sum) entry[key] = Math.min(1e6, sum); else delete entry[key]; }
+    return entry;
+  });
 }
 // Receipts keep only {status, at, until}, so an unlisted reminder receipt and an activity receipt look alike: both
-// expire after 180 days. Receipts of listed reminders and of inbox rows (every pending activity row) always stay.
+// expire after 30 days (activity row IDs are stable, and a row older than the inbox keeps no banner anyway). Receipts of
+// listed reminders, of inbox rows (every pending activity row) and of running snoozes always stay. Beyond CAP receipts,
+// the oldest of the others leave first, so the file never stops accepting writes.
 function prune(bucket, rows, now) {
   let changed = false;
   const keep = new Set([...rows.map(row => row.id), ...bucket.inbox.map(row => row.id)]);
-  for (const [id, entry] of Object.entries(bucket.receipts)) if (!keep.has(id) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const needed = (id, entry) => keep.has(id) || (entry.status === "snoozed" && entry.until > now);
+  for (const [id, entry] of Object.entries(bucket.receipts)) if (!needed(id, entry) && now - entry.at > RETENTION) { delete bucket.receipts[id]; changed = true; }
+  const all = Object.entries(bucket.receipts);
+  if (all.length > CAP) {
+    for (const [id] of all.filter(([id, entry]) => !needed(id, entry)).sort((a, b) => a[1].at - b[1].at).slice(0, all.length - CAP)) delete bucket.receipts[id];
+    changed = true;
+  }
   for (const [group, time] of Object.entries(bucket.folds)) if (now - time >= FOLD_MAX * MINUTE) { delete bucket.folds[group]; changed = true; }
   return changed;
 }
@@ -9167,7 +9969,7 @@ function activityText(row, name, item = "", facts = {}) {
   const own = (map, key, fallback) => (Object.hasOwn(map, key) ? map[key] : fallback);
   if (row.kind === "notice") return t(own(NOTICES, row.reason, "Some Git activity could not be analyzed ({reason})."), { from: (row.base || "").slice(0, 7), to: (row.head || "").slice(0, 7), reason: row.reason });
   const pair = row.reason === "decision-result" && !facts.outcome ? CLOSED : own(TEMPLATES, row.reason, UPDATED);
-  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "" });
+  return t(pair[item ? 0 : 1], { name, item, count: row.count, outcome: facts.outcome || "", title: plainTitle(facts.title || facts.item || "", ITEM_CHARS) });
 }
 // The sentence of a reminder, named the same way. The person behind it (facts.sender: the page's author, the reviewer who
 // asked for changes, the task's owner) or a comment's sender picks the personal form.
@@ -9190,10 +9992,15 @@ function contextText(parts = []) {
 
 class NotificationDelivery {
   // facts(row, activity, context) reads what a banner names, live: { item, sender, outcome, context: [parts] }.
+  // shared: the member's account state, as hooks. seen(id, activity) is true when another device of the account delivered
+  // or read the row; snooze(id) is { until, at } when a device of the account snoozed the reminder (at: when);
+  // deliveredAt(id) is when a device of the account last delivered it; delivered(ids) records a banner.
   constructor({ state = initialState(), save, notify, current = () => true, open = async () => {}, report = () => {}, title = row => (typeof row.title === "string" ? row.title : ""),
-    facts = async () => ({}), preview = async () => "", clock = Date.now }) {
+    facts = async () => ({}), preview = async () => "", clock = Date.now, shared = {} }) {
     this.state = migrateState(state); this.save = save; this.notify = notify; this.current = current; this.open = open; this.report = report; this.title = title; this.facts = facts;
     this.preview = preview; this.clock = clock;
+    const call = (name, fallback) => (...args) => { try { return typeof shared[name] === "function" ? shared[name](...args) : fallback; } catch { return fallback; } };
+    this.shared = { seen: call("seen", false), snooze: call("snooze", null), deliveredAt: call("deliveredAt", 0), delivered: call("delivered", undefined) };
     this.queue = Promise.resolve(); this.disposed = false;
   }
   serial(action) { const result = this.queue.then(() => { if (this.disposed) throw new Error("Notifications are disabled."); return action(); }); this.queue = result.catch(() => {}); return result; }
@@ -9213,23 +10020,39 @@ class NotificationDelivery {
       await this.persist(next);
     });
   }
-  // Merges activity rows into the inbox and moves the cursor in one save. A crash before that save replays the
-  // batch; stable row IDs and their receipts make the replay silent.
+  // Adds activity rows to the inbox and moves the cursor in one save. A crash before that save replays the batch;
+  // stable row IDs and their receipts make the replay silent. Rows are never merged: every device of the reader keeps
+  // the same rows, and the inbox folds a group's rows only when it shows them. A row whose group had a banner within its
+  // fold window waits as `folded` (no banner). quiet: true (a backfill or rebuild) records every row as `baseline`.
   ingest(actor, batch, context) {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", added: 0, folded: 0, duplicates: 0 };
       const rows = batch?.rows ?? [], notices = batch?.notices ?? [];
       if (!object(batch) || !Array.isArray(rows) || !Array.isArray(notices) || (batch.cursor !== undefined && !validCursor(batch.cursor))) throw new Error("Invalid activity batch.");
-      const now = this.clock(), next = clone(this.state), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
-      let added = 0, folded = 0, duplicates = 0;
+      const now = this.clock(), next = clone(this.state), fresh = !Object.hasOwn(next.actors, actor), bucket = next.actors[actor] || (next.actors[actor] = emptyActor()), created = new Map();
+      const was = { cursor: JSON.stringify(bucket.cursor), feed: bucket.feed, size: bucket.inbox.length };
+      // A rebuild starts from an empty inbox; receipts stay, so rows whose IDs did not change stay silent.
+      if (batch.reset === true) bucket.inbox = [];
+      let added = 0, folded = 0, duplicates = 0, updated = 0;
+      if (Array.isArray(batch.recent)) {
+        const recent = batch.recent.filter(validRecent).slice(-RECENT);
+        if (JSON.stringify(recent) !== JSON.stringify(bucket.recent)) { bucket.recent = recent; updated++; }
+      }
       for (const [input, notice] of [...rows.map(row => [row, false]), ...notices.map(row => [row, true])]) {
         const row = inboxRow(notice && object(input) ? { ...input, kind: "notice", group: input.group || `notice:${input.id}` } : input, now);
         if (!row) throw new Error("Activity rows need a SHA-256 id.");
-        if (bucket.receipts[row.id]) { duplicates++; continue; }
+        if (bucket.receipts[row.id] && !bucket.inbox.some(item => item.id === row.id)) { duplicates++; continue; }
+        // A row already in the inbox (a change that grew, a replayed batch) is updated in place: same ID, no banner.
+        const known = bucket.inbox.findIndex(item => item.id === row.id);
+        if (known >= 0) {
+          const before = JSON.stringify(bucket.inbox[known]), next = { ...row, read: bucket.inbox[known].read };
+          if (JSON.stringify(next) !== before) { bucket.inbox[known] = next; updated++; }
+          duplicates++; continue;
+        }
         if (notice) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
-        // A group that had a banner within its fold window updates its inbox row instead of raising another banner.
-        const recent = this.recent(next, bucket, row.group, now), target = created.get(row.group) || (recent ? bucket.inbox.find(item => item.group === row.group) : null);
-        if (target) { merge(target, row); bucket.receipts[row.id] = receipt("folded", now); folded++; continue; }
+        if (batch.quiet === true) { bucket.inbox.push(row); bucket.receipts[row.id] = receipt("baseline", now); added++; continue; }
+        // A group that had a banner within its fold window (or earlier in this batch) adds its row without a banner.
+        const recent = this.recent(next, bucket, row.group, now) || created.has(row.group);
         bucket.inbox.push(row); created.set(row.group, row); bucket.receipts[row.id] = receipt(recent ? "folded" : "pending", now);
         if (recent) folded++; else added++;
       }
@@ -9243,6 +10066,9 @@ class NotificationDelivery {
         bucket.inbox = bucket.inbox.filter(row => !drop.has(row.id));
       }
       if (batch.cursor !== undefined) bucket.cursor = batch.cursor && { head: batch.cursor.head, at: batch.cursor.at };
+      if (Number.isSafeInteger(batch.feed) && batch.feed >= 1) bucket.feed = batch.feed;
+      // A batch that changed nothing (every row known, the same cursor) is not written again.
+      if (!fresh && !added && !folded && !updated && batch.reset !== true && was.cursor === JSON.stringify(bucket.cursor) && was.feed === bucket.feed && was.size === bucket.inbox.length) return { status: "ingested", added, folded, duplicates };
       await this.persist(next);
       return { status: "ingested", added, folded, duplicates };
     });
@@ -9251,7 +10077,8 @@ class NotificationDelivery {
     return this.serial(async () => {
       if (!validLogin(actor) || !this.current(actor, context)) return { status: "unavailable", count: 0 };
       // analyzed(path) tells whether the Git feed reads that page at all; candidates on other pages keep their banners.
-      const { reminders = [], feedHealthy = false, analyzed = () => true } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
+      // held(path): another member is still editing that page; its mention reminders wait for the feed's row instead.
+      const { reminders = [], feedHealthy = false, analyzed = () => true, held = () => false } = Array.isArray(input) ? { reminders: input } : object(input) ? input : {};
       const rows = validRows(reminders), now = this.clock(), next = clone(this.state);
       let dirty = !Object.hasOwn(next.actors, actor), baseline = false;
       const bucket = next.actors[actor] || (next.actors[actor] = emptyActor());
@@ -9263,9 +10090,16 @@ class NotificationDelivery {
       }
       if (prune(bucket, rows, now)) dirty = true;
       if (!next.enabled) { if (dirty) await this.persist(next); return { status: baseline ? "baseline" : "disabled", count: 0 }; }
-      const banner = [], quiet = [], previous = new Map();
+      const banner = [], quiet = [], previous = new Map(), shared = this.shared;
       const reserve = group => { if (!previous.has(group)) previous.set(group, bucket.folds[group]); bucket.folds[group] = now; };
-      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false ? banner : quiet).push({ activity: true, row });
+      // Another device of the account that delivered or read a row already told the member: no second banner.
+      for (const row of bucket.inbox) if (bucket.receipts[row.id]?.status === "pending") (row.kind !== "notice" && next.kinds[ACTIVITY_KIND[row.kind]] !== false && !shared.seen(row.id, true) ? banner : quiet).push({ activity: true, row });
+      // Snoozes follow the account: a snooze newer than this device's own receipt applies here too.
+      for (const row of rows) {
+        const snooze = shared.snooze(row.id), entry = bucket.receipts[row.id];
+        if (!snooze || !Number.isSafeInteger(snooze.until) || (entry && entry.at >= snooze.at) || (entry?.status === "snoozed" && entry.until === snooze.until)) continue;
+        bucket.receipts[row.id] = receipt("snoozed", now, snooze.until); dirty = true;
+      }
       banner.sort((a, b) => (b.row.kind === "agent") - (a.row.kind === "agent") || b.row.at - a.row.at);
       // Activity groups are reserved first, so reminders about the same page fold into this run's banner.
       for (const { row } of banner) { reserve(row.group); if (row.kind === "agent") for (const path of row.paths || []) reserve(`review:${path}`); }
@@ -9281,9 +10115,16 @@ class NotificationDelivery {
         if (waiting && entry.until > now) continue;
         if (row.acknowledged || (entry && !waiting && !(entry.status === "snoozed" && entry.until <= now))) continue;
         const kind = row.kind === "page" ? "review" : REMINDER_KIND[row.category] || "", task = row.kind === "task" && TASK_REMINDERS.has(row.category);
-        // An expired snooze is the member's own request, so it always fires.
-        const announced = feedHealthy && QUIET.has(row.category) && (row.category === "comment-mention" || analyzed(row.sourcePath || ""));
-        const silent = entry?.status !== "snoozed" && (announced || (kind && next.kinds[kind] === false)
+        // An expired snooze is the member's own request, so it fires once per account: not when another device of the
+        // account already delivered it after the snooze was set.
+        const holding = path => { try { return Boolean(path) && held(path) === true; } catch { return false; } };
+        // Only pages the feed reads for mentions can be announced (or held) by it; member task pages and boards keep banners.
+        const source = row.sourcePath || "";
+        const announced = QUIET.has(row.category) && (row.category === "comment-mention" ? feedHealthy : analyzed(source) && (feedHealthy || holding(source)));
+        const snoozed = entry?.status === "snoozed", snooze = snoozed ? shared.snooze(row.id) : null;
+        if (snoozed && snooze && shared.deliveredAt(row.id) > snooze.at) { quiet.push({ activity: false, row }); continue; }
+        // Release to-dos stay quiet: their activity row carries the banner.
+        const silent = !snoozed && (announced || row.kind === "release" || shared.seen(row.id, false) || (kind && next.kinds[kind] === false)
           || (row.category === "assignment" && row.sourcePath && Object.entries(bucket.folds).some(([group, time]) => group.startsWith(`doc:${row.sourcePath}:`) && now - time < docWindow))
           || (row.kind === "page" && this.recent(next, bucket, `review:${row.targetId}`, now))
           || (task && this.recent(next, bucket, `task:${row.targetId}`, now)));
@@ -9307,6 +10148,7 @@ class NotificationDelivery {
       // small window can lose a banner, not the inbox.
       for (const { row } of banner) bucket.receipts[row.id] = receipt("submitted", now);
       await this.persist(next);
+      shared.delivered(banner.map(({ row }) => row.id));
       const fail = async () => {
         const failed = clone(next), target = failed.actors[actor];
         for (const { row } of banner) target.receipts[row.id].status = "failed";
@@ -9370,7 +10212,7 @@ class NotificationDelivery {
   markAllRead(actor, context) { return this.markRead(actor, null, context); }
   dispose() { this.disposed = true; }
 }
-module.exports = { NotificationDelivery, initialState, validateState, migrateState, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, LIMIT, INBOX, KINDS };
+module.exports = { NotificationDelivery, initialState, validateState, migrateState, validRecent, pendingRows, validRows, displayName, activityText, reminderText, contextText, quote, plainText, plainTitle, rowId, dateText, cluster, LIMIT, INBOX, KINDS, FEED };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -9386,6 +10228,14 @@ const { reviewState, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = __orbitU
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
 const { decisionState } = __orbitUse("orbit-collab-core/core.js");
 const { dateText } = __orbitUse("orbit-collab-core/notifications.js");
+const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
+// Receipts live in the account state (namespace "identity"), so every device of one account agrees: acknowledging on
+// one device archives the reminder on all. Keys are `reminder.shown:<id>` and `reminder.ack:<id>`, values the time (ms).
+const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
+// A receipt of a reminder that is still listed is refreshed when it is this old, so retention never drops it while the
+// reminder applies (an acknowledged reminder must not come back). Migration copies at most this many of each map.
+const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
+const PENDING = Symbol("pending");
 // Decision reminders follow the vote as every device computes it (core decisionState); nothing is written at a deadline.
 // Under decision format 2 a vote that nobody, or fewer voters than its quorum, answered by its deadline runs on in steps
 // of 3 days, and each step tells the tie-breaker. Once voting ended, the tie-breaker hears about a tie that waits for
@@ -9549,17 +10399,30 @@ class ReminderService {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
     this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
+    // The account store of the current actor (null while there is none or it cannot open), ready once loaded.
+    this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
-  async start() {
-    if (this.started || this.disposed) return;
+  // The receipts this device kept before they moved to the account (reminders.json) are read once: they seed the
+  // account state and still count as receipts. An unreadable or invalid file is left as it is (never rewritten) and
+  // reported; reminders keep working.
+  async readLegacy() {
     const adapter = this.app.vault.adapter;
-    if (await adapter.exists(this.path)) {
+    try {
+      if (!await adapter.exists(this.path)) return;
       const state = JSON.parse(await adapter.read(this.path));
       if (state.schema !== 1 || ![state.shown, state.acknowledged].every(map => map && typeof map === "object" && !Array.isArray(map)
-        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error(t("Invalid local reminder receipts; preserve the file and review it before restarting Identity."));
+        && Object.entries(map).every(([id, time]) => /^[a-f0-9]{64}$/.test(id) && Number.isFinite(time)))) throw new Error("invalid");
       this.state = state;
+      this.plugin.setIssue?.("reminder-receipts", null);
+    } catch {
+      this.legacyBlocked = true;
+      this.plugin.setIssue?.("reminder-receipts", new Error(t("Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.", { path: this.path })));
     }
+  }
+  async start() {
+    if (this.started || this.disposed) return;
+    await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
     for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
@@ -9585,6 +10448,7 @@ class ReminderService {
   }
   list() {
     this.assertAvailable();
+    this.accountStore(); // Follows an actor change before receipts are read.
     const api = this.plugin.api;
     const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
     const documentTopic = record => {
@@ -9596,7 +10460,7 @@ class ReminderService {
     };
     return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
       team: api.team?.() || {} })
-      .map(row => ({ ...row, acknowledged: Boolean(this.state.acknowledged[row.id]) }));
+      .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
   }
   // Candidates come only from pages that the last workspace scan allowed; each match is rechecked before it becomes
   // a reminder. Only cached front matter is consulted, never file contents.
@@ -9620,7 +10484,91 @@ class ReminderService {
       for (const modal of this.modals) modal.render();
     }); }, 500);
   }
+  // The account store for the current actor: the store once loaded, PENDING while it loads, null when there is no actor
+  // or no device ID (receipts then stay in reminders.json, as before). A new actor gets a new store.
+  accountStore() {
+    if (this.disposed) return null;
+    let actor = null;
+    try { actor = this.plugin.getActor?.() || null; } catch { actor = null; }
+    if (this.storeActor !== actor) this.openStore(actor);
+    return this.store ? (this.storeReady ? this.store : PENDING) : null;
+  }
+  openStore(actor) {
+    const old = this.store;
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor });
+    if (old) void old.dispose();
+    let device = null;
+    try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
+    if (!actor || !device || !this.app?.vault) return;
+    let store;
+    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, onChange: () => this.remoteChanged() }); }
+    catch (error) { console.error("Orbit reminders", error); return; }
+    this.store = store;
+    void store.load().then(() => {
+      if (this.store !== store || this.disposed) return;
+      this.migrate(store, device);
+      this.storeReady = true;
+      this.remoteChanged();
+    }).catch(error => console.error("Orbit reminders", error));
+  }
+  // Copies this device's earlier receipts into its own account file once (values keep their times; entries older than
+  // the old 90-day limit are dropped, so a later rerun never revives anything).
+  migrate(store, device) {
+    const marker = `reminders.migrated:${device}`;
+    if (this.legacyBlocked || store.has(marker)) return;
+    const values = {}, oldest = Date.now() - LEGACY_DAYS * DAY;
+    for (const kind of ["shown", "acknowledged"]) {
+      const entries = Object.entries(this.state[kind] || {}).filter(([, time]) => time > oldest).sort((a, b) => b[1] - a[1]).slice(0, MIGRATE_MAX);
+      for (const [id, time] of entries) if (!store.has(RECEIPT[kind] + id)) values[RECEIPT[kind] + id] = Math.floor(time);
+    }
+    values[marker] = Date.now();
+    try { store.setMany(values); } catch (error) { console.error("Orbit reminders", error); }
+  }
+  // Another device of the account changed receipts (or the store finished loading): show it everywhere at once.
+  remoteChanged() {
+    if (this.disposed) return;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.plugin.changed?.(true);
+  }
+  // When a receipt was written (ms), else 0: the account's, else this device's earlier file.
+  receipt(kind, id) {
+    const store = this.storeReady ? this.store : null, value = store ? store.get(RECEIPT[kind] + id) : undefined;
+    return Number.isFinite(value) ? value : this.state[kind]?.[id] || 0;
+  }
+  // Records receipts. While the store loads, shown receipts wait for the next refresh; an acknowledgement waits for it.
+  async record(kind, ids, { wait = false } = {}) {
+    let store = this.accountStore();
+    if (store === PENDING) {
+      if (!wait) return false;
+      const pending = this.store;
+      await pending.load();
+      store = this.store === pending && this.storeReady ? pending : this.accountStore();
+      if (store === PENDING) throw new Error(t("Local reminders are not ready."));
+    }
+    const time = Date.now();
+    if (store) {
+      store.setMany(Object.fromEntries(ids.map(id => [RECEIPT[kind] + id, time])));
+      if (wait) await store.flush();
+      return true;
+    }
+    for (const id of ids) this.state[kind][id] = time;
+    await this.save();
+    return true;
+  }
+  // Keeps receipts of reminders that are still listed from expiring (at most one write per key in TOUCH_AFTER).
+  keepAlive(rows) {
+    const store = this.storeReady ? this.store : null, now = Date.now();
+    if (!store) return;
+    for (const row of rows) for (const prefix of Object.values(RECEIPT)) {
+      const key = prefix + row.id;
+      if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
+    }
+  }
+  // Fallback only (no actor store): this device's reminders.json, never rewritten when it was invalid.
   save() {
+    // An invalid earlier file is kept for review: receipts then stay in memory for this session.
+    if (this.legacyBlocked) return Promise.resolve();
     const operation = this.queue.then(async () => {
       for (const name of ["shown", "acknowledged"]) this.state[name] = Object.fromEntries(Object.entries(this.state[name])
         .filter(([, time]) => Date.now() - time < 90 * DAY).sort((a, b) => b[1] - a[1]).slice(0, 10000));
@@ -9629,22 +10577,23 @@ class ReminderService {
     this.queue = operation.catch(() => {}); return operation;
   }
   async refresh() {
-    const pending = this.list().filter(row => !row.acknowledged); this.lastError = "";
+    const rows = this.list(), pending = rows.filter(row => !row.acknowledged); this.lastError = "";
+    this.keepAlive?.(rows);
     this.status?.setText(t("Orbit reminders: {count}", { count: pending.length }));
     for (const modal of this.modals) modal.render();
     if (!this.plugin.settings.remindersEnabled || !this.plugin.getActor()) return;
-    const unseen = pending.filter(row => !this.state.shown[row.id]);
+    const unseen = pending.filter(row => !this.receipt("shown", row.id));
     if (!unseen.length) return;
     // Show a persistent local status, not a new popup on each synchronization cycle.
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    const time = Date.now(); for (const row of unseen) this.state.shown[row.id] = time;
-    await this.save();
+    await this.record("shown", unseen.map(row => row.id));
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    this.state.acknowledged[id] = Date.now(); await this.save(); this.schedule();
-    return { id, acknowledged: true, deviceLocal: true };
+    await this.record("acknowledged", [id], { wait: true }); this.schedule();
+    // deviceLocal: false once the receipt is the account's (every device of this login), true on the reminders.json fallback.
+    return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
     const current = this.list().find(item => item.id === row.id);
@@ -9665,14 +10614,18 @@ class ReminderService {
     if (notify?.version === 1 && typeof notify.open === "function") { await notify.open(); return; }
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
-  dispose() { this.disposed = true; clearTimeout(this.timer); for (const modal of [...this.modals]) modal.close(); this.status?.remove(); }
+  dispose() {
+    this.disposed = true; clearTimeout(this.timer);
+    if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
+    for (const modal of [...this.modals]) modal.close(); this.status?.remove();
+  }
 }
 class ReminderModal extends Modal {
   constructor(service) { super(service.app); this.service = service; }
   onOpen() { this.render(); }
   render() {
     this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
-    this.contentEl.createEl("p", { text: t("Local inbox only. Other members see their own reminders after synchronization and opening Obsidian.") });
+    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
     let rows;
     try { rows = this.service.list().filter(row => !row.acknowledged); }
     catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
@@ -9684,7 +10637,7 @@ class ReminderModal extends Modal {
       // A decision reason may name when voting now ends ({date}, the row's due time).
       item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
-      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge on this device", () => this.service.acknowledge(row.id)]]) {
+      for (const [label, action] of [["Open item", () => this.service.open(row)], ["Acknowledge", () => this.service.acknowledge(row.id)]]) {
         const button = item.createEl("button", { text: t(label) });
         button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
       }
@@ -9694,6 +10647,292 @@ class ReminderModal extends Modal {
   onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
 }
 module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread };
+
+},
+"orbit-collab-core/account-state.js": (module, exports) => {
+"use strict";
+
+// Account state: what one member's devices must agree on (read marks, archived to-dos, snoozes, delivered banners, the
+// start of the activity feed, the last workspace), shared through Git like every collaboration record. Each account,
+// plugin namespace and device writes one file, `Agent/collaboration/accounts/<login>/<namespace>--<device>.json`, so no
+// two devices ever write the same file and Git never conflicts on it. Reading folds the files of one account and
+// namespace key by key: the newest write wins, a tie goes to the greater device ID, and `null` deletes a key (the
+// tombstone stays until it expires, so an older value elsewhere cannot come back). Values are content-free by contract:
+// IDs, logins, paths, times and small flags, never note or comment text. Other members can read these files; they are
+// collaboration records, not secrets.
+const { STORE, assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const ACCOUNTS_ROOT = `${STORE}/accounts`;
+const SCHEMA = 1;
+const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const DEVICE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NAMESPACE = /^[a-z][a-z0-9-]{0,31}$/;
+const KEY = /^[A-Za-z0-9._:@#/-]{1,200}$/;
+const FILE = /^([a-z][a-z0-9-]{0,31})--([0-9a-f-]{36})\.json$/;
+// A file stays below FIT_BYTES: when entries would not fit, the oldest go first (reported through onError), so a busy
+// account never reaches MAX_BYTES, where readers would ignore the file.
+const DAY = 864e5, MAX_BYTES = 1048576, FIT_BYTES = 900000, MAX_ENTRIES = 20000, MAX_VALUE = 32768, FUTURE = DAY, DEBOUNCE = 1500, READ_BATCH = 16;
+
+const accountFolder = login => `${ACCOUNTS_ROOT}/${login}`;
+const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// JSON values only (no undefined, functions, NaN or Infinity), small enough to keep the files small.
+function validValue(value) {
+  if (value === null) return true;
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" && text.length <= MAX_VALUE && JSON.stringify(JSON.parse(text)) === text;
+  } catch { return false; }
+}
+
+// Strict: the file's own login, namespace and device (also in its name), and entries `key: [value, atMs]`.
+function validateFile(value, name = "") {
+  const fail = () => { throw new Error("Invalid account state file."); };
+  if (!isObject(value) || value.schema !== SCHEMA || !LOGIN.test(value.login) || !NAMESPACE.test(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) fail();
+  if (Object.keys(value).sort().join(",") !== "device,entries,login,namespace,schema") fail();
+  if (name) { const match = FILE.exec(name); if (!match || match[1] !== value.namespace || match[2] !== value.device) fail(); }
+  const entries = Object.entries(value.entries);
+  if (entries.length > MAX_ENTRIES) fail();
+  for (const [key, entry] of entries) {
+    if (!KEY.test(key) || !Array.isArray(entry) || entry.length !== 2 || !Number.isSafeInteger(entry[1]) || entry[1] <= 0 || !validValue(entry[0])) fail();
+  }
+  return value;
+}
+
+// Newest write wins; the same millisecond goes to the greater device ID, so every device folds to the same value.
+function newer(a, b) { return !b || a.at > b.at || (a.at === b.at && a.device > b.device); }
+
+class AccountState {
+  // app: Obsidian's App. login, namespace: this store's account and plugin namespace. device: this device's ID (Orbit
+  // Identity's `api.deviceId()`, a UUID). onChange(keys) runs after other devices' files changed merged values; this
+  // device's own writes never call it. retentionDays: entries older than this are dropped from this device's file and
+  // ignored in other files (call `touch` to keep a long-lived key); a number, or { default, prefixes: { "r:": 30 } } for
+  // shorter lives of busy keys. keep: key prefixes that trimming never drops (long-lived marks such as "feed:").
+  // onError(error) hears about a write that failed or a file that had to drop old entries; `lastError` keeps the latest
+  // until a write succeeds.
+  constructor(app, { login, namespace, device, onChange = () => {}, onError = () => {}, retentionDays = 180, keep = [], clock = () => Date.now(), debounce = DEBOUNCE } = {}) {
+    if (!LOGIN.test(login || "")) throw new Error("Account state needs a valid login.");
+    if (!NAMESPACE.test(namespace || "")) throw new Error("Account state needs a valid namespace.");
+    if (!DEVICE.test(device || "")) throw new Error("Account state needs this device's ID.");
+    Object.assign(this, { app, login, namespace, device, onChange, onError, clock, debounce });
+    const days = isObject(retentionDays) ? retentionDays : { default: retentionDays };
+    this.retention = Math.max(1, Number(days.default) || 180) * DAY;
+    this.prefixes = Object.entries(isObject(days.prefixes) ? days.prefixes : {}).filter(([prefix, value]) => prefix && Number(value) > 0)
+      .map(([prefix, value]) => [prefix, Math.max(1, Number(value)) * DAY]).sort((a, b) => b[0].length - a[0].length);
+    this.keep = Array.isArray(keep) ? keep.filter(prefix => typeof prefix === "string" && prefix) : [];
+    this.lastError = null; this.trimmed = false;
+    this.own = new Map();      // key -> { value, at } written by this device
+    this.others = new Map();   // file name -> Map(key -> { value, at, device })
+    this.merged = new Map();   // key -> { value, at, device }
+    this.generations = new Map();
+    this.loading = null; this.timer = null; this.writing = Promise.resolve(); this.dirty = false; this.disposed = false; this.refs = [];
+  }
+  get adapter() { return this.app.vault.adapter; }
+  get folder() { return accountFolder(this.login); }
+  get path() { return accountPath(this.login, this.namespace, this.device); }
+  get fileName() { return `${this.namespace}--${this.device}.json`; }
+  name(path) {
+    const prefix = `${this.folder}/`;
+    if (typeof path !== "string" || !path.startsWith(prefix)) return "";
+    const name = path.slice(prefix.length), match = FILE.exec(name);
+    return match && match[1] === this.namespace ? name : "";
+  }
+  retentionFor(key) { for (const [prefix, ms] of this.prefixes) if (key.startsWith(prefix)) return ms; return this.retention; }
+  expired(key, at) { return at < this.clock() - this.retentionFor(key) || at > this.clock() + FUTURE; }
+
+  // Reads this account's files of this namespace once (this device's own file seeds its entries) and starts watching
+  // the folder through vault events. Safe to call again: it returns the same promise.
+  load() {
+    if (!this.loading) this.loading = (async () => {
+      this.watch();
+      if (this.disposed || !await this.adapter.exists(this.folder)) return;
+      const files = ((await this.adapter.list(this.folder)).files || []).filter(path => this.name(path));
+      for (let index = 0; index < files.length && !this.disposed; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
+      this.fold();
+    })().catch(() => { this.loading = null; });
+    return this.loading;
+  }
+  watch() {
+    if (this.refs.length || typeof this.app.vault?.on !== "function") return;
+    const changed = (file, oldPath) => {
+      if (this.disposed) return;
+      if (oldPath && this.name(oldPath)) void this.forget(oldPath);
+      if (file?.path && this.name(file.path)) void this.read(file.path);
+    };
+    for (const event of ["create", "modify", "rename"]) this.refs.push(this.app.vault.on(event, changed));
+    this.refs.push(this.app.vault.on("delete", file => { if (!this.disposed && file?.path && this.name(file.path)) void this.forget(file.path); }));
+  }
+  // An unreadable, oversized or invalid file counts as empty; it never breaks the consumer.
+  async read(path, notify = true) {
+    const name = this.name(path);
+    if (!name || this.disposed) return;
+    const generation = (this.generations.get(name) || 0) + 1;
+    this.generations.set(name, generation);
+    let file = null;
+    try {
+      assertPhysicalPath(this.adapter.getBasePath?.(), path);
+      const stat = typeof this.adapter.stat === "function" ? await this.adapter.stat(path) : null;
+      if (stat && !(stat.size <= MAX_BYTES)) throw new Error("Account state file too large.");
+      const raw = await this.adapter.read(path);
+      if (raw.length > MAX_BYTES) throw new Error("Account state file too large.");
+      file = validateFile(JSON.parse(raw), name);
+      if (file.login !== this.login) file = null;
+    } catch { file = null; }
+    if (this.disposed || this.generations.get(name) !== generation) return;
+    const entries = new Map();
+    for (const [key, [value, at]] of Object.entries(file?.entries || {})) if (!this.expired(key, at)) entries.set(key, { value, at, device: file.device });
+    if (name === this.fileName) {
+      // This device's own file: its entries seed the in-memory copy once; later this device is the only writer.
+      for (const [key, entry] of entries) if (newer(entry, this.own.get(key) && { ...this.own.get(key), device: this.device })) this.own.set(key, { value: entry.value, at: entry.at });
+      if (notify) this.fold(); return;
+    }
+    this.others.set(name, entries);
+    if (notify) this.fold(true);
+  }
+  async forget(path) {
+    const name = this.name(path);
+    if (!name || name === this.fileName) return;
+    this.generations.set(name, (this.generations.get(name) || 0) + 1);
+    if (this.others.delete(name)) this.fold(true);
+  }
+  // Recomputes the merged view; reports the keys whose value changed when other files caused it.
+  fold(remote = false) {
+    const next = new Map();
+    const offer = (key, entry) => { if (!this.expired(key, entry.at) && newer(entry, next.get(key))) next.set(key, entry); };
+    for (const [key, entry] of this.own) offer(key, { ...entry, device: this.device });
+    for (const entries of this.others.values()) for (const [key, entry] of entries) offer(key, entry);
+    const changed = new Set();
+    for (const key of new Set([...this.merged.keys(), ...next.keys()])) {
+      const a = this.merged.get(key), b = next.get(key);
+      if (JSON.stringify(a?.value ?? null) !== JSON.stringify(b?.value ?? null)) changed.add(key);
+    }
+    this.merged = next;
+    if (remote && changed.size && !this.disposed) { try { this.onChange(changed); } catch (error) { console.error("Orbit account state", error); } }
+    return changed;
+  }
+
+  // Merged reads. A deleted key reads as undefined.
+  get(key) { const entry = this.merged.get(key); return entry && entry.value !== null ? entry.value : undefined; }
+  has(key) { return this.get(key) !== undefined; }
+  stamp(key) { return this.merged.get(key)?.at || 0; }
+  // Map(key -> { value, at, device }) of the live keys that start with `prefix`.
+  entries(prefix = "") {
+    const out = new Map();
+    for (const [key, entry] of this.merged) if (entry.value !== null && key.startsWith(prefix)) out.set(key, entry);
+    return out;
+  }
+
+  // Writes. null deletes. Without `at` a write is the member's action now: it wins over every value seen so far, even one
+  // stamped by a device whose clock runs ahead. With an explicit `at` (a migration copying old times) a write older than
+  // the merged value is ignored, so the newer one stays.
+  set(key, value, at) { return this.setMany({ [key]: value }, at); }
+  delete(key, at) { return this.setMany({ [key]: null }, at); }
+  // Refreshes the time of a live key so retention keeps it (at most once a day).
+  touch(key) { const value = this.get(key); return value === undefined ? false : this.setMany({ [key]: value }); }
+  setMany(values, at) {
+    if (this.disposed || !isObject(values)) return false;
+    const explicit = at !== undefined && at !== null, now = this.clock();
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (!KEY.test(key)) throw new Error(`Invalid account state key: ${key}`);
+      if (value === undefined || !validValue(value)) throw new Error(`Invalid account state value for ${key}.`);
+      const current = this.merged.get(key), own = this.own.get(key)?.at || 0;
+      const stamp = explicit ? Math.max(Math.floor(at), own + 1) : Math.max(now, own + 1, (current?.at || 0) + 1);
+      if (explicit && current && current.at > stamp) continue;
+      if (current && JSON.stringify(current.value) === JSON.stringify(value)) {
+        // Same value: only a refresh when asked through touch (a later stamp), never a rewrite on every call.
+        if (stamp - current.at < DAY) continue;
+      }
+      this.own.set(key, { value, at: stamp }); changed = true;
+    }
+    if (!changed) return false;
+    this.fold();
+    this.schedule();
+    return true;
+  }
+  schedule() {
+    this.dirty = true;
+    if (this.timer || this.disposed) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.debounce);
+  }
+  // Writes this device's file now if anything changed. The text goes to a temporary name first (`*.tmp` stays out of
+  // Git), then replaces the file in one rename, so a reader never sees half a file.
+  flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.writing = this.writing.then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      const now = this.clock();
+      for (const [key, entry] of this.own) if (this.expired(key, entry.at) && entry.at < now) this.own.delete(key);
+      // When the file would hold too many entries or grow too large, the shortest-lived keys go first (busy read marks
+      // before archive marks), oldest first within them; keys under a `keep` prefix never go. The member hears about it
+      // once per session through onError, and the newest marks always stay.
+      const kept = key => this.keep.some(prefix => key.startsWith(prefix));
+      const byAge = [...this.own].filter(([key]) => !kept(key))
+        .sort((a, b) => this.retentionFor(a[0]) - this.retentionFor(b[0]) || a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1));
+      const line = ([key, { value, at }]) => `    ${JSON.stringify(key)}: ${JSON.stringify([value, at])}`;
+      let size = [...this.own].reduce((total, entry) => total + line(entry).length + 2, 200), dropped = 0, count = this.own.size;
+      while (byAge.length && (count > MAX_ENTRIES || size > FIT_BYTES)) {
+        const [key] = byAge[0]; size -= line(byAge.shift()).length + 2; this.own.delete(key); dropped++; count--;
+      }
+      const keys = [...this.own.keys()].sort(), entries = {};
+      for (const key of keys) { const { value, at } = this.own.get(key); entries[key] = [value, at]; }
+      const file = validateFile({ schema: SCHEMA, login: this.login, namespace: this.namespace, device: this.device, entries });
+      // One entry per line, keys sorted: a change touches only its own lines in Git.
+      const lines = keys.map(key => line([key, this.own.get(key)]));
+      const text = `{\n  "schema": ${file.schema},\n  "login": ${JSON.stringify(file.login)},\n  "namespace": ${JSON.stringify(file.namespace)},\n  "device": ${JSON.stringify(file.device)},\n  "entries": {${lines.length ? `\n${lines.join(",\n")}\n  ` : ""}}\n}\n`;
+      if (text.length > MAX_BYTES) throw new Error("Account state file too large.");
+      await this.writeText(text);
+      if (dropped) this.fold();
+      // Trimming is reported once per session (the file then stays full and drops one old entry per new one).
+      if (dropped && !this.trimmed) { this.trimmed = true; this.report(new Error(`Orbit kept only the newest ${keys.length} entries of ${this.namespace}: ${dropped} older ones were dropped to keep the file small.`), "warn"); }
+      this.lastError = null;
+    }).catch(error => { this.dirty = true; this.lastError = error; this.report(error); });
+    return this.writing;
+  }
+  report(error, level = "error") {
+    console[level]("Orbit account state", error);
+    try { this.onError(error); } catch { /* A consumer's handler must not break writes. */ }
+  }
+  async writeText(text) {
+    const adapter = this.adapter, path = this.path, base = adapter.getBasePath?.();
+    assertPhysicalPath(base, path);
+    for (const folder of [ACCOUNTS_ROOT, this.folder]) if (!await adapter.exists(folder)) { try { await adapter.mkdir(folder); } catch { /* Created meanwhile. */ } }
+    try { if (await adapter.exists(path) && await adapter.read(path) === text) return; } catch { /* Rewritten below. */ }
+    let written = false;
+    if (base) {
+      // Obsidian's adapter.rename refuses an existing target; the file system replaces it atomically (also on Windows).
+      try {
+        const fs = require("node:fs"), paths = require("node:path"), target = paths.join(base, ...path.split("/")), temporary = `${target}.tmp`;
+        await fs.promises.writeFile(temporary, text, "utf8");
+        try { await fs.promises.rename(temporary, target); written = true; }
+        finally { if (!written) await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+      } catch { written = false; }
+    }
+    if (!written) await adapter.write(path, text);
+    this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
+  }
+  // Writes what is pending, then stops watching. A consumer calls it on unload and when the actor changes.
+  async dispose() {
+    if (this.disposed) return;
+    try { if (this.dirty) await this.flush(); else await this.writing; } catch { /* Reported by flush. */ }
+    this.disposed = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    for (const ref of this.refs) { try { this.app.vault.offref(ref); } catch { /* Already gone. */ } }
+    this.refs = []; this.others.clear(); this.merged.clear();
+  }
+}
+
+// This device's ID: Orbit Identity's (it also names the device readiness record), else the same local-storage key.
+function deviceIdOf(app) {
+  try { const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.(); if (DEVICE.test(id || "")) return id; } catch { /* Identity not ready. */ }
+  try {
+    const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
+    return DEVICE.test(stored || "") ? stored : null;
+  } catch { return null; }
+}
+
+module.exports = { AccountState, ACCOUNTS_ROOT, accountFolder, accountPath, validateFile, deviceIdOf };
 
 },
 "orbit-collab-core/trajectory.js": (module, exports) => {
@@ -10626,17 +11865,39 @@ module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecis
 "use strict";
 // Git activity feed host. The Git reader and the classifier load lazily: if either fails, the feed reports
 // "unavailable" while reminders keep their banners. Git is read, never written.
-const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
-const { rowId } = __orbitUse("orbit-collab-core/notifications.js");
-const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000;
+//
+// Every device of a reader derives the same rows (feed 2): commits are grouped into editing changes per note
+// (activity.groupChanges, from Orbit Sync's session trailers or author and time), and each finished change is analyzed
+// as one net diff with IDs and times taken from its commits, never from when this device pulled. Changes that are still
+// being edited are held: they are neither shown nor announced until they end. Journal events (comments, decisions) keep
+// their event IDs and are analyzed as they arrive. The cursor is the newest commit before which every change has ended
+// and been analyzed; a device without one (a new device, or the first run of feed 2) backfills the last 30 days quietly.
+const { archivedPath, STORE, within, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { rowId, FEED } = __orbitUse("orbit-collab-core/notifications.js");
+const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 // A batch over 2,000 paths or 30 seconds is split; a single commit is analyzed whatever its size.
 const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
-const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0 });
+// One run analyzes changes for at most RUN_BUDGET, then yields (the plugin runs again shortly), POOL changes at a time.
+// A commit that changes more than BULK pages is a unit of its own (one bulk summary instead of its edit rows).
+const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 50000;
+// Analyzed changes are remembered (data.json `recent`) for RECENT_MS by commit time, at most RECENT_MAX: later commits that
+// belong to one of them join it and update its row in place.
+const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
+const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
+const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 class ActivityFeed {
-  constructor({ app, delivery, current, parseYaml, clock = Date.now }) {
-    Object.assign(this, { app, delivery, current, parseYaml, clock });
+  // onStart(actor) runs once when a reader's feed starts from scratch (a new device or a rebuild), before its backfill.
+  constructor({ app, delivery, current, parseYaml, clock = Date.now, onStart = () => {} }) {
+    Object.assign(this, { app, delivery, current, parseYaml, clock, onStart });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
+    this.memory = this.fresh("");
   }
+  // Per reader and session: when each commit first arrived here, the changes already analyzed, how far journal events
+  // were read, the backfill in progress and the last window's commits.
+  fresh(actor) { return { actor, arrived: new Map(), done: new Set(), eventsTo: "", backfill: null, window: null, held: new Set() }; }
+  // Pages with a change by another member that is still being edited (held): their mention reminders stay quiet, and the
+  // feed's row announces the finished change.
+  held(actor, path) { return this.memory.actor === actor && this.memory.held.has(path); }
   modules() { return { ...__orbitUse("orbit-collab-core/git-history.js"), ...__orbitUse("orbit-collab-core/activity.js") }; }
   root() { return this.app.vault.adapter?.getBasePath?.() || ""; }
   // Healthy means Git answered, a cursor exists and the last run succeeded; only then do mention reminders stay quiet.
@@ -10651,58 +11912,179 @@ class ActivityFeed {
     try { return this.modules().watchHead({ root, onChange }); }
     catch (error) { this.status = { ...idle(this.status.actor), state: "unavailable", reason: error?.message || "Git activity is unavailable." }; return () => {}; }
   }
+  // Resolves to { more: true } while a backfill or a long catch-up still has changes to analyze.
   run(actor, api, options = {}) {
     if (!this.running) this.running = this.once(actor, api, options).finally(() => { this.running = null; });
     return this.running;
   }
   allowed(path, api) { try { return Boolean(api.workspace?.allowedSource?.(path)) && !archivedPath(path, this.app); } catch { return false; } }
+  // Paths that can carry document activity: visible, in scope, outside the Orbit store.
+  relevant(path, api) { return typeof path === "string" && safePath(path) && !within(path, STORE) && this.allowed(path, api); }
   async once(actor, api, { force = false } = {}) {
-    if (this.disposed) return;
+    if (this.disposed) return {};
     if (this.status.actor !== actor) { this.status = idle(actor); this.retryAt = 0; }
-    if (!force && this.clock() < this.retryAt) return;
-    let git;
+    if (this.memory.actor !== actor) this.memory = this.fresh(actor);
+    if (!force && this.clock() < this.retryAt) return {};
+    let git, result = {};
     try {
       const root = this.root();
       if (!root) throw new Error("Git activity needs a desktop vault folder.");
-      const { GitHistory, gitBinary, planBatch, analyzeBatch } = this.modules();
+      const modules = this.modules(), { GitHistory, gitBinary, planBatch } = modules;
       const gitPath = await gitBinary(this.app), checked = `${root}\0${gitPath}`;
       git = new GitHistory({ root, gitPath });
       // The repository check runs once per root and Git binary; any failure repeats it.
       if (this.checked !== checked) { if (!(await git.available())) throw new Error("The vault is not a Git repository with commits."); this.checked = checked; }
-      const cursor = this.delivery.cursor(actor), plan = await planBatch({ git, cursor: cursor?.head || null });
-      if (plan.action === "baseline") await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } });
+      // A reader whose rows predate feed 2 starts again from an empty inbox (its receipts stay, so unchanged IDs stay silent).
+      const bucket = this.delivery.state.actors[actor];
+      if (bucket && bucket.feed < FEED) {
+        await this.ingest(actor, api, { reset: true, cursor: null, feed: FEED, quiet: true });
+        this.memory = this.fresh(actor);
+      }
+      const cursor = this.delivery.cursor(actor);
+      let plan;
+      if (!cursor) {
+        // Backfill: the last 30 days by commit time, quietly. It may take several runs; the cursor is set at its end.
+        const head = await git.head();
+        if (!head) plan = { action: "none" };
+        else {
+          if (!this.memory.backfill) {
+            await this.onStart(actor);
+            const base = (await git.commitBefore(head, this.clock() - BACKFILL_DAYS * DAY)) || (await git.rootOf(head)) || head;
+            this.memory.backfill = { base };
+          }
+          const base = this.memory.backfill.base;
+          plan = base === head ? { action: "settle", head } : { action: "window", base, head, quiet: true };
+        }
+      } else {
+        const planned = await planBatch({ git, cursor: cursor.head });
+        plan = planned.action === "analyze" ? { action: "window", base: planned.base, head: planned.head, quiet: false } : planned;
+      }
+      if (plan.action === "settle") { await this.ingest(actor, api, { cursor: { head: plan.head, at: this.clock() } }); this.memory.backfill = null; }
       else if (plan.action === "rewritten") {
+        this.memory = this.fresh(actor);
         await this.ingest(actor, api, { notices: [{ id: rowId(actor, "history-rewritten", cursor?.head || "", plan.head), kind: "notice", reason: "history-rewritten", base: cursor?.head || "", head: plan.head, at: this.clock() }],
           cursor: { head: plan.head, at: this.clock() } });
-      } else if (plan.action === "analyze") await this.analyze(actor, api, git, analyzeBatch, plan.base, plan.head);
+      } else if (plan.action === "window") result = await this.window(actor, api, git, modules, plan);
       else if (plan.action !== "none") throw new Error(`Unknown activity plan: ${plan.action}`);
-      const freshUntil = ["baseline", "rewritten"].includes(plan.action) ? this.clock() + GRACE : this.status.freshUntil || 0;
-      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil }; this.retryAt = 0;
-    } catch (error) { await this.fail(actor, api, error); }
+      if (plan.action !== "window") this.memory.held = new Set();
+      // A reset cursor (rewritten history, or a backfill with no history to read) analyzed nothing, so mention reminders
+      // keep their banners for a while. A backfill that analyzed its window vouches for them at once.
+      const settled = plan.action === "settle" || plan.action === "rewritten";
+      const freshUntil = settled ? this.clock() + GRACE : this.status.freshUntil || 0;
+      this.status = { ...idle(actor), state: "ok", at: this.clock(), freshUntil, catchingUp: Boolean(result.more) }; this.retryAt = 0;
+    } catch (error) { await this.fail(actor, api, error); result = {}; }
     finally { try { git?.dispose(); } catch { /* Already closed. */ } }
+    return result;
   }
-  async analyze(actor, api, git, analyzeBatch, base, head) {
-    const batch = (from, to, limits) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
+  // One window base..head: journal events first, then every finished change that is not analyzed yet, then the cursor.
+  async window(actor, api, git, { analyzeBatch, groupChanges }, { base, head, quiet }) {
+    const memory = this.memory, started = this.clock();
+    if (memory.window?.base !== base || memory.window?.head !== head) memory.window = { base, head, commits: await git.log(base, head, { details: true }) };
+    const commits = memory.window.commits, index = new Map(commits.map((commit, at) => [commit.sha, at])), now = this.clock();
+    for (const commit of commits) if (!memory.arrived.has(commit.sha)) memory.arrived.set(commit.sha, now);
+    if (memory.arrived.size > ARRIVALS) for (const sha of [...memory.arrived.keys()].slice(0, memory.arrived.size - ARRIVALS)) memory.arrived.delete(sha);
+    const pages = commit => (commit.paths || []).filter(entry => /\.md$/i.test(entry.path) && this.relevant(entry.path, api)).length;
+    const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
+    const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
+      relevant: (path, previous) => this.relevant(path, api) || Boolean(previous && this.relevant(previous, api)) });
+    // The memory after this window: every change analyzed here replaces its entry. One commit without a trailer that
+    // touches several notes makes one change per note under the same key, so entries are told apart by author and note.
+    const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;
+    const remembered = new Map(recent.map(entry => [identity(entry), entry]));
+    const remember = unit => {
+      if (unit.type !== "change" || !unit.base) return;
+      remembered.delete(identity(unit));
+      remembered.set(identity(unit), { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
+    };
+    const memoryList = () => [...remembered.values()].filter(entry => now - entry.at < RECENT_MS).slice(-RECENT_MAX);
+    const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
       // packedEvent skips events written back from a history pack; thaw loads the packed records new events refer to.
-      journal: { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
-        packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) },
-      locate: id => api.comments?.location?.(id) ?? null, limits });
-    const whole = await batch(base, head, LIMITS);
-    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, cursor: { head, at: this.clock() } });
-    // Each part ends at a commit that descends from the previous end, so every part is a true net change and the
-    // saved cursor never passes an unanalyzed commit.
-    let from = base, rest = [...whole.tooLarge.commits];
-    while (from !== head) {
+      packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
+    const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
+      journal, locate: id => api.comments?.location?.(id) ?? null, ...extra });
+    // Journal events (comments, decisions) as they arrive, from where the last run stopped.
+    if (memory.eventsTo !== head) {
+      let from = base;
+      if (memory.eventsTo && memory.eventsTo !== base && await git.isAncestor(base, memory.eventsTo) && await git.isAncestor(memory.eventsTo, head)) from = memory.eventsTo;
+      await this.events(actor, api, git, analyze, from, head, quiet);
+      memory.eventsTo = head;
+    }
+    // Finished changes by other members, oldest first; this reader's own changes need no analysis.
+    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
+    const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
+    memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
+    let rows = [], notices = [], next = 0, more = false;
+    let memoryDirty = false;
+    const flush = async () => { if (rows.length || notices.length || memoryDirty) { const batch = { rows, notices, quiet, recent: memoryList() }; rows = []; notices = []; memoryDirty = false; await this.ingest(actor, api, batch); } };
+    const one = async unit => {
+      if (!unit.base) return;
+      if (unit.type === "bulk") {
+        const part = await analyze(unit.base, unit.commit.sha, { scope: { events: false }, commits: [unit.commit], limits: UNLIMITED });
+        rows.push(...part.rows); notices.push(...part.notices); return;
+      }
+      // The commits between the change's first and last that touch its note, other members' included (blame tells them apart).
+      const from = index.get(unit.first) ?? 0, to = index.get(unit.last) ?? commits.length - 1, names = new Set(unit.paths);
+      const span = commits.slice(from, to + 1).filter(commit => (commit.paths || []).some(entry => names.has(entry.path) || names.has(entry.oldPath)));
+      const part = await analyze(unit.base, unit.last, { scope: { paths: unit.paths, sender: unit.sender, key: unit.key, at: unit.at, events: false }, commits: span, limits: UNLIMITED });
+      rows.push(...part.rows); notices.push(...part.notices);
+    };
+    const failed = (unit, error) => {
+      if (FATAL.includes(error?.code)) throw error;
+      notices.push({ id: rowId(actor, "notice", "git-failed", unit.path || "", unit.key), kind: "notice", reason: "git-failed", ...(unit.path ? { path: unit.path } : {}), at: unit.at || this.clock() });
+    };
+    while (next < waiting.length) {
+      if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
+      if (this.clock() - started > RUN_BUDGET) { more = true; break; }
+      const slice = waiting.slice(next, next + POOL); next += slice.length;
+      const outcomes = await Promise.allSettled(slice.map(unit => one(unit)));
+      outcomes.forEach((outcome, at) => { if (outcome.status === "rejected") failed(slice[at], outcome.reason); memory.done.add(doneKey(slice[at])); remember(slice[at]); memoryDirty = true; });
+      if (rows.length + notices.length >= INGEST_EVERY) await flush();
+    }
+    await flush();
+    if (quiet && more) return { more };
+    // The cursor moves to the newest commit of the parent chain that no unanalyzed change reaches back past.
+    const open = units.filter(unit => unit.sender !== actor && !memory.done.has(doneKey(unit))).map(unit => (unit.type === "bulk" ? unit.commit.sha : unit.first));
+    const settled = await this.settle(git, base, head, open, index), cursor = this.delivery.cursor(actor);
+    if (settled && settled !== cursor?.head && (settled !== base || !cursor)) await this.ingest(actor, api, { cursor: { head: settled, at: this.clock() } });
+    // Nothing settled yet (a change right after the backfill's start is still open): the backfill's start is the cursor.
+    else if (!settled && !cursor) await this.ingest(actor, api, { cursor: { head: base, at: this.clock() } });
+    if (quiet) memory.backfill = null;
+    return { more };
+  }
+  // The newest commit of the chain base -> head that has none of the open changes' first commits among its ancestors
+  // (that only grows towards base, so a binary search finds it); head when nothing is open, null when none qualifies.
+  async settle(git, base, head, open, index) {
+    if (!open.length) return head;
+    const chain = await git.ancestry(base, head);
+    if (!chain.length) return null;
+    // The earliest open commits decide; a few suffice, since later changes mostly descend from them.
+    const firsts = [...new Set(open)].sort((a, b) => (index.get(a) ?? 0) - (index.get(b) ?? 0)).slice(0, 8);
+    const clear = async sha => { for (const first of firsts) if (first === sha || await git.isAncestor(first, sha)) return false; return true; };
+    let low = 0, high = chain.length - 1, found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (await clear(chain[middle])) { found = middle; low = middle + 1; } else high = middle - 1;
+    }
+    return found >= 0 ? chain[found] : null;
+  }
+  // Journal events of from..head, split at commits of the ancestry chain when the batch is too large. Each part ingests
+  // on its own; the cursor is not touched here (stable event row IDs make a repeat silent).
+  async events(actor, api, git, analyze, from, head, quiet) {
+    const batch = (a, b, limits) => analyze(a, b, { scope: { pages: false }, limits });
+    const whole = await batch(from, head, LIMITS);
+    if (!whole.tooLarge) return this.ingest(actor, api, { rows: whole.rows, notices: whole.notices, quiet });
+    let start = from, rest = [...whole.tooLarge.commits];
+    while (start !== head) {
       let budget = PART, part, to;
       for (;;) {
-        to = await this.splitPoint(git, from, rest, budget, head);
-        part = await batch(from, to, budget === 1 ? UNLIMITED : LIMITS);
+        to = await this.splitPoint(git, start, rest, budget, head);
+        part = await batch(start, to, budget === 1 ? UNLIMITED : LIMITS);
         if (!part.tooLarge) break;
         if (budget === 1) throw new Error("A commit is too large to analyze.");
         budget = Math.max(1, Math.floor(budget / 2));
       }
-      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, cursor: { head: to, at: this.clock() } });
-      const index = rest.indexOf(to); rest = index < 0 ? [] : rest.slice(index + 1); from = to;
+      await this.ingest(actor, api, { rows: part.rows, notices: part.notices, quiet });
+      const at = rest.indexOf(to); rest = at < 0 ? [] : rest.slice(at + 1); start = to;
     }
   }
   async splitPoint(git, from, rest, budget, head) {
@@ -10720,7 +12102,9 @@ class ActivityFeed {
   async fail(actor, api, error) {
     this.checked = "";
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
-    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0 };
+    this.status = { state: "unavailable", reason: String(error?.message || "Git activity failed.").slice(0, 300), actor, at: now, failures, since, freshUntil: this.status.freshUntil || 0, catchingUp: false };
+    // A failed run vouches for nothing: no page counts as held until the feed answers again.
+    this.memory.held = new Set();
     this.retryAt = now + BACKOFF[Math.min(failures, BACKOFF.length) - 1];
     if (failures !== 3 || this.disposed) return;
     try { await this.delivery.ingest(actor, { notices: [{ id: rowId(actor, "feed-unavailable", since), kind: "notice", reason: "feed-unavailable", at: now }] }, api); }

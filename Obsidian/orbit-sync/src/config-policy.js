@@ -8,6 +8,8 @@ const SCHEMA = 1;
 const SHARED_ROOT = "tools/obsidian";
 const SYNC_FILE = `${SHARED_ROOT}/sync.json`;
 const SHARED_PLUGINS = `${SHARED_ROOT}/plugins`;
+// The team layout (the maintainer's sidebars, layout-sync.js).
+const LAYOUT_FILE = `${SHARED_ROOT}/layout.json`;
 const DEFAULT_MAINTAINERS = Object.freeze(["yhyfhgs"]);
 // Files Obsidian reads at startup that hold team configuration. bookmarks.json (personal), graph.json and
 // workspace*.json (view state that changes with every click) stay on the device.
@@ -25,6 +27,7 @@ const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 function classify(path, configDir = ".obsidian") {
   if (typeof path !== "string" || !path) return null;
   if (path === SYNC_FILE) return { kind: "managed", file: "sync" };
+  if (path === LAYOUT_FILE) return { kind: "managed", file: "layout" };
   if (path.startsWith(`${SHARED_PLUGINS}/`)) {
     const name = path.slice(SHARED_PLUGINS.length + 1);
     return /^[^/]+\.json$/.test(name) && PLUGIN_ID.test(name.slice(0, -5)) ? { kind: "managed", file: "plugin", id: name.slice(0, -5) } : null;
@@ -228,6 +231,50 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// The managed block of the vault's .gitignore: named exceptions for the shared Obsidian files, so a plugin, theme or
+// snippet the maintainers turn on is shared without wildcards (devices on Obsidian Git commit every file that is not
+// ignored). It assumes the usual `.obsidian/*` rules above it and re-ignores everything else inside a named folder.
+// Deterministic: sorted, built from the shared lists, so two maintainer devices write the same text.
+const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
+const GITIGNORE_END = "# END Orbit Sync";
+// The Obsidian files the team shares as they are (decision D-20261022-5). hotkeys.json, backlink.json, switcher.json,
+// page-preview.json, daily-notes.json, canvas.json and note-composer.json stay personal: the block never names them.
+const GITIGNORE_CONFIG = Object.freeze(["app.json", "appearance.json", "community-plugins.json", "core-plugins.json", "types.json"]);
+const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
+function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
+  const dir = configDir, lines = [GITIGNORE_BEGIN];
+  for (const name of [...GITIGNORE_CONFIG].sort()) lines.push(`!${dir}/${name}`);
+  const ids = [...new Set(plugins)].filter(id => typeof id === "string" && PLUGIN_ID.test(id)).sort();
+  // Each folder line is followed by a re-ignore of its other contents, so the block stays safe in a vault without
+  // hand-written `.obsidian/*` rules.
+  if (ids.length) lines.push(`!${dir}/plugins/`, `${dir}/plugins/*`);
+  for (const id of ids) lines.push(`!${dir}/plugins/${id}/`, `${dir}/plugins/${id}/*`, ...PLUGIN_BUILD.map(file => `!${dir}/plugins/${id}/${file}`));
+  if (typeof theme === "string" && theme && !theme.startsWith(".") && !/[/\n]/.test(theme)) {
+    const name = ignoreName(theme);
+    lines.push(`!${dir}/themes/`, `${dir}/themes/*`, `${dir}/themes/*/*`, `!${dir}/themes/${name}/`, `${dir}/themes/${name}/*`, ...THEME_FILES.map(file => `!${dir}/themes/${name}/${file}`));
+  }
+  const names = [...new Set(snippets)].filter(name => typeof name === "string" && name && !name.startsWith(".") && !/[/\n]/.test(name)).sort();
+  if (names.length) lines.push(`!${dir}/snippets/`, `${dir}/snippets/*`, ...names.map(name => `!${dir}/snippets/${ignoreName(name)}.css`));
+  lines.push(GITIGNORE_END);
+  return lines.join("\n");
+}
+// { before, block, after } of a .gitignore text; block is "" when it has none.
+function splitGitignore(text) {
+  const value = String(text || ""), start = value.indexOf(GITIGNORE_BEGIN);
+  if (start < 0) return { before: value, block: "", after: "" };
+  const endAt = value.indexOf(GITIGNORE_END, start);
+  if (endAt < 0) return { before: value, block: "", after: "" };
+  const end = endAt + GITIGNORE_END.length;
+  return { before: value.slice(0, start), block: value.slice(start, end), after: value.slice(end) };
+}
+// The .gitignore text with the block replaced (or appended after one blank line).
+function withGitignoreBlock(text, block) {
+  const parts = splitGitignore(text);
+  if (parts.block) return `${parts.before}${block}${parts.after}`;
+  const base = parts.before.replace(/\n*$/, "");
+  return `${base}${base ? "\n\n" : ""}${block}\n`;
+}
+
 // Startup steps with {login} and {alias} resolved; steps that need an unknown value are dropped.
 function resolveStartup(steps, values) {
   const fill = text => text.replace(/\{(login|alias)\}/g, (match, key) => values[key] ?? "\u0000");
@@ -237,7 +284,8 @@ function resolveStartup(steps, values) {
 }
 
 module.exports = {
-  SCHEMA, SYNC_FILE, SHARED_PLUGINS, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  SCHEMA, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
+  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_CONFIG,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, unsafePaths, scrub, filterPaths,
   compareVersions, resolveStartup, clone,
 };
