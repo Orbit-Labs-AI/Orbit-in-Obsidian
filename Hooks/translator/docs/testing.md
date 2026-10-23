@@ -1,5 +1,79 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.7.1
+
+Local release verification: **2026-10-23**, macOS, Node **26.12.0**, Pi **1.4.0**
+and Claude Code CLI **2.1.309**. The installed CLI matches npm `latest` on that
+date. `npm run test:all` passed **1,353 Node tests**, generated shared-copy parity,
+plugin validation and **61 native Claude plugin tests**, with zero failures or
+skips. The focused Pi **1.3.0** UI suite passed **8 tests**, zero skips; its full
+suite was not rerun. Installer/JavaScript syntax, **31 release-policy tests**
+and whitespace checks passed. The release PR records the committed-candidate
+and post-merge policy gates and final archive verification.
+
+The Claude validator retains its non-gating missing-icon warning and marketplace
+installation advice; no marketplace acceptance is claimed. A read-only review
+identified that clone-based installs must migrate their source-local data before
+switching to an npm-layout package. Both upgrade guides now separate existing
+npm installs from clone installs and explicitly preserve custom config paths.
+Runtime identity with 0.7.0 was checked separately. LSP was syntax-only, not a
+strict project typecheck. Coverage was not remeasured. No paid model calls or
+personal history/configuration were used; physical-terminal input/painting,
+Linux, older minimum hosts and new desktop-app/engine acceptance remain unverified.
+
+The release preserves both the Pi dialog-stack regressions and the npm 12
+pack-report compatibility fix. Runtime translation code, preferences and cache
+contracts are unchanged. npm registry publication is not part of this release;
+the GitHub Release supplies the packed package for stable local installation.
+
+## Pi 1.4.0 compatibility verification (2026-10-22)
+
+Local verification: **2026-10-22**, macOS **27.2**, Node **26.12.0**, Pi
+**1.4.0**, Claude Code CLI **2.1.308**. This is a compatibility follow-up, not a
+release, version bump or installed-plugin update. The existing runtime adapter
+needs no Pi 1.4.0 patch or configuration migration. The release-time Pi 1.3.0
+and desktop-engine evidence remains in the separate 0.7.0 record below.
+
+From `Hooks/translator`:
+
+```sh
+export PI_SDK_PATH="$HOME/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/index.js"
+npm run test:all
+bash -n install.sh
+node --check test/pi-widget-integration.test.mjs
+```
+
+The final full run passed **1,353 Node tests, 0 failures, 0 skips**, generated
+shared-copy parity, plugin validation and **61 native Claude plugin tests**.
+Shell and JavaScript syntax checks passed. The validator still reports its
+non-gating missing-icon warning and marketplace-install advice; no directory
+publication or policy acceptance is claimed. One intermediate full run timed
+out in the existing Claude live-session hot-reload fixture. Its unchanged
+isolated rerun and the final full rerun passed; no timeout or assertion was
+relaxed, and no underlying timing fix is claimed.
+
+The TUI integration now calls the actual host `showExtensionCustom` implementation
+instead of reimplementing editor-slot restoration. Three new Pi 1.4.0 cases
+exercise the native dialog stack: dismissal restores a selector below Translator;
+tree navigation and SDK reload invalidate a hidden Translator panel without
+stealing focus from a selector above it. They check retained draft text,
+answerable dialogs and inert stale callbacks. These use an in-memory terminal,
+a synthetic editor/status sink and the real SDK lifecycle. The retained-UI SDK
+reload case does **not** simulate the full interactive `/reload`, which resets
+all extension UI before reloading the session.
+
+The focused `node --test test/pi-widget-integration.test.mjs` also passed with
+explicit SDK paths for **Pi 1.4.0 (11 tests)** and **Pi 1.3.0 (8 tests)**, with
+zero skips. The three stack-specific cases apply only to the host that implements
+stacking. Pi 1.3.0's full suite was not rerun for this follow-up.
+
+The full suite still checks real Pi loader/CLI/SDK input and output, private
+history integration via the actual terminal fixture, cancellation, queue delivery,
+resume/reload and official-example subagent processes. All model replies are
+synthetic localhost fixtures; no paid calls or personal prompt/configuration
+changes were used. This does not establish physical-terminal, Linux, hosted-model
+quality or new desktop-app GUI acceptance. Coverage was not remeasured.
+
 ## Verification record for 0.7.0
 
 Local release verification: **2026-10-18**, macOS **27.2**, Node **26.12.0**, Pi **1.3.0**,
@@ -620,7 +694,7 @@ exhaustively testing all external API / operating-system failures.
 ## Functional test matrix
 
 This matrix is a **behavior contract and test-location map**, not a separate
-verification result. The current results are in the 0.7.0 record above; earlier
+verification result. The current results are in the 0.7.1 record above; earlier
 version records remain historical. The new regression table above extends this
 baseline for host defaults, subagents, selections and tolerant output filtering.
 
@@ -714,9 +788,11 @@ instead of being silently accepted.
   Native components are exercised for model search, selection, focus/IME cursor,
   requested/effective thinking feedback, compact/default versus contextual-help
   layouts, CSI-u question marks, search selection stability, prompt mouse editing,
-  Unicode, theme changes, narrow widths and dismissal back to the editor without
-  draft mutation. The panel mounts in the production-style editor slot for raw
-  mouse/resize checks. Real tree navigation, reload and disk resume
+  Unicode, theme changes, narrow widths and dismissal without draft mutation.
+  The panel mounts through the host's actual custom-dialog implementation for raw
+  mouse/resize checks. Pi 1.4.0 cases preserve another native dialog below/above
+  Translator across dismissal or SDK lifecycle invalidation; full TUI reload's
+  own global UI reset is a separate host behavior. Real tree navigation, reload and disk resume
   restore branch settings; navigation closes the panel and rejects stale callbacks.
 - Branch state uses field patches over file defaults, including atomic model
   pairs and explicit null/null follow. Malformed persisted patches are ignored;

@@ -34,6 +34,8 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 
 You type in Chinese; your agent's model receives clear English. Answers stay in English for the model and, if you want, also appear in Chinese for you.
 
+[Release 0.7.1](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/translator-v0.7.1) verifies Pi **1.4.0** and Claude Code CLI **2.1.309** (npm latest checked on 2026-10-23), without changing the runtime or preferences. Its GitHub package is independent of npm registry publication; see the [verification and limits](Hooks/translator/docs/testing.md#verification-record-for-071).
+
 - **Translates before sending.** Chinese prose is translated in a separate, isolated request; English passes through untouched.
 - **Keeps contexts apart.** Your original text and any Chinese answers are display-only records that the model never reads.
 - **Protects code and data before translation.** Recognized code, math, links, filenames, paths and identifiers are excluded from language detection and masked before either translation direction. Literals are restored byte for byte; no post-translation language review or repair call blocks retained names.

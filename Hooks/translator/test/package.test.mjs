@@ -58,7 +58,9 @@ test("the installer refuses to link into the temporary npx cache", (t) => {
 });
 
 test("the npm package ships the runtime and documentation, never tests or personal data", () => {
-  const [packed] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" }));
+  const report = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" }));
+  // npm 11 and earlier print an array of packages; npm 12 prints an object keyed by package name.
+  const [packed] = Array.isArray(report) ? report : Object.values(report);
   const paths = packed.files.map((file) => file.path);
   for (const required of ["LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md", "package.json", "install.sh", "scripts/install.mjs", "cli.mjs",
     "control.mjs", "import-history.mjs", "config.example.json", "shared/core.mjs", "shared/features.mjs", "shared/history.mjs", "shared/literals.mjs", "shared/recall.mjs", "shared/file-update.mjs", "pi/index.ts", "pi/settings.mjs", "pi/widget.mjs", "scripts/sync-shared.mjs",
