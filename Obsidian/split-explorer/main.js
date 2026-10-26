@@ -25,7 +25,8 @@
  * Obsidian has no public API for filtering the file explorer. The plugin wraps five
  * methods of the core explorer view (getSortedFolderItems, onFileOpen, revealActiveFile,
  * revealInFolder, afterCreate), checked against Obsidian 1.14.4, and stays off when they
- * are missing. Closing the Agent section turns the split off: Files then lists
+ * are missing; a sixth, createAbstractFile, is wrapped when present so that a section's
+ * New note and New folder buttons create in the folder picked there. Closing the Agent section turns the split off: Files then lists
  * everything again. Obsidian also leaves files and folders whose names start with a dot
  * out of the vault. The plugin wraps the file system adapter's reconcileDeletion so that
  * they are indexed like any other file: all of them by default, listed in the Agent
@@ -143,7 +144,7 @@ const STRINGS = {
     undoLast: 'Undo the last section change',
     showHistory: 'Show the history of section changes',
     saveSplit: 'Save the current split',
-    empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them in this list moves them into the folder under the pointer.`,
+    empty: (property) => `Nothing here yet. Drop files or folders from the Human list on the Agent label, right-click one and choose “Move to Agent section”, or give a note the property ${property}: agent. Dropping them on a folder in this list moves them into that folder; dropping them on the empty area only changes their section.`,
     archiveMenu: 'Archive (keep the folder path)',
     archiveSuffix: 'archived',
     vaultRoot: 'the vault root',
@@ -152,7 +153,7 @@ const STRINGS = {
     notMoved: (list) => `Not moved, because an item with that name is already there or the target is inside it: ${list}`,
     keptFolders: (list) => `These folders stay, because they still hold files that Obsidian does not list: ${list}`,
     moveFailed: (path) => `Split Explorer couldn't move ${path}. The moves before it are in the history and can be undone.`,
-    busy: 'Split Explorer is still moving the previous items. Try again in a moment.',
+    sectionOnly: (n, section) => `Moved ${n} ${n === 1 ? 'item' : 'items'} to the ${section} section; ${n === 1 ? 'it stays' : 'they stay'} where ${n === 1 ? 'it is' : 'they are'} on disk.`,
     undoRefused: (list) => `Nothing was undone: ${list} changed since (moved, renamed, deleted or replaced), so moving the items back could overwrite or lose something.`,
     writeFailed: (path) => `Split Explorer couldn't update the properties of ${path}. Check that its front matter is valid YAML.`,
     unsupported: 'Split Explorer could not find the file explorer methods it needs in this version of Obsidian, so it stays off and Files is unchanged.',
@@ -364,7 +365,7 @@ const STRINGS = {
     undoLast: '撤销最近一次分区更改',
     showHistory: '查看分区更改历史',
     saveSplit: '保存当前分区',
-    empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖进这个列表时，项目会移到指针下方的文件夹中。`,
+    empty: (property) => `这里还没有内容。把人工列表中的文件或文件夹拖到“智能体”标签上，或者右键选择“移到智能体区”，也可以给笔记加上属性 ${property}: agent。拖到这个列表中的文件夹上时，项目会移进该文件夹；拖到空白处时只改变分区，不移动位置。`,
     archiveMenu: '归档（保留原目录结构）',
     archiveSuffix: '归档',
     vaultRoot: '仓库根目录',
@@ -373,7 +374,7 @@ const STRINGS = {
     notMoved: (list) => `以下项目没有移动，因为目标位置已有同名项目，或目标位于它的内部：${list}`,
     keptFolders: (list) => `以下文件夹保留，因为其中还有 Obsidian 不显示的文件：${list}`,
     moveFailed: (path) => `Split Explorer 无法移动 ${path}。在它之前完成的移动已记入历史，可以撤销。`,
-    busy: 'Split Explorer 还在移动上一批项目，请稍后再试。',
+    sectionOnly: (n, section) => `已把 ${n} 项移到${section}区，磁盘上的位置不变。`,
     undoRefused: (list) => `未撤销任何内容：${list} 此后被移动、重命名、删除或替换过，把项目移回原处可能覆盖或丢失内容。`,
     writeFailed: (path) => `Split Explorer 无法更新 ${path} 的属性，请检查它的文档属性是否为有效的 YAML。`,
     unsupported: 'Split Explorer 在当前版本的 Obsidian 中找不到所需的文件列表方法，因此保持关闭，文件列表不受影响。',
@@ -1051,6 +1052,66 @@ function movesOf(entries) {
     else if (Array.isArray(entry.changes)) moves.unshift(...entry.changes.filter((change) => change?.kind === 'path'));
   }
   return moves;
+}
+
+// The vault path a relative link `href` names from the folder `dir`, or null when it climbs above the vault root.
+function resolveLink(dir, href) {
+  const parts = dir ? dir.split('/') : [];
+  for (const name of href.split('/')) {
+    if (name === '..') { if (!parts.length) return null; parts.pop(); }
+    else if (name && name !== '.') parts.push(name);
+  }
+  return parts.length ? parts.join('/') : null;
+}
+
+// The relative link from the folder `dir` to the vault path `path`, as Obsidian writes relative links.
+function relativeLink(dir, path) {
+  const from = dir ? dir.split('/') : [], to = path.split('/');
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+  return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
+}
+
+// A note's text after it moved from `from` to `to`: each Markdown link or embed whose target resolved strictly relative
+// to the old folder, and no longer does from the new one, points at where that target is now. Obsidian rewrites links
+// to moved files, but not always a moved note's own links that it can still resolve by file name alone (GitHub and
+// strict checkers cannot). `exists(path)` says whether something is at a vault path now; `moved(path)` carries an old
+// path through the moves of the same change. Links that are fine, broken before, external, anchors, wikilinks and
+// links in code or front matter stay as written; the link keeps its <…> or %20 style.
+function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
+  const oldDir = parentOf(from), newDir = parentOf(to);
+  if (oldDir === newDir || typeof text !== 'string') return text;
+  const fix = (raw) => {
+    const angle = raw.startsWith('<') && raw.endsWith('>');
+    const href = angle ? raw.slice(1, -1) : raw;
+    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('/')) return raw;
+    const hash = href.indexOf('#');
+    const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
+    let path = part;
+    try { path = decodeURIComponent(part); } catch { /* keep it as written */ }
+    if (!path) return raw;
+    const now = resolveLink(newDir, path);
+    if (now && exists(now)) return raw;
+    const before = resolveLink(oldDir, path);
+    const target = before && moved(before);
+    if (!target || !exists(target)) return raw;
+    const link = relativeLink(newDir, target);
+    if (angle) return `<${link}${subpath}>`;
+    const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
+    return /[()<>\s]/.test(encoded) ? `<${link}${subpath}>` : `${encoded}${subpath}`;
+  };
+  const lines = text.split('\n');
+  let fence = null, front = lines[0] === '---';
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (front) { if (index > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false; continue; }
+    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+    if (fence) { if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null; continue; }
+    if (marker) { fence = marker; continue; }
+    lines[index] = line.replace(/(`+)[^`]*?\1|(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^)\s]+)/g,
+      (match, code, head, raw) => (code ? match : `${head}${fix(raw)}`));
+  }
+  return lines.join('\n');
 }
 
 // Today's date in the local time zone, as 2026-10-23.
@@ -1803,6 +1864,13 @@ class SplitExplorerPlugin extends Plugin {
     this.dragSection = null;             // the section a drag started in, until it ends
     this.ownMoves = new Set();           // moves this plugin is making: their rule lines follow in the same change
     this.dropping = false;               // a drop, undo or restore that moves items is running
+    this.moveQueue = Promise.resolve();  // drops, section moves, undos and restores run one after another
+    this.picked = new WeakMap();         // explorer view => { path, at }: the row last clicked in it
+    this.headerViews = new WeakSet();    // explorer views whose header buttons are watched
+    this.headerClick = null;             // the explorer view whose header button is being clicked
+    this.opened = null;                  // { path, at }: the file opened last
+    // For the other plugins: the section an item is listed in ('human' or 'agent', or null for a bad path).
+    this.api = Object.freeze({ version: 1, sectionOf: (path) => this.apiSection(path) });
 
     this.historyCache = null;            // the entries of every history file, newest first, until one changes
     this.historyExists = (await this.loadHistory()).length > 0;
@@ -1901,6 +1969,7 @@ class SplitExplorerPlugin extends Plugin {
     // A view that loaded before the patch still calls the original onFileOpen; calling it
     // again through the patch drops its hold on the other section's files.
     this.registerEvent(workspace.on('file-open', (file) => {
+      if (file) this.opened = { path: file.path, at: Date.now() };
       if (!this.splitActive) return;
       for (const view of this.explorerViews()) view.onFileOpen(file);
     }));
@@ -2072,7 +2141,10 @@ class SplitExplorerPlugin extends Plugin {
       container.removeClass('split-explorer-is-empty');
     }
     if (section === AGENT) this.watchIconic(view);
-    if (section) this.watchDrops(view);
+    if (section) {
+      this.watchDrops(view);
+      this.watchHeader(view);
+    }
   }
 
   undecorate(view) {
@@ -2130,9 +2202,11 @@ class SplitExplorerPlugin extends Plugin {
   // Drops of items dragged from either list are made here, so that each is one recorded change that can
   // be undone. Onto a folder row the items move into that folder, onto a file row into its folder, onto
   // the list's empty area to the vault root; dropped in the other list they also take that list's section,
-  // and dropped into the archive from outside it they keep their folder path there. Obsidian still runs
-  // the drag itself: the highlight on the folder under the pointer, opening a folder after a short hover,
-  // the label and drags that start anywhere else, such as search results or the system's file manager.
+  // and dropped into the archive from outside it they keep their folder path there. Dropped on the other
+  // list's empty area they only change section, as on its label: nothing there names a folder, and the vault
+  // root is never what someone sorting notes into Agent or Human means. Obsidian still runs the drag itself:
+  // the highlight on the folder under the pointer, opening a folder after a short hover, the label and drags
+  // that start anywhere else, such as search results, bookmarks, tabs or the system's file manager.
   watchDrops(view) {
     const container = this.containerOf(view);
     if (!container || this.dropContainers.has(container)) return;
@@ -2140,6 +2214,11 @@ class SplitExplorerPlugin extends Plugin {
     this.registerDomEvent(container, 'dragstart', () => {
       this.dragSection = this.viewSection(view);
     });
+    // The row clicked last is where "New folder" and "New note" of this section create their item.
+    this.registerDomEvent(container, 'click', (event) => {
+      const row = event.target instanceof Element ? event.target.closest('.nav-folder-title[data-path], .nav-file-title[data-path]') : null;
+      if (row && view.navFileContainerEl?.contains(row)) this.picked?.set(view, { path: row.dataset.path, at: Date.now() });
+    }, true);
     // Capturing runs before Obsidian's own drop handlers on the rows and the list.
     this.registerDomEvent(container, 'drop', (event) => {
       const section = this.viewSection(view);
@@ -2155,6 +2234,12 @@ class SplitExplorerPlugin extends Plugin {
       const target = isRoot(folder) ? '' : folder.path;
       const archive = this.isArchiveDrop(items, target);
       this.endDrag();
+      if (cross && !target) {
+        this.moveItems(items, section).then((entry) => {
+          if (entry) this.noticeUndo(T.sectionOnly(items.length, T.section[section]), entry);
+        });
+        return;
+      }
       // Items go exactly where they are dropped and stay in the list they were dropped in.
       this.dropItems(items, target, { section, archive, notify: cross || archive });
     }, true);
@@ -2233,6 +2318,49 @@ class SplitExplorerPlugin extends Plugin {
       if (section && file) plugin.assignCreated(file, section);
       return original.call(this, file, newLeaf);
     }));
+    // The header's "New folder" always creates at the vault root, and "New note" where the settings say; from a
+    // section they create in the folder picked there last instead. The buttons are bound when a view is built,
+    // possibly before this patch, so the click is noted on its way down (watchHeader) and the item's folder is
+    // changed here. Optional: without this method Obsidian decides.
+    if (typeof proto.createAbstractFile !== 'function') return;
+    this.register(wrapMethod(proto, 'createAbstractFile', (original) => function (kind, parent, ...rest) {
+      if (plugin.headerClick === this && (kind === 'folder' || kind === 'file')) parent = plugin.newItemParent(this, kind) ?? parent;
+      return original.call(this, kind, parent, ...rest);
+    }));
+  }
+
+  // Notes a click on a header button of an explorer view until the click has been handled.
+  watchHeader(view) {
+    const el = view.containerEl;
+    this.headerViews = this.headerViews ?? new WeakSet();
+    if (!el || this.headerViews.has(el)) return;
+    this.headerViews.add(el);
+    this.registerDomEvent(el, 'click', (event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.nav-header .nav-action-button')) return;
+      this.headerClick = view;
+      window.setTimeout(() => { if (this.headerClick === view) this.headerClick = null; }, 0);
+    }, true);
+  }
+
+  // The folder that "New folder" or "New note" in a section creates in: the folder of the row clicked last in that
+  // section, unless a file opened since is the active one; for a folder, else the active file's folder when that
+  // file is listed in the section. Null leaves the choice to Obsidian (its default location for new notes).
+  newItemParent(view, kind) {
+    const section = this.splitActive ? this.viewSection(view) : null;
+    if (!section) return null;
+    const folderOf = (path) => {
+      const item = path === undefined ? null : this.vaultItem(path);
+      const folder = item instanceof TFolder ? item : item?.parent;
+      return folder && (isRoot(folder) || this.classifier.shows(folder, section)) ? folder : null;
+    };
+    const picked = this.picked?.get(view), opened = this.opened;
+    const active = this.app.workspace.getActiveFile();
+    const listed = active && this.classifier.sectionOf(active) === section ? active : null;
+    if (picked && !(opened && listed && opened.at > picked.at && opened.path === listed.path)) {
+      const folder = folderOf(picked.path);
+      if (folder) return folder;
+    }
+    return kind === 'folder' && listed ? listed.parent ?? null : null;
   }
 
   // "Reveal file in navigation", breadcrumbs and bookmarks go through the core plugin,
@@ -2478,7 +2606,23 @@ class SplitExplorerPlugin extends Plugin {
     }
     this.saveRuleChanges(change, rules);
     await Promise.all(writes);
-    await this.endChange(change, { type, section, items: moved });
+    return this.endChange(change, { type, section, items: moved });
+  }
+
+  // Runs drops, undos and restores one after another, so that a drop made while the previous one is still
+  // moving waits for it instead of being refused, and each keeps its own history entry. Section changes by
+  // property or rule (moveItems) need no turn: each captures its own starting point at once.
+  exclusive(task) {
+    const run = (this.moveQueue ?? Promise.resolve()).then(async () => {
+      this.dropping = true;
+      try {
+        return await task();
+      } finally {
+        this.dropping = false;
+      }
+    });
+    this.moveQueue = run.catch(() => {});
+    return run;
   }
 
   // Sets the line for an item, noting in `rules` which rules changed.
@@ -3073,9 +3217,7 @@ class SplitExplorerPlugin extends Plugin {
   // then the moves back, then the rules. A plan whose moves no longer fit the vault is refused whole.
   async applyPlan(plan, entry) {
     if (plan.blocked) { new Notice(T.historyBlocked); return false; }
-    if (this.dropping) { new Notice(T.busy); return false; }
-    this.dropping = true;
-    try {
+    return this.exclusive(async () => {
       await this.vaultWrite;
       await this.loadVaultRules();
       const current = this.currentState();
@@ -3105,12 +3247,11 @@ class SplitExplorerPlugin extends Plugin {
       if (plan.ops?.length) {
         const { kept } = await this.applyOps(plan.ops, change);
         if (kept.length) new Notice(T.keptFolders(formatList(kept, 5)), 8e3);
+        await this.relinkMoves(change.paths);
       }
       const recorded = await this.endChange(change, entry);
       return !change.failed && (this.settings.history ? Boolean(recorded) : true);
-    } finally {
-      this.dropping = false;
-    }
+    });
   }
 
   /* ----- Moving on disk ----- */
@@ -3141,14 +3282,8 @@ class SplitExplorerPlugin extends Plugin {
   // `archive`, items from outside the archive go to their own folder path inside it (see planDrop). With
   // `section`, every moved item then belongs to that section: its own property or rule line is set or
   // removed when where it now is would put it elsewhere. The whole drop is one entry in the history.
-  async dropItems(items, target, { section = null, archive = false, notify = false } = {}) {
-    if (this.dropping) { new Notice(T.busy); return null; }
-    this.dropping = true;
-    try {
-      return await this.runDrop(items, target, { section, archive, notify });
-    } finally {
-      this.dropping = false;
-    }
+  dropItems(items, target, { section = null, archive = false, notify = false } = {}) {
+    return this.exclusive(() => this.runDrop(items, target, { section, archive, notify }));
   }
 
   async runDrop(items, target, { section, archive, notify }) {
@@ -3169,6 +3304,7 @@ class SplitExplorerPlugin extends Plugin {
     const change = this.beginChange();
     change.pathsFirst = true;
     const { kept } = await this.applyOps(plan.ops, change);
+    await this.relinkMoves(change.paths);
     const rules = this.followMoves(change.paths);
     this.classifier.invalidate();
     this.pruneLines(change.paths, rules);
@@ -3182,6 +3318,21 @@ class SplitExplorerPlugin extends Plugin {
         if (isNote(file)) writes.push(this.moveNote(file, section, change));
         else this.moveByRule(file, section, rules);
       }
+    }
+    // A moved note keeps its section property only where its new place would list it elsewhere: one that only
+    // repeats what its folder or rules already give goes, also inside moved folders.
+    const notes = new Set();
+    for (const { file } of placed) {
+      if (isNote(file)) notes.add(file);
+      else if (file instanceof TFolder && change.paths.some((op) => op.kind === 'path' && op.to === file.path)) {
+        const walk = (folder) => folder.children.forEach((child) => (child instanceof TFolder ? walk(child) : isNote(child) && notes.add(child)));
+        walk(file);
+      }
+    }
+    for (const file of notes) {
+      if (this.writes.has(file) || this.classifier.pending.has(file)) continue;
+      const own = this.classifier.propertySection(file);
+      if (own && this.classifier.inheritedSection(file) === own) writes.push(this.moveNote(file, own, change));
     }
     this.saveRuleChanges(change, rules);
     await Promise.all(writes);
@@ -3291,6 +3442,58 @@ class SplitExplorerPlugin extends Plugin {
       if (error?.code !== 'ENOTEMPTY' && error?.code !== 'EEXIST') console.error('Split Explorer: could not remove', path, error);
       return false;
     }
+  }
+
+  // After moves, the moved notes' own relative links that no longer resolve from their new folder point at their
+  // targets again (see relinkMoved). The rewrite is part of the move and is not recorded; undoing the move moves
+  // the note back and repairs its links the same way.
+  async relinkMoves(paths = []) {
+    const moves = paths.filter((op) => op.kind === 'path');
+    if (moves.length === 0) return;
+    const forward = (path) => moves.reduce((current, op) => renamedPath(current, op.from, op.to), path);
+    const notes = new Map();   // the note's path now => its path before the moves
+    for (const op of moves) {
+      const now = forward(op.to), item = this.vaultItem(now);
+      const add = (file) => {
+        if (!isNote(file) || notes.has(file.path)) return;
+        const traced = traceOps(moves, file.path);
+        if (traced.path) notes.set(file.path, traced.path);
+      };
+      if (item instanceof TFolder) {
+        const walk = (folder) => folder.children.forEach((child) => (child instanceof TFolder ? walk(child) : add(child)));
+        walk(item);
+      } else if (item) add(item);
+    }
+    const exists = (path) => this.kindAt(path) !== null;
+    for (const [path, before] of notes) {
+      const file = this.vaultItem(path);
+      if (!(file instanceof TFile) || parentOf(path) === parentOf(before)) continue;
+      try {
+        await this.app.vault.process(file, (text) => relinkMoved(text, before, path, { exists, moved: forward }));
+      } catch (error) {
+        console.error('Split Explorer: could not update the links of', path, error);
+      }
+    }
+  }
+
+  // The section that `path` is listed in, for the other plugins: an item's own, or for a path not in the vault yet,
+  // the one its rules or nearest folder give it. Null for a path that is not a vault path.
+  apiSection(path) {
+    if (typeof path !== 'string') return null;
+    const clean = path.replace(/^\/+|\/+$/g, '');
+    if (!clean) return HUMAN;
+    if (!safeVaultPath(clean)) return null;
+    const item = this.vaultItem(clean);
+    if (item) return this.classifier.sectionOf(item);
+    const own = ruleSection(this.classifier.rules, { path: clean, name: clean.split('/').pop(), folder: false });
+    if (own) return own;
+    let folder = parentOf(clean);
+    while (folder && !(this.vaultItem(folder) instanceof TFolder)) {
+      const rule = ruleSection(this.classifier.rules, { path: folder, name: folder.split('/').pop(), folder: true });
+      if (rule) return rule;
+      folder = parentOf(folder);
+    }
+    return folder ? this.classifier.sectionOf(this.vaultItem(folder)) : (this.hiddenDefaultSection(clean) ?? HUMAN);
   }
 
   // Rule lines follow the moves a change made, as they follow renames made in Obsidian, so that no line
