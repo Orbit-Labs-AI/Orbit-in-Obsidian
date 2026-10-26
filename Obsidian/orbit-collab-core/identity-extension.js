@@ -331,7 +331,21 @@ class IdentityExtension {
       if (await adapter.exists(".git/index.lock")) { if (current()) { retry = true; this.schedule(file); } return; }
       if (!await untracked(adapter.getBasePath(), path) || !current()) return;
       const raw = await this.app.vault.read(file); const fm = splitFrontmatter(raw, parseYaml).properties;
-      if (!hasAttribution(fm) && !managedKind(fm)) {
+      // Agent-section files carry dates only (kind agent-file): no people.
+      const agent = this.sectionOf(path) === "agent";
+      if (agent) {
+        if (!managedKind(fm) && !drawing(path, fm) && (!has(fm, "added") || !has(fm, "updated")) && current()) {
+          this.plugin.workspaceService.assertWrite();
+          await this.app.fileManager.processFrontMatter(file, properties => {
+            if (!current()) throw new Error(t("The created note or identity changed before attribution."));
+            if (managedKind(properties)) return;
+            const date = localDate();
+            if (!properties.added) properties.added = date;
+            if (!properties.updated) properties.updated = date;
+            props.reorder(properties);
+          });
+        }
+      } else if (!hasAttribution(fm) && !managedKind(fm)) {
         if (!current()) return;
         this.plugin.workspaceService.assertWrite(); let after = null;
         await this.app.fileManager.processFrontMatter(file, properties => {
@@ -362,6 +376,8 @@ class IdentityExtension {
       const adapter = this.app.vault.adapter, base = adapter.getBasePath?.();
       if (!base || await adapter.exists(".git/index.lock") || !await untracked(base, path) || !this.creationTarget(path, intent.actor)) return data;
       const date = localDate(), actor = intent.actor;
+      // Agent-section files carry dates only (kind agent-file); Human notes also name their creator.
+      if (this.sectionOf(path) === "agent") { intent.injected = { agent: true }; return `---\n${yamlOf({ added: date, updated: date })}---\n${data}`; }
       intent.injected = { Author: [actor], orbit_owner: actor };
       return `---\n${yamlOf(props.ordered({ added: date, updated: date, Author: [actor], orbit_owner: actor }))}---\n${data}`;
     } catch { return data; } // The delayed path still attributes the note.
@@ -382,7 +398,7 @@ class IdentityExtension {
   async created(file, intent) {
     const path = file.path;
     this.clearIntent(path); this.known.add(path); await this.saveBaseline();
-    await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor: intent.actor, path, after: intent.injected });
+    if (!intent.injected.agent) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor: intent.actor, path, after: intent.injected });
     this.plugin.setIssue?.("attribution", null);
   }
   // Split Explorer's section of a note; Human when Split Explorer is absent.
