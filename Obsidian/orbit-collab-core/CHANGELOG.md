@@ -2,6 +2,17 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.4 — 2026-10-26
+Round 6 ("Bug Fix 3"): authors follow edits, document properties follow one standard model, links follow renamed notes, comments keep exactly their passage, and repeated notifications fold into one.
+
+- **Document properties (new `properties.js`).** One model for the whole suite: the standard property order, the Obsidian property types, the properties each kind of note carries (human note, agent page, member board page, agent file) and the legacy fields it folds into the standard ones. Every Orbit writer of front matter keeps the standard order, and Identity serves the model as `api.properties`.
+- **Renamed documents (new `path-moves.js`).** Where documents went, derived from Git rename detection and this session's renames (folders included), without writing anything to the vault. Identity serves it as `api.moves` (`resolve`, `history`, `list`) and fires `orbit-moves:changed`; `GitHistory.renames(base, head)` lists Git's renames. A note that was renamed and then moved with its folder is found too.
+- **Contributors.** `documentPermission` follows the note's document policy (the team by default), so anyone who may edit a note may change its authors. `identity-extension.js` adds the editor to `Author` after edits, writes a new note's properties into its created text, and adds `setAuthors` and `normalizeDocument`; the review service writes in the standard order too.
+- **Relations follow moves.** The workspace returns task links and source notes at their current paths, repairs member task notes on the device that moved a note, regenerates subtasks' parent lines after a title change and writes front matter in the standard order. Observation history ignores the generated meta line and compares related documents at their current paths, so a move is no change. Decision histories and review trajectories (`trajectory.js`) list page moves.
+- **Comments keep their passage.** `comment-anchor.js` keeps text added at a passage's edges out in every content-based recovery. A new `selected` position hint (`anchor-hints.js`) stores a range that a member chose, and `comments.js` follows renamed notes and adds `changeRange` and `canChangeRange`.
+- **Calmer activity.** `activity.js` ignores hunks that only change link destinations (what Obsidian rewrites when a page moves), counts only real body changes for bulk summaries, writes one mention row per sender and page per change, and groups comments on a document per document. `notifications.js` folds unread rows of one group for up to 24 hours, with one banner.
+- **Front matter merges.** Orbit Sync's merge takes its set and latest-date keys from the property model, so contributor lists and update dates changed on two devices merge without a conflict.
+
 ## 0.0.3 — 2026-10-23
 Round 5 ("Bug Fix 2"): one GitHub account sees the same Orbit state on every device, the team shares one configuration, edits are announced once they are finished, and Split Explorer joins the suite.
 

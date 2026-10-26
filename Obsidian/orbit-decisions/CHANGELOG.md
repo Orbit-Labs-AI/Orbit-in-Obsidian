@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.4 — 2026-10-26
+Round 6 ("Bug Fix 3"): page links follow moved pages.
+
+### Fixed
+
+- A decision's page links follow renamed and moved pages: they are shown and opened at the new place, and the owner's next edit stores the new path (decision format 2). Agent output (`decision.get`, `decision.query`) lists the current paths, and `decision.link` removes a link by its old or its new path.
+- The decision history and review trajectories list page moves ("Related document “A” moved to “B”").
+
 ## 0.0.3 — 2026-10-23
 
 ### Changed

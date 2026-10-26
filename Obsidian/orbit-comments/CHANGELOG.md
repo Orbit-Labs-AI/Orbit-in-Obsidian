@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.3 — 2026-10-26
+Round 6 ("Bug Fix 3"): comments keep exactly their passage, follow renamed notes and can be given a new range.
+
+- **Edge text stays out.** Text you type right before or after a commented passage no longer becomes part of the comment, also after saving, in Reading view, on other devices and after reloads. Edits inside the passage still belong to it.
+- **Comments follow renamed notes.** Comments follow notes that were renamed or moved (also whole folders), on every device and after restarts, instead of losing their place. Older resolved threads written under a note's earlier name stay available.
+- **New: Change range.** Open a thread (click its underline, its note in the margin, or **Show in the document** from the Board), click **Change range**, select the new text and click **Use as the new range**. While a thread is open, the selection pill also offers **Change range**. Anyone who may edit the note can do it; nobody is notified. Builds before 0.0.3 keep showing the previous range of a thread that another member moved this way until they update.
+- A lost thread can now be given a new passage by anyone who may edit the note, not only by its author (**Change range** replaces **Reattach**).
+
 ## 0.0.2 — 2026-10-23
 - **Team settings apply live.** Where Orbit Sync shares Comments' settings, a change from the maintainers applies at once (margin, folding, width, resolved threads) and refreshes an open settings tab, without reloading the plugin (`onExternalSettingsChange`).
 - **The settings tab shows team-managed settings.** On a member's device it says **Team settings · managed by @…** and disables the shared controls; it updates when Orbit Sync's policy or the device's role changes. The note below the settings now says that the maintainers' values apply where Orbit Sync shares them, instead of asking to keep the file out of sync.

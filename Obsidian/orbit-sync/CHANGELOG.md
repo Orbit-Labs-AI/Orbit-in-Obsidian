@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.3 — 2026-10-26
+Round 6 ("Bug Fix 3"): the editing pill lines up with the header, and simultaneous property changes merge.
+
+- **Fix:** The "@member is editing" pill in a note's header now lines up with the header's buttons. It shows the member's alias, as the status bar does (the GitHub login is in its tooltip), and, in narrow panes, shrinks before the note title does, down to its dot.
+- **Fix:** When two members change the same note's properties at the same time, for example both added to `Author` or both bumping `updated`, the changes now merge (contributors combined, the later date kept) instead of creating a sync conflict. `Agent`, `orbit_editors` and `sources` merge as lists too, and a property only the other side added keeps its place in the standard order.
+
 ## 0.0.2 — 2026-10-23
 - **Editing sessions and presence:** commits name the live editing session per note and heading (`Orbit-Editing` trailers); other members see "@x 正在编辑「heading」" in the status bar and a pill on the open note. `api.presence(path)`.
 - **Fewer conflicts without more latency:** notes in front that others are changing fetch every 3 s; `Agent/collaboration/index/**` and `members.json` merge silently (newer side); a conflict between two devices of one account says so.

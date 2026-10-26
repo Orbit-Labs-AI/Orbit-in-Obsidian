@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.4 — 2026-10-26
+第 6 轮（“Bug Fix 3”）：作者随编辑更新，文档属性遵循统一的标准模型，链接跟随改名的笔记，评论只保留它原本的那段文字，重复的通知合并为一条。
+
+- **文档属性（新增 `properties.js`）。** 整个套件共用一个模型：属性的标准顺序、Obsidian 属性类型、每类笔记（人工笔记、Agent 页面、成员看板页面、智能体文件）应带的属性，以及并入标准字段的遗留字段。Orbit 每处写入 front matter 时都保持标准顺序，Identity 以 `api.properties` 提供这个模型。
+- **改名的文档（新增 `path-moves.js`）。** 根据 Git 的改名检测和本次会话中的改名（包括文件夹）推导文档去了哪里，不向仓库写入任何内容。Identity 以 `api.moves`（`resolve`、`history`、`list`）提供它，并触发 `orbit-moves:changed`；`GitHistory.renames(base, head)` 列出 Git 记录的改名。先改名、再随文件夹移动的笔记也能找到。
+- **贡献者。** `documentPermission` 改为遵循笔记的文档策略（默认整个团队），所以任何可以编辑笔记的人都能修改它的作者。`identity-extension.js` 在编辑后把编辑者加入 `Author`，把新笔记的属性直接写进创建的文本，并新增 `setAuthors` 和 `normalizeDocument`；审阅服务也按标准顺序写入。
+- **关联跟随移动。** 工作区按当前路径返回任务的关联文档和来源文档，在执行移动的设备上修复成员任务笔记，在标题修改后重新生成子任务的父任务行，并按标准顺序写入 front matter。观察历史忽略自动生成的信息行，并按当前路径比较关联文档，所以移动不算改动。决策历史和审阅轨迹（`trajectory.js`）会列出页面移动。
+- **评论保留原文。** `comment-anchor.js` 在每一种按内容找回位置的情况下，都把加在被评论文字边缘的文字排除在外。新的 `selected` 位置提示（`anchor-hints.js`）保存成员选定的范围；`comments.js` 跟随改名的笔记，并新增 `changeRange` 和 `canChangeRange`。
+- **更安静的动态。** `activity.js` 忽略只改链接目标的改动（也就是页面移动时 Obsidian 自动改写的内容），批量汇总只统计真正的正文修改，一次修改中每位发送者在每个页面只生成一条提及，并把对同一文档的评论归为一组。`notifications.js` 把同一组中尚未阅读的条目在 24 小时内合并，只弹一次横幅。
+- **front matter 合并。** Orbit Sync 的合并从属性模型中取得按集合合并和取较晚日期的字段，因此两台设备上修改的贡献者列表和更新日期会直接合并，不产生冲突。
+
 ## 0.0.3 — 2026-10-23
 第 5 轮（“Bug Fix 2”）：同一 GitHub 账号在每台设备上看到相同的 Orbit 状态，团队共用一套配置，编辑完成后才通知，Split Explorer 加入套件。
 
