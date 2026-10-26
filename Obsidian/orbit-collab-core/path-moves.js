@@ -8,6 +8,9 @@ const { GitHistory, gitBinary, watchHead } = require("./git-history");
 const { hiddenPath } = require("./markdown");
 
 const MAX_STEPS = 64;
+// Moves are ordered by `seq`, never by `at` (each member's own author clock, which may be minutes off): Git moves in
+// Git's topological order, a session move after every Git move known when it happened, session moves in event order.
+const SESSION_SLOTS = 1e6;
 const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
 
 class PathMoves {
@@ -15,6 +18,7 @@ class PathMoves {
   constructor({ app, actor = () => null, onChange = () => {}, git = null } = {}) {
     this.app = app; this.actor = actor; this.onChange = onChange; this.git = git;
     this.moves = []; this.keys = new Set(); this.head = null; this.disposed = false; this.running = null; this.again = false;
+    this.gitCount = 0; this.sessionCount = 0;
   }
   async start() {
     const root = this.app?.vault?.adapter?.getBasePath?.();
@@ -30,6 +34,7 @@ class PathMoves {
   add(move) {
     const key = `${move.from}\0${move.to}\0${move.sha || ""}`, sessionKey = `${move.from}\0${move.to}\0`;
     if (this.keys.has(key) || (move.sha && this.keys.has(sessionKey) && this.moves.some(item => !item.sha && item.from === move.from && item.to === move.to && Math.abs(item.at - move.at) < 6 * 3600000))) return false;
+    move.seq = move.sha ? ++this.gitCount * SESSION_SLOTS : this.gitCount * SESSION_SLOTS + (++this.sessionCount % SESSION_SLOTS || 1);
     this.keys.add(key); this.moves.push(move); return true;
   }
   noteRename(from, to, folder = false) {
@@ -50,8 +55,11 @@ class PathMoves {
           const head = await this.git.head();
           if (!head || head === this.head) continue;
           const base = this.head && await this.git.isAncestor(this.head, head) ? this.head : null;
-          if (!base) { this.moves = this.moves.filter(move => !move.sha); this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); }
+          const session = base ? null : this.moves.filter(move => !move.sha).sort((a, b) => a.seq - b.seq);
+          if (!base) { this.moves = [...session]; this.keys = new Set(this.moves.map(move => `${move.from}\0${move.to}\0`)); this.gitCount = 0; }
           for (const move of await this.git.renames(base, head)) added = this.add(move) || added;
+          // After a full read, this session's moves come after the history they happened on, in their order.
+          if (session) session.forEach((move, index) => { move.seq = this.gitCount * SESSION_SLOTS + index + 1; });
           this.head = head;
         } catch { break; /* Moves stay as they were; the next head change retries. */ }
       } while (this.again && !this.disposed);
@@ -61,12 +69,12 @@ class PathMoves {
     return this.running;
   }
   exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
-  // The moves that took the document at `path` away, each with the path it went to: after `since` (ms) when given, the
-  // earliest first (a reference written then follows the next move), else the latest first (the path's most recent
-  // document). A folder move carries every path below it.
-  departures(path, since = null) {
+  // The moves that took the document at `path` away, each with the path it went to. `after` is a sequence number: the
+  // moves after it, earliest first (the next step of a chain); without it, the latest first (the path's most recent
+  // document). `since` (ms, the caller's clock) only filters the first step. A folder move carries every path below it.
+  departures(path, { after = null, since = null } = {}) {
     return this.moves.filter(move => move.from === path || (move.folder && within(path, move.from)))
-      .filter(move => since === null || move.at >= since).sort((a, b) => since === null ? b.at - a.at : a.at - b.at)
+      .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
       .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
   }
   // Where the document that was at `path` lives now: `path` itself while it exists, else the end of its chain of moves
@@ -79,33 +87,34 @@ class PathMoves {
     const seen = new Set([path]);
     const follow = (current, after, depth) => {
       if (depth >= MAX_STEPS) return null;
-      for (const move of this.departures(current, after)) {
+      for (const move of this.departures(current, depth ? { after } : { since })) {
         if (seen.has(move.target)) continue;
         if (this.exists(move.target)) return move.target;
         seen.add(move.target);
-        const found = follow(move.target, move.at, depth + 1);
+        const found = follow(move.target, move.seq, depth + 1);
         if (found) return found;
       }
       return null;
     };
-    return follow(path, since, 0);
+    return follow(path, null, 0);
   }
   // The moves that brought a document to `path`, oldest first: [{ from, to, at, login, sha }] (sha null for this session).
   history(path) {
     const chain = [], seen = new Set();
-    let current = path;
+    let current = path, before = Infinity;
     for (let step = 0; step < MAX_STEPS && typeof current === "string" && !seen.has(current); step++) {
       seen.add(current);
-      const move = this.moves.filter(item => item.to === current || (item.folder && within(current, item.to))).sort((a, b) => b.at - a.at)[0];
+      const move = this.moves.filter(item => item.seq < before && (item.to === current || (item.folder && within(current, item.to)))).sort((a, b) => b.seq - a.seq)[0];
       if (!move) break;
+      before = move.seq;
       const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
       chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
       current = from;
     }
     return chain;
   }
-  // Every known move, oldest first (copies).
-  list() { return this.moves.slice().sort((a, b) => a.at - b.at).map(move => ({ ...move })); }
+  // Every known move in sequence order (Git topological order, then this session), as copies.
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
   dispose() {
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
     if (this.ref) this.app?.vault?.offref?.(this.ref);
