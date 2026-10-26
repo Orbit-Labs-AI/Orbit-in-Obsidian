@@ -6,7 +6,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 Round 6 ("Bug Fix 3"): no more duplicate notifications and activity rows.
 
 - **Moves are silent.** Moving or renaming notes no longer notifies anyone: page moves and the link updates Obsidian makes in other notes are not edits. Changes to properties only (such as the automatic author and update-date entries) and comments following their text stay silent as before. A move of many notes no longer turns a real edit in the same commit into a "changed N pages" summary.
-- **One entry per person and page.** A person's later changes to the same page join the unread entry (for up to a day, with one banner) instead of adding new entries; once you read it, the next change starts a new one. Comments by one person on one document fold the same way.
+- **One entry per person and page.** A person's later changes to the same page join the unread entry (for up to a day, with one banner) instead of adding new entries; once you read it, the next change starts a new one. Comments by one person on one document fold the same way. Mentions, decision requests, comment mentions and assignments never join such an entry: they keep their own entry and banner.
 - **One entry per change.** Several mentions of you in one change are one entry, and repeated agent review notices for a page fold into one.
 - **Moved pages open at their new place.** A notification about a page that moved opens it at its new place instead of saying it is no longer available.
 

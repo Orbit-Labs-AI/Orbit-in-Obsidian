@@ -7,14 +7,14 @@ Round 6 ("Bug Fix 3"): authors follow edits and can be chosen by everyone who ma
 
 ### Added
 
-- **Normalize document properties** (command, and the agent request `document.normalize`): cleans a note's legacy fields, fills what can be known (`updated` from `added`) and puts its properties in the standard order. A notice says what is still missing; it never guesses dates or people.
+- **Normalize document properties** (command, and the agent request `document.normalize`): cleans a note's legacy fields (old author fields join Author; an `approved` status goes), fills what can be known (`updated` from `added`) and puts its properties in the standard order. A notice says what is still missing; it never guesses dates or people, and drawings are left alone.
 - `api.properties` (the document property model) and `api.moves` (where renamed and moved documents went, with the event `orbit-moves:changed`) for the other Orbit plugins. The agent request `document.authors` adds, removes or sets a note's authors.
 
 ### Changed
 
 - Anyone who may edit a note can now add and remove its authors in the Properties row: × on a chip removes one, + opens a multi-select member picker. Before, only the note's owner could add authors, and nobody could remove one.
-- Editing a note's text in the Human section adds you to its authors and sets its update date to today, three seconds after you stop, silently and without interrupting your typing (no cursor jump, nothing in the undo history, no notification).
-- A new note shows its properties (added, updated, Author, owner) at once, in the standard order; notes created in the Agent section get only the dates.
+- Editing a note's text in the Human section adds you to its authors and sets its update date to today, three seconds after you stop, silently and without interrupting your typing (no cursor jump, nothing in the undo history, no notification). It waits while you edit the note's properties.
+- A new note shows its properties (added, updated, Author, owner) at once, in the standard order; notes created in the Agent section get only the dates, and notes created from a Templater template keep their author.
 - Orbit writes properties in the standard order everywhere. The setting **Automatically attribute locally created notes** is now **Automatically record document authors** and also covers edits.
 
 ## 0.0.3 — 2026-10-23

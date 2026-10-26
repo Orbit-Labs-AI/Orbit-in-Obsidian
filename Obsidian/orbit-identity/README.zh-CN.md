@@ -68,7 +68,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 | **创建带署名的 Markdown 笔记**（`Create attributed Markdown note`） | 打开**新建带署名的笔记**：**标题**、**文件夹**（允许的现有文件夹，带建议；留空表示仓库根目录）和**作者**（你本人，以及用**添加**加入的人）。只有文件夹存在且其中没有同名笔记时，才创建 `<folder>/<title>.md`，写入创建者的 `Author` 和 `orbit_owner`，然后添加所选的共同作者。 |
 | **查看我的提醒**（`Show my reminders`） | 打开当前操作者的本地收件箱；打开相关项或在本机确认提醒。启用 Orbit Notify 后改为打开 Notify 的收件箱。 |
 | **设置文档优先级与权限**（`Set document priority and permission`） | 针对当前笔记打开**文档优先级与权限**：有编辑权限的人可设置优先级，只有所有者可设置权限和编辑者。文件菜单和编辑器菜单中的**设置优先级与权限**以及状态栏标记也能打开它。 |
-| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段（`orbit_author`、`author`、`authors`、`reviewed_by`、`reviewed_at`、`review_basis`、已通过页面的 `status`、`people/<login>` 标签）并入标准字段，用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。 |
+| **规范文档属性**（`Normalize document properties`） | 针对当前笔记：把遗留字段并入标准字段（`orbit_author`、`author`、`authors` 中的有效登录名并入 `Author`；移除 `reviewed_by`、`reviewed_at`、`review_basis`、`status: approved` 和 `people/<login>` 标签），用 `added` 补上 `updated`（Agent 页面另补 `Author: []`），并按统一顺序排列属性。通知会说明是否有改动，并列出仍缺少的必需属性；绝不猜测日期或人员。Excalidraw 绘图保持不变；Split Explorer 仍在加载时会提示稍后再试。 |
 
 ## 人员与笔记署名
 
@@ -88,7 +88,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 
 创建意图绑定**实际创建的 `TFile` 和创建时捕获的操作者**，而不只是路径。只有同一文件对象重命名到允许路径时才转移意图，删除或替换文件时清除。署名前操作者仍须匹配。外部导入复用路径时，不能继承旧文件的创建意图或署名。
 
-人类分区中符合条件的新笔记会获得 `added`、`updated`、`Author: [<actor>]` 和 `orbit_owner`（只补缺失的项；日期取本地日历），按这个顺序排列。新笔记的文本没有 front matter、且创建时没有 Templater 模板填充它时，这些属性直接写进创建的文本，笔记一出现就能看到；否则在 1.5 秒后补上。在智能体分区（Split Explorer 的分区）新建的笔记只获得 `added` 和 `updated`，绝不写入 `Author` 或 `orbit_owner`。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
+人类分区中符合条件的新笔记会获得 `added`、`updated`、`Author: [<actor>]` 和 `orbit_owner`（只补缺失的项；日期取本地日历），按这个顺序排列。新笔记的文本没有 front matter、且创建时没有 Templater 模板填充它时，这些属性直接写进创建的文本，笔记一出现就能看到；否则在 1.5 秒后补上（Split Explorer 仍在加载时也是如此）。模板插件在创建后立即替换新笔记的文本、丢掉这些属性时（Templater 的“从模板新建笔记”），Identity 会补回一次。在智能体分区（Split Explorer 的分区）新建的笔记只获得 `added` 和 `updated`，绝不写入 `Author` 或 `orbit_owner`。**不添加 `people/<login>` 标签。** 已有标签和元数据不能作为推断所有权的依据。**不会普遍监听外部创建来署名，也不会在启动时补填。** Git 检出、外部导入、离线创建及已有文档不会被重新署名为当前观察者。使用 `Vault.create` 的本地插件／导入器会被视为本地创建者，应保留原件及原作者。捕获 API 调用表示本地创建意图，不是人工创作的证明；Agent 应使用 **`document.create`** 作为可靠、明确的创建入口，而不是在外部写文件后期待补填署名。该 API 默认使用 **`Author: []`**，而不是操作者登录名：操作者只是审计 actor，不是推断出的贡献者或所有者。作者未知就保持未知。
 
 显式创建命令在创建时即包含署名，例如：
 
@@ -103,7 +103,7 @@ orbit_owner: "your-login"
 
 日期取本地创建日，不使用示例中的固定日期。对话框在输入时检查目标位置：已有同名笔记（“该文件夹中已有同名笔记。”）或文件夹不存在（“文件夹“{folder}”不存在。”）时，**创建**不可用；它绝不覆盖笔记，也不创建文件夹。在**作者**中选择的共同作者在创建后逐一以 `document.author` 写入；某一位添加失败时，通知会指出该成员，其余共同作者不再添加。如果创建后打开失败，通知会说明笔记已创建但无法打开。
 
-**贡献者随编辑更新。** 你在人类分区编辑笔记正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字或光标位于 front matter 中时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。它跳过 Orbit 管理的成员文件、协作存储、隐藏／私有／归档／排除的路径、智能体分区的文件、Excalidraw 绘图、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
+**贡献者随编辑更新。** 你在人类分区编辑笔记正文时（在编辑器中 front matter 以下输入、删除、撤销、重做或移动文字），Identity 会在你最后一次编辑 3 秒后，把你加入 `Author`（如果还不在其中）并把 `updated` 设为今天，一次写入，按统一的属性顺序排列。写入不打断输入：光标保持不变，不滚动，不进入撤销历史，输入法正在组字、光标位于 front matter 中或你正在编辑笔记属性时会等待，也不产生历史记录或通知。同步带来的修改、其他插件的修改以及只改属性的修改都不算。它跳过 Orbit 管理的成员文件、协作存储、隐藏／私有／归档／排除的路径、智能体分区的文件、Excalidraw 绘图、你无权编辑的笔记，以及 `Author` 格式错误或只有旧式 `author`／`authors` 的笔记（请先运行**规范文档属性**）；Split Explorer 已启用但仍在加载时，编辑不会加入任何人。两位成员同时加入作者时，Orbit Sync 会合并而不产生冲突。
 
 Agent `document.create` 接受 `content` 中的 frontmatter，保留明确的规范贡献者（包括 `[]`）及所有权，添加缺失日期，并将缺省 `origin` 设为 `agent`。不会把操作者设为作者或所有者。传入的旧 `orbit_author` 只有在规范字段缺失、允许兼容回退时才规范化为相应字段。`document.author` **追加一位贡献者**，`document.authors` 接受 `add`／`remove` 列表或 `set`，两者都遵循笔记的文档策略；引入 `Author` 时保留有依据的旧所有者。`document.normalize` 执行与**规范文档属性**相同的操作，返回 `{path,kind,changed,changes,kept,missing}`。工作流 `document.update` 保留 `Author`（包括 `[]`）；操作者只作审计记录，不追加为贡献者。显式追加贡献者使用 `document.author`。Agent 请求字段及受保护的 `document.update` 行为见 [CONTRACT.md（英文）](../orbit-collab-core/CONTRACT.md)。
 
