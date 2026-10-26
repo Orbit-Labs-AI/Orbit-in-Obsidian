@@ -93,7 +93,10 @@ export class Host {
     if (await portOpen(port)) throw new Error(`Port ${port} is already in use; refusing to start ${this.name}.`);
     if (profilePids(userdata).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
-    const args = [`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain'];
+    // A background window keeps rendering (animation frames and timers), so margin cards and menus that wait for a frame
+    // open as they do in front.
+    const args = [`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
+      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
     live.add(this);
     if (process.platform === 'darwin') {
       execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--stdout', log, '--stderr', log, '--args', ...args]);
