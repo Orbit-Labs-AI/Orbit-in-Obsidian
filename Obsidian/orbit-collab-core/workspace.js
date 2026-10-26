@@ -4,7 +4,7 @@ const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT
 const { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
-const { appendTask, updatePersonalTask, parsePersonalTasks, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
+const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = require("./history-store");
@@ -113,7 +113,7 @@ class WorkspaceService {
     this.packTimer = null; this.packStarted = false; this.packResult = null;
     // Relations that follow moves: tasks whose title changed on this device (their subtasks' meta lines name them) and
     // the pending repair of stored paths; movesSeen invalidates the cached baseline projection when moves arrive.
-    this.retitled = new Set(); this.repairTimer = null; this.movesSeen = 0;
+    this.repairTimer = null; this.movesSeen = 0; this.parentTitles = null;
   }
   get actor() { return this.plugin.getActor(); }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
@@ -127,18 +127,22 @@ class WorkspaceService {
   get(id) { const record = this.records.get(id); return record ? this.followed(clone(record)) : null; }
   list() { return [...this.records.values()].map(record => this.followed(clone(record))); }
   // Where the document stored as `path` lives now: the moved path when it is a safe, unarchived note, else `path`.
-  // `hint` is where the task's readable meta line points for it, used only when no recorded move explains a path that
-  // is gone (Obsidian rewrote that link on the renaming device; Git may not have named the move).
-  follow(path, hint = "") {
+  // `hint` ({ target, path } from metaHints) is where the task's readable meta line points for it, used only when no
+  // recorded move explains a path that is gone and Obsidian rewrote that link (its target is not the one Board renders
+  // for the stored path) to a note of the same file name: a move to another folder. A link that Board wrote itself, or
+  // one Obsidian's file-name fallback resolves to an unrelated note, never relinks.
+  follow(path, hint = null) {
     if (typeof path !== "string" || !path) return path;
     let next = null;
     try { next = this.plugin.moves?.resolve?.(path) ?? null; } catch { next = null; }
     if (next && next !== path && safeNotePath(next) && !archivedPath(next, this.app)) return next;
     const vault = this.app.vault;
-    return hint && hint !== path && !next && !vault.getAbstractFileByPath(path) && safeNotePath(hint) && !archivedPath(hint, this.app) && vault.getAbstractFileByPath(hint) ? hint : path;
+    const name = value => value.split("/").at(-1), to = hint?.path;
+    return to && to !== path && hint.target !== path && name(to) === name(path) && !next && !vault.getAbstractFileByPath(path) && safeNotePath(to) && !archivedPath(to, this.app) && vault.getAbstractFileByPath(to) ? to : path;
   }
-  // The documents that a member task's meta line links ("文档：[name](target) · …"), in order, as Obsidian resolves them
-  // from the task note now ("" for one it cannot resolve). The line lists the task's `links` in their stored order.
+  // The documents that a member task's meta line links ("文档：[name](target) · …"), in order: { target (decoded, as
+  // written), path (as Obsidian resolves it from the task note now, "" when it cannot) }. The line lists the task's
+  // `links` in their stored order.
   metaHints(text, sourcePath) {
     const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), start = line ? line.indexOf("文档：") : -1;
     if (start < 0 || typeof this.app.metadataCache?.getFirstLinkpathDest !== "function") return [];
@@ -149,12 +153,12 @@ class WorkspaceService {
       try { target = decodeURIComponent(target); } catch { /* Keep the raw target. */ }
       let file = null;
       try { file = target ? this.app.metadataCache.getFirstLinkpathDest(target, sourcePath) : null; } catch { file = null; }
-      paths.push(typeof file?.path === "string" ? file.path : "");
+      paths.push({ target, path: typeof file?.path === "string" ? file.path : "" });
     }
     return paths;
   }
   followLinks(links, hints = []) {
-    return [...new Set(links.map((path, index) => this.follow(path, hints.length === links.length ? hints[index] : "")))];
+    return [...new Set(links.map((path, index) => this.follow(path, hints.length === links.length ? hints[index] : null)))];
   }
   // Follows a record's (a copy's) linked documents and its related note in place; an inline task's note is its source.
   followed(record) {
@@ -196,7 +200,7 @@ class WorkspaceService {
     this.plugin.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (oldPath === `${STORE}/settings.json` || file.path === `${STORE}/settings.json`) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (hiddenPath(oldPath) && hiddenPath(file.path)) return; // Dot folders are tool data, never sources.
-      if (validLogin(this.actor)) this.scheduleRepair(); // This device moved it: repair stored task paths at once.
+      if (validLogin(this.actor)) this.scheduleRepair(); // This device moved it: repair this member's task file at once.
       // A move into Archive, Excluded files, a hidden or an excluded folder drops the old records immediately.
       if (this.allowedSource(Array.isArray(file.children) ? `${file.path}/orbit-scope-probe.md` : file.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, file.path)) this.schedule();
@@ -205,6 +209,7 @@ class WorkspaceService {
     this.plugin.registerEvent(this.app.workspace.on("orbit-moves:changed", () => {
       if (this.disposed) return;
       this.movesSeen++; this.app.workspace.trigger("orbit-workspace:changed");
+      if (validLogin(this.actor)) this.scheduleRepair(); // Moves from Git or this session: repair this member's own file.
     }));
     await this.loadScope();
     if (this.actor) { await this.ensureStore(); await this.mirrorLegacy(); }
@@ -431,6 +436,10 @@ class WorkspaceService {
     for (const path of [...signatures.keys()]) if (left(path)) { signatures.delete(path); documents.delete(path); }
     linkChildren([...next.values()]); // childIds and progress span files: member subtasks and nested inline todos.
     checkScope(); this.records = next; this.files = signatures; this.documents = documents; this.diagnostics = [];
+    // The first scan, and any scan that sees a parent task's title change (here or synced), repairs this member's file.
+    const titles = stable([...new Set([...next.values()].filter(record => record.source.personal && record.values.parentId).map(record => record.values.parentId))].sort().map(id => [id, next.get(id)?.values.title ?? null]));
+    if (titles !== this.parentTitles && validLogin(this.actor)) this.scheduleRepair();
+    this.parentTitles = titles;
     if (this.actor) {
       try { await this.persistIndex(); } catch (e) { this.diagnostics.push(`Agent index/history: ${e.message}`); }
     }
@@ -756,7 +765,6 @@ class WorkspaceService {
       return patchProperties(updated, changes);
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: record.id, intent, path: file.path });
-    if (patch.title !== undefined && patch.title !== record.values.title) this.scheduleRepair([record.id]);
   }
   async updateTask(id, patch, options = {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
@@ -794,7 +802,6 @@ class WorkspaceService {
       });
       await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
     }
-    if (!record.source.managed && patch.title !== undefined && patch.title !== record.values.title) this.scheduleRepair([id]);
     await this.scan(); return this.get(id);
   }
   async toggleTask(id, expectedHeads, options = {}) {
@@ -940,48 +947,51 @@ class WorkspaceService {
       await this.scan(); return this.get(taskId);
     } });
   }
-  // Repairs what member task files store about other documents and tasks, on the device that changed them: after a
-  // rename here, task JSON `links`/`note` and the generated meta line move to the documents' current paths (folders
-  // included); after a title change here, the meta lines of its subtasks name the new title. One write per member file,
-  // only for tasks this member may edit; nothing is audited (the move shows in item histories from moves.history, and
-  // the observation compares followed paths). A file that changed or is being edited is left for the next write.
-  scheduleRepair(retitled = []) {
-    for (const id of retitled) this.retitled.add(id);
+  // Repairs, silently, what this member's own task file stores about other documents and tasks: task JSON `links`/`note`
+  // that point where a document no longer is move to its current path (only an existing one), and a meta line that
+  // names a renamed parent shows the new title. It runs after a rename on this device, when moves arrive
+  // (orbit-moves:changed), after the first scan and when a parent's title changes. Other members' files are left to
+  // their own devices (and to the next Board write of a task, which stores current paths too), so no two devices edit
+  // one task line at once. One write per run, no audit records (item histories show moves from moves.history, and the
+  // observation compares followed paths). A file that changed or is open with unsaved text waits for the next run.
+  scheduleRepair() {
     if (this.disposed) return;
     clearTimeout(this.repairTimer);
     this.repairTimer = setTimeout(() => { this.repairTimer = null; void this.repairRelations().catch(() => {}); }, REPAIR_DELAY_MS);
     this.repairTimer?.unref?.();
   }
+  // Whether one task of a member file needs the repair: its stored paths moved, or its parent was renamed.
+  needsRepair(data, text, path, title) { return Boolean(this.staleRelations(data, this.metaHints(text, path))) || staleParentLabel(text, title); }
   async repairRelations() {
     const actor = this.actor;
     if (this.disposed || !validLogin(actor)) return;
     await this.scan();
-    const retitled = new Set(this.retitled); this.retitled.clear();
     return this.enqueue(async () => {
       try { this.assertActor(actor); } catch { return; }
       if (this.diagnostics.length) return;
-      const files = new Map();
+      const files = new Map(), title = id => this.records.get(id)?.values.title;
       for (const record of this.records.values()) {
-        if (!record.source?.personal || (!this.staleRelations(record.values, this.metaHints(record.source.text, record.source.path)) && !retitled.has(record.values.parentId || ""))) continue;
-        if (!canEdit(record, actor)) continue;
+        if (!record.source?.personal || this.documents.get(record.source.path)?.values.owner !== actor || !canEdit(record, actor)) continue;
+        if (!this.needsRepair(record.values, record.source.text, record.source.path, title(record.values.parentId))) continue;
         if (!files.has(record.source.path)) files.set(record.source.path, []);
-        files.get(record.source.path).push(record);
+        files.get(record.source.path).push(record.id);
       }
       let wrote = false;
-      for (const [path, records] of files) {
+      for (const [path, ids] of files) {
+        const record = this.records.get(ids[0]);
         try {
           const file = this.app.vault.getAbstractFileByPath(path);
-          this.assertSourceEditor(records[0], file, actor);
+          this.assertSourceEditor(record, file, actor);
           await this.app.vault.process(file, raw => {
-            this.assertSourceEditor(records[0], file, actor);
-            if (digest(raw) !== records[0].source.documentHash) throw new Error("Member task note changed; the next write repairs it.");
+            this.assertSourceEditor(record, file, actor);
+            if (digest(raw) !== record.source.documentHash) throw new Error("Member task note changed; the next run repairs it.");
             assertCanEdit(this.documentSnapshot(path, raw), actor);
             let next = raw;
-            for (const record of records) {
-              const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === record.id);
-              if (!task) continue;
+            for (const id of ids) {
+              const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === id);
+              if (!task || !this.needsRepair(task.data, task.text, path, title(task.data.parentId))) continue;
               const patch = this.staleRelations(task.data, this.metaHints(task.text, path)) || {};
-              next = updatePersonalTask(next, record.id, patch, this.taskContext(path, { ...task.data, ...patch }));
+              next = updatePersonalTask(next, id, patch, this.taskContext(path, { ...task.data, ...patch }));
             }
             if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
             scanMarkdown(path, next, parseYaml, this.members());
