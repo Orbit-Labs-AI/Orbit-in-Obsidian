@@ -1160,6 +1160,7 @@ class OrbitIdentityPlugin extends Plugin {
       this.assertActive();
       const result = await this.extension.normalizeDocument(file.path);
       const missing = result.missing.length ? ` ${t("Still missing: {keys}", { keys: result.missing.join(", ") })}` : "";
+      if (result.skipped === "drawing") { new Notice(t("Drawings keep their own properties; nothing was changed."), 6000); return; }
       new Notice(`${result.changed ? t("Document properties normalized.") : t("Document properties are already in order.")}${missing}`, 6000);
     } catch (error) { this.notifyError(error); }
   }

@@ -38,8 +38,8 @@ const KINDS = Object.freeze({
   "agent-file": { required: ["added", "updated"], optional: ["sources", "status", "workspace", "name", "description"] },
 });
 // Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; a `status` other than `review` is dropped because
-// an approved page carries no status.
+// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
+// page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
@@ -79,8 +79,9 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
 }
 // Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
 // changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: an explicit canonical key (even `Author: []`) wins over legacy keys, which only fill a missing
-// one. Agent files carry no people: their legacy attribution and empty contributor lists go.
+// modified. Never guesses: valid legacy values join the canonical list (deduplicated, the canonical list's order first),
+// invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and empty
+// contributor lists go.
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
@@ -88,10 +89,10 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
     const present = sources.filter(key => has(fm, key));
     if (!present.length) return;
     const values = present.flatMap(key => listOf(fm[key]));
-    if (!has(fm, target)) {
-      if (values.some(value => !valid(value))) { kept.push(...present); return; }
-      fm[target] = [...new Set(values.map(value => target === "Author" ? login(value) : String(value).trim()))]; changes.push(target);
-    }
+    if (values.some(value => !valid(value))) { kept.push(...present); return; }
+    const existing = has(fm, target) ? listOf(fm[target]) : null;
+    const merged = [...new Set([...(existing || []), ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
+    if (!existing || merged.length !== existing.length) { fm[target] = merged; changes.push(target); }
     for (const key of present) drop(key);
   };
   if (kind === "agent-file") {
@@ -106,7 +107,7 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
   // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
   if (kind === "member-board") drop("origin");
-  if (has(fm, "status") && fm.status !== "review" && kind !== "agent-file") drop("status");
+  if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
   // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
   if (has(fm, "tags")) {
     const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));

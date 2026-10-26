@@ -208,7 +208,7 @@ class IdentityExtension {
         const file = await extension.originalCreate.call(this, path, contents, ...args);
         if (extension.localCreates.get(path) === intent && file.path === path && vault.getAbstractFileByPath(path) === file) {
           intent.file = file;
-          if (intent.injected) void extension.created(file, intent).catch(e => extension.quiet("attribution", e));
+          if (intent.injected) { extension.watchTemplate(file, intent); void extension.created(file, intent).catch(e => extension.quiet("attribution", e)); }
           else extension.schedule(file);
         } else if (extension.localCreates.get(path) === intent) extension.localCreates.delete(path);
         return file;
@@ -377,7 +377,9 @@ class IdentityExtension {
       if (!base || await adapter.exists(".git/index.lock") || !await untracked(base, path) || !this.creationTarget(path, intent.actor)) return data;
       const date = localDate(), actor = intent.actor;
       // Agent-section files carry dates only (kind agent-file); Human notes also name their creator.
-      if (this.sectionOf(path) === "agent") { intent.injected = { agent: true }; return `---\n${yamlOf({ added: date, updated: date })}---\n${data}`; }
+      const section = this.sectionOf(path);
+      if (!section) return data; // Split Explorer is still loading: the delayed path decides.
+      if (section === "agent") { intent.injected = { agent: true }; return `---\n${yamlOf({ added: date, updated: date })}---\n${data}`; }
       intent.injected = { Author: [actor], orbit_owner: actor };
       return `---\n${yamlOf(props.ordered({ added: date, updated: date, Author: [actor], orbit_owner: actor }))}---\n${data}`;
     } catch { return data; } // The delayed path still attributes the note.
@@ -395,15 +397,48 @@ class IdentityExtension {
     const files = settings.enable_file_templates ? settings.file_templates || [] : [];
     return files.some(entry => { try { return Boolean(entry?.template) && new RegExp(entry.regex).test(path); } catch { return false; } });
   }
+  // Templater's "new note from template" creates an empty note and then replaces its text: the first modify within a few
+  // seconds that lost the injected properties gets them back once (dates only when missing).
+  watchTemplate(file, intent) {
+    this.templateWatches ||= new Map(); this.templateWatches.get(file.path)?.();
+    let ref = null, timer = null;
+    const stop = () => { if (ref) this.app.vault.offref?.(ref); ref = null; clearTimeout(timer); if (this.templateWatches.get(file.path) === stop) this.templateWatches.delete(file.path); };
+    ref = this.app.vault.on?.("modify", changed => {
+      if (changed !== file) return;
+      stop(); void this.restoreCreation(file, intent).catch(e => this.quiet("attribution", e));
+    });
+    timer = setTimeout(stop, 5000); timer?.unref?.();
+    this.templateWatches.set(file.path, stop);
+  }
+  async restoreCreation(file, intent) {
+    const actor = intent.actor, agent = Boolean(intent.injected?.agent), path = file.path;
+    const current = () => !this.disposed && this.plugin.getActor() === actor && file.path === path && this.app.vault.getAbstractFileByPath(path) === file && this.allowed(path);
+    const lost = fm => !managedKind(fm) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
+    if (!current()) return;
+    let fm;
+    try { fm = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties; } catch { return; } // Unreadable YAML waits for a person.
+    if (!lost(fm) || !current()) return;
+    this.plugin.workspaceService.assertWrite();
+    await this.app.fileManager.processFrontMatter(file, properties => {
+      if (!current() || !lost(properties)) return;
+      const date = localDate();
+      if (!agent && !hasAttribution(properties)) { properties.Author = [actor]; if (!has(properties, "orbit_owner")) properties.orbit_owner = actor; }
+      if (!has(properties, "added")) properties.added = date;
+      if (!has(properties, "updated")) properties.updated = date;
+      props.reorder(properties);
+    });
+  }
   async created(file, intent) {
     const path = file.path;
     this.clearIntent(path); this.known.add(path); await this.saveBaseline();
     if (!intent.injected.agent) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor: intent.actor, path, after: intent.injected });
     this.plugin.setIssue?.("attribution", null);
   }
-  // Split Explorer's section of a note; Human when Split Explorer is absent.
+  // Split Explorer's section of a note; Human when Split Explorer is absent; null (unknown) while it is enabled but not
+  // loaded yet, so startup never mistakes an Agent file for a Human note.
   sectionOf(path) {
-    const split = this.app.plugins?.plugins?.["orbit-split-explorer"];
+    const plugins = this.app.plugins, split = plugins?.plugins?.["orbit-split-explorer"];
+    if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && (!split || split._loaded === false)) return null;
     try {
       const section = typeof split?.api?.sectionOf === "function" ? split.api.sectionOf(path) : split?.sectionOfPath?.(path);
       if (section === "human" || section === "agent") return section;
@@ -429,6 +464,18 @@ class IdentityExtension {
     }, delay);
     timer?.unref?.(); this.contributions.set(path, timer);
   }
+  editingProperties(file) {
+    const active = this.app.workspace.containerEl?.ownerDocument?.activeElement;
+    if (!active) return false;
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
+      const view = leaf.view;
+      if (view?.file !== file) continue;
+      const panels = [...(view.containerEl?.querySelectorAll?.(".metadata-container") || [])];
+      if (panels.some(panel => panel.contains(active))) return true;
+    }
+    // A suggestion popover of a property input keeps focus in the input; one that took focus counts too.
+    return Boolean(active.closest?.(".suggestion-container, .metadata-property")) && this.app.workspace.getActiveFile?.() === file;
+  }
   editorFor(file) {
     const views = (this.app.workspace.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view).filter(view => view?.file === file && view.editor?.cm?.state && view.getMode?.() !== "preview");
     const active = this.app.workspace.getActiveViewOfType?.(MarkdownView);
@@ -440,6 +487,8 @@ class IdentityExtension {
   async contribute(file, attempt = 0) {
     const actor = this.plugin.getActor();
     if (!this.contributionTarget(file, actor)) return;
+    // Keyboard focus in this note's Properties panel (its inputs and their suggestions): try again later.
+    if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); return; }
     const today = localDate(), view = this.editorFor(file), cm = view?.editor?.cm;
     if (cm) {
       let Transaction;
@@ -535,8 +584,10 @@ class IdentityExtension {
     if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
     const actor = this.plugin.getActor(); if (!actor) throw new Error(t("Refresh your own Git identity first."));
     this.plugin.workspaceService.assertWrite();
-    await this.settleEditors(file);
+    if (drawing(path)) return { path, kind: null, changed: false, changes: [], kept: [], missing: [], skipped: "drawing" };
     const section = this.sectionOf(path);
+    if (!section) throw new Error(t("Split Explorer is still loading. Try again in a moment."));
+    await this.settleEditors(file);
     const plan = fm => {
       const kind = props.kindOf(fm, { section }), { frontmatter, changes, kept } = props.migrate(fm, { kind });
       if (!has(frontmatter, "updated") && has(frontmatter, "added")) { frontmatter.updated = frontmatter.added; changes.push("updated"); }
@@ -545,6 +596,8 @@ class IdentityExtension {
       return { kind, next, changes, kept, reordered, missing: props.missing(next, kind) };
     };
     const properties = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties;
+    // Excalidraw keeps its own properties (drawing data lives in them).
+    if (drawing(path, properties)) return { path, kind: null, changed: false, changes: [], kept: [], missing: [], skipped: "drawing" };
     let result = plan(properties);
     if (result.changes.length || result.reordered) {
       assertCanEdit(documentPolicy(properties), actor);
@@ -661,7 +714,7 @@ class IdentityExtension {
   }
   dispose() {
     this.disposed = true; this.ready = false; clearTimeout(this.decorateTimer); clearTimeout(this.folderTimer); this.folderTimer = null; for (const timer of [...this.timers.values(), ...this.contributions.values()]) clearTimeout(timer);
-    this.contributions.clear();
+    this.contributions.clear(); for (const stop of [...(this.templateWatches?.values() || [])]) stop();
     if (this.app.vault.create === this.wrappedCreate) this.app.vault.create = this.originalCreate;
     this.localCreates.clear(); this.observer?.disconnect(); this.refreshMentions?.(); this.mentionViews?.clear(); this.plugin.workspaceService.dispose();
     this.app.workspace.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
