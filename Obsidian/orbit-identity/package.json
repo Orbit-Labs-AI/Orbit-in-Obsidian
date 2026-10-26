@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-identity",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Git identity, shared member controls, guarded note attribution and scoped Markdown collaboration indexes.",
   "main": "main.js",

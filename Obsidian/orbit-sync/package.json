@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-sync",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Git sync for a shared Orbit vault: one safe commit, pull and push cycle with in-Obsidian conflict merging and settings sync.",
   "main": "main.js",
