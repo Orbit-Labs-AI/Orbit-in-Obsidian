@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## Unreleased
+
+- **套件版本（新增 `suite.json`）。** Orbit Collab 有了自己的版本：`suite.json` 记录每次套件发布的版本、日期和其中每个插件的版本，本包的版本与套件版本相同。插件只在发布的文件有变化时升版本；Identity 携带套件版本，设备记录因此写出套件构建号。发布策略检查以上全部规则（[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)）。
+
 ## 0.0.4 — 2026-10-26
 第 6 轮（“Bug Fix 3”）：作者随编辑更新，文档属性遵循统一的标准模型，链接跟随改名的笔记，评论只保留它原本的那段文字，重复的通知合并为一条。
 

@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- **Suite version (new `suite.json`).** Orbit Collab has its own version: `suite.json` names each suite release with its version, its date and the version of each plugin in it, and this package carries the same version. A plugin raises its version only when the files it ships change; Identity carries the suite version, so device records name the suite build. The release policy checks all of it ([Orbit Collab versions](../../docs/releases.md#orbit-collab-versions)).
+
 ## 0.0.4 — 2026-10-26
 Round 6 ("Bug Fix 3"): authors follow edits, document properties follow one standard model, links follow renamed notes, comments keep exactly their passage, and repeated notifications fold into one.
 
