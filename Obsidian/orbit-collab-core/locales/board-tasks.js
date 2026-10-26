@@ -67,4 +67,5 @@ module.exports = {
   "Change linked decision": "更改关联决策",
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
+  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
 };

@@ -22,9 +22,10 @@ const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
 const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
 const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-// A member task block also holds derived text: its metadata line (fields, rank, links) and the projected comments,
-// which change with every reorder or comment. The recorded text leaves both out.
-const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm;
+// A member task block also holds derived text: its metadata line (fields, rank, links), the readable meta line generated
+// from it (parent, people, dates, document links: Obsidian rewrites its links when a document moves) and the projected
+// comments, which change with every reorder or comment. The recorded text leaves them out.
+const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -47,7 +48,7 @@ function observedItem(item) {
   const result = pick(item, ITEM_FIELDS);
   if (plain(item.values)) result.values = pick(item.values, VALUE_FIELDS);
   if (plain(item.source)) result.source = pick(item.source, SOURCE_FIELDS);
-  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_COMMENTS, "");
+  if (item.source?.personal === true && typeof result.source.text === "string") result.source.text = result.source.text.replace(MEMBER_METADATA, "").replace(MEMBER_META_LINE, "").replace(MEMBER_COMMENTS, "");
   return result;
 }
 // Whether the observer's device records a change of this item (full index items; either may be missing): assignees

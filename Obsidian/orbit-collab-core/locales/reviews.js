@@ -63,5 +63,7 @@ module.exports = {
   "Reviewed page": "审阅页面",
   "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
   "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。"
+  "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
+  "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
+  "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」"
 };

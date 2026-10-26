@@ -5,7 +5,7 @@ const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const { normalize, blocks, displayLines } = require("../../orbit-collab-core/excerpt");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { t } = require("../../orbit-collab-core/i18n");
-const { PRIORITIES } = require("./core");
+const { PRIORITIES, safeNotePath } = require("./core");
 
 const VIEW_TYPE = "orbit-board";
 const DRAG_TYPE = "application/x-orbit-board-task";
@@ -466,3 +466,21 @@ function selectionWithin(node) {
   return Boolean(selection && !selection.isCollapsed && node.contains(selection.anchorNode));
 }
 Object.assign(module.exports, { chip, openMenu, selectionWithin, tidyMentions, collator });
+
+// Where a stored document path lives now (Identity's moves; the path itself while it exists or when nothing is known).
+function followPath(api, path) {
+  let next = null;
+  try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
+  return next && safeNotePath(next) ? next : path;
+}
+// Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
+// tasks already come followed from the workspace.
+function followTasks(api, tasks) {
+  return tasks.map(task => {
+    const note = task?.values?.note;
+    if (task?.source || typeof note !== "string" || !note) return task;
+    const next = followPath(api, note);
+    return next === note ? task : { ...task, values: { ...task.values, note: next } };
+  });
+}
+Object.assign(module.exports, { followPath, followTasks });

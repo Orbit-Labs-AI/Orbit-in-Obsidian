@@ -10,7 +10,7 @@ const { STATUSES, PRIORITIES, safeNotePath, validLogin } = require("./core");
 const {
   VIEW_TYPE, PERMISSION_LABELS, FILTER_FIELDS, element, button, asyncButton, iconButton, input, options, select, property, titleCase,
   conflicted, same, copy, display, taskTitle, friendly, fieldLabel, fieldValue, recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf,
-  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu,
+  hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING, commentsApi, retireComments, openMenu, followPath, followTasks,
 } = require("./ui");
 const { SaveViewModal, ScopeModal } = require("./modals");
 const { TaskEditorModal, TaskDetailModal, openConvertTask } = require("./task-modals");
@@ -732,6 +732,8 @@ class OrbitBoardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.notify()));
     this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.notify()));
+    // Renamed or moved documents: related documents and source notes show and open at their current paths.
+    this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.notify()));
     // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
     this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.notify()));
     this.reviewSignatures = new Map();
@@ -830,7 +832,7 @@ class OrbitBoardPlugin extends Plugin {
       const errors = [...api.errors(), ...(api.workspace?.diagnostics || [])];
       return {
         available: true, actor, canWrite: Boolean(actor) && errors.length === 0,
-        tasks: api.list("task"), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: api.list("decision"), comments: api.list("comment"), errors,
+        tasks: followTasks(api, api.list("task")), members: api.getMembers ? api.getMembers().map(member => ({ id: member.id, values: { label: member.label, aliases: member.aliases || [] }, conflicts: {} })) : api.list("member"), views: api.list("view"), decisions: api.list("decision"), comments: api.list("comment"), errors,
         reason: errors.length ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
           : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "",
       };
@@ -1054,7 +1056,8 @@ class OrbitBoardPlugin extends Plugin {
 
   async openNote(path) {
     if (typeof path !== "string" || !safeNotePath(path)) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
-    const file = this.app.vault.getAbstractFileByPath(path);
+    // A stored path of a document that moved since opens the document where it lives now.
+    const file = this.app.vault.getAbstractFileByPath(followPath(this.provider(), path));
     if (!(file instanceof TFile) || file.extension.toLowerCase() !== "md") throw new Error("The linked Markdown note does not exist. No file was created.");
     await this.app.workspace.getLeaf(false).openFile(file);
   }

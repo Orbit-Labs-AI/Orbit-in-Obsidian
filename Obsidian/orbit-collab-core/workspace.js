@@ -4,14 +4,18 @@ const { newId, validLogin, safeNotePath, STATUSES, PRIORITIES, ROOT, LEGACY_ROOT
 const { STORE, DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
-const { appendTask, updatePersonalTask, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
+const { appendTask, updatePersonalTask, parsePersonalTasks, syncComments, emptyRegion, MANAGED_NOTICE } = require("./personal-tasks");
 const { t } = require("./i18n");
 const { canonicalAuthors, documentAuthors, documentOwner } = require("./document-metadata");
 const { HistoryStore, observedItem, involved, stable, HISTORY_ROOT, PACK_ROOT } = require("./history-store");
+const { ordered } = require("./properties");
 const clone = value => JSON.parse(JSON.stringify(value));
 // History flushes run 60 s after the latest scan that changed what is pending, at most 10 minutes after the first such
 // scan; packing runs once per session, a few minutes after start.
 const FLUSH_DELAY_MS = 60000, FLUSH_MAX_MS = 600000, PACK_DELAY_MS = 180000;
+// Stored relation paths are repaired this long after a rename on this device, once Obsidian has rewritten the links in
+// other notes (member task files included), or after a task's title changed (its subtasks' meta lines name it).
+const REPAIR_DELAY_MS = 2500;
 const OBSERVED = "Observed source state, not proof that the observing member authored external changes.";
 const primaryText = record => record.source.text.split("\n")[(record.source.primaryLine ?? record.source.line) - record.source.line] || "";
 const MAP = { note: "orbit_related_note", title: "orbit_title", description: "orbit_description", status: "orbit_status", priority: "orbit_priority", labels: "orbit_labels", project: "orbit_project", cycle: "orbit_cycle", due: "orbit_due", decisionId: "orbit_decision", blockedBy: "orbit_blocked_by", rank: "orbit_rank", archived: "orbit_archived", parentId: "orbit_parent_id", permission: "orbit_permission", editors: "orbit_editors" };
@@ -101,6 +105,9 @@ class WorkspaceService {
     // History: the reader and packer, the pending flush, and tasks whose explicit action explains their next change.
     this.historyStore = new HistoryStore(this.app.vault.adapter); this.flushPlan = null; this.flushing = null; this.flushes = 0; this.explained = new Map();
     this.packTimer = null; this.packStarted = false; this.packResult = null;
+    // Relations that follow moves: tasks whose title changed on this device (their subtasks' meta lines name them) and
+    // the pending repair of stored paths; movesSeen invalidates the cached baseline projection when moves arrive.
+    this.retitled = new Set(); this.repairTimer = null; this.movesSeen = 0;
   }
   get actor() { return this.plugin.getActor(); }
   members() { return this.plugin.getMembers?.() || this.plugin.api?.getMembers?.() || [...this.roster, ...this.plugin.journal.list("member").map(record => ({ id: record.id, ...record.values }))]; }
@@ -109,8 +116,32 @@ class WorkspaceService {
     if (!inScope(path, this.scope) && !(safePath(path) && this.personalPaths.has(path) && !this.scope.excludedFolders.some(folder => within(path, folder)))) return false;
     try { this.plugin.validateNotePath(path); return true; } catch { return false; }
   }
-  get(id) { const record = this.records.get(id); return record ? clone(record) : null; }
-  list() { return [...this.records.values()].map(clone); }
+  // Records as consumers see them: a task's related documents and source note at their current paths (stored paths
+  // follow renames and moves through Identity's PathMoves; see follow()).
+  get(id) { const record = this.records.get(id); return record ? this.followed(clone(record)) : null; }
+  list() { return [...this.records.values()].map(record => this.followed(clone(record))); }
+  // Where the document stored as `path` lives now: the moved path when it is a safe, unarchived note, else `path`.
+  follow(path) {
+    if (typeof path !== "string" || !path) return path;
+    let next = null;
+    try { next = this.plugin.moves?.resolve?.(path) ?? null; } catch { next = null; }
+    return next && next !== path && safeNotePath(next) && !archivedPath(next, this.app) ? next : path;
+  }
+  // Follows a record's (a copy's) linked documents and its related note in place; an inline task's note is its source.
+  followed(record) {
+    const values = record?.values;
+    if (!values) return record;
+    if (Array.isArray(values.links) && values.links.length) values.links = [...new Set(values.links.map(path => this.follow(path)))];
+    if (typeof values.note === "string" && values.note && values.note !== record.source?.path) values.note = this.follow(values.note);
+    return record;
+  }
+  // The stored paths of one task's data (member task JSON or index values) that moved: { links?, note? }, or null.
+  staleRelations(data) {
+    const patch = {};
+    if (Array.isArray(data?.links) && data.links.length) { const links = [...new Set(data.links.map(path => this.follow(path)))]; if (stable(links) !== stable(data.links)) patch.links = links; }
+    if (typeof data?.note === "string" && data.note) { const note = this.follow(data.note); if (note !== data.note && safePath(note)) patch.note = note; }
+    return Object.keys(patch).length ? patch : null;
+  }
   // includeArchived only reveals records flagged orbit_archived; sources under Archive are never scanned or returned.
   query({ member = "", status = "", kind = "", text = "", includeArchived = false } = {}) {
     const who = member === "@me" ? this.actor : member;
@@ -135,9 +166,15 @@ class WorkspaceService {
     this.plugin.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (oldPath === `${STORE}/settings.json` || file.path === `${STORE}/settings.json`) { void this.loadScope().then(() => this.schedule()).catch(e => this.fail(e)); return; }
       if (hiddenPath(oldPath) && hiddenPath(file.path)) return; // Dot folders are tool data, never sources.
+      if (validLogin(this.actor)) this.scheduleRepair(); // This device moved it: repair stored task paths at once.
       // A move into Archive, Excluded files, a hidden or an excluded folder drops the old records immediately.
       if (this.allowedSource(Array.isArray(file.children) ? `${file.path}/orbit-scope-probe.md` : file.path)) { this.schedule(); return; }
       if (this.dropSource(oldPath, file.path)) this.schedule();
+    }));
+    // New moves (Git or this session) change where stored paths resolve: views re-read the records, no rescan needed.
+    this.plugin.registerEvent(this.app.workspace.on("orbit-moves:changed", () => {
+      if (this.disposed) return;
+      this.movesSeen++; this.app.workspace.trigger("orbit-workspace:changed");
     }));
     await this.loadScope();
     if (this.actor) { await this.ensureStore(); await this.mirrorLegacy(); }
@@ -230,7 +267,7 @@ class WorkspaceService {
       const path = `${folder}/README.md`;
       if (!await this.app.vault.adapter.exists(path)) {
         const body = folder === STORE ? "# Collaboration records\n\n[Tasks](tasks/README.md) · [Decision drafts](decisions/README.md) · [Indexes](index/README.md) · [History](history/README.md) · [Events](events/README.md) · [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n" : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-        await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\nAuthor: []\n---\n\n${body}`);
+        await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n${body}`);
       }
     }
     const base = `${STORE}/tasks.base`;
@@ -393,10 +430,13 @@ class WorkspaceService {
   // Baseline against current items by observedItem: meaningful changes, and removed records whose source moved into
   // an archive (one compact observation of their IDs, never full snapshots).
   observation(baseline, items) {
-    if (this.baselineView?.snapshot !== baseline) this.baselineView = { snapshot: baseline, items: new Map(baseline.items.map(item => [item.id, item])),
-      projected: new Map(baseline.items.map(item => [item.id, stable(observedItem(item))])) };
+    // Both sides compare with their related notes at today's paths, so a move (and the repair that stores the new path)
+    // is no observed change; the move itself shows in the item's history from moves.history.
+    const project = item => stable(observedItem(this.followed(clone(item))));
+    if (this.baselineView?.snapshot !== baseline || this.baselineView.moves !== this.movesSeen) this.baselineView = { snapshot: baseline, moves: this.movesSeen,
+      items: new Map(baseline.items.map(item => [item.id, item])), projected: new Map(baseline.items.map(item => [item.id, project(item)])) };
     const { items: oldItems, projected } = this.baselineView, newItems = new Map(items.map(item => [item.id, item]));
-    const current = new Map(items.map(item => [item.id, stable(observedItem(item))]));
+    const current = new Map(items.map(item => [item.id, project(item)]));
     const changed = [...new Set([...projected.keys(), ...current.keys()])].filter(id => projected.get(id) !== current.get(id));
     for (const id of Array.isArray(baseline.archived) ? baseline.archived : []) if (typeof id === "string") this.archivedIds.add(id);
     for (const id of newItems.keys()) this.archivedIds.delete(id); // A restored source is live again.
@@ -503,7 +543,7 @@ class WorkspaceService {
   }
   async ensurePackFolder() {
     await this.ensureFolder(PACK_ROOT); const path = `${PACK_ROOT}/README.md`;
-    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\nAuthor: []\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
+    if (!await this.app.vault.adapter.exists(path)) await this.app.vault.create(path, `---\nadded: ${localDate()}\nupdated: ${localDate()}\nworkspace: agent\n---\n\n# packs\n\nImmutable packs of settled history records: a body \`<uuid>.json\` with its index \`<uuid>.index.json\`. Orbit reads them together with the loose records. Never edit or remove them.\n\n[History](../README.md)\n`);
   }
   validateRelations(id, values) {
     const task = target => this.get(target) || this.plugin.journal.get("task", target);
@@ -559,7 +599,7 @@ class WorkspaceService {
   // Orbit-managed Board data, not Agent prose: no origin or Agent provenance. Author: [] keeps creation attribution away.
   personalDocument(member) {
     const fm = { added: localDate(), updated: localDate(), Author: [], orbit_kind: "personal-tasks", orbit_owner: member, orbit_member: member };
-    return `---\n${stringifyYaml(fm).trimEnd()}\n---\n\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
+    return `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n\n${MANAGED_NOTICE}\n\n# ${t("Tasks and todos")}\n`;
   }
   async ensurePersonalTasks(member) {
     const actor = this.actor; this.assertActor(actor);
@@ -669,12 +709,15 @@ class WorkspaceService {
       assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch });
       if (live.source.personal) {
         assertCanEdit(this.documentSnapshot(file.path, raw), writer);
-        const next = updatePersonalTask(raw, record.id, patch, this.taskContext(file.path, { ...live.values, ...patch }));
+        // Any write of the task also stores the current paths of documents that moved since (the patch's own win).
+        const write = { ...(this.staleRelations(live.values) || {}), ...patch };
+        const next = updatePersonalTask(raw, record.id, write, this.taskContext(file.path, { ...live.values, ...write }));
         if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
         scanMarkdown(file.path, next, parseYaml, this.members()); return next;
       }
       const changes = {};
       for (const [key, field] of Object.entries(MAP)) if (patch[key] !== undefined) changes[field] = patch[key];
+      if (patch.note === undefined && this.staleRelations({ note: live.values.note })?.note) changes.orbit_related_note = this.follow(live.values.note);
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const blockPatch = {};
       if (patch.status !== undefined) blockPatch.status = patch.status;
@@ -683,6 +726,7 @@ class WorkspaceService {
       return patchProperties(updated, changes);
     });
     await this.audit({ action: `${action}-completed`, actor, taskId: record.id, intent, path: file.path });
+    if (patch.title !== undefined && patch.title !== record.values.title) this.scheduleRepair([record.id]);
   }
   async updateTask(id, patch, options = {}) {
     this.assertWrite(); validateTaskPatch(patch); patch = clone(patch); const actor = this.actor;
@@ -720,6 +764,7 @@ class WorkspaceService {
       });
       await this.audit({ action: "source-edit-completed", actor, taskId: id, intent, path: file.path });
     }
+    if (!record.source.managed && patch.title !== undefined && patch.title !== record.values.title) this.scheduleRepair([id]);
     await this.scan(); return this.get(id);
   }
   async toggleTask(id, expectedHeads, options = {}) {
@@ -865,6 +910,59 @@ class WorkspaceService {
       await this.scan(); return this.get(taskId);
     } });
   }
+  // Repairs what member task files store about other documents and tasks, on the device that changed them: after a
+  // rename here, task JSON `links`/`note` and the generated meta line move to the documents' current paths (folders
+  // included); after a title change here, the meta lines of its subtasks name the new title. One write per member file,
+  // only for tasks this member may edit; nothing is audited (the move shows in item histories from moves.history, and
+  // the observation compares followed paths). A file that changed or is being edited is left for the next write.
+  scheduleRepair(retitled = []) {
+    for (const id of retitled) this.retitled.add(id);
+    if (this.disposed) return;
+    clearTimeout(this.repairTimer);
+    this.repairTimer = setTimeout(() => { this.repairTimer = null; void this.repairRelations().catch(() => {}); }, REPAIR_DELAY_MS);
+    this.repairTimer?.unref?.();
+  }
+  async repairRelations() {
+    const actor = this.actor;
+    if (this.disposed || !validLogin(actor)) return;
+    await this.scan();
+    const retitled = new Set(this.retitled); this.retitled.clear();
+    return this.enqueue(async () => {
+      try { this.assertActor(actor); } catch { return; }
+      if (this.diagnostics.length) return;
+      const files = new Map();
+      for (const record of this.records.values()) {
+        if (!record.source?.personal || (!this.staleRelations(record.values) && !retitled.has(record.values.parentId || ""))) continue;
+        if (!canEdit(record, actor)) continue;
+        if (!files.has(record.source.path)) files.set(record.source.path, []);
+        files.get(record.source.path).push(record);
+      }
+      let wrote = false;
+      for (const [path, records] of files) {
+        try {
+          const file = this.app.vault.getAbstractFileByPath(path);
+          this.assertSourceEditor(records[0], file, actor);
+          await this.app.vault.process(file, raw => {
+            this.assertSourceEditor(records[0], file, actor);
+            if (digest(raw) !== records[0].source.documentHash) throw new Error("Member task note changed; the next write repairs it.");
+            assertCanEdit(this.documentSnapshot(path, raw), actor);
+            let next = raw;
+            for (const record of records) {
+              const task = parsePersonalTasks(next)?.tasks.find(item => item.data.id === record.id);
+              if (!task) continue;
+              const patch = this.staleRelations(task.data) || {};
+              next = updatePersonalTask(next, record.id, patch, this.taskContext(path, { ...task.data, ...patch }));
+            }
+            if (Buffer.byteLength(next, "utf8") > this.scope.maxFileBytes) throw new Error("Member task note exceeds 1 MiB.");
+            scanMarkdown(path, next, parseYaml, this.members());
+            wrote ||= next !== raw;
+            return next;
+          });
+        } catch { /* Board shows the current paths meanwhile; the task's next write stores them. */ }
+      }
+      if (wrote) await this.scan();
+    });
+  }
   async openSource(id) {
     const record = this.get(id); if (!record) throw new Error("Source is unavailable.");
     const file = this.app.vault.getAbstractFileByPath(record.source.path);
@@ -888,7 +986,7 @@ class WorkspaceService {
     if (!fm.updated) fm.updated = fm.added;
     if (!fm.origin) fm.origin = "agent";
     this.assertActor(actor); this.plugin.validateNotePath(path);
-    const file = await this.app.vault.create(path, `---\n${stringifyYaml(fm).trimEnd()}\n---\n${parsed.body}`);
+    const file = await this.app.vault.create(path, `---\n${stringifyYaml(ordered(fm)).trimEnd()}\n---\n${parsed.body}`);
     await this.audit({ action: "create-document", actor, path }); return { path: file.path, authors: fm.Author };
   }
   async updateDocument(path, patch, expectedHash, options = {}) {
@@ -957,7 +1055,7 @@ class WorkspaceService {
     return { path: file.path, count: records.length, snapshot: true };
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer);
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.packTimer); clearTimeout(this.repairTimer);
     void this.flushHistory({ final: true }).catch(() => {}); // Started, never awaited: unload does not wait for it.
   }
 }
